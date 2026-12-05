@@ -1,0 +1,58 @@
+package app.roomeq.android.engine
+
+import app.roomeq.android.ma.MaClient
+import app.roomeq.android.ma.MaConnection
+
+/** Microphone input. [start] delivers mono float blocks (-1..1) to [sink] on the capture thread until [stop]. */
+interface AudioInput {
+    /** Rate the input actually delivers (known after the device opened; checked before every measurement). */
+    val sampleRate: Int
+    fun start(sink: (FloatArray, Int) -> Unit)
+    fun stop()
+
+    /**
+     * v0.3.1: monotonic time (ns) at which the block now being delivered to the sink was read from the microphone; called on the capture
+     * thread from inside the sink. The capture-gap check ([CaptureHealth]) compares it with the sample count. A simulated input returns
+     * its simulated time.
+     */
+    fun blockTimeNanos(): Long = System.nanoTime()
+
+    /** v0.3.1: read errors the microphone reported since it was opened (the engine counts the ones during a capture). */
+    val readErrors: Int get() = 0
+
+    /** v0.3.1: the capture thread's scheduling, for the session log ("mic-capture: audio priority, nice -19 (was 0)"); null if unknown. */
+    val captureThreadText: String? get() = null
+}
+
+/** Time source. Tests drive a simulated room through [sleep]; the app uses [SystemClock]. */
+interface Clock {
+    fun nowMs(): Long
+    fun sleep(ms: Long)
+}
+
+object SystemClock : Clock {
+    override fun nowMs() = System.currentTimeMillis()
+    override fun sleep(ms: Long) = Thread.sleep(ms)
+}
+
+/** Plays a stimulus on the speaker under test and removes it again. */
+interface StimulusPlayer {
+    fun play(url: String)
+    /** Stop playback and clear the queue so the stimulus is not left behind for a later "play". */
+    fun stopAndClear()
+}
+
+/**
+ * Music Assistant implementation: universal/Sendspin players have queue_id == player_id.
+ * It asks [conn] for the live client on every call (never keeps one), so a socket that died between two captures is replaced.
+ * play_media is NOT retried here (the engine redoes the whole capture); stop and clear are (idempotent, see [MaConnection]).
+ */
+class MaStimulusPlayer(private val conn: MaConnection, private val playerId: String) : StimulusPlayer {
+    /** One fixed client, no reconnect. */
+    constructor(client: MaClient, playerId: String) : this(MaConnection.fixed(client), playerId)
+
+    override fun play(url: String) = conn.connected().playMedia(playerId, url, "replace")
+    override fun stopAndClear() {
+        try { conn.stop(playerId) } finally { conn.clearQueue(playerId) }
+    }
+}

@@ -1,0 +1,377 @@
+package app.roomeq.android.ma
+
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.boolean
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.int
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.Response
+import okhttp3.WebSocket
+import okhttp3.WebSocketListener
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.ExecutionException
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
+import java.util.concurrent.atomic.AtomicInteger
+
+/**
+ * Music Assistant WebSocket API client (server 2.10.x, schema 65).
+ *
+ * Protocol, all read in server code at tag 2.10.8 (music_assistant/controllers/webserver/websocket_client.py):
+ *  - on connect the server sends a ServerInfoMessage first (L130-131), no message_id;
+ *  - the client's first message must be {"message_id","command":"auth","args":{"token":...}} (L212-213, 399-463);
+ *    success result is {"authenticated":true,"user":{...}} and events are only sent after it (L459-466);
+ *  - every other command is {"message_id","command","args"}; the answer is a SuccessResultMessage
+ *    {"message_id","result","partial"} or ErrorResultMessage {"message_id","error_code","details"}
+ *    (music_assistant_models/api.py); partial=true chunks of a list arrive before the final one (L286-300);
+ *  - error codes: 20 AuthenticationRequired, 21 AuthenticationFailed, 22 InsufficientPermissions,
+ *    23 InvalidToken (music_assistant_models/errors.py);
+ *  - events are {"event","object_id","data"} (music_assistant_models/event.py) with no message_id.
+ *
+ * TLS only: the URL must be wss://host[:port][/ws] (https:// is accepted and rewritten to wss://).
+ * ws:// and http:// are refused with [MaInsecureUrlException] before any network access.
+ *
+ * Blocking API: call it from a background thread. [http] can be injected (tests use a client that trusts a
+ * test certificate).
+ *
+ * One instance is one connection: after the socket closed or failed ([isOpen] false) it is dead for good; open a new
+ * instance (see [MaConnection], which does that and retries idempotent reads). MA closes sockets that stop answering its
+ * 25 s heartbeat (a backgrounded, frozen app does), by sending a close frame: [Listener.onClosing] answers it and fails
+ * everything waiting, otherwise calls would sit until their timeout.
+ */
+class MaClient(
+    url: String,
+    private val token: String,
+    private val http: OkHttpClient = defaultHttp(),
+    private val timeoutMs: Long = 30_000,
+) : AutoCloseable {
+
+    val wsUrl: String = normaliseUrl(url)
+
+    /** Reads and stop/clear: MA answers these in milliseconds, so a silent socket is detected after this, not after [timeoutMs]. */
+    private val readTimeoutMs: Long = minOf(timeoutMs, READ_TIMEOUT_MS)
+
+    private val json = Json { ignoreUnknownKeys = true }
+    private val ids = AtomicInteger(0)
+    private val pending = ConcurrentHashMap<String, Pending>()
+    private val eventListeners = CopyOnWriteArrayList<(JsonObject) -> Unit>()
+    private val serverInfoFuture = CompletableFuture<MaServerInfo>()
+
+    @Volatile private var socket: WebSocket? = null
+    @Volatile private var closedReason: Throwable? = null
+    @Volatile private var authenticated = false
+    private val closeLock = Any()
+    private val closeListeners = CopyOnWriteArrayList<(String) -> Unit>()
+
+    /** True while the socket is open and authenticated; false before [connect] and once it closed, failed or was closed by us. */
+    val isOpen: Boolean get() = socket != null && authenticated && closedReason == null
+
+    /** Why the connection stopped being usable (null while it is). */
+    val closedBecause: String? get() = closedReason?.let { it.message ?: it.javaClass.simpleName }
+
+    /** Filled by [connect]. */
+    @Volatile var serverInfo: MaServerInfo? = null
+        private set
+
+    /** The `user` object from the auth result (username, role). */
+    @Volatile var user: JsonObject? = null
+        private set
+
+    private class Pending(val command: String, val future: CompletableFuture<JsonElement>) {
+        val partial = ArrayList<JsonElement>()
+    }
+
+    fun addEventListener(l: (JsonObject) -> Unit) { eventListeners += l }
+
+    /** Called once, from an OkHttp thread, with the reason when this connection stops being usable (also when we close it). */
+    fun addCloseListener(l: (String) -> Unit) { closeListeners += l }
+
+    /** Opens the socket, waits for server info, sends `auth`. Throws on a bad token. Returns the server info. */
+    fun connect(): MaServerInfo {
+        check(socket == null) { "already connected" }
+        val req = Request.Builder().url(wsUrl.replaceFirst("wss://", "https://")).build()
+        socket = http.newWebSocket(req, Listener())
+        val info = try {
+            serverInfoFuture.get(timeoutMs, TimeUnit.MILLISECONDS)
+        } catch (e: Exception) {
+            close()
+            throw MaConnectionException("No server info from ${safeUrl(wsUrl)}: ${rootMessage(e)}", e)
+        }
+        serverInfo = info
+        val auth = try {
+            command("auth", buildJsonObject { put("token", token) })
+        } catch (e: MaException) {
+            close()
+            throw e
+        }
+        user = (auth as? JsonObject)?.get("user") as? JsonObject
+        if ((auth as? JsonObject)?.get("authenticated")?.jsonPrimitive?.boolean != true) {
+            close()
+            throw MaAuthException("Server did not confirm authentication", null)
+        }
+        authenticated = true
+        return info
+    }
+
+    /**
+     * Sends a command and waits for its result. Returns the `result` element (JsonNull when null).
+     * A timeout or a failed send means the connection cannot be trusted any more (a half-open TCP connection looks exactly
+     * like that): it is closed, [isOpen] turns false and the next [MaConnection.connected] opens a new one.
+     */
+    fun command(name: String, args: JsonObject? = null, timeoutMs: Long = this.timeoutMs): JsonElement {
+        val ws = socket ?: throw MaConnectionException("not connected")
+        closedReason?.let { throw MaConnectionException("socket closed: ${it.message}", it) }
+        val id = ids.incrementAndGet().toString()
+        val p = Pending(name, CompletableFuture())
+        pending[id] = p
+        // failAll sets closedReason before it drains `pending`: checking again after registering means a close that raced
+        // with this call cannot leave the future waiting for its timeout.
+        closedReason?.let { pending.remove(id); throw MaConnectionException("socket closed: ${it.message}", it) }
+        val msg = buildJsonObject {
+            put("message_id", id)
+            put("command", name)
+            if (args != null) put("args", args)
+        }
+        if (!ws.send(msg.toString())) {
+            pending.remove(id)
+            val ex = MaConnectionException("could not send '$name' (socket closed)")
+            failAll(ex); ws.cancel()
+            throw ex
+        }
+        try {
+            return p.future.get(timeoutMs, TimeUnit.MILLISECONDS)
+        } catch (e: TimeoutException) {
+            val ex = MaConnectionException("'$name' timed out after $timeoutMs ms", e)
+            failAll(ex); ws.cancel()
+            throw ex
+        } catch (e: ExecutionException) {
+            throw (e.cause as? MaException) ?: MaConnectionException("'$name' failed: ${rootMessage(e)}", e)
+        } finally {
+            pending.remove(id)   // also when the waiting thread is interrupted: nothing stays registered
+        }
+    }
+
+    override fun close() {
+        val s = socket
+        socket = null
+        // A socket that already failed, got a close frame, or never finished connecting/authenticating cannot complete a close
+        // handshake (a stalled upgrade would keep its socket and thread for good): cancel it. Only a healthy one is closed politely.
+        if (s != null) { if (closedReason == null && authenticated) s.close(1000, "bye") else s.cancel() }
+        failAll(MaConnectionException("closed by client"))
+    }
+
+    // ---- typed commands (names and args from server 2.10.8 sources, cited per method) ----------------
+
+    /** players/all (controllers/players/controller.py, scope players.read). */
+    fun players(): List<MaPlayer> = command("players/all", timeoutMs = readTimeoutMs).asObjectList().map(MaPlayer::fromJson)
+
+    /** players/get {player_id} (players/controller.py). */
+    fun player(playerId: String): MaPlayer =
+        MaPlayer.fromJson(command("players/get", args("player_id" to playerId), readTimeoutMs).jsonObject)
+
+    /**
+     * players/cmd/volume_set {player_id, volume_level} (server 2.10.15 players/controller.py:942-961, scope players.control). The level
+     * is an integer 0-100; the server clamps it. It answers null at once, also when it ignored the command (an unavailable or unknown
+     * player: the `handle_player_command` wrapper only logs a warning), so the caller reads the player back to see what happened.
+     * One call, never repeated by this client.
+     */
+    fun setVolume(playerId: String, level: Int) {
+        require(level in 0..100) { "volume must be 0-100, not $level" }
+        command("players/cmd/volume_set", buildJsonObject { put("player_id", playerId); put("volume_level", level) }, readTimeoutMs)
+    }
+
+    /**
+     * player_queues/play_media {queue_id, media, option} (player_queues/controller.py:488-500, scope queues.control).
+     * For MA's universal/Sendspin players queue_id == player_id. [url] must be https (TLS rule); MA's builtin
+     * provider ffprobes it and caches the probe 30 days per URL string, so add a version query string.
+     * Option "replace" replaces the queue and starts playback (QueueOption.REPLACE).
+     */
+    fun playMedia(queueId: String, url: String, option: String = "replace") {
+        require(url.startsWith("https://")) { "stimulus URL must be https:// (TLS rule): $url" }
+        command(
+            "player_queues/play_media",
+            buildJsonObject { put("queue_id", queueId); put("media", url); put("option", option) },
+        )
+    }
+
+    /** player_queues/stop {queue_id} (player_queues/controller.py:688-696). */
+    fun stop(queueId: String) { command("player_queues/stop", args("queue_id" to queueId), readTimeoutMs) }
+
+    /**
+     * player_queues/clear {queue_id} (player_queues/controller.py:628-634 at 2.10.8; also switches shuffle off). Used after a
+     * measurement so the stimulus is not left in the queue, where a later "play" would start a test sound.
+     */
+    fun clearQueue(queueId: String) { command("player_queues/clear", args("queue_id" to queueId), readTimeoutMs) }
+
+    /** player_queues/get {queue_id} (player_queues/controller.py:263). Null when the queue is unknown. */
+    fun queue(queueId: String): JsonObject? =
+        command("player_queues/get", args("queue_id" to queueId), readTimeoutMs) as? JsonObject
+
+    /**
+     * config/players/get {player_id} -> PlayerConfig (server 2.10.15 controllers/config/players.py:205-206, scope config.players.read).
+     * Read-only. `values` maps each config key to its ConfigEntry (`value`, `default_value`, `options`); see [PlayerRates.fromConfig].
+     */
+    fun playerConfig(playerId: String): JsonObject =
+        command("config/players/get", args("player_id" to playerId), readTimeoutMs).jsonObject
+
+    /** config/players/dsp/get {player_id} -> full DSPConfig (config/dsp.py:59-72). A never-configured player returns enabled=false. */
+    fun getDsp(playerId: String): JsonObject =
+        command("config/players/dsp/get", args("player_id" to playerId), readTimeoutMs).jsonObject
+
+    /**
+     * config/players/dsp/save {player_id, config} (config/dsp.py:74-83, scope config.players.write = admin).
+     * Replaces the WHOLE DSPConfig and clears preset_id; restarts playback if the player is playing (players/controller.py:2570).
+     */
+    fun saveDsp(playerId: String, config: JsonObject): JsonObject =
+        command("config/players/dsp/save", buildJsonObject { put("player_id", playerId); put("config", config) }).jsonObject
+
+    /** config/dsp_presets/get (config/dsp.py:100-104): list of {name, config, preset_id}. */
+    fun getPresets(): List<MaDspPreset> = command("config/dsp_presets/get", timeoutMs = readTimeoutMs).asObjectList().map(MaDspPreset::fromJson)
+
+    /**
+     * config/dsp_presets/save {preset} (config/dsp.py:106-138). With [presetId] null a new id is generated, so the same name
+     * twice makes two presets; pass the existing id to update (that clears the preset selection on players whose preset config changed).
+     */
+    fun savePreset(name: String, config: JsonObject, presetId: String? = null): MaDspPreset {
+        val preset = buildJsonObject {
+            put("name", name)
+            put("config", config)
+            if (presetId != null) put("preset_id", presetId)
+        }
+        return MaDspPreset.fromJson(command("config/dsp_presets/save", buildJsonObject { put("preset", preset) }).jsonObject)
+    }
+
+    /**
+     * config/players/dsp/apply_preset {player_id, preset_id} (config/dsp.py:85-98). Copies the WHOLE preset config over the
+     * player's config (a KeyError if unknown) and sets preset_id.
+     */
+    fun applyPreset(playerId: String, presetId: String): JsonObject =
+        command("config/players/dsp/apply_preset", args("player_id" to playerId, "preset_id" to presetId)).jsonObject
+
+    /** Throws [MaGroupedPlayerException] when MA would force this player's DSP off (see [MaPlayer.dspForcedOffByGroup]). */
+    fun requireUngrouped(player: MaPlayer) = player.requireUngrouped()
+
+    // ---- internals --------------------------------------------------------------------------------
+
+    private fun args(vararg kv: Pair<String, String>) = buildJsonObject { kv.forEach { (k, v) -> put(k, v) } }
+
+    private fun failAll(t: Throwable) {
+        val first: Boolean
+        synchronized(closeLock) { first = closedReason == null; if (first) closedReason = t }
+        val reason = closedReason ?: t
+        serverInfoFuture.completeExceptionally(reason)
+        pending.values.forEach { it.future.completeExceptionally(reason) }
+        pending.clear()
+        if (first) closeListeners.forEach { l -> runCatching { l(t.message ?: t.javaClass.simpleName) } }
+    }
+
+    private inner class Listener : WebSocketListener() {
+        override fun onMessage(webSocket: WebSocket, text: String) {
+            val o = try { json.parseToJsonElement(text).jsonObject } catch (_: Exception) { return }
+            when {
+                o.containsKey("server_version") -> serverInfoFuture.complete(
+                    MaServerInfo(
+                        o["server_id"]?.jsonPrimitive?.contentOrNull ?: "",
+                        o["server_version"]!!.jsonPrimitive.content,
+                        o["schema_version"]?.jsonPrimitive?.int ?: 0,
+                        o,
+                    ),
+                )
+                o.containsKey("message_id") -> handleResult(o)
+                o.containsKey("event") -> eventListeners.forEach { runCatching { it(o) } }
+            }
+        }
+
+        private fun handleResult(o: JsonObject) {
+            val id = o["message_id"]!!.jsonPrimitive.content
+            val p = pending[id] ?: return
+            if (o.containsKey("error_code")) {
+                pending.remove(id)
+                val code = o["error_code"]!!.jsonPrimitive.int
+                val details = o["details"]?.jsonPrimitive?.contentOrNull
+                p.future.completeExceptionally(mapError(p.command, code, details))
+                return
+            }
+            val result = o["result"] ?: JsonNull
+            val partial = (o["partial"] as? JsonPrimitive)?.contentOrNull == "true"
+            if (partial) {
+                (result as? JsonArray)?.let { p.partial.addAll(it) }
+                return
+            }
+            pending.remove(id)
+            p.future.complete(if (p.partial.isNotEmpty()) JsonArray(p.partial + ((result as? JsonArray) ?: emptyList())) else result)
+        }
+
+        /** The server sent a close frame (MA does this to sockets that miss its heartbeat). Answer it and fail all waiting calls. */
+        override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
+            failAll(MaConnectionException("socket closed by the server ($code${if (reason.isBlank()) "" else " $reason"})"))
+            webSocket.close(1000, null)
+        }
+
+        override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+            failAll(MaConnectionException("socket closed ($code $reason)"))
+        }
+
+        override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+            failAll(MaConnectionException("socket failure: ${t.message}", t))
+        }
+    }
+
+    companion object {
+        const val READ_TIMEOUT_MS = 10_000L
+
+        /**
+         * The URL as it may appear in events, messages and exports: scheme, host, port and path only. A user name, password,
+         * query string or fragment typed into the address (some people put a token there) is dropped.
+         */
+        fun safeUrl(url: String): String {
+            val m = Regex("""^([a-zA-Z][a-zA-Z0-9+.-]*://)(?:[^/@?#]*@)?([^/?#]*)([^?#]*)""").find(url.trim()) ?: return "(unreadable address)"
+            return m.groupValues[1] + m.groupValues[2] + m.groupValues[3]
+        }
+
+        /** No read timeout (the socket idles between commands) and an OkHttp ping every 30 s. One instance can serve many connections. */
+        fun defaultHttp(): OkHttpClient = OkHttpClient.Builder()
+            .readTimeout(0, TimeUnit.MILLISECONDS)
+            .pingInterval(30, TimeUnit.SECONDS)
+            .build()
+
+        /** Accepts wss://host[/ws] or https://host[/ws]; refuses anything else. Returns the wss URL ending in /ws. */
+        fun normaliseUrl(url: String): String {
+            val u = url.trim()
+            val lower = u.lowercase()
+            val rest = when {
+                lower.startsWith("wss://") -> u.substring(6)
+                lower.startsWith("https://") -> u.substring(8)
+                lower.startsWith("ws://") || lower.startsWith("http://") ->
+                    throw MaInsecureUrlException("Refusing a plain-text Music Assistant URL (TLS only): use wss:// or https://")
+                else -> throw MaInsecureUrlException("Music Assistant URL must start with wss:// or https://")
+            }.trimEnd('/')
+            if (rest.isEmpty()) throw MaInsecureUrlException("Music Assistant URL has no host")
+            return "wss://" + (if (rest.endsWith("/ws")) rest else "$rest/ws")
+        }
+
+        internal fun mapError(command: String, code: Int, details: String?): MaException = when (code) {
+            22 -> MaMissingScopeException(
+                "Music Assistant refused '$command': the token's user lacks the required scope" +
+                    " (${details ?: ""}). Writing DSP needs an ADMIN user's long-lived token.",
+                code,
+            )
+            20, 21, 23 -> MaAuthException("Music Assistant rejected the token (${details ?: "code $code"}). Create a new long-lived token in Settings -> Profile.", code)
+            else -> MaCommandException(command, code, details)
+        }
+
+        private fun rootMessage(e: Throwable): String = generateSequence(e) { it.cause }.last().let { it.message ?: it.javaClass.simpleName }
+    }
+}

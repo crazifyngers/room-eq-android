@@ -1,0 +1,37 @@
+import org.gradle.api.tasks.testing.logging.TestExceptionFormat
+
+// Pure Kotlin/JVM measurement session: capture orchestration, analysis, fit and Music Assistant write-back.
+// No Android dependencies, so the whole measure -> fit -> apply flow is dry-run on the host against the fake MA server.
+plugins {
+    kotlin("jvm")
+    application
+}
+
+kotlin {
+    jvmToolchain(17)
+}
+
+dependencies {
+    api(project(":core"))
+    api(project(":ma-client"))
+
+    testImplementation(testFixtures(project(":ma-client")))
+    testImplementation(platform("org.junit:junit-bom:5.14.5"))
+    testImplementation("org.junit.jupiter:junit-jupiter")
+    testRuntimeOnly("org.junit.platform:junit-platform-launcher")
+}
+
+// ./gradlew :engine:run --args="<out dir>" writes the hosted stimulus WAVs + manifest (see StimulusFiles).
+application {
+    mainClass.set("app.roomeq.android.engine.StimuliKt")
+}
+
+tasks.test {
+    useJUnitPlatform()
+    maxHeapSize = "2g"
+    testLogging {
+        events("passed", "skipped", "failed")
+        exceptionFormat = TestExceptionFormat.FULL
+        showStandardStreams = true
+    }
+}

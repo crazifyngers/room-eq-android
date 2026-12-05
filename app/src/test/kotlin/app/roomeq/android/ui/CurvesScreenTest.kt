@@ -1,0 +1,277 @@
+package app.roomeq.android.ui
+
+import android.app.Activity
+import android.view.View
+import android.widget.Button
+import android.widget.TextView
+import app.roomeq.android.core.target.BuiltInTargets
+import app.roomeq.android.engine.FitOutcome
+import app.roomeq.android.engine.FitParams
+import app.roomeq.android.engine.MeasureKind
+import app.roomeq.android.engine.Retune
+import app.roomeq.android.engine.SavedCal
+import app.roomeq.android.engine.SavedSession
+import app.roomeq.android.engine.SessionEvent
+import app.roomeq.android.engine.SessionMath
+import app.roomeq.android.engine.SessionSettings
+import app.roomeq.android.engine.SessionStatus
+import app.roomeq.android.engine.addCurve
+import app.roomeq.android.engine.addFit
+import app.roomeq.android.engine.addRefinePass
+import app.roomeq.android.engine.appliedNodeId
+import app.roomeq.android.engine.curve
+import app.roomeq.android.engine.syncTree
+import app.roomeq.android.ma.HighPass
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.Robolectric
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+
+/** The Curves screens (tree, node detail, every sheet) in light and dark, and that taps reach their callbacks. */
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = [35])
+class CurvesScreenTest {
+    @Test @Config(qualifiers = "w412dp-h915dp-notnight-420dpi") fun light() = shots("light")
+    @Test @Config(qualifiers = "w412dp-h915dp-night-420dpi") fun dark() = shots("dark")
+    @Test @Config(qualifiers = "w412dp-h915dp-notnight-420dpi") fun taps() = tapTests()
+
+    // ------------------------------------------------------------------------------------------------------------ fixtures
+
+    private val hp = HighPass(24, 30.0)
+
+    /** The fake session: Flat (curve-1), Harman (curve-2, with one refine pass), B&K (curve-3, not fitted). The pass is on the speaker. */
+    private class World(val s: SavedSession, val outcomes: Map<String, FitOutcome>)
+
+    private fun world(): World {
+        val (s, o) = Fake.savedSession()
+        s.syncTree()
+        val outcomes = HashMap<String, FitOutcome>()
+        outcomes["curve-1"] = o["fit-1"]!!; outcomes["curve-2"] = o["fit-2"]!!
+        s.addCurve(Fake.settings.copy(target = BuiltInTargets.BK_1974), 1_764_000_000_000L)
+        val harman = s.curve("curve-2")!!
+        val pass = s.addRefinePass(harman.id, 1_764_000_100_000L, Fake.positions.take(2), appliedBands = outcomes["curve-2"]!!.bands)
+        val p = FitParams(harman.settings, listOf(0, 1), pass.id)
+        val po = Retune.fit(s, p)
+        s.addFit(Retune.toStored("fit-3", 1_764_000_200_000L, p, po))
+        outcomes[pass.id] = po
+        s.events += SessionEvent(1_764_000_300_000L, SavedSession.EVENT_APPLY, "fit-3", "applied refine fit", SessionMath.OPTION_REFINE)
+        assertEquals(pass.id, s.appliedNodeId)
+        return World(s, outcomes)
+    }
+
+    private fun blank(kind: MeasureKind = MeasureKind.RAW) = SavedSession("s9", 1_764_000_000_000L, 1_764_000_000_000L, "v0.2.9", 9, "up_living", "Living Room", "85", kind, SessionStatus.ENDED, Fake.settings,
+        cal = SavedCal.of(Fake.cal, "calibration.txt")).also { it.positions += Fake.positions }
+
+    private fun legacy(): World {
+        val src = Fake.savedSession().second["fit-1"]!!
+        val s = blank(MeasureKind.REFINE); s.currentBands = src.bands
+        val p = FitParams(Fake.settings, listOf(0, 1, 2))
+        val o = Retune.fit(s, p)
+        s.fits += Retune.toStored("fit-1", 1_764_000_050_000L, p, o)
+        s.syncTree()
+        return World(s, mapOf("curve-1" to o))
+    }
+
+    private class Rig(val a: Activity, val ui: Ui, val shell: Shell, val screen: CurvesScreen, val log: MutableList<String>)
+
+    private fun rig(): Rig {
+        val a = Robolectric.buildActivity(Activity::class.java).setup().get()
+        val ui = Ui(a); val shell = Shell(a, ui)
+        shell.header("Living Room", "Session 2:05 PM", "volume 85 % · high-pass 30 Hz 24 dB · other EQ off")
+        val screen = CurvesScreen(a, ui, shell)
+        return Rig(a, ui, shell, screen, ArrayList())
+    }
+
+    private fun actions(log: MutableList<String>) = CurvesActions(
+        addCurve = { n, t -> log += "add:$n:${t != null}" }, pickCurveFile = { log += "pick" }, fitAgain = { id, s -> log += "fit:$id:${s.maxFilters}" },
+        chooseOption = { id, k -> log += "choose:$id:$k" }, apply = { id, k -> log += "apply:$id:$k" }, refine = { id, c -> log += "refine:$id:${c.maxNewFilters}:${c.mainSeatOnly}" },
+        cancelFit = { log += "cancel" }, useBestSoFar = { log += "best" }, undo = { log += "undo" }, reenableOtherEq = { log += "reenable" },
+        savePreset = { log += "preset:$it" }, restoreCondition = { log += "restore:$it" }, onNodeChanged = { log += "node:$it" },
+        settingsChanged = { id, s -> log += "settings:$id:${s.maxFilters}" }, renameCurve = { id, n -> log += "rename:$id:$n" }, deleteCurve = { log += "delete-curve:$it" }, deletePass = { log += "delete-pass:$it" },
+    )
+
+    private fun state(w: World, canUndo: Boolean = true, reenable: Boolean = true, fitting: String? = null, fittingNode: String? = null, block: RefineBlock? = null, shown: Map<String, String> = emptyMap(), outcomes: Map<String, FitOutcome> = w.outcomes) = CurvesState(
+        w.s, "Living Room", outcome = { outcomes[it] }, shownOption = { shown[it] }, fitProgressText = fitting, fittingNodeId = fittingNode, canUndo = canUndo, reenableOffered = reenable,
+        otherEqLine = "Other EQ: switched off (1 filter) · limiter kept", highPassNote = "30 Hz high-pass", refineBlock = block,
+        applyFacts = { ApplyFacts("30 Hz 24 dB", "kept", "Parametric EQ (user)", "off", "kept") },
+    )
+
+    private fun bar(r: Rig) = r.shell.bar(listOf(BarItem("setup", "Setup", "⚙"), BarItem("measure", "Measure", "◉", "3"), BarItem("results", "Results", "▤", "1", Tone.WARN),
+        BarItem("curves", "Curves", "≋", r.screen.badge()?.first, r.screen.badge()?.second ?: Tone.OK)), "curves") {}
+
+    private fun shot(r: Rig, name: String, tag: String) { bar(r); r.shell.show(); ShotKit.screen(r.a, r.shell, "curves-$name", tag); ShotKit.full(r.a, r.shell, "curves-$name", tag) }
+    private fun sheetShot(r: Rig, sheet: Sheet, name: String, tag: String) { r.shell.show(); ShotKit.sheet(r.a, r.shell, sheet, "curves-sheet-$name", tag) }
+
+    // ------------------------------------------------------------------------------------------------------------ screenshots
+
+    private fun shots(tag: String) {
+        val w = world()
+        // tree: 3 curves, a pass, On speaker
+        var r = rig(); r.screen.bind(state(w), actions(r.log)); shot(r, "tree", tag)
+        assertEquals("3" to Tone.OK, r.screen.badge())
+        // tree: no curves
+        r = rig(); r.screen.bind(state(World(blank(), emptyMap())), actions(r.log)); shot(r, "tree-empty", tag)
+        assertNull(r.screen.badge())
+        // tree: legacy refine session
+        val lg = legacy(); r = rig(); r.screen.bind(state(lg), actions(r.log)); shot(r, "tree-legacy", tag)
+        r.screen.openNode("curve-1"); shot(r, "node-legacy", tag)
+
+        // node detail: fitted curve; a merged-choice/picked choice; the pass; an unfitted curve; fitting in progress
+        r = rig(); r.screen.bind(state(w), actions(r.log)); r.screen.openNode("curve-2"); shot(r, "node-fitted", tag)
+        val o2 = w.outcomes["curve-2"]!!
+        val picked = "picked_" + o2.picks.keys.sorted().first { n -> n >= 1 && app.roomeq.android.engine.FitChoices.toggle(o2).none { it.bands.size == n } }
+        r = rig(); r.screen.bind(state(w, shown = mapOf("curve-2" to picked)), actions(r.log)); r.screen.openNode("curve-2"); shot(r, "node-picked", tag)
+        r = rig(); r.screen.bind(state(w), actions(r.log)); r.screen.openNode("curve-2-pass-1"); shot(r, "node-pass", tag)
+        r = rig(); r.screen.bind(state(w), actions(r.log)); r.screen.openNode("curve-3"); shot(r, "node-unfitted", tag)
+        r = rig(); r.screen.bind(state(w, fitting = "Fitting: peaks only, 6 of 10 filters · 0:42", fittingNode = "curve-3"), actions(r.log)); r.screen.openNode("curve-3"); shot(r, "node-fitting", tag)
+        r = rig(); r.screen.bind(state(w, fitting = "Fitting: peaks only, 6 of 10 filters · 0:42", fittingNode = "curve-2"), actions(r.log)); r.screen.openNode("curve-2"); shot(r, "node-refitting", tag)
+
+        // sheets
+        r = rig(); r.screen.bind(state(w), actions(r.log)); r.screen.openNode("curve-2")
+        sheetShot(r, r.screen.addCurveSheet("B&K 1974"), "add-curve", tag)
+        r.screen.imported["My room curve"] = "20 -3\n20000 -6\n"
+        sheetShot(r, r.screen.addCurveSheet("My room curve"), "add-curve-imported", tag); r.screen.imported.clear()
+        sheetShot(r, r.screen.compareSheet(), "compare", tag)
+        sheetShot(r, r.screen.fitSettingsSheet("curve-2"), "fit-settings", tag)
+        sheetShot(r, r.screen.refineSheet("curve-2"), "refine", tag)
+        val block = RefineBlock("The volume is 60 %, the session was measured at 85 %. The speaker's other EQ is on (1 filter). Restore the session's conditions before measuring.",
+            listOf(RestoreAction("VOLUME", "Restore volume to 85 %"), RestoreAction("OTHER_EQ", "Switch other EQ off again")))
+        r = rig(); r.screen.bind(state(w, block = block), actions(r.log)); r.screen.openNode("curve-2")
+        sheetShot(r, r.screen.refineSheet("curve-2"), "refine-blocked", tag)
+        sheetShot(r, r.screen.applySheet("curve-2"), "apply", tag)
+        sheetShot(r, r.screen.menuSheet("curve-2"), "menu", tag)
+        r = rig(); r.screen.bind(state(w, canUndo = false, reenable = false), actions(r.log)); r.screen.openNode("curve-2")
+        sheetShot(r, r.screen.menuSheet("curve-2"), "menu-minimal", tag)
+        sheetShot(r, r.screen.countsSheet("curve-2"), "counts", tag)
+    }
+
+    // ------------------------------------------------------------------------------------------------------------ taps
+
+    private fun click(r: Rig, tag: String) {
+        ShotKit.layout(r.shell.root, r.a.resources.displayMetrics.widthPixels, r.a.resources.displayMetrics.heightPixels)
+        ShotKit.tagged(r.shell.root, tag).performClick()
+    }
+    private fun clickIn(sheet: Sheet, tag: String) = ShotKit.tagged(sheet.root, tag).performClick()
+    private fun tags(v: View, pred: (String) -> Boolean) = ShotKit.findAll(v, { (it.tag as? String)?.let(pred) == true }).map { it.tag as String }
+    private fun texts(v: View) = ShotKit.findAll(v, { it is TextView }).map { (it as TextView).text.toString() }
+
+    private fun tapTests() {
+        val w = world()
+        val r = rig(); r.screen.bind(state(w), actions(r.log)); bar(r); r.shell.show()
+        // tree rows
+        val t = texts(r.shell.root)
+        assertTrue(t.toString(), t.contains("Raw sweeps")); assertTrue(t.any { it.endsWith("shared by every curve below") && !it.contains("spot") })
+        assertTrue(t.any { it.startsWith("Fit: ") && it.contains(" filter") && it.contains("dB") })
+        assertTrue(t.contains("Not fitted yet · set up the fit")); assertTrue(t.contains("On speaker"))
+        assertTrue(t.contains("└ Refine pass 1")); assertTrue(t.any { it.startsWith("with this EQ on · ") })
+        assertTrue(t.contains("Compare curves")); assertTrue(t.contains("+ Add a curve"))
+        // row -> node -> back chip -> tree
+        click(r, "node-curve-2"); assertEquals("curve-2", r.screen.openNodeId); assertEquals("node:curve-2", r.log.last())
+        assertTrue(texts(r.shell.root).contains("Harman 2013"))
+        assertTrue(texts(r.shell.root).contains("Other EQ: switched off (1 filter) · limiter kept"))
+        assertTrue(texts(r.shell.root).any { it.replace('\u00A0', ' ').startsWith("Gray dashed: measured · blue: predicted with this EQ and the 30 Hz high-pass") })
+        assertTrue(texts(r.shell.root).map { it.replace('\u00A0', ' ') }.any { Regex("\\d+ filters? · boost up to 3 dB per filter · combined never above 0 dB · listed low to high").matches(it) })
+        assertTrue(texts(r.shell.root).contains("Apply to Living Room"))
+        click(r, "back"); assertNull(r.screen.openNodeId); assertEquals("node:null", r.log.last())
+        // pass node: named under its curve, footer names the curve
+        click(r, "node-curve-2-pass-1"); assertTrue(texts(r.shell.root).contains("Harman 2013 · refine pass 1")); assertTrue(texts(r.shell.root).contains("Apply to Living Room"))
+        click(r, "back")
+        // seg buttons
+        click(r, "node-curve-2")
+        click(r, "seg-0"); assertEquals("choose:curve-2:accurate", r.log.last())
+        click(r, "seg-1"); assertTrue(r.log.last(), r.log.last().startsWith("choose:curve-2:peaks_"))
+        // the nodes re-bind keeps the open node
+        r.screen.bind(state(w), actions(r.log)); assertEquals("curve-2", r.screen.openNodeId)
+        // a rebind with a shown choice marks it
+        r.screen.bind(state(w, shown = mapOf("curve-2" to "accurate")), actions(r.log)); assertEquals("curve-2", r.screen.openNodeId)
+
+        // sheets open from the detail: fit settings, refine, menu, apply
+        click(r, "fit-settings"); assertTrue(r.screen.lastSheet!!.isShowing); assertNotNull(tags(r.screen.lastSheet!!.root) { it == "fit-again" }.firstOrNull()); r.screen.lastSheet!!.dismiss()
+        // refine: settings first; nothing starts until Start refine, which hands back the settings
+        val n0 = r.log.size
+        click(r, "refine"); assertTrue(r.screen.lastSheet!!.isShowing); assertEquals("opening the refine sheet starts nothing", n0, r.log.size)
+        clickIn(r.screen.lastSheet!!, "refine-new-filters-plus"); clickIn(r.screen.lastSheet!!, "refine-main")
+        clickIn(r.screen.lastSheet!!, "start-refine"); assertEquals("refine:curve-2:1:true", r.log.last())
+        click(r, "menu"); var sh = r.screen.lastSheet!!; assertTrue(sh.isShowing)
+        assertEquals(setOf("menu-compare", "menu-counts", "menu-undo", "menu-reenable", "menu-preset", "menu-rename", "menu-delete-curve"), tags(sh.root) { it.startsWith("menu-") && !it.endsWith("-label") }.toSet())
+        clickIn(sh, "menu-undo"); assertEquals("undo", r.log.last())
+        click(r, "menu"); clickIn(r.screen.lastSheet!!, "menu-reenable"); assertEquals("reenable", r.log.last())
+        click(r, "menu"); clickIn(r.screen.lastSheet!!, "menu-preset"); assertEquals("preset:curve-2", r.log.last())
+        // the delete item is the last one and red; Export is a session action now (the header's menu)
+        run {
+            click(r, "menu"); val m = r.screen.lastSheet!!
+            val items = tags(m.root) { it.startsWith("menu-") && !it.endsWith("-label") }
+            assertEquals("menu-delete-curve", items.last())
+            assertEquals(Pal.of(r.a).danger, (ShotKit.tagged(m.root, "menu-delete-curve-label") as TextView).currentTextColor)
+            m.dismiss()
+        }
+        click(r, "menu"); clickIn(r.screen.lastSheet!!, "menu-compare"); assertTrue(r.screen.lastSheet!!.root.tag == "sheet-compare"); r.screen.lastSheet!!.dismiss()
+        click(r, "menu"); clickIn(r.screen.lastSheet!!, "menu-counts"); assertTrue(r.screen.lastSheet!!.root.tag == "sheet-counts")
+        run { // a row of the counts table picks that many filters
+            val table = ShotKit.tagged(r.screen.lastSheet!!.root, "counts-table")
+            val rows = ShotKit.findAll(table, { it.isClickable })
+            assertTrue(rows.isNotEmpty()); val n0 = r.log.size
+            rows.forEach { if (r.log.size == n0) it.performClick() }   // the "no EQ" row cannot be picked; the next ones can
+            assertTrue(r.log.last(), r.log.last().startsWith("choose:curve-2:"))
+        }
+        // apply sheet (speaker not read): says so, lists what the curve writes and the rows that stay
+        click(r, "apply"); sh = r.screen.lastSheet!!
+        val f = texts(ShotKit.tagged(sh.root, "apply-diff")).map { it.replace('\u00A0', ' ') }
+        assertTrue(f.toString(), f.contains("Room EQ") && f.contains("High-pass") && f.contains("Safety limiter") && f.any { it.startsWith("+ added ") })
+        assertTrue(texts(sh.root).any { it.startsWith("The speaker could not be read just now") })
+        clickIn(sh, "apply-confirm"); assertTrue(r.log.last(), r.log.last().startsWith("apply:curve-2:"))
+        val before = r.log.size; click(r, "apply"); clickIn(r.screen.lastSheet!!, "apply-cancel"); assertEquals(before, r.log.size)   // Cancel calls nothing
+        // menu hides Re-enable / Undo when not offered
+        val r2 = rig(); r2.screen.bind(state(w, canUndo = false, reenable = false), actions(r2.log)); r2.screen.openNode("curve-2")
+        val m = r2.screen.menuSheet("curve-2")
+        assertEquals(setOf("menu-compare", "menu-counts", "menu-preset", "menu-rename", "menu-delete-curve"), tags(m.root) { it.startsWith("menu-") && !it.endsWith("-label") }.toSet())
+
+        // tree: add a curve
+        val r3 = rig(); r3.screen.bind(state(w), actions(r3.log)); bar(r3); r3.shell.show()
+        click(r3, "add-curve"); var add = r3.screen.lastSheet!!; assertTrue(add.isShowing)
+        assertFalse(ShotKit.tagged(add.root, "add-curve-confirm").isEnabled)
+        val names = tags(add.root) { it.startsWith("opt-") }
+        assertEquals(BuiltInTargets.all().map { "opt-${it.name}" } + "opt-import", names.filter { it != "opt-Fake" })
+        clickIn(add, "opt-B&K 1974"); assertTrue(ShotKit.tagged(add.root, "add-curve-confirm").isEnabled)
+        clickIn(add, "add-curve-confirm"); assertEquals("add:B&K 1974:false", r3.log.last())
+        // import: the picker is called, the imported curve then comes back
+        click(r3, "add-curve"); clickIn(r3.screen.lastSheet!!, "opt-import"); assertEquals("pick", r3.log.last())
+        r3.screen.curveImported("My room curve", "20 -3\n20000 -6\n"); add = r3.screen.lastSheet!!
+        assertTrue(ShotKit.tagged(add.root, "add-curve-confirm").isEnabled)
+        clickIn(add, "add-curve-confirm"); assertEquals("add:My room curve:true", r3.log.last())
+        // compare button
+        click(r3, "compare"); assertEquals("sheet-compare", r3.screen.lastSheet!!.root.tag)
+        // empty tree: only + Add a curve
+        val r4 = rig(); r4.screen.bind(state(World(blank(), emptyMap())), actions(r4.log)); bar(r4); r4.shell.show()
+        assertEquals(listOf("add-curve"), tags(r4.shell.root) { it.startsWith("node-") || it == "add-curve" || it == "compare" })
+        // legacy: no add curve, no refine
+        val r5 = rig(); r5.screen.bind(state(legacy()), actions(r5.log)); bar(r5); r5.shell.show()
+        assertTrue(tags(r5.shell.root) { it == "add-curve" }.isEmpty()); assertTrue(tags(r5.shell.root) { it == "legacy-note" }.isNotEmpty())
+        click(r5, "node-curve-1"); assertTrue(tags(r5.shell.root) { it == "refine" }.isEmpty()); assertTrue(tags(r5.shell.root) { it == "legacy-note" }.isNotEmpty())
+        // unfitted curve: its settings, editable, and "Fit this curve" in the footer; opening it fits nothing; no chart, no Apply
+        val beforeOpen = r.log.size
+        r.screen.bind(state(w), actions(r.log)); r.screen.openNode("curve-3")
+        assertTrue(r.log.drop(beforeOpen).none { it.startsWith("fit:") })
+        assertTrue(tags(r.shell.root) { it == "chart" || it == "apply" }.isEmpty())
+        click(r, "set-max-filters-plus"); assertEquals("settings:curve-3:11", r.log.last())
+        click(r, "fit-now"); assertEquals("fit:curve-3:11", r.log.last())
+        // fitting: progress replaces the chart; buttons
+        r.screen.bind(state(w, fitting = "Fitting: 3 of 10", fittingNode = "curve-2"), actions(r.log)); r.screen.openNode("curve-2")
+        assertTrue(tags(r.shell.root) { it == "chart" }.isEmpty()); click(r, "best-so-far"); assertEquals("best", r.log.last()); click(r, "cancel-fit"); assertEquals("cancel", r.log.last())
+        // refine block shows its message and Restore buttons, and disables the primary
+        val blk = RefineBlock("The volume is 60 %.", listOf(RestoreAction("VOLUME", "Restore volume")))
+        r.screen.bind(state(w, block = blk), actions(r.log)); r.screen.openNode("curve-2")
+        val rs = r.screen.refineSheet("curve-2"); assertFalse(ShotKit.tagged(rs.root, "start-refine").isEnabled)
+        clickIn(rs, "restore-VOLUME"); assertEquals("restore:VOLUME", r.log.last())
+        // fit settings: Fit again hands back the settings
+        val fs = r.screen.fitSettingsSheet("curve-2"); clickIn(fs, "fit-again"); assertEquals("fit:curve-2:10", r.log.last())
+    }
+}

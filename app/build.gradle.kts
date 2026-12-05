@@ -1,0 +1,78 @@
+plugins {
+    id("com.android.application")
+    id("org.jetbrains.kotlin.android")
+}
+
+android {
+    namespace = "app.roomeq.android"
+    compileSdk = 35
+
+    defaultConfig {
+        applicationId = "app.roomeq.android"
+        minSdk = 26
+        targetSdk = 35
+        versionCode = 23
+        versionName = "0.3.2"
+    }
+
+    // Release signing: set ROOMEQ_KEYSTORE (path), ROOMEQ_KEYSTORE_PASS_FILE (a file holding the password) and optionally
+    // ROOMEQ_KEY_ALIAS (default "roomeq") in the environment. Without them the release build is signed with the local debug
+    // key, which is fine for trying it out but is not the key of the published APKs.
+    val releaseKeystore = System.getenv("ROOMEQ_KEYSTORE")
+    val releasePassFile = System.getenv("ROOMEQ_KEYSTORE_PASS_FILE")
+    if (releaseKeystore != null && releasePassFile != null) {
+        signingConfigs.create("release") {
+            val pass = file(releasePassFile).readText().trim()
+            storeFile = file(releaseKeystore)
+            storePassword = pass
+            keyAlias = System.getenv("ROOMEQ_KEY_ALIAS") ?: "roomeq"
+            keyPassword = pass
+        }
+    }
+
+    buildTypes {
+        // The published APK: not debuggable (ART optimises it fully). No minify: nothing here needs shrinking.
+        getByName("release") {
+            signingConfig = signingConfigs.findByName("release") ?: signingConfigs.getByName("debug")
+            isDebuggable = false
+            isMinifyEnabled = false
+        }
+    }
+
+    packaging {
+        resources { excludes += setOf("META-INF/versions/9/previous-compilation-data.bin", "META-INF/*.kotlin_module") }
+    }
+
+    testOptions {
+        // the screenshot test (Robolectric) needs the app's resources (themes, values-night)
+        unitTests.isIncludeAndroidResources = true
+    }
+
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+}
+
+kotlin {
+    jvmToolchain(17)
+}
+
+tasks.withType<Test>().configureEach {
+    useJUnitPlatform()
+    testLogging {
+        events("passed", "skipped", "failed")
+        exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
+    }
+}
+
+dependencies {
+    implementation(project(":engine"))
+    testImplementation(platform("org.junit:junit-bom:5.14.5"))
+    testImplementation("org.junit.jupiter:junit-jupiter")
+    testRuntimeOnly("org.junit.platform:junit-platform-launcher")
+    // Host-side screenshots of every screen (Robolectric native graphics; JUnit 4 runs on the platform through the vintage engine).
+    testImplementation("junit:junit:4.13.2")
+    testRuntimeOnly("org.junit.vintage:junit-vintage-engine")
+    testImplementation("org.robolectric:robolectric:4.18.1")
+}

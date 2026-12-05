@@ -1,0 +1,180 @@
+package app.roomeq.android.engine
+
+import java.io.File
+import java.security.SecureRandom
+
+/** Saved sessions as one file each (`<id>.json`, the [SessionFile] text) in [dir]. Writes are atomic (temp file, then rename). */
+class FileSessionStore(private val dir: File) {
+    init { dir.mkdirs() }
+
+    private fun file(id: String): File {
+        require(ID_RE.matches(id)) { "bad session id" }
+        return File(dir, "$id.json")
+    }
+
+    @Synchronized fun save(s: SavedSession) {
+        val f = file(s.id)
+        val tmp = File(dir, "${s.id}.json.tmp")
+        tmp.writeText(SessionFile.encode(s))
+        if (!tmp.renameTo(f)) { f.delete(); check(tmp.renameTo(f)) { "could not write ${f.name}" } }
+    }
+
+    @Synchronized fun load(id: String): SavedSession? = file(id).takeIf { it.isFile }?.let { SessionFile.decode(it.readText()) }
+
+    @Synchronized fun text(id: String): String? = file(id).takeIf { it.isFile }?.readText()
+
+    /**
+     * v0.3.1: removes the saved session's file (and a half-written temp file of it). Returns whether there was a session to delete.
+     * It only touches this phone's files: nothing is sent to Music Assistant, so the speaker's EQ and the undo history stay as they are.
+     */
+    @Synchronized fun delete(id: String): Boolean {
+        val f = file(id)
+        File(dir, "$id.json.tmp").delete()
+        return f.delete()
+    }
+
+    /** Newest first. Files that are not readable sessions are skipped. */
+    @Synchronized fun list(): List<SessionSummary> =
+        (dir.listFiles { f -> f.isFile && f.name.endsWith(".json") } ?: emptyArray())
+            .mapNotNull { f -> runCatching { SessionFile.summary(f.readText()) }.getOrNull() }
+            .sortedByDescending { it.createdAtMs }
+
+    /**
+     * Reads a session file and stores it. Returns the session and whether this phone already had one with that id (then the file
+     * is NOT stored again: the copy on the phone may have newer fits). Throws [SessionFileException] for anything not a session-2 file.
+     */
+    @Synchronized fun import(text: String): Pair<SavedSession, Boolean> {
+        val s = SessionFile.decode(text)
+        if (!ID_RE.matches(s.id)) throw SessionFileException("The session file has an id this app does not accept.")
+        file(s.id).takeIf { it.isFile }?.let { return SessionFile.decode(it.readText()) to true }
+        s.imported = true
+        save(s)
+        return s to false
+    }
+
+    companion object {
+        val ID_RE = Regex("[A-Za-z0-9_-]{1,80}")
+        private val rnd = SecureRandom()
+        fun newId(nowMs: Long, playerId: String): String {
+            val t = java.text.SimpleDateFormat("yyyyMMdd-HHmmss", java.util.Locale.ROOT).format(java.util.Date(nowMs))
+            return t + "-" + playerId.replace(Regex("[^A-Za-z0-9]+"), "").take(12) + "-" + "%04x".format(rnd.nextInt(0x10000))
+        }
+    }
+}
+
+/**
+ * Keeps the saved record of one live session up to date: written after every position, fit, apply, undo, preset and when the
+ * session ends, so a session that stops partway (app closed, killed, error) is still there. Nothing is written before the first
+ * position exists (there is nothing to redo yet). Save failures never stop the measurement: they go to [onError].
+ */
+class SessionRecorder(
+    private val store: FileSessionStore,
+    val session: SavedSession,
+    private val now: () -> Long = System::currentTimeMillis,
+    private val onError: (Throwable) -> Unit = {},
+    /** The live session log: every save keeps the file's log up to date, so nothing after the last position is lost (v0.2.7). */
+    private val logSource: (() -> List<String>)? = null,
+    /**
+     * v0.3.1: the log the session file already held when this recorder was made for a REOPENED saved session. It stays in front of what
+     * this opening logs, so reopening and leaving never replaces the measurement's own log (before 0.3.1 it was overwritten by the new
+     * opening's two or three lines, which is why a saved session's export had no measurement log).
+     */
+    private val priorLog: List<String> = emptyList(),
+) {
+    /** The log to store and export for [live] lines of this opening: [priorLog], a marker, then [live]; just [live] for a new session. */
+    fun fullLog(live: List<String>): List<String> = mergeLog(priorLog, live)
+
+    /** True once [deleteSession] ran: nothing is written again (the screen that was showing the session still saves on its way out). */
+    @Volatile var deleted = false
+        private set
+
+    /** v0.3.1: deletes this session's file for good. Never touches the speaker. A later save does nothing, so it cannot come back. */
+    @Synchronized fun deleteSession(): Boolean { deleted = true; return store.delete(session.id) }
+
+    @Synchronized fun addPosition(p: PositionResult) { session.positions += p; save() }
+
+    /**
+     * v0.3.1, Individual: adds one spot's left and right blocks; the first block of each side carries its compression check (stored per side on the
+     * session) and the first pair the side check ([SavedSession.sideCheck]).
+     */
+    @Synchronized fun addSidePair(pair: MeasurementEngine.SidePair) {
+        val first = session.positions.isEmpty()
+        session.positions += pair.left; session.positions += pair.right
+        for (p in listOf(pair.left, pair.right)) {
+            val side = p.side ?: continue
+            if (session.compressionBySide[side] == null) p.compression?.let { session.compressionBySide[side] = CompressionCheck(it, p.quietSweep, p.repeatSweep) }
+        }
+        if (first || session.sideCheck == null) session.sideCheck = pair.sideCheck()
+        save()
+    }
+
+    /** v0.3.1: drops the last spot: its left and right blocks in an Individual session, else the last position. */
+    @Synchronized fun removeLastSpot() {
+        if (session.channelMode != ChannelMode.INDIVIDUAL) { removeLastPosition(); return }
+        repeat(2) { if (session.positions.lastOrNull()?.side != null) session.positions.removeLastOrNull() }
+        if (session.positions.isEmpty()) { session.compressionBySide.clear(); session.sideCheck = null; store.delete(session.id) } else save()
+    }
+
+    /** v0.3.1: deletes a curve with its passes ([SavedSession.removeCurve]) and saves. Never touches the speaker. */
+    @Synchronized fun removeCurve(curveId: String): Removed = session.removeCurve(curveId).also { save() }
+
+    /** v0.3.1: deletes the newest refine pass of [curveId] ([SavedSession.removeLastPass]) and saves. */
+    @Synchronized fun removeLastPass(curveId: String): Removed = session.removeLastPass(curveId).also { save() }
+
+    @Synchronized fun removeLastPosition() {
+        session.positions.removeLastOrNull()
+        if (session.positions.isNotEmpty()) save() else store.delete(session.id)
+    }
+
+    /** Records a fit made from the first [FitParams.includedPositions] positions with [params]; returns the stored fit. */
+    @Synchronized fun addFit(params: FitParams, o: FitOutcome, curveId: String? = null): StoredFit {
+        val f = Retune.toStored(session.nextFitId(), now(), params, o)
+        session.addFit(f, curveId)
+        save()
+        return f
+    }
+
+    /** v0.3.1: records an Individual curve's two fits ([Retune.fitSides]) as one stored fit (left, with the right one attached). */
+    @Synchronized fun addStereoFit(o: Retune.StereoOutcome, curveId: String? = null): StoredFit {
+        val f = Retune.toStoredStereo(session.nextFitId(), now(), o)
+        session.addFit(f, curveId)
+        save()
+        return f
+    }
+
+    /** An Apply ends the session (a Refine or a New measurement that wrote the EQ is finished, same as after "End session"). */
+    @Synchronized fun event(type: String, fitId: String?, detail: String, option: String? = null) {
+        session.events += SessionEvent(now(), type, fitId, detail, option)
+        if (type == SavedSession.EVENT_APPLY) {
+            session.status = SessionStatus.ENDED
+            if (fitId != null) runCatching { session.choose(fitId, option) }
+        }
+        if (type == SavedSession.EVENT_PRESET) fitId?.let { id -> session.nodeOfFit(id)?.let { n -> session.curveOf(n.id)?.preset = detail } }
+        save()
+    }
+
+    @Synchronized fun update(block: (SavedSession) -> Unit) { block(session); save() }
+
+    @Synchronized fun end(log: List<String>) { session.status = SessionStatus.ENDED; session.log = fullLog(log); save() }
+
+    @Synchronized fun save(log: List<String>? = null) {
+        if (deleted) return
+        (log ?: logSource?.invoke())?.let { session.log = fullLog(it) }
+        if (session.positions.isEmpty()) return
+        session.updatedAtMs = now()
+        try { store.save(session) } catch (e: Throwable) { onError(e) }
+    }
+}
+
+/** Marker between the log a saved session already held and the lines of the opening that follows it. */
+const val REOPENED_MARKER = "--- saved session reopened: the lines below are from this opening, the lines above from when it was measured ---"
+
+/**
+ * [prior] (the stored log of a saved session) followed by [live] (this opening's lines). An opening that only logged its own
+ * "session opened" line changes nothing, so opening and closing a session again and again does not grow the file.
+ */
+fun mergeLog(prior: List<String>, live: List<String>): List<String> = when {
+    prior.isEmpty() -> live
+    live.size <= 1 -> prior
+    else -> prior + REOPENED_MARKER + live
+}

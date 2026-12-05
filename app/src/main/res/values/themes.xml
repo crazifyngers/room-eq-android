@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- v0.2.6: Material, follows the system's light/dark setting (values-night). The screens draw their own cards and colours. -->
+    <style name="AppTheme" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:colorAccent">#1967AA</item>
+        <item name="android:colorPrimary">#1967AA</item>
+        <item name="android:windowBackground">#F4F5F7</item>
+        <item name="android:textColorPrimary">#1B1F24</item>
+    </style>
+</resources>

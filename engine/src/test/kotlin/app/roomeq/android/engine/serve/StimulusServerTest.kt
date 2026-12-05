@@ -1,0 +1,176 @@
+package app.roomeq.android.engine.serve
+
+import org.junit.jupiter.api.AfterEach
+import org.junit.jupiter.api.Assertions.assertArrayEquals
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNotEquals
+import org.junit.jupiter.api.Assertions.assertThrows
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Assumptions.assumeTrue
+import org.junit.jupiter.api.BeforeEach
+import org.junit.jupiter.api.Test
+import java.io.ByteArrayOutputStream
+import java.io.IOException
+import java.net.InetAddress
+import java.net.InetSocketAddress
+import java.net.Socket
+import javax.net.ssl.SSLSocket
+
+class StimulusServerTest {
+    private val log = java.util.concurrent.CopyOnWriteArrayList<String>()
+    private var server: StimulusServer? = null
+    private val data = ByteArray(100_000) { (it * 31 + 7).toByte() }
+    private lateinit var addr: InetAddress
+
+    @BeforeEach fun setUp() {
+        val a = TestTls.privateAddress()
+        assumeTrue(a != null, "SKIPPED: this machine has no RFC 1918 address to listen on")
+        addr = a!!
+    }
+    @AfterEach fun tearDown() { server?.stop() }
+
+    private fun start(allow: (InetAddress) -> Boolean = PrivateNet::isRfc1918, max: Int = 8): StimulusServer =
+        StimulusServer(addr, TestTls.identity().sslContext(), mapOf("a.wav" to data, "b.wav" to ByteArray(10)), { log += it }, allow, maxConnections = max, readTimeoutMs = 3_000)
+            .also { it.start(); server = it }
+
+    private class Resp(val status: Int, val headers: Map<String, String>, val body: ByteArray)
+
+    /** One request on a fresh TLS connection (any certificate accepted). */
+    private fun request(s: StimulusServer, path: String, method: String = "GET", extra: String = "", source: InetAddress? = null): Resp {
+        val raw = Socket().apply { soTimeout = 5_000; if (source != null) bind(InetSocketAddress(source, 0)); connect(InetSocketAddress(addr, s.port), 3_000) }
+        val ssl = TestTls.trustAll().socketFactory.createSocket(raw, addr.hostAddress, s.port, true) as SSLSocket
+        ssl.use {
+            it.outputStream.write("$method $path HTTP/1.1\r\nHost: x\r\nConnection: close\r\n$extra\r\n".toByteArray()); it.outputStream.flush()
+            val all = it.inputStream.readBytes()
+            val sep = String(all, Charsets.ISO_8859_1).indexOf("\r\n\r\n")
+            val head = String(all, 0, sep, Charsets.ISO_8859_1).lines()
+            val h = head.drop(1).associate { l -> l.substringBefore(':').lowercase() to l.substringAfter(':').trim() }
+            return Resp(head[0].split(' ')[1].toInt(), h, all.copyOfRange(sep + 4, all.size))
+        }
+    }
+
+    private fun path(s: StimulusServer, name: String = "a.wav") = "/s/${s.token}/$name"
+
+    @Test
+    fun `serves a whole file over https with the right headers, and HEAD without a body`() {
+        val s = start()
+        val r = request(s, path(s) + "?v=abc")
+        assertEquals(200, r.status)
+        assertArrayEquals(data, r.body)
+        assertEquals("audio/wav", r.headers["content-type"]); assertEquals("bytes", r.headers["accept-ranges"]); assertEquals("100000", r.headers["content-length"])
+        val h = request(s, path(s), "HEAD")
+        assertEquals(200, h.status); assertEquals("100000", h.headers["content-length"]); assertEquals(0, h.body.size)
+    }
+
+    @Test
+    fun `byte ranges - closed, open, suffix, past the end, impossible and several`() {
+        val s = start()
+        fun get(range: String) = request(s, path(s), extra = "Range: $range\r\n")
+        var r = get("bytes=10-19"); assertEquals(206, r.status); assertArrayEquals(data.copyOfRange(10, 20), r.body); assertEquals("bytes 10-19/100000", r.headers["content-range"])
+        r = get("bytes=99990-"); assertEquals(206, r.status); assertArrayEquals(data.copyOfRange(99990, 100000), r.body)
+        r = get("bytes=-5"); assertEquals(206, r.status); assertArrayEquals(data.copyOfRange(99995, 100000), r.body)
+        r = get("bytes=99000-999999"); assertEquals(206, r.status); assertEquals("bytes 99000-99999/100000", r.headers["content-range"])
+        r = get("bytes=100000-"); assertEquals(416, r.status); assertEquals("bytes */100000", r.headers["content-range"])
+        r = get("bytes=20-10"); assertEquals(416, r.status)
+        r = get("bytes=0-1,5-6"); assertEquals(200, r.status); assertEquals(100000, r.body.size)   // several ranges: the whole file is a valid answer
+        r = get("bytes=abc"); assertEquals(200, r.status)
+        val head = request(s, path(s), "HEAD", "Range: bytes=0-9\r\n"); assertEquals(206, head.status); assertEquals(0, head.body.size); assertEquals("10", head.headers["content-length"])
+    }
+
+    @Test
+    fun `wrong path, wrong token, other methods and traversal are refused`() {
+        val s = start()
+        assertEquals(404, request(s, "/s/${"0".repeat(32)}/a.wav").status)
+        assertEquals(404, request(s, "/s/${s.token.dropLast(1)}x/a.wav").status)
+        assertEquals(404, request(s, "/s/${s.token}/nope.wav").status)
+        assertEquals(404, request(s, "/a.wav").status)
+        assertEquals(404, request(s, "/").status)
+        assertEquals(404, request(s, "/s/${s.token}/../a.wav").status)
+        assertEquals(404, request(s, "/s/${s.token}/%2e%2e/a.wav").status)
+        assertEquals(404, request(s, "/s/${s.token}/").status)
+        for (m in listOf("POST", "PUT", "DELETE", "OPTIONS", "PATCH")) assertEquals(405, request(s, path(s), m).status, m)
+        assertEquals(0, s.requestsServed.get())
+    }
+
+    @Test
+    fun `tokens are random, 128 bit, and different every start`() {
+        val tokens = (1..5).map { StimulusServer(addr, TestTls.identity().sslContext(), emptyMap()).token }
+        assertEquals(5, tokens.toSet().size)
+        assertTrue(tokens.all { it.matches(Regex("[0-9a-f]{32}")) })
+    }
+
+    @Test
+    fun `a client that is not on a private address is dropped and logged`() {
+        // the loopback source (127.0.0.1) is not RFC 1918: it can still reach a local address, and must be refused
+        val s = start()
+        val ex = assertThrows(IOException::class.java) { request(s, path(s), source = InetAddress.getByName("127.0.0.1")) }
+        assertTrue(ex is IOException)
+        Thread.sleep(200)
+        assertEquals(1, s.refusedConnections.get())
+        assertEquals(0, s.requestsServed.get())
+        assertTrue(log.any { it.contains("refused a connection from 127.0.0.1") && it.contains("not a private address") }, log.toString())
+        // a private client right after is still served
+        assertEquals(200, request(s, path(s)).status)
+    }
+
+    @Test
+    fun `the server only listens on a private address and never offers plain http`() {
+        assertThrows(IllegalArgumentException::class.java) { StimulusServer(InetAddress.getByName("203.0.113.9"), TestTls.identity().sslContext(), emptyMap()) }
+        assertThrows(IllegalArgumentException::class.java) { StimulusServer(InetAddress.getByName("127.0.0.1"), TestTls.identity().sslContext(), emptyMap()) }
+        assertThrows(IllegalArgumentException::class.java) { StimulusServer(InetAddress.getByName("0.0.0.0"), TestTls.identity().sslContext(), emptyMap()) }
+        val s = start()
+        assertEquals(addr, (s.baseUrl().removePrefix("https://").substringBefore(':')).let { InetAddress.getByName(it) })
+        // a plain-text HTTP request on the port gets no HTTP answer
+        Socket(addr, s.port).use { c ->
+            c.soTimeout = 3_000
+            c.getOutputStream().write("GET ${path(s)} HTTP/1.1\r\nHost: x\r\n\r\n".toByteArray()); c.getOutputStream().flush()
+            val got = try { c.getInputStream().readBytes() } catch (e: IOException) { ByteArray(0) }
+            assertFalse(String(got, Charsets.ISO_8859_1).contains("audio/wav"))
+            assertFalse(String(got, Charsets.ISO_8859_1).startsWith("HTTP/1.1 200"))
+        }
+        // no other local address answers on that port (loopback is not bound)
+        assertThrows(IOException::class.java) { Socket().use { it.connect(InetSocketAddress("127.0.0.1", s.port), 1_000) } }
+    }
+
+    @Test
+    fun `stop closes the port and the old path never works again`() {
+        val s = start()
+        val port = s.port
+        assertEquals(200, request(s, path(s)).status)
+        s.stop()
+        assertFalse(s.isRunning)
+        assertThrows(IOException::class.java) { Socket().use { it.connect(InetSocketAddress(addr, port), 1_000) } }
+        // a second server (a new session) has another token: the old path is a 404 there
+        val s2 = start()
+        assertNotEquals(s.token, s2.token)
+        assertEquals(404, request(s2, "/s/${s.token}/a.wav").status)
+        assertEquals(200, request(s2, path(s2)).status)
+        assertTrue(log.any { it.contains("server stopped") })
+    }
+
+    @Test
+    fun `keep-alive serves several requests on one connection and too many connections are refused`() {
+        val s = start(max = 2)
+        val raw = Socket(addr, s.port).apply { soTimeout = 5_000 }
+        val ssl = TestTls.trustAll().socketFactory.createSocket(raw, addr.hostAddress, s.port, true) as SSLSocket
+        ssl.outputStream.write("HEAD ${path(s)} HTTP/1.1\r\nHost: x\r\n\r\nHEAD ${path(s, "b.wav")} HTTP/1.1\r\nHost: x\r\n\r\n".toByteArray()); ssl.outputStream.flush()
+        val buf = ByteArrayOutputStream(); val t0 = System.currentTimeMillis()
+        while (System.currentTimeMillis() - t0 < 2_000 && String(buf.toByteArray()).split("HTTP/1.1 200").size < 3) { val b = ByteArray(2048); val n = ssl.inputStream.read(b); if (n < 0) break; buf.write(b, 0, n) }
+        assertEquals(3, String(buf.toByteArray()).split("HTTP/1.1 200").size, String(buf.toByteArray()))
+        ssl.close()
+    }
+
+    @Test
+    fun `header floods and junk do not hurt the server`() {
+        val s = start()
+        val raw = Socket(addr, s.port).apply { soTimeout = 5_000 }
+        val ssl = TestTls.trustAll().socketFactory.createSocket(raw, addr.hostAddress, s.port, true) as SSLSocket
+        ssl.outputStream.write(("GET /x HTTP/1.1\r\n" + "X-A: ${"a".repeat(1000)}\r\n".repeat(30)).toByteArray()); ssl.outputStream.flush()
+        val got = String(runCatching { ssl.inputStream.readBytes() }.getOrDefault(ByteArray(0)), Charsets.ISO_8859_1)
+        assertTrue(got.startsWith("HTTP/1.1 431") || got.startsWith("HTTP/1.1 400"), got.take(40))
+        ssl.close()
+        val junk = Socket(addr, s.port); junk.getOutputStream().write(ByteArray(300) { 7 }); junk.close()
+        assertEquals(200, request(s, path(s)).status)
+    }
+}

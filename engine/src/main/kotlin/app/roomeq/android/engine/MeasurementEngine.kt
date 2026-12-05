@@ -1,0 +1,1427 @@
+package app.roomeq.android.engine
+
+import app.roomeq.android.core.DisplayFmt
+import app.roomeq.android.core.analysis.CompressionCheck
+import app.roomeq.android.core.analysis.UsableRange
+import app.roomeq.android.core.analysis.CompressionResult
+import app.roomeq.android.core.analysis.CompressionStatus
+import app.roomeq.android.core.analysis.Fft
+import app.roomeq.android.core.analysis.Deconvolve
+import app.roomeq.android.core.analysis.ReferenceHit
+import app.roomeq.android.core.analysis.TimingReference
+import app.roomeq.android.core.analysis.DistortionResult
+import app.roomeq.android.core.analysis.LogGrid
+import app.roomeq.android.core.analysis.MicCal
+import app.roomeq.android.core.analysis.VariableSmoothing
+import app.roomeq.android.core.analysis.MovingMicAccumulator
+import app.roomeq.android.core.analysis.SpotAverage
+import app.roomeq.android.core.analysis.SweepResult
+import app.roomeq.android.ma.DspEditor
+import app.roomeq.android.ma.DspService
+import app.roomeq.android.ma.HighPass
+import app.roomeq.android.ma.OtherEq
+import app.roomeq.android.ma.OtherEqMode
+import app.roomeq.android.ma.SwitchedOffFilter
+import app.roomeq.android.ma.InMemorySnapshotStore
+import app.roomeq.android.ma.JsonCanon
+import app.roomeq.android.ma.MaClient
+import app.roomeq.android.ma.MaConnection
+import app.roomeq.android.ma.MaConnectionException
+import app.roomeq.android.ma.MaException
+import app.roomeq.android.ma.MaPlayer
+import app.roomeq.android.ma.NativeRate
+import app.roomeq.android.ma.PlayerRates
+import app.roomeq.android.ma.RatePick
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.doubleOrNull
+import java.util.concurrent.Callable
+import java.util.concurrent.CancellationException
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.ExecutionException
+import java.util.concurrent.Executors
+import java.util.concurrent.Future
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
+import java.util.concurrent.atomic.AtomicInteger
+import kotlin.math.log10
+
+class NoSignalException(msg: String) : Exception(msg)
+class MeasurementCancelled : Exception("measurement canceled")
+
+/**
+ * Music Assistant accepted play_media but the test sound is not what plays: its queue did not take the command (for example while
+ * an announcement plays, when Music Assistant ignores queue commands), or a file it could not fetch.
+ */
+class PlaybackNotStartedException(message: String) : MaException(message)
+
+/** The speaker's volume or mute changed under a capture: that capture is thrown away and done again, once. */
+class CaptureDisturbedException(message: String) : Exception(message)
+
+/**
+ * v0.3.1: a capture lost samples or got them late enough to lose them (the capture check, [CaptureHealth]: read errors, a step in the
+ * blocks' arrival times), or its timing references measured a clock offset far from the rest of the session (samples dropped or
+ * repeated between them). That sweep is measured again ("redo sweep"); the reason is logged and exported with the sweep.
+ */
+class CaptureGapException(message: String) : Exception(message)
+
+/** v0.2.8: the speaker's high-pass is not the one this session was measured with (changed, switched off or removed in Music Assistant): nothing is played; set it back or start a new session. */
+class SessionHighPassChangedException(message: String) : MaException(message)
+
+/**
+ * v0.2.8: switching the high-pass on needs DSP on, and DSP is off for this speaker with filters in its chain that are not this app's:
+ * they would run during the measurement. Nothing was written. [plan] holds the exact chain that would run; the user confirms it
+ * ([MeasurementEngine.prepare] with `chainConfirmed = true`) or stops.
+ */
+class HighPassChainNeedsConfirmException(val plan: app.roomeq.android.ma.SetupPlan, val speaker: String) : MaException(
+    OtherEqRules.confirmLines(plan, speaker).joinToString(" ") + " Nothing was written yet; confirm it or stop.",
+)
+
+/** The volume or mute is not what the user confirmed for this session: nothing is played, nothing is redone; the user sets it back or starts a new session. */
+class SessionVolumeChangedException(message: String) : MaException(message)
+
+/**
+ * The speaker as it was before a capture, and what changed under it. Fed from reads before, during and after the capture and from
+ * player_updated events; [disturbance] holds the first thing that changed, null while nothing did. A volume or mute that the speaker
+ * did not report before the capture is no reference to compare against and never counts as a change.
+ */
+private class CaptureGuard(val before: MaPlayer, val dspConfig: JsonObject, val beforeItemId: String?) {
+    @Volatile var disturbance: String? = null
+
+    fun mark(reason: String) { if (disturbance == null) disturbance = reason }
+
+    fun observe(p: MaPlayer, phase: String) {
+        if (before.volumeLevel != null && p.volumeLevel != before.volumeLevel) mark("the volume of ${p.name} changed from ${DisplayFmt.volume(before.volumeText)} to ${DisplayFmt.volume(p.volumeText)} ($phase)")
+        if (before.volumeMuted != null && p.volumeMuted != before.volumeMuted) mark("${p.name} was ${if (p.volumeMuted == true) "muted" else "unmuted"} ($phase)")
+    }
+
+    /** `player_updated` event data: only the fields the event carries are compared. */
+    fun observeEvent(d: JsonObject) {
+        (d["volume_level"] as? JsonPrimitive)?.takeIf { it !is JsonNull }?.doubleOrNull?.let { v ->
+            if (before.volumeLevel != null && v != before.volumeLevel) mark("the volume of ${before.name} changed from ${DisplayFmt.volume(before.volumeText)} to ${DisplayFmt.volume(Math.round(v).toString())} (reported by Music Assistant)")
+        }
+        (d["volume_muted"] as? JsonPrimitive)?.takeIf { it !is JsonNull }?.booleanOrNull?.let { m ->
+            if (before.volumeMuted != null && m != before.volumeMuted) mark("${before.name} was ${if (m) "muted" else "unmuted"} (reported by Music Assistant)")
+        }
+    }
+}
+
+/** What [MeasurementEngine.prepare] did to the speaker, so the session can put it back. */
+class PrepareResult(
+    val kind: MeasureKind,
+    /** True when RAW prep switched our existing filter off; [MeasurementEngine.restoreAfterRaw] turns it back on. */
+    val disabledOurs: Boolean,
+    /** True when REFINE prep had to switch our filter back on. */
+    val reenabledOurs: Boolean,
+    /** Live DSP config after preparation (the chain the measurement runs through). */
+    val dspDuring: JsonObject,
+    val stoppedPlayback: Boolean,
+)
+
+/**
+ * Runs measurements through the real playback path: Music Assistant plays the hosted stimulus on the player (with the
+ * player's own DSP chain), the phone records, and core analyses. Blocking: call from a worker thread. Every playback is
+ * stopped and its queue cleared in a finally block, also on error or cancel.
+ *
+ * Nothing here decides to play sound on its own: the UI calls [measureSpot]/[measureMovingMic] only after the user
+ * confirmed "this will play test sounds on <speaker> at its current volume" (that dialog is filled from [preflight]).
+ *
+ * The engine never holds a socket: every Music Assistant call goes through [conn], which hands out the live client or opens
+ * a new one. If the connection breaks during a capture ([MaConnectionException]) that capture is aborted, the connection
+ * re-opened, the queue stopped and cleared, and the capture done once more; a second failure stops with the error.
+ * Every step reports to [progress] (the app stamps each line with the time and keeps it in the session export).
+ */
+class MeasurementEngine(
+    private val conn: MaConnection,
+    private val dsp: DspService,
+    private val editor: DspEditor,
+    private val input: AudioInput,
+    val stimuli: StimulusSet,
+    private val clock: Clock = SystemClock,
+    private val playerFor: (String) -> StimulusPlayer = { MaStimulusPlayer(conn, it) },
+    progress: (String) -> Unit = {},
+) {
+    private val progressSink = progress
+    private val progressLock = Any()
+    /** Every step reports here; the analysis worker reports too, so the calls are serialised. */
+    private fun progress(msg: String) = synchronized(progressLock) { progressSink(msg) }
+
+    /** One fixed client, no reconnect (tests and simple callers). */
+    constructor(
+        client: MaClient,
+        dsp: DspService,
+        editor: DspEditor,
+        input: AudioInput,
+        stimuli: StimulusSet,
+        clock: Clock = SystemClock,
+        playerFor: ((String) -> StimulusPlayer)? = null,
+        progress: (String) -> Unit = {},
+    ) : this(
+        MaConnection.fixed(client), dsp, editor, input, stimuli, clock,
+        playerFor ?: { MaStimulusPlayer(client, it) }, progress,
+    )
+
+    @Volatile private var cancelled = false
+
+    /** What Music Assistant reported about the stream of the first test sound of this session (null until checked). Goes into the export. */
+    @Volatile var streamCheck: StreamCheckResult? = null
+        private set
+    /** True once a check found MA not altering the test sound; until then every capture checks again (after a stop the user fixes MA and retries). */
+    @Volatile private var streamChecked = false
+    /** Digest of the DSP config the last passed stream check ran under: a different config (Apply, undo, a preset) is checked again. */
+    @Volatile private var checkedDspKey: String? = null
+    /** Consecutive checks that could not see audio_processing: after two the wait for it is skipped (one plain read instead). */
+    @Volatile private var unverifiedStreak = 0
+    /** Set once the user chose "Measure anyway" (see [checkStream]): what was not confirmed. In the export and on the result screen. */
+    @Volatile var measureAnyway: String? = null
+        private set
+    @Volatile private var playerName: String? = null
+    /** RAW or REFINE, as set by [prepare]: what this app's EQ must be doing during a capture. Null before the first prepare. */
+    @Volatile private var sessionKind: MeasureKind? = null
+    /** v0.2.8: the high-pass this session is measured with (set by [prepare]; null = none). Every capture checks it is still what the speaker has. */
+    @Volatile var sessionHighPass: HighPass? = null
+        private set
+    /** v0.2.8: what this session did with the speaker's other EQ, and the chain that runs during its sweeps (set by [prepare]; null before the first). */
+    @Volatile var sessionOtherEq: OtherEqState? = null
+        private set
+
+    /**
+     * v0.2.8: the sample rate of the output stream Music Assistant reported at the stream check (until one was read: the rate the test
+     * sounds are made at, v0.3.1). The high-pass model uses it.
+     */
+    val streamRateHz: Double
+        get() = ((streamCheck?.fields?.get("output_format") as? JsonObject)?.get("sample_rate") as? JsonPrimitive)?.doubleOrNull?.takeIf { it in 8_000.0..768_000.0 }
+            ?: stimuli.playRate.toDouble()
+
+    /**
+     * v0.3.1: what Music Assistant reports about the speaker's sample rates and the rate the test sounds are made at (set by [preflight]
+     * through [readPlaybackRate]; null before). When [RatePick.needsConfirm] the UI shows [RatePick.reason] and the candidates and calls
+     * [choosePlaybackRate] with the user's answer before the first sound.
+     */
+    @Volatile var ratePick: RatePick? = null
+        private set
+    /** v0.3.1: true once the first capture of the session started: every spot of a session is measured at one rate. */
+    @Volatile var rateLocked = false
+        private set
+    /** The rate the microphone delivers (0 while it is not open). */
+    val captureRate: Int get() = input.sampleRate
+    /**
+     * v0.3.1: set once the user chose to measure on although Music Assistant resampled the test sound ([StreamResampledException]): what
+     * it did, for the export and the result screen. Null while that did not happen.
+     */
+    @Volatile var resampleAccepted: String? = null
+        private set
+
+    /** v0.3.1: the rates this session is measured with, for the session file and the export (null before [readPlaybackRate] or a choice). */
+    fun sessionRate(): SessionRate? {
+        val p = ratePick ?: return null
+        val rc = streamCheck?.rate
+        return SessionRate(
+            p.rate, captureRate,
+            when { p.userConfirmed -> SessionRate.CONFIRMED; p.needsConfirm -> SessionRate.DEFAULT; else -> SessionRate.MUSIC_ASSISTANT },
+            p.reason, p.reported.describe(), p.maOutputRate, rc?.output, rc?.resampled, resampleAccepted,
+        )
+    }
+
+    /**
+     * v0.3.1: reads the speaker's rates from Music Assistant (`config/players/get`, see [PlayerRates.fromConfig]), picks the test-sound rate
+     * by [NativeRate.pick] and makes the test sounds at it from now on. After the first capture the session's rate stays (a different
+     * report is logged as a warning). A user's earlier choice for the same report is kept. A failed read counts as "not reported".
+     */
+    fun readPlaybackRate(playerId: String): RatePick {
+        val cfg = try { conn.playerConfig(playerId) } catch (e: MaException) {
+            progress("Could not read the speaker's settings from Music Assistant (${e.javaClass.simpleName}: ${e.message}); its sample rates count as not reported")
+            null
+        }
+        val reported = PlayerRates.fromConfig(cfg)
+        progress("Music Assistant reports: ${reported.describe()}")
+        // v0.3.1: the speaker's channel setting comes in the same read (Setup's Speaker / Sweeps rows, see [channelPlan])
+        outputChannels = app.roomeq.android.ma.PlayerChannels.fromConfig(cfg)
+        progress("Music Assistant output channels: ${outputChannels ?: "not reported (Music Assistant's default is stereo)"}")
+        val prev = ratePick
+        val capture = captureRate.takeIf { it > 0 } ?: stimuli.playRate
+        var pick = NativeRate.pick(reported, capture)
+        if (prev != null && prev.userConfirmed && prev.reported.describe() == reported.describe()) pick = prev
+        if (rateLocked && pick.rate != stimuli.playRate) {
+            progress("Music Assistant now points to ${NativeRate.khz(pick.rate)} for this speaker, but this session is measured at ${NativeRate.khz(stimuli.playRate)}; it stays at that rate. Start a new session to measure at ${NativeRate.khz(pick.rate)}.")
+            pick = RatePick(stimuli.playRate, false, "this session's rate (measured at it from the first spot)", NativeRate.outputRate(stimuli.playRate, reported), pick.candidates,
+                pick.warnings + "Music Assistant now points to ${NativeRate.khz(pick.rate)} for this speaker; this session stays at ${NativeRate.khz(stimuli.playRate)}.", reported, prev?.userConfirmed ?: false)
+        }
+        ratePick = pick
+        if (!rateLocked) stimuli.useRate(pick.rate)
+        progress("Test sounds at ${NativeRate.khz(pick.rate)}: ${pick.reason}${if (pick.needsConfirm) " (please confirm)" else ""}")
+        pick.warnings.forEach { progress("Sample rate: $it") }
+        if (capture != pick.rate) progress("The microphone records at ${NativeRate.khz(capture)}: the analysis builds its sweep at that rate from the same generator")
+        return pick
+    }
+
+    /** v0.3.1: Music Assistant's output_channels for the player, read with the rates ([readPlaybackRate]); null before that or when not reported. */
+    @Volatile var outputChannels: String? = null
+        private set
+
+    /**
+     * v0.3.1: Setup's channel rows from [outputChannels], the stored per-player answer ([layouts]) and the session's Sweeps choice [chosen].
+     * Reads nothing from the speaker (call [readPlaybackRate] first).
+     */
+    fun channelPlan(playerId: String, layouts: SpeakerLayoutStore, chosen: ChannelMode? = null): ChannelPlan =
+        ChannelPlan.of(outputChannels, layouts.get(playerId), chosen)
+
+    /** v0.3.1: one Individual spot: the left block then the right block, mic held still between them; see [measureSpot]. */
+    class SidePair(val left: PositionResult, val right: PositionResult)
+
+    /**
+     * v0.3.1, Individual sessions: one spot = [measureSpot] on the left side, then on the right side (the other side silent: the -L / -R test
+     * sounds), each with its own sweeps, outlier rule, capture checks and redo. [compressionCheckSides] are the sides whose compression check
+     * runs in this spot (the first spot: both, left then right, mic untouched). [beforeSide] is called before each block (e.g. "Right side next").
+     */
+    fun measureSpotSides(
+        playerId: String, name: String, isMlp: Boolean, n: Int, cal: MicCal?, nudgePauseMs: Long,
+        compressionCheckSides: Set<Side> = emptySet(), fitRangeHz: Pair<Double, Double> = 20.0 to 20_000.0, pipeline: Boolean = true,
+        beforeSide: (Side) -> Unit = {},
+    ): SidePair {
+        val out = HashMap<Side, PositionResult>()
+        for (side in Side.entries) {
+            beforeSide(side)
+            progress("$name: ${side.word.lowercase()} side${if (side == Side.L) " first, then the right" else ""} (the other side is silent)")
+            out[side] = measureSpot(playerId, name, isMlp, n, cal, nudgePauseMs, compressionCheck = side in compressionCheckSides, fitRangeHz = fitRangeHz, pipeline = pipeline, side = side)
+        }
+        return SidePair(out[Side.L]!!, out[Side.R]!!)
+    }
+
+    /**
+     * v0.3.1: the user's answer to the rate question (or their choice of another rate). Allowed until the first capture of the session.
+     * @throws IllegalStateException after the first capture.
+     */
+    fun choosePlaybackRate(rate: Int): RatePick {
+        check(!rateLocked) { "This session is already measured at ${NativeRate.khz(stimuli.playRate)}; start a new session to use another rate." }
+        val p = ratePick
+        val r = p?.confirmed(rate) ?: RatePick(rate, false, "chosen by you (${NativeRate.khz(rate)})", null, emptyList(), emptyList(), PlayerRates(null, app.roomeq.android.ma.RatesSource.NOT_REPORTED), true)
+        ratePick = r
+        stimuli.useRate(rate)
+        progress("Test sounds at ${NativeRate.khz(rate)}: ${r.reason}")
+        return r
+    }
+
+    fun cancel() { cancelled = true }
+    private fun checkCancel() { if (cancelled) throw MeasurementCancelled() }
+
+    // ---------------------------------------------------------------- preflight (before the confirmation dialog)
+
+    /**
+     * Right before "play test sounds": makes sure the connection is live (reconnects when it is not), re-reads the player and
+     * checks that it can play: available, not grouped or synced, not muted, volume above 0. Powered off or already playing
+     * are reported as notes. Plays nothing and writes nothing.
+     * @throws PreflightBlockedException (or MaGroupedPlayerException) when a test sound could not be heard.
+     */
+    fun preflight(playerId: String): PreflightResult {
+        cancelled = false   // a Stop pressed during an earlier measurement must not abort the next one
+        progress("Checking the connection to Music Assistant")
+        conn.connected()
+        progress("Reading the speaker")
+        val p = conn.player(playerId)
+        playerName = p.name
+        progress(PreflightResult(p, p.volumeText, emptyList()).summary)
+        requirePlayable(p)
+        requireSessionVolume(p)
+        // Repeat one/all loops the sound effect: nothing in Music Assistant exempts it (server queue_loader.py:509-535). Not changed here.
+        progress("Reading the queue of ${p.name}")
+        requireRepeatOff(p.name, conn.queue(playerId))
+        // v0.3.1: the test sounds are made at the speaker's own rate, as Music Assistant reports it
+        progress("Reading the speaker's sample rates")
+        readPlaybackRate(playerId)
+        // v0.3.0: the phone makes the test sounds (first use per app version and rate) and serves them; a problem (no private network) shows here, before any sound
+        progress("Getting the test sounds ready")
+        stimuli.prepare()
+        val notes = ArrayList<String>()
+        if (p.powered == false) notes += "Music Assistant reports ${p.name} as powered off. The test sound is not audible unless it switches on by itself."
+        if (p.playbackState == "playing" || p.playbackState == "paused") notes += "${p.name} is ${p.playbackState} right now; playback is stopped and its queue replaced when measuring starts."
+        if (p.volumeLevel == null) notes += "Music Assistant did not report a volume for ${p.name}: check it on the speaker before you start."
+        return PreflightResult(p, p.volumeText, notes)
+    }
+
+    /** Repeat one/all loops the sound effect: nothing in Music Assistant exempts it (server queue_loader.py:509-535). Never changed by this app. */
+    private fun requireRepeatOff(speaker: String, queue: JsonObject?) {
+        val repeat = (queue?.get("repeat_mode") as? JsonPrimitive)?.takeIf { it !is JsonNull }?.contentOrNull
+        if (repeat != null && repeat != "off") throw PreflightBlockedException(
+            if (repeat == "one" || repeat == "all") "Repeat is on for $speaker in Music Assistant: turn it off and try again"
+            else "Repeat is set to '$repeat' for $speaker in Music Assistant, not off: turn it off and try again",
+        )
+    }
+
+    /**
+     * The speaker must be able to play the test sound: available, not grouped, not muted, volume above 0. Used by the preflight and
+     * again right before every capture. There is no announcement check: Music Assistant 2.10.14 keeps its "announcement in progress"
+     * flag in the server-only `player.extra_data`, which is not on the API (server models/player.py:1458-1466; the API's `extra_data`
+     * is an alias of `extra_attributes`). What guards against an announcement is that the queue must take the play command
+     * ([awaitPlaying]) and that volume and mute must not change.
+     */
+    private fun requirePlayable(p: MaPlayer) {
+        if (!p.available) throw PreflightBlockedException(
+            "${p.name} is not available in Music Assistant (offline?). Switch it on or fix its network connection, then check again.",
+        )
+        p.requireUngrouped()
+        if (p.volumeMuted == true) throw PreflightBlockedException("${p.name} is muted in Music Assistant. Unmute it, then check again.")
+        if (p.volumeLevel == 0.0) throw PreflightBlockedException(
+            "${p.name}'s volume is 0\u00A0% in Music Assistant. Set the volume you want to measure at (the same for the whole session), then check again.",
+        )
+    }
+
+    /**
+     * The volume the user confirmed when they pressed "Play test sounds" for the first time in this session. Every later preflight
+     * and the before-read of every capture compare the speaker with it: positions measured at another volume do not combine, so a
+     * change is never redone silently; the message tells the user to set it back or to start a new session. The mute is compared
+     * too, by [requirePlayable]: what the user confirmed is never a muted speaker, so a muted one is always a change. Nothing to
+     * compare with until [confirmSession] ran, and a volume the speaker did not report then (or does not report now) is no reference.
+     */
+    @Volatile private var sessionVolume: Double? = null
+
+    /** Called when the user confirms the test sounds (with the [PreflightResult] the confirmation dialog showed): fixes the session's volume. */
+    fun confirmSession(pf: PreflightResult) {
+        sessionVolume = pf.player.volumeLevel
+        progress("Volume for this session: ${DisplayFmt.volume(pf.volumeText)}")
+    }
+
+    /** The volume the test sounds were confirmed at, or null while they are not confirmed (the volume control asks differently then). */
+    val confirmedVolume: Double? get() = sessionVolume
+
+    /**
+     * Sets the speaker's volume (v0.2.8; the user's own action from the volume control, never done by the engine by itself). One write,
+     * never retried; then Music Assistant is read back until it reports the asked level (up to [waitMs]: a device answers late). If the
+     * test sounds were already confirmed, the session's volume becomes what the speaker reports (so the next preflight compares with it),
+     * also when that is not what was asked. Plays nothing. The caller must not call it while a capture runs.
+     * @throws VolumeNotAppliedException when the speaker does not report the asked level afterwards.
+     */
+    fun setVolume(playerId: String, level: Int, waitMs: Long = 2_500, pollMs: Long = 250): VolumeChange {
+        require(level in 0..100) { "volume must be 0-100" }
+        val before = conn.player(playerId)
+        playerName = before.name
+        before.requireUngrouped()   // MA sends a grouped player's volume command to the whole group
+        if (!before.available) throw PreflightBlockedException("${before.name} is not available in Music Assistant: its volume cannot be set.")
+        progress("Setting the volume of ${before.name} to ${DisplayFmt.volume(level.toString())} (was ${DisplayFmt.volume(before.volumeText)})")
+        conn.setVolume(playerId, level)
+        var now = conn.player(playerId)
+        val deadline = System.nanoTime() + waitMs * 1_000_000
+        while (now.volumeLevel?.let { Math.round(it) } != level.toLong() && System.nanoTime() < deadline) {
+            Thread.sleep(pollMs); now = conn.player(playerId)
+        }
+        val change = VolumeChange(level, before.volumeLevel, now.volumeLevel)
+        val fixed = sessionVolume != null
+        if (fixed) sessionVolume = now.volumeLevel ?: sessionVolume
+        progress(VolumeRules.logLine(before.name, change, fixed))
+        if (!change.applied) throw VolumeNotAppliedException(
+            "${before.name} did not take ${DisplayFmt.volume(level.toString())}: Music Assistant now reports ${DisplayFmt.volume(now.volumeText)}. Check it in Music Assistant.", now.volumeLevel,
+        )
+        return change
+    }
+
+    /** Every spot of a session is measured with the same high-pass: it must still be in the speaker's chain, on, with the same values. */
+    private fun requireSessionHighPass(name: String, playerId: String, config: JsonObject) {
+        val want = sessionHighPass ?: return
+        val have = editor.ourHighPass(playerId, config)
+        val on = editor.ourHighPassEnabled(playerId, config) == true && (config["enabled"] as? JsonPrimitive)?.booleanOrNull == true
+        if (have != want || !on) throw SessionHighPassChangedException(
+            "The high-pass on $name is not the one this session is measured with (${want.text()}): " +
+                (if (have == null) "it is gone from the chain" else if (have != want) "it is now ${have.text()}" else "it is switched off") +
+                ". Every spot must be measured with the same high-pass. Put it back in Music Assistant, or start a new session.",
+        )
+    }
+
+    private fun requireSessionVolume(p: MaPlayer) {
+        val v = sessionVolume ?: return
+        val now = p.volumeLevel ?: return
+        if (now != v) {
+            val was = DisplayFmt.volume(Math.round(v).toString())
+            throw SessionVolumeChangedException("The volume changed from $was to ${DisplayFmt.volume(p.volumeText)} since you confirmed it. Set it back to $was and try again, or start a new session.")
+        }
+    }
+
+    // ---------------------------------------------------------------- preparation
+
+    /**
+     * Stop playback, then: RAW -> switch ONLY our parametric_eq filter off (rest of the chain kept); REFINE -> make sure our
+     * filter is present and on. Waits [settleMs] afterwards (a DSP save restarts playback on a playing player).
+     * If a step after "switch ours off" fails, the switch-off is undone before the error is thrown (so a failed start never
+     * leaves this app's EQ off without the session knowing).
+     */
+    fun prepare(
+        playerId: String, kind: MeasureKind, settleMs: Long = 2_000, highPass: HighPass? = null, chainConfirmed: Boolean = false,
+        otherEq: OtherEqMode = OtherEqMode.OFF, adoptHighPass: Boolean = false, recordedOtherEq: OtherEqState? = null,
+    ): PrepareResult {
+        cancelled = false
+        sessionKind = kind
+        sessionHighPass = null
+        progress("Reading the speaker")
+        val p = conn.player(playerId)
+        playerName = p.name
+        p.requireUngrouped()
+        progress("${p.name}: ${p.playbackState ?: "state unknown"}, volume ${DisplayFmt.volume(p.volumeText)}")
+        val wasPlaying = p.playbackState == "playing"
+        if (wasPlaying) { progress("Stopping playback on ${p.name}"); conn.stop(playerId) }
+        var disabled = false; var reenabled = false
+        var switchedOff: List<SwitchedOffFilter> = emptyList()
+        try {
+            when (kind) {
+                MeasureKind.RAW -> {
+                    progress("Reading the DSP config of ${p.name}")
+                    val plan = requireChainConfirmed(playerId, p.name, highPass, switchOursOff = true, chainConfirmed, otherEq, adoptHighPass, recordedOtherEq)
+                    val snapBefore = dsp.lastSnapshot(playerId)
+                    val r = try {
+                        // ONE write: the high-pass on (when chosen), this app's 10-band EQ off and the other EQ off (when chosen); undo puts the whole previous chain back
+                        dsp.setup(playerId, highPass, switchOursOff = true, label = setupLabel(highPass, plan, "raw measurement"), otherEq = otherEq, adoptIndex = adoptIndexFor(playerId, highPass, adoptHighPass))
+                    } catch (e: Exception) {
+                        // A failed write may still have landed (answer lost, read-back failed). DspService keeps its undo entry only in
+                        // that case, so a new entry means: switch this app's EQ back on before the error goes to the user.
+                        if (dsp.lastSnapshot(playerId) != snapBefore) {
+                            progress("Switching this app's EQ off failed (${e.javaClass.simpleName}: ${e.message}); it may have been switched off: putting it back")
+                            rollBackDisable(playerId, p.name, e)
+                        }
+                        throw e
+                    }
+                    disabled = r.edit.changed
+                    switchedOff = r.edit.switchedOff
+                    progress(
+                        if (disabled) "Switched this app's EQ off on ${p.name} for the raw measurement (other filters ${if (switchedOff.isEmpty()) "kept" else "kept, except the other EQ switched off"})"
+                        else "No EQ of this app is switched on for ${p.name}: nothing to switch off",
+                    )
+                }
+                MeasureKind.REFINE -> {
+                    progress("Reading the DSP config of ${p.name}")
+                    // the high-pass of the session first (a write of its own; nothing of the correction filter changes), then the EQ must be on
+                    val plan = requireChainConfirmed(playerId, p.name, highPass, switchOursOff = false, chainConfirmed, otherEq, adoptHighPass, recordedOtherEq)
+                    val hpWrite = dsp.setup(playerId, highPass, switchOursOff = false, label = setupLabel(highPass, plan, "refine measurement"), otherEq = otherEq, adoptIndex = adoptIndexFor(playerId, highPass, adoptHighPass))
+                    switchedOff = hpWrite.edit.switchedOff
+                    if (hpWrite.edit.changed) progress("${if (highPass != null) "High-pass ${highPass.text()}" else "High-pass removed"}${if (switchedOff.isNotEmpty()) ", other EQ switched off" else ""} written to ${p.name} and read back")
+                    val live = conn.getDsp(playerId)
+                    val idx = editor.locate(playerId, live)
+                        ?: throw MaException("No EQ from this app is stored on ${p.name} (or it was edited in Music Assistant). Run a new measurement and Apply first.")
+                    val f = editor.filters(live)[idx] as JsonObject
+                    val on = (f["enabled"] as? JsonPrimitive)?.booleanOrNull != false && (live["enabled"] as? JsonPrimitive)?.booleanOrNull == true
+                    if (!on) {
+                        // our filter is found by its fingerprint, so it only holds bands this app wrote; if it does not, it was edited
+                        val bands = try { parametricBands(f) } catch (e: UnknownBandException) {
+                            throw MaException("This app's EQ on ${p.name} holds ${e.message}: it was edited in Music Assistant, so it is treated as yours and left alone. Run a new measurement and Apply to add a new one.")
+                        }
+                        dsp.applyCorrection(playerId, bands.toOurEq(), "re-enable ours (refine measurement)")
+                        reenabled = true
+                        progress("Switched this app's EQ back on for the refine measurement")
+                    } else progress("This app's EQ is on for ${p.name}")
+                }
+            }
+            if (settleMs > 0) { progress("Settling for ${DisplayFmt.sec(settleMs / 1000.0)} (a DSP change restarts playback)"); clock.sleep(settleMs) }
+            progress("Reading the DSP config after settling")
+            val during = conn.getDsp(playerId)
+            if (highPass != null) {
+                // read-back of the filter itself: it is in the chain, on, with the values chosen
+                val now = editor.ourHighPass(playerId, during)
+                if (now != highPass || editor.ourHighPassEnabled(playerId, during) != true || (during["enabled"] as? JsonPrimitive)?.booleanOrNull != true)
+                    throw MaException("The high-pass on ${p.name} is not what was written (${now?.text() ?: "not in the chain"}). Check the speaker's DSP in Music Assistant.")
+            }
+            if (otherEq == OtherEqMode.OFF) {
+                val still = editor.otherEqFilters(playerId, during).filter { it.enabled }
+                if (still.isNotEmpty()) throw MaException("Other EQ is still on for ${p.name} after it was switched off: ${still.joinToString("; ") { it.description }}. Check the speaker's DSP in Music Assistant.")
+            }
+            sessionHighPass = highPass
+            val running = editor.otherEqFilters(playerId, during).filter { it.enabled && (during["enabled"] as? JsonPrimitive)?.booleanOrNull == true }
+            sessionOtherEq = OtherEqState(
+                otherEq, switchedOff, editor.chainAfter(playerId, during, markOtherEq = true), OtherEq.gainsReported(during),
+                kept = if (otherEq == OtherEqMode.KEEP) running.map { it.asRecord() } else emptyList(),
+            ).mergedWith(recordedOtherEq?.takeIf { it.mode == otherEq })
+            if (highPass != null) progress("High-pass ${highPass.text()} is on for ${p.name} (DSP on, filter in the chain, read back)")
+            progress("Other EQ on ${p.name}: ${if (otherEq == OtherEqMode.OFF) "switched off" else "kept"}" + (switchedOff.takeIf { it.isNotEmpty() }?.let { " (${it.joinToString("; ") { f -> f.description }})" } ?: ""))
+            return PrepareResult(kind, disabled, reenabled, during, wasPlaying)
+        } catch (e: Exception) {
+            if (disabled) {
+                progress("Preparing failed (${e.javaClass.simpleName}: ${e.message}) after this app's EQ was switched off on ${p.name}: switching it back on")
+                rollBackDisable(playerId, p.name, e)
+            }
+            throw e
+        }
+    }
+
+    private fun setupLabel(hp: HighPass?, plan: app.roomeq.android.ma.SetupPlan, what: String): String {
+        val other = if (plan.switchedOff.isNotEmpty()) ", other EQ off" else ""
+        return if (what == "raw measurement") (if (hp != null) "high-pass on$other and raw measurement" else if (other.isNotEmpty()) "other EQ off and raw measurement" else "disable ours (raw measurement)")
+        else "high-pass$other for $what"
+    }
+
+    /** The filter to take over as the app's high-pass when the user allowed it and it is what [hp] asks for; else null. */
+    private fun adoptIndexFor(playerId: String, hp: HighPass?, adopt: Boolean): Int? =
+        if (adopt && hp != null) dsp.adoptableHighPass(playerId)?.takeIf { it.second == hp }?.first else null
+
+    /**
+     * Throws [HighPassChainNeedsConfirmException] (nothing written) when the user has to see the chain first (DSP switched on with other filters, other EQ
+     * switched off, a high-pass taken over, gains, notes) and did not confirm. Returns the plan.
+     */
+    private fun requireChainConfirmed(
+        playerId: String, name: String, hp: HighPass?, switchOursOff: Boolean, confirmed: Boolean,
+        otherEq: OtherEqMode, adoptHighPass: Boolean, recorded: OtherEqState?,
+    ): app.roomeq.android.ma.SetupPlan {
+        val plan = planWithStaleNotes(playerId, hp, switchOursOff, otherEq, adoptHighPass, recorded)
+        progress("Chain that will run during the measurement: ${plan.chain.joinToString(" > ").ifEmpty { "(DSP off)" }}")
+        if (plan.needsConfirm && !confirmed) throw HighPassChainNeedsConfirmException(plan, name)
+        return plan
+    }
+
+    private fun planWithStaleNotes(
+        playerId: String, hp: HighPass?, switchOursOff: Boolean, otherEq: OtherEqMode, adoptHighPass: Boolean, recorded: OtherEqState?,
+    ): app.roomeq.android.ma.SetupPlan {
+        val plan = dsp.planSetup(playerId, hp, switchOursOff, otherEq, adoptIndexFor(playerId, hp, adoptHighPass))
+        val stale = recorded?.let { OtherEqRules.staleNotes(it, dsp.otherEqNow(playerId)) }.orEmpty()
+        return if (stale.isEmpty()) plan else plan.copy(notes = plan.notes + stale)
+    }
+
+    /** What [prepare] would run: the chain and what else it turns on, read-only. For the confirmation shown before the first measurement. */
+    fun planHighPass(playerId: String, kind: MeasureKind, highPass: HighPass?): app.roomeq.android.ma.SetupPlan =
+        planSetup(playerId, kind, highPass, OtherEqMode.KEEP, false, null)
+
+    /**
+     * v0.2.8: what [prepare] would do with the same arguments, read-only: the exact chain that will run, the other EQ switched off or kept, gains, an
+     * adoption, notes. With [recordedOtherEq] (what the session being continued or refined saved) a changed other EQ is described in [SetupPlan.notes].
+     */
+    fun planSetup(playerId: String, kind: MeasureKind, highPass: HighPass?, otherEq: OtherEqMode, adoptHighPass: Boolean, recordedOtherEq: OtherEqState?): app.roomeq.android.ma.SetupPlan =
+        planWithStaleNotes(playerId, highPass, kind == MeasureKind.RAW, otherEq, adoptHighPass, recordedOtherEq)
+
+    /** Undo the last 'disable ours' write; if that fails too, throw an error that says how to put it back by hand. */
+    private fun rollBackDisable(playerId: String, name: String, cause: Exception) {
+        try {
+            dsp.undo(playerId)
+            progress("This app's EQ is switched back on")
+        } catch (u: Exception) {
+            progress("Could not switch this app's EQ back on: ${u.javaClass.simpleName}: ${u.message}")
+            throw MaException(
+                "Preparing failed (${cause.message}) and this app's EQ on $name may still be switched off. " +
+                    "Use \"Undo this app's last change\" to put it back.",
+                cause = cause,
+            ).also { it.addSuppressed(u) }
+        }
+    }
+
+    /** After a RAW session that was not applied: undo the 'disable ours' write (restores the exact previous config). */
+    fun restoreAfterRaw(playerId: String): Boolean = dsp.undo(playerId) != null
+
+    // ---------------------------------------------------------------- level check (silent)
+
+    /** Records [seconds] of room noise with nothing playing. */
+    fun levelCheck(seconds: Double = 3.0): LevelCheck {
+        cancelled = false
+        analysisStimulus()
+        val buf = CaptureBuffer()
+        input.start(buf::append)
+        progress("Level check: mic started (${DisplayFmt.hz(input.sampleRate.toDouble())}), listening for ${DisplayFmt.sec(seconds)}; no sound is played")
+        try { waitSamples(buf, (seconds * input.sampleRate).toInt()) } finally { input.stop() }
+        val noise = buf.rmsDb(0, buf.size)
+        val w = mutableListOf<String>()
+        if (buf.clipped > 0) w += "Input clipped ${buf.clipped} samples with nothing playing: lower the mic gain."
+        if (noise > -45.0) w += "Room noise is high (${DisplayFmt.dbfs(noise)}): quiet the room or lower the mic gain."
+        if (noise < -120.0) w += "The input is silent (${DisplayFmt.dbfs(noise)}): is the mic connected and selected?"
+        return LevelCheck(noise, toDb(buf.peak), buf.clipped, input.sampleRate, w)
+    }
+
+    // ---------------------------------------------------------------- sweeps
+
+    class SweepCapture(
+        val result: SweepResult, val noiseRmsDbfs: Double, val signalRmsDbfs: Double, val latencyMs: Long,
+        /** Set when stopping/clearing the queue after this capture failed: the test sound may still be queued. */
+        val cleanupWarning: String? = null,
+        /** v0.2.5: harmonic distortion of this sweep (Farina) and the whole silence before its sound. */
+        val distortion: DistortionResult? = null,
+        val silence: SilentStretch? = null,
+        /** v0.2.7: how long the analysis of this sweep took (ms of wall time, on the worker that did it). */
+        val analysisMs: Long = 0,
+        /** v0.2.7: how the sweep was placed (timing reference and clock offset, or sound level). */
+        val timing: SweepTiming? = null,
+    )
+
+    /**
+     * What one capture leaves behind for the analysis: the recording, the pre-roll and the figures that are cheap to read off the
+     * buffer. Everything that decides a redo (volume or mute changed, clipping counted, sound found) has already happened when this exists.
+     */
+    private class RawCapture(
+        val rec: DoubleArray, val pre: DoubleArray, val noiseRmsDbfs: Double, val signalRmsDbfs: Double, val latencyMs: Long,
+        val cleanupWarning: String?, val silentSec: Double, val hasSilentFloor: Boolean,
+        /** v0.2.7: timing reference 1 in [rec] (null: not found, the sweep is placed by the sound level), the matched filter's noise RMS. */
+        val reference: ReferenceHit? = null, val refNoise: Double = 0.0,
+        /** Where the play command was given in [rec] and when the sound was detected by level (ms after it). */
+        val playAt: Int = 0, val levelOnsetMs: Double = 0.0,
+        /** v0.3.1: the sweep and layout at the capture rate the capture was analysed against. */
+        val analysis: AnalysisStimulus,
+        /** v0.3.1: the capture check, and why an earlier capture of this sweep was thrown away (null: it was not). */
+        val health: CaptureHealth? = null, val redo: String? = null,
+    )
+
+    /**
+     * One sweep: record pre-roll noise, play, wait until Music Assistant reports the test sound playing, detect the sound, record the
+     * whole sweep plus tail, stop and clear, then analyse (here, on the calling thread: [measureSpot] analyses in the background
+     * instead). A broken Music Assistant connection aborts the capture and it is done once more on a fresh connection; so is a
+     * capture the speaker changed under (volume, mute). See the class doc.
+     */
+    fun measureSweep(playerId: String, cal: MicCal?, url: String = stimuli.sweepUrl): SweepCapture =
+        try { analyse("", captureSweep(playerId, url), cal, announce = false) } catch (e: CaptureGapException) {
+            // v0.3.1: the timing references say samples were lost: measure the sweep once more
+            progress("Redo sweep: ${e.message}")
+            redoReason = e.message
+            sleepCancellable(REDO_SETTLE_MS)
+            analyse("", captureSweep(playerId, url), cal, announce = false)
+        }
+
+    private fun captureSweep(playerId: String, url: String): RawCapture =
+        withRedo(playerId, if (url == stimuli.sweepUrl) "the sweep" else "the quieter sweep") { captureRaw(playerId, url) }
+
+    /**
+     * v0.2.7: the played file has a timing reference before and after the sweep (REW's acoustic timing reference, see
+     * [app.roomeq.android.core.analysis.ReferencedSweep]). After the sound is detected by level, the capture waits for the reference
+     * ("Waiting for the timing reference", like REW's "Waiting for timing reference...") and finds it by matched filter; the recording
+     * then runs until the second reference is in. When no reference is found within [REF_WAIT_SEC] of the sound, the sweep is placed by
+     * the sound level as before v0.2.7 (logged as such; no clock offset).
+     */
+    private fun captureRaw(playerId: String, url: String): RawCapture = guarded(playerId) { guard ->
+        val an = analysisStimulus()
+        val fs = an.captureRate
+        val layout = an.referenced
+        val ref = layout.reference
+        val buf = CaptureBuffer((fs * (layout.durationSec + 14)).toInt(), input::blockTimeNanos)
+        val redo = redoReason; redoReason = null
+        val errors0 = input.readErrors
+        val player = playerFor(playerId)
+        var preEnd: Int
+        var onset: Int
+        var hit: ReferenceHit? = null
+        var refNoise = 0.0
+        var cleanupWarning: String? = null
+        input.start(buf::append)
+        progress("Mic started (${DisplayFmt.hz(fs.toDouble())}); recording ${DisplayFmt.sec(PRE_ROLL_SEC)} of room noise before the sound")
+        input.captureThreadText?.let { if (it != loggedCaptureThread) { loggedCaptureThread = it; progress("perf: capture thread $it") } }
+        try {
+            waitSamples(buf, (PRE_ROLL_SEC * fs).toInt())
+            preEnd = buf.size
+            val noise = buf.rmsDb(0, preEnd)
+            refNoise = TimingReference.noiseLevel(buf.copy(0, preEnd), ref)
+            playStimulus(player, url)
+            val queue = awaitPlaying(playerId, url, guard)
+            onset = waitForOnset(buf, preEnd, noise)
+            checkStream(playerId, url, guard, queue)
+            progress("Waiting for the timing reference (${DisplayFmt.hzRange(TimingReference.F1_HZ, TimingReference.F2_HZ)} chirp)")
+            waitSamples(buf, onset + (REF_WAIT_SEC * fs).toInt())
+            val snap = buf.copy()
+            // up to 1 s after the level onset: the reference comes first in the file; the sweep's own 5-20 kHz part comes ~4 s later
+            hit = TimingReference.detect(snap, preEnd, minOf(onset + fs, snap.size - ref.size), ref, refNoise)
+            val end = if (hit != null) {
+                progress("Timing reference found ${DisplayFmt.ms((hit.position - preEnd) * 1000.0 / fs)} after the play command (${DisplayFmt.dbWhole(hit.scoreDb)} above the room noise)")
+                (hit.position + layout.spacing * (1 + TimingReference.MAX_PPM * 1e-6) + ref.size + CAPTURE_TAIL_SEC * fs).toInt()
+            } else {
+                progress(
+                    "Timing reference not found within ${DisplayFmt.sec(REF_WAIT_SEC)} of the sound: placing the sweep by the sound level instead " +
+                        "(less exact; clock offset not measured). Check that the speaker plays ${DisplayFmt.hzRange(TimingReference.F1_HZ, TimingReference.F2_HZ)}.",
+                )
+                onset + ((layout.durationSec + 1.0) * fs).toInt()
+            }
+            waitSamples(buf, end)
+            progress("Capture done: ${DisplayFmt.sec(buf.size.toDouble() / fs)} recorded")
+            guard.observe(conn.player(playerId), "after the capture")
+        } finally {
+            input.stop()
+            cleanupWarning = stopAndClear(player)
+        }
+        guard.disturbance?.let { throw CaptureDisturbedException(it) }
+        // v0.3.1: the capture check: no sweep is analysed from a recording that lost samples
+        val health = buf.health(fs).withReadErrors(input.readErrors - errors0)
+        progress("Capture check: ${health.text(fs)}" + (if (health.maxStallMs > 250) "; longest wait for the mic ${DisplayFmt.ms(health.maxStallMs)}" else ""))
+        if (!health.ok) throw CaptureGapException(health.text(fs))
+        rateLocked = true   // a capture at this rate is kept: the session stays at it
+        val rec = buf.copy()
+        val pre = buf.copy(0, preEnd)
+        val h = hit
+        val soundAt = h?.position?.toInt() ?: onset
+        val end = soundAt - fs / 10
+        // the broadband sweep level: from the sweep (after its own pre-silence) to the end of its post-silence when the reference placed it
+        val sweepFrom = if (h != null) (h.position + layout.segmentOffset + layout.sweep.preSamples).toInt() else onset
+        val sweepTo = if (h != null) sweepFrom + layout.sweep.sweepSamples + layout.sweep.postSamples else rec.size
+        RawCapture(
+            rec, pre, buf.rmsDb(0, preEnd), buf.rmsDb(sweepFrom, sweepTo), ((soundAt - preEnd).toLong() * 1000) / fs, cleanupWarning,
+            maxOf(0, end).toDouble() / fs, end >= fs / 4, h, refNoise, preEnd, (onset - preEnd) * 1000.0 / fs, an, health, redo,
+        )
+    }
+
+    /** v0.3.1: why the next capture is a redo (set where a capture is thrown away, read by the capture that replaces it). */
+    @Volatile private var redoReason: String? = null
+    @Volatile private var loggedCaptureThread: String? = null
+
+    /** v0.3.1: the clock offsets (ppm) of this session's sweeps so far, for the outlier check in [analyse]. */
+    private val sessionPpm = java.util.Collections.synchronizedList(ArrayList<Double>())
+
+    /** A sweep's clock offset that says samples were lost or added between its timing references, or null when it is in line. */
+    private fun ppmOutlier(ppm: Double): String? {
+        if (kotlin.math.abs(ppm) > CHIRP_PPM_LIMIT) return "the timing references measured a clock offset of ${DisplayFmt.ppm(ppm)}, more than ${CHIRP_PPM_LIMIT.toInt()}\u00A0ppm: samples were probably lost during the sweep"
+        val seen = synchronized(sessionPpm) { sessionPpm.sorted() }
+        if (seen.size < 2) return null
+        val med = if (seen.size % 2 == 1) seen[seen.size / 2] else (seen[seen.size / 2 - 1] + seen[seen.size / 2]) / 2
+        if (kotlin.math.abs(ppm - med) > CHIRP_PPM_DEVIATION) return "the timing references measured a clock offset of ${DisplayFmt.ppm(ppm)}, ${DisplayFmt.ppm(kotlin.math.abs(ppm - med)).removePrefix("+")} away from this session's other sweeps (median ${DisplayFmt.ppm(med)}): samples were probably lost during the sweep"
+        return null
+    }
+
+    /**
+     * The analysis of one capture (deconvolution, response, SNR, distortion): the slow part of a sweep (about 3 s on a desktop JVM,
+     * over 20 s on the phone). The whole silence before the sound is stored with the SNR's own noise floor (the 3 s pre-roll through the
+     * same analysis, mic calibration subtracted): v0.2.6 deconvolved the whole silence a second time for a floor over the longer stretch.
+     * [label] names the sweep in the log ("2", "1b"); blank outside a spot.
+     */
+    private fun analyse(label: String, raw: RawCapture, cal: MicCal?, announce: Boolean = true, spotName: String = ""): SweepCapture {
+        val prefix = if (spotName.isEmpty()) "" else "$spotName: "
+        if (announce) progress("${prefix}analyzing sweep $label")
+        beforeAnalysis(label)
+        if (cancelled) throw MeasurementCancelled()
+        val t0 = System.nanoTime()
+        // v0.2.7: cut the sweep's stretch out at the reference (same t=0 for every sweep) and undo the clock offset; else as before
+        // v0.3.1: everything at the capture rate (the sweep built at that rate when the speaker plays another, see StimulusSpec.analysisSweep)
+        val fs = raw.analysis.captureRate
+        val (rec, timing) = raw.reference?.let { hit ->
+            val al = TimingReference.align(raw.rec, raw.analysis.referenced, hit, raw.refNoise)
+            al.segment to SweepTiming(label, SweepTiming.REFERENCE, (al.first.position - raw.playAt) * 1000.0 / fs, hit.scoreDb, al.clock?.ppm, al.corrected, al.clock?.second?.scoreDb)
+        } ?: (raw.rec to SweepTiming(label, SweepTiming.LEVEL, raw.levelOnsetMs))
+        progress(if (label.isEmpty()) "Timing reference: ${timing.text()}" else "${prefix}timing of sweep $label: ${timing.text()}")
+        // v0.3.1: a clock offset far from the rest of the session means samples were lost or added between the references: redo the sweep
+        timing.ppm?.let { ppm -> ppmOutlier(ppm)?.let { why -> progress("${prefix}sweep $label: $why"); throw CaptureGapException(why) } }
+        val a = Deconvolve.analyse(rec, raw.analysis.sweep, raw.pre, cal)
+        val grid = a.result.response.freqHz
+        val floor = if (raw.hasSilentFloor) a.noiseSmoothedDb?.let { n -> DoubleArray(grid.size) { n[it] - (cal?.dbAt(grid[it]) ?: 0.0) } } else null
+        val ms = (System.nanoTime() - t0) / 1_000_000
+        if (announce) progress("${prefix}analyzed sweep $label in ${DisplayFmt.sec(ms / 1000.0)}")
+        // v0.3.1: per-sweep timing for comparing phone runs (the session log goes into the export)
+        progress("perf: ${prefix}sweep ${label.ifEmpty { "-" }} analysis $ms ms on ${ThreadInfo.current()}")
+        timing.ppm?.let { sessionPpm += it }
+        val t = raw.health?.let { timing.withCapture(it, raw.redo) } ?: timing
+        return SweepCapture(a.result, raw.noiseRmsDbfs, raw.signalRmsDbfs, raw.latencyMs, raw.cleanupWarning, a.distortion, SilentStretch(raw.silentSec, floor), ms, t)
+    }
+
+    /** Test hook: called on the thread that analyses, at the start of every sweep's analysis (label "1", "1b", "2" ...). May throw. */
+    @Volatile internal var beforeAnalysis: (String) -> Unit = {}
+
+    /** Test hook: how many analysis workers are alive. */
+    internal fun liveWorkers(): Int = Thread.getAllStackTraces().keys.count { it.name.startsWith(WORKER_PREFIX) && it.isAlive }
+
+    private enum class Role { NORMAL, REPEAT, QUIET }
+    private class Step(val label: String, val role: Role)
+
+    /** One sweep of a spot: its capture is being analyzed (or was) on the worker. The future may complete with an exception. */
+    private class Job(val step: Step, val future: Future<SweepCapture>)
+
+    /** The single background thread that analyses captures of a spot, one at a time, in the order they were taken. */
+    private class AnalysisWorker {
+        private val pending = AtomicInteger()
+        private val pool = Executors.newSingleThreadExecutor { r ->
+            // v0.3.1: normal priority (v0.2.7-v0.3.0 had NORM_PRIORITY - 1, which ART maps to nice 10 and the background group: the phone's
+            // small cores). The mic's capture thread runs at audio priority (MicCapture), above this one, and every capture is checked
+            // for lost samples (CaptureHealth), so the analysis cannot cost a sweep its samples unnoticed.
+            Thread({ try { r.run() } finally { Fft.releaseScratch() } }, WORKER_PREFIX + seq.incrementAndGet()).apply { isDaemon = true; priority = Thread.NORM_PRIORITY }
+        }
+        fun submit(task: Callable<SweepCapture>): Future<SweepCapture> {
+            pending.incrementAndGet()
+            return pool.submit(Callable { try { task.call() } finally { pending.decrementAndGet() } })
+        }
+        fun idle() = pending.get() == 0
+        /** Drops what has not started; the analysis running now ends by itself (core code cannot be interrupted) and the thread goes with it. */
+        fun shutdown() { pool.shutdownNow() }
+        companion object { val seq = AtomicInteger() }
+    }
+
+    /**
+     * Waits for one analysis, watching the cancel flag. A failed analysis (anything but a cancel or an Error) comes back as a failure so
+     * the caller can measure that sweep again; a cancel ends the measurement.
+     */
+    private fun await(f: Future<SweepCapture>): Result<SweepCapture> {
+        while (true) {
+            checkCancel()
+            try { return Result.success(f.get(100, TimeUnit.MILLISECONDS)) }
+            catch (e: TimeoutException) { /* still busy */ }
+            catch (e: CancellationException) { throw MeasurementCancelled() }
+            catch (e: ExecutionException) {
+                val c = e.cause ?: e
+                if (c is MeasurementCancelled) throw c
+                if (c is Error) throw c
+                return Result.failure(c)
+            }
+        }
+    }
+
+    /**
+     * A spot: [n] sweeps with a pause between them for nudging the mic; power-averaged by core SpotAverage.
+     *
+     * With [compressionCheck] (the session's first spot, RAW measurements only) the first three sweeps play back to back with the mic
+     * held still: sweep 1 (full level, also the first sweep of the spot), sweep 1b (full level again: the repeat reference) and sweep
+     * 1c (6 dB quieter); only then come the nudges and sweeps 2 to n. 1b and 1c are not averaged; [CompressionCheck.judge] decides from
+     * the three. A Refine measurement runs with this app's EQ on, so the check is skipped there and nothing extra is written to Music Assistant.
+     *
+     * v0.2.7: each capture is analyzed on a background worker, one at a time, while the nudge countdown and the next sweep go on. Only
+     * the checks that decide a redo run before that (speaker volume and mute, queue, sound found, all inside the capture; clipping is
+     * counted by the analysis and only warns). The spot's results are gathered when its last sweep is done ("analyzing spot" is logged only
+     * if the worker is still busy then). A sweep whose analysis fails is measured once more, as one more step at the end of the spot.
+     * [pipeline] false analyses on this thread right after each capture, the v0.2.6 order (tests and timing).
+     * The per-frequency SNR replaces the old broadband "only X dB above room noise" warning (see SpotQuality); the broadband
+     * figures stay in the export.
+     */
+    fun measureSpot(
+        playerId: String, name0: String, isMlp: Boolean, n: Int, cal: MicCal?, nudgePauseMs: Long,
+        compressionCheck: Boolean = false, fitRangeHz: Pair<Double, Double> = 20.0 to 20_000.0, pipeline: Boolean = true,
+        /** v0.3.1 Individual: the side this spot block measures (its test sounds play only that side); null = mono / both sides. */
+        side: Side? = null,
+    ): PositionResult {
+        // v0.3.1: the progress lines say the side ("Spot 2 · Left: sweep 2 of 3"); the position keeps the spot's own name and its side
+        val name = if (side == null) name0 else "$name0 \u00B7 ${side.word}"
+        val urls = stimuli.urls(side?.layout ?: StimulusLayout.MONO)
+        val check = compressionCheck && sessionKind != MeasureKind.REFINE
+        val steps = ArrayList<Step>()
+        steps += Step("1", Role.NORMAL)
+        if (check) { steps += Step("1b", Role.REPEAT); steps += Step("1c", Role.QUIET) }
+        for (i in 2..n) steps += Step("$i", Role.NORMAL)
+        val worker = if (pipeline) AnalysisWorker() else null
+        val jobs = ArrayList<Job>()
+        try {
+            if (compressionCheck && !check) progress("$name: ${CompressionResult.SKIPPED_TEXT}")
+            if (check) progress("$name: hold the mic still for the next 3 sweeps (about ${holdSeconds()}\u00A0s)")
+            fun submit(s: Step, raw: RawCapture): Job {
+                val task = Callable { analyse(s.label, raw, cal, spotName = name) }
+                if (worker != null) return Job(s, worker.submit(task))
+                // no worker: analyse right here, and keep the outcome like a worker would
+                val f = CompletableFuture<SweepCapture>()
+                try { f.complete(task.call()) } catch (e: MeasurementCancelled) { throw e } catch (e: Exception) { f.completeExceptionally(e) }
+                return Job(s, f)
+            }
+            fun capture(s: Step): RawCapture {
+                checkCancel()
+                progress(when (s.role) {
+                    Role.NORMAL -> "$name: sweep ${s.label} of $n"
+                    Role.REPEAT -> "$name: sweep 1b - the same again at full level, mic not moved (repeat reference)"
+                    Role.QUIET -> "$name: sweep 1c - ${DisplayFmt.dbWhole(6.0)} quieter, mic not moved"
+                })
+                return captureSweep(playerId, if (s.role == Role.QUIET) urls.sweepM6 else urls.sweep)
+            }
+            for ((k, s) in steps.withIndex()) {
+                jobs += submit(s, capture(s))
+                if (k + 1 >= steps.size) break
+                // no nudge inside the hold-still group (1, 1b, 1c); one after it and between the normal sweeps
+                if (!(check && (s.label == "1" || s.label == "1b"))) nudgePause(name, nudgePauseMs)
+            }
+            if (worker != null && !worker.idle()) progress("$name: analyzing spot\u2026")
+            val results = arrayOfNulls<SweepCapture>(jobs.size)
+            val why = arrayOfNulls<String>(jobs.size)
+            for ((j, job) in jobs.withIndex()) await(job.future).fold({ results[j] = it }, { why[j] = "${it.javaClass.simpleName}: ${it.message}" })
+            val extra = LinkedHashMap<String, Long>()
+            val redone = HashSet<String>()
+            for ((j, job) in jobs.withIndex()) {
+                if (results[j] != null) continue
+                val s = job.step
+                progress("$name: analyzing sweep ${s.label} failed (${why[j]})")
+                if (s.role != Role.NORMAL) continue   // 1b / 1c: the compression check is not judged; the spot does not need them
+                nudgePause(name, nudgePauseMs)
+                progress("$name: redo sweep ${s.label} of $n")
+                redoReason = why[j]
+                val rs = Step("${s.label} (redo)", Role.NORMAL)
+                val again = submit(rs, capture(Step(s.label, Role.NORMAL)))
+                val r = await(again.future).getOrElse { throw IllegalStateException("Sweep ${s.label} could not be analyzed, twice: ${it.javaClass.simpleName}: ${it.message}", it) }
+                results[j] = r; extra[rs.label] = r.analysisMs; redone += s.label
+            }
+            return assemble(name, isMlp, n, compressionCheck, check, jobs, results, redone, extra, fitRangeHz).let { if (side == null) it else it.copy(name = name0, side = side) }
+        } catch (e: MeasurementCancelled) {
+            if (check) logCompressionBeforeStop(name, jobs, fitRangeHz)
+            throw e
+        } finally {
+            worker?.shutdown()
+        }
+    }
+
+    /**
+     * v0.2.8: a spot stopped after the compression check's three sweeps (1, 1b, 1c) were captured would lose that result with the
+     * spot. Judge it from the analyses that finished and write it to the event log (it goes into the saved session's log and the
+     * export). Best effort: nothing is judged when a sweep was not analyzed before the stop. Never throws.
+     */
+    private fun logCompressionBeforeStop(name: String, jobs: List<Job>, fitRangeHz: Pair<Double, Double>) {
+        try {
+            // The worker logs "analyzed sweep ..." just before it returns the result and completes the future, so a stop that comes
+            // right after that line can reach here a few microseconds early: give an analysis that is already under way a short grace
+            // (1.5 s) instead of judging it "not analyzed". Never waits for a sweep whose analysis has not started.
+            fun done(label: String) = jobs.firstOrNull { it.step.label == label }?.future?.takeIf { !it.isCancelled }
+                ?.let { f -> runCatching { if (f.isDone) f.get() else f.get(1500, java.util.concurrent.TimeUnit.MILLISECONDS) }.getOrNull() }
+            val first = done("1"); val repeat = done("1b"); val quiet = done("1c")
+            if (first == null || repeat == null || quiet == null) {
+                if (jobs.any { it.step.label == "1c" }) progress("$name: stopped; the compression check's sweeps were captured but not all analyzed, so compression was not judged")
+                return
+            }
+            val r1 = first.result.response
+            val c = CompressionCheck.judge(r1, repeat.result.response, quiet.result.response, fitRangeHz.first, fitRangeHz.second, range = UsableRange.find(r1.freqHz, r1.levelDb))
+            progress("$name: stopped; the compression check had finished: ${c.logText()}")
+        } catch (_: Exception) { /* a log line only */ }
+    }
+
+    private fun assemble(
+        name: String, isMlp: Boolean, n: Int, wanted: Boolean, check: Boolean, jobs: List<Job>, results: Array<SweepCapture?>,
+        redone: Set<String>, extra: Map<String, Long>, fitRangeHz: Pair<Double, Double>,
+    ): PositionResult {
+        val normal = jobs.indices.filter { jobs[it].step.role == Role.NORMAL }
+        val caps = normal.map { results[it]!! }
+        fun byRole(r: Role) = jobs.indices.firstOrNull { jobs[it].step.role == r }?.let { results[it] }
+        val repeat = byRole(Role.REPEAT); val quiet = byRole(Role.QUIET)
+        val spot = SpotAverage.average(caps.map { it.result })
+        val warnings = spot.warnings.toMutableList()
+        warnings += (caps + listOfNotNull(repeat, quiet)).mapNotNull { it.cleanupWarning }.distinct()
+        val clipped = caps.sumOf { it.result.clippedSamples }
+        if (clipped > 0) warnings += "The mic clipped ($clipped samples) in this spot: lower the volume or the mic gain and measure the spot again."
+        val dist = spot.usedIndices.mapNotNull { caps[it].distortion }.takeIf { it.isNotEmpty() }?.let { DistortionResult.average(it) }
+        val comp: CompressionResult? = when {
+            !wanted -> null
+            !check -> CompressionResult.notRun(CompressionStatus.SKIPPED, CompressionResult.SKIPPED_TEXT)
+            repeat == null || quiet == null -> CompressionResult.notRun(CompressionStatus.NOT_JUDGED, "A sweep of the compression check could not be analyzed, so compression was not judged")
+            "1" in redone -> CompressionResult.notRun(CompressionStatus.NOT_JUDGED, "Sweep 1 had to be measured again after the mic was nudged, so compression was not judged")
+            else -> CompressionCheck.judge(
+                caps[0].result.response, repeat.result.response, quiet.result.response, fitRangeHz.first, fitRangeHz.second,
+                range = UsableRange.find(spot.response.freqHz, spot.response.levelDb),
+            )
+        }
+        comp?.let { c -> progress("$name: compression check: ${c.logText()}") }
+        val ms = LinkedHashMap<String, Long>()
+        for (j in jobs.indices) results[j]?.let { ms[jobs[j].step.label] = it.analysisMs }
+        ms.putAll(extra)
+        // v0.2.7: one timing row per sweep, in the order they were played (a redone sweep carries its "(redo)" label)
+        val timing = jobs.indices.mapNotNull { results[it]?.timing }
+        val byLevel = timing.filter { !it.found }.map { it.sweep }
+        if (byLevel.isNotEmpty()) warnings += "The timing reference was not heard in sweep${if (byLevel.size > 1) "s" else ""} ${byLevel.joinToString(", ")}: " +
+            "placed by the sound level instead (less exact), clock offset not measured. Check that the speaker plays ${DisplayFmt.hzRange(TimingReference.F1_HZ, TimingReference.F2_HZ)}."
+        return PositionResult(
+            name, isMlp, MeasureMode.SWEEP_SPOTS, spot.response, caps.map { it.result.response }, spot, warnings,
+            toDb(caps.maxOf { it.result.peakAbs }), clipped, caps.map { it.noiseRmsDbfs }.average(),
+            caps.map { it.signalRmsDbfs }.average(), caps.map { it.latencyMs }.average().toLong(),
+            distortion = dist, silences = caps.mapNotNull { it.silence }, quietSweep = quiet?.result?.response, compression = comp,
+            preRollSec = PRE_ROLL_SEC, repeatSweep = repeat?.result?.response, analysisMs = ms, timing = timing, highPass = sessionHighPass, otherEq = sessionOtherEq,
+        )
+    }
+
+    /** About how long sweeps 1, 1b and 1c take together: pre-roll, Music Assistant's start, the sound, the tail and the stop, three times. */
+    private fun holdSeconds(): Int {
+        val perSweep = PRE_ROLL_SEC + START_ESTIMATE_SEC + stimuli.referenced.durationSec + CAPTURE_TAIL_SEC + STOP_ESTIMATE_SEC
+        return (Math.round(3 * perSweep / 5.0) * 5).toInt()
+    }
+
+    private fun nudgePause(name: String, ms: Long) {
+        progress("$name: nudge the mic a few inches now (next sweep in ${ms / 1000}\u00A0s)"); sleepCancellable(ms)
+    }
+
+    // ---------------------------------------------------------------- moving mic
+
+    /**
+     * Moving mic (REW RTA method): play the hosted periodic pink noise, feed the capture from the detected onset into core's
+     * MovingMicAccumulator (BH7, 87.5 % overlap, power average, first 3 periods dropped) until [seconds] are integrated.
+     * [onProgress] gets the integrated seconds.
+     */
+    fun measureMovingMic(
+        playerId: String, name: String, isMlp: Boolean, seconds: Double, cal: MicCal?,
+        /** v0.3.1 Individual: the side the noise plays on (the -L / -R pink-noise file); null = mono / both sides. */
+        side: Side? = null,
+        onProgress: (Double) -> Unit = {},
+    ): PositionResult = withRedo(playerId, "the moving-mic capture") {
+        captureMovingMic(playerId, name, isMlp, seconds, cal, onProgress, side)
+    }
+
+    private fun captureMovingMic(
+        playerId: String, name: String, isMlp: Boolean, seconds: Double, cal: MicCal?,
+        onProgress: (Double) -> Unit, side: Side? = null,
+    ): PositionResult = guarded(playerId) { guard ->
+        val pinkUrl = stimuli.urls(side?.layout ?: StimulusLayout.MONO).pink
+        analysisStimulus()
+        val fs = input.sampleRate
+        // v0.3.1: the analyser's FFT is one period of the played noise, so a capture at another rate is converted to the played rate first
+        val playFs = stimuli.playRate
+        val toPlay = if (fs != playFs) app.roomeq.android.core.analysis.RateConverter(fs, playFs) else null
+        val stream = toPlay?.Stream()
+        if (toPlay != null) progress("The microphone records at ${NativeRate.khz(fs)} and the noise plays at ${NativeRate.khz(playFs)}: the capture is converted to ${NativeRate.khz(playFs)} for the analyser")
+        val acc = MovingMicAccumulator(stimuli.pinkPeriod, playFs)
+        val buf = CaptureBuffer((fs * (stimuli.pinkFileSeconds + 15)).toInt())
+        val player = playerFor(playerId)
+        var preEnd: Int; var onset: Int; var noise: Double
+        val warnings = mutableListOf<String>()
+        var cleanupWarning: String? = null
+        input.start(buf::append)
+        progress("Mic started (${DisplayFmt.hz(fs.toDouble())}); recording ${DisplayFmt.sec(PRE_ROLL_SEC)} of room noise before the sound")
+        try {
+            waitSamples(buf, (PRE_ROLL_SEC * fs).toInt())
+            preEnd = buf.size
+            noise = buf.rmsDb(0, preEnd)
+            playStimulus(player, pinkUrl)
+            val queue = awaitPlaying(playerId, pinkUrl, guard)
+            onset = waitForOnset(buf, preEnd, noise)
+            checkStream(playerId, pinkUrl, guard, queue)
+            progress("$name: test sound heard - move the mic slowly around the listening area")
+            var fed = onset
+            val deadline = onset + ((stimuli.pinkFileSeconds - 3.0) * fs).toLong()
+            while (acc.secondsIntegrated < seconds) {
+                checkCancel()
+                clock.sleep(100)
+                val end = buf.size
+                if (end > fed) { val x = buf.copy(fed, end); acc.feed(stream?.feed(x) ?: x); fed = end }
+                onProgress(acc.secondsIntegrated)
+                if (fed >= deadline) { warnings += "Stopped at the end of the pink-noise file."; break }
+                // the noise must still be playing: last 0.5 s well above the room noise
+                if (fed - onset > fs * 2 && buf.rmsDb(fed - fs / 2, fed) < noise + 10) {
+                    throw NoSignalException("The test sound stopped after ${DisplayFmt.sec((fed - onset).toDouble() / fs)} (playback ended or the speaker went quiet).")
+                }
+                // a volume change or a mute during the minute of noise is caught by the player_updated events (see guarded); stop
+                // integrating early rather than average a disturbed minute
+                guard.disturbance?.let { throw CaptureDisturbedException(it) }
+            }
+            progress("Capture done: ${DisplayFmt.sec(acc.secondsIntegrated)} of pink noise integrated")
+            guard.observe(conn.player(playerId), "after the capture")
+        } finally {
+            input.stop()
+            cleanupWarning = stopAndClear(player)
+        }
+        guard.disturbance?.let { throw CaptureDisturbedException(it) }
+        rateLocked = true
+        cleanupWarning?.let { warnings += it }
+        val raw = acc.response(cal) ?: throw NoSignalException("No analysis frames were collected.")
+        // v0.2.5: per-RTA-band SNR from the 3 s captured before the pink noise started, through the same analyser (no dropped periods)
+        val noiseAcc = MovingMicAccumulator(stimuli.pinkPeriod, playFs, dropInitialPeriods = 0)
+        noiseAcc.feed(buf.copy(0, preEnd).let { x -> toPlay?.convert(x) ?: x })
+        val noiseResp = noiseAcc.response(cal)
+        val resp = if (noiseResp != null) raw.copy(snrDb = MovingMicAccumulator.snrDb(raw, noiseResp)) else raw
+        if (noiseResp == null) warnings += "The room-noise recording before the pink noise was too short to work out the SNR, so this spot is combined as if its SNR were good."
+        if (acc.clipCount > 0) warnings += "The mic clipped (${acc.clipCount} samples): lower the volume or the mic gain and measure again."
+        val sig = buf.rmsDb(onset, buf.size)
+        PositionResult(
+            name, isMlp, MeasureMode.MOVING_MIC, resp, emptyList(), null, warnings, toDb(acc.peakAbs), acc.clipCount,
+            noise, sig, ((onset - preEnd).toLong() * 1000) / fs, preRollSec = PRE_ROLL_SEC, highPass = sessionHighPass, otherEq = sessionOtherEq, side = side,
+        )
+    }
+
+    // ---------------------------------------------------------------- helpers
+
+    /**
+     * Runs one capture with the two redo rules, each allowed once: a broken connection ([withConnectionRetry]) and a speaker that
+     * changed under the capture (volume, mute: [CaptureDisturbedException]). Anything else ends the measurement.
+     */
+    private fun <T> withRedo(playerId: String, what: String, capture: () -> T): T {
+        try {
+            return withConnectionRetry(playerId, what, capture)
+        } catch (e: Exception) {
+            if (e !is CaptureDisturbedException && e !is CaptureGapException) throw e
+            checkCancel()
+            progress("Discarding this capture: ${e.message}")
+            progress("Redo: the queue was stopped and cleared; letting the room go quiet for ${REDO_SETTLE_MS / 1000}\u00A0s, then doing $what once more")
+            redoReason = e.message
+            sleepCancellable(REDO_SETTLE_MS)
+            try {
+                return withConnectionRetry(playerId, what, capture)
+            } catch (again: CaptureDisturbedException) {
+                progress("Discarding this capture again: ${again.message}")
+                throw CaptureDisturbedException("${again.message}. This happened on two tries in a row: leave the speaker's volume and mute alone while it measures.")
+            } catch (again: CaptureGapException) {
+                progress("Discarding this capture again: ${again.message}")
+                throw CaptureGapException("${again.message}. The microphone lost samples on two tries in a row: keep the app on screen while it measures, close other apps, and try again.")
+            } finally { redoReason = null }
+        }
+    }
+
+    /**
+     * Runs one capture. If Music Assistant's connection breaks during it (closed by the server, dropped, no answer in time):
+     * the capture was already aborted (mic stopped, queue stop+clear attempted in its finally), so reconnect, stop and clear
+     * the queue again, and do the capture ONCE more from the start. A second failure, or a failure to reconnect, propagates.
+     * Only connection failures are retried here: a server error, no sound at the mic or a user stop end the measurement as before.
+     */
+    private fun <T> withConnectionRetry(playerId: String, what: String, capture: () -> T): T {
+        try {
+            return capture()
+        } catch (e: MaConnectionException) {
+            if (!conn.canReconnect) throw e
+            checkCancel()
+            progress("Connection to Music Assistant failed during $what: ${e.message}")
+            progress("Reconnecting, then stopping and clearing the queue of $playerId")
+            conn.connected()
+            conn.stop(playerId)
+            conn.clearQueue(playerId)
+            progress("Queue stopped and cleared; letting the room go quiet for ${REDO_SETTLE_MS / 1000}\u00A0s, then doing $what once more")
+            sleepCancellable(REDO_SETTLE_MS)   // the aborted attempt's sound must not end up in the redo's noise pre-roll
+            return capture()
+        }
+    }
+
+    /**
+     * Reads the speaker and its DSP config right before a capture and watches the speaker until the capture is over: the reads
+     * before, while the sound starts and after, plus the player_updated events the open socket delivers anyway. A volume change or
+     * a mute marks the guard; the capture then throws [CaptureDisturbedException] and is done again. A speaker that is muted, or whose
+     * volume is not the one the user confirmed for the session, stops the measurement instead (nothing to redo).
+     */
+    private fun <T> guarded(playerId: String, body: (CaptureGuard) -> T): T {
+        progress("Reading ${playerName ?: playerId} and its DSP before the capture")
+        val before = conn.player(playerId)
+        playerName = before.name
+        requirePlayable(before)
+        requireSessionVolume(before)
+        val queue0 = conn.queue(playerId)
+        requireRepeatOff(before.name, queue0)
+        val dspNow = conn.getDsp(playerId)
+        requireSessionHighPass(before.name, playerId, dspNow)
+        val guard = CaptureGuard(before, dspNow, StreamCheck.currentItemId(queue0))
+        progress("Before the capture: volume ${DisplayFmt.volume(before.volumeText)}${if (before.volumeMuted == true) " (muted)" else ""}, ${before.playbackState ?: "state unknown"}")
+        val listener: (JsonObject) -> Unit = { o ->
+            if ((o["event"] as? JsonPrimitive)?.contentOrNull == "player_updated" && (o["object_id"] as? JsonPrimitive)?.contentOrNull == playerId) {
+                (o["data"] as? JsonObject)?.let { guard.observeEvent(it) }
+            }
+        }
+        conn.addEventListener(listener)
+        try {
+            return body(guard)
+        } finally {
+            conn.removeEventListener(listener)
+        }
+    }
+
+    /**
+     * play_media returned; now wait (up to [PLAYING_TIMEOUT_MS], Music Assistant itself waits up to 5 s in play_media) until the
+     * player reports `playing` and our command did not just get ignored. Without the second part an announcement is mistaken for the
+     * sweep: Music Assistant ignores queue commands while one plays and only logs a warning (server queue_loader.py:738-743), the
+     * player is "playing" the announcement, and the mic would measure that. This is the guard against an announcement: the app cannot
+     * ask for one (the flag is not on the API). The command counts as ignored when the queue MA reports has no current item although
+     * play_media returned (an accepted command sets it), or when its current item is still the one it had before play_media and is
+     * not named like the test sound. A new item is accepted whatever it is called; a queue MA does not know at all proves nothing.
+     * Returns the queue as last read.
+     */
+    private fun awaitPlaying(playerId: String, url: String, guard: CaptureGuard): JsonObject? {
+        val fileName = url.substringBefore('?').substringAfterLast('/')
+        val speaker = playerName ?: playerId
+        val t0 = clock.nowMs()
+        progress("Waiting for Music Assistant to report $speaker playing the test sound")
+        var player: MaPlayer
+        var queue: JsonObject?
+        while (true) {
+            checkCancel()
+            player = conn.player(playerId)
+            guard.observe(player, "while the sound starts")
+            queue = conn.queue(playerId)
+            val ours = StreamCheck.queueItemIs(queue, fileName)
+            val itemId = StreamCheck.currentItemId(queue)
+            // MA sets queue.current_item before play_media returns (server player_queues/controller.py:2260-2261) and changes nothing during an
+            // announcement (queue_loader.py:741-743): a queue that MA reports with no current item after play_media did not take the command
+            // (a queue MA does not know at all, queue == null, still proves nothing)
+            val ignored = (queue != null && itemId == null) || (ours == false && itemId == guard.beforeItemId)
+            if (player.playbackState == "playing" && !ignored) {
+                progress("Music Assistant reports $speaker playing after ${DisplayFmt.sec((clock.nowMs() - t0) / 1000.0)}")
+                return queue
+            }
+            if (clock.nowMs() - t0 >= PLAYING_TIMEOUT_MS) break
+            clock.sleep(POLL_MS)
+        }
+        val msg = if (player.playbackState != "playing") "Music Assistant did not start playing on $speaker (an announcement, or the file could not be fetched)"
+        else if (queue != null && StreamCheck.currentItemId(queue) == null) "Music Assistant reports $speaker playing, but its queue has no current item: the queue did not take the command (an announcement, or another source took over)"
+        else "Music Assistant is playing something else on $speaker ('${StreamCheck.currentItemName(queue) ?: "?"}'), not the test sound: the queue did not take the command (an announcement, or another source took over)"
+        progress("$msg [player ${player.playbackState ?: "state unknown"} after ${PLAYING_TIMEOUT_MS / 1000}\u00A0s]")
+        throw PlaybackNotStartedException(msg)
+    }
+
+    /**
+     * After the test sound is playing and heard: read what Music Assistant reports about its stream (see [StreamCheck]), keep it for
+     * the export, and stop the measurement when MA alters the test sound or runs a DSP plan other than the saved one. Done for the
+     * first stimulus of a session and again for the first one after every DSP change (Apply, undo, a preset, this app's EQ switched
+     * off or on): the check is remembered together with a digest of the DSP config it ran under. `audio_processing` is null until the
+     * stream runs, so the queue is read again every [POLL_MS] for up to [AUDIO_PROCESSING_WAIT_MS] while the sound plays. If it never
+     * attaches the result is UNVERIFIED (exported, shown on the result screen). Music Assistant swallows an error while it builds the
+     * DSP plan and then plays WITHOUT DSP (server providers/sendspin/playback.py:1234-1236), and audio_processing stays null: so when
+     * the saved DSP is on with at least one filter MA would keep, the measurement does not go on silently: [StreamUnconfirmedException]
+     * stops it and the user decides (Stop, or "Measure anyway", which [acceptUnverifiedStream] records for the export and the result
+     * screen). With the saved DSP off, the UNVERIFIED note is all there is. A read that fails does not stop the measurement; it is
+     * noted and tried again next capture.
+     */
+    private fun checkStream(playerId: String, url: String, guard: CaptureGuard, firstQueue: JsonObject?) {
+        val dspKey = JsonCanon.digest(guard.dspConfig, setOf("preset_id"))
+        if (streamChecked && checkedDspKey == dspKey) return
+        val speaker = playerName ?: playerId
+        progress("Stream check: reading what Music Assistant reports about the test sound on $speaker")
+        var queue = firstQueue
+        // after "Measure anyway", or after two checks that never saw it, one plain read instead of the wait
+        val patient = measureAnyway == null && unverifiedStreak < 2
+        val deadline = clock.nowMs() + AUDIO_PROCESSING_WAIT_MS
+        try {
+            if (!patient) queue = conn.queue(playerId)
+            while (patient && !StreamCheck.hasAudioProcessing(queue) && clock.nowMs() < deadline) {
+                clock.sleep(POLL_MS)
+                checkCancel()
+                queue = conn.queue(playerId)
+            }
+        } catch (e: MaException) {
+            val why = "could not read the queue: ${e.javaClass.simpleName}: ${e.message}"
+            streamCheck = StreamCheckResult.unread(url, why)
+            // the same blind spot as a stream that reports nothing: with the saved DSP on, the user decides
+            val kept = StreamCheck.expectedKeptFilters(DspExpectation(guard.dspConfig, null, sessionKind))
+            if (kept > 0 && measureAnyway == null) {
+                progress("Stream check: $why; the saved DSP is on, so the measurement stops and asks")
+                throw StreamUnconfirmedException(StreamCheck.unconfirmedMessage(speaker, kept, sessionKind, why), streamCheck!!)
+            }
+            progress("Stream check could not read the queue (${e.javaClass.simpleName}: ${e.message}); measuring goes on, the check is repeated next capture")
+            return
+        }
+        // read-only: guard.dspConfig was read before the capture and may be older than a save in flight, so it must not settle a pending record
+        val oursIdx = editor.locate(playerId, guard.dspConfig, resolve = false)
+        val ours = oursIdx?.let { editor.filters(guard.dspConfig).getOrNull(it) as? JsonObject }
+        val hpIdx = editor.locateHp(playerId, guard.dspConfig, resolve = false)
+        val hpFilter = if (sessionHighPass != null) hpIdx?.let { editor.filters(guard.dspConfig).getOrNull(it) as? JsonObject } else null
+        val expectation = DspExpectation(guard.dspConfig, ours, sessionKind, hp = hpFilter, hpExpected = sessionHighPass != null)
+        val r = StreamCheck.evaluate(queue, url, speaker, expectation, playerId, expectedRate = stimuli.playRate)
+        streamCheck = r
+        r.filtersLine()?.let { progress(it) }
+        progress("Stream check: ${r.line()}")
+        // v0.3.1: never measure silently through Music Assistant's resampler
+        val rc = r.rate
+        if (r.verdict != StreamVerdict.STOP && rc != null && rc.resampled) {
+            if (resampleAccepted == null) {
+                progress("Stream check: Music Assistant resampled the test sound (${rc.text()}); the measurement stops and asks")
+                throw StreamResampledException(resampledMessage(speaker, rc), r, rc)
+            }
+            progress("Stream check: resampled by Music Assistant, measuring anyway as you chose")
+        }
+        when (r.verdict) {
+            StreamVerdict.STOP -> throw StreamCheckException(StreamCheck.stopMessage(r, speaker), r)
+            StreamVerdict.OK -> { streamChecked = true; checkedDspKey = dspKey; unverifiedStreak = 0 }
+            StreamVerdict.UNVERIFIED -> {
+                unverifiedStreak++
+                val kept = StreamCheck.expectedKeptFilters(expectation)
+                // a queue MA does not know at all (null) says nothing about DSP; a known queue whose stream reports no DSP plan does
+                if (queue != null && !StreamCheck.dspPlanReported(queue, playerId) && kept > 0) {
+                    if (measureAnyway == null) throw StreamUnconfirmedException(StreamCheck.unconfirmedMessage(speaker, kept, sessionKind, null), r)
+                    progress("Stream check: not confirmed, measuring anyway as you chose")
+                }
+            }
+        }
+    }
+
+    /**
+     * The user chose "Measure anyway" after [e]: the rest of the session measures without confirmation that the speaker's EQ is in the
+     * path. Recorded in [measureAnyway] (export, result screen) and in the events.
+     */
+    fun acceptUnverifiedStream(e: StreamUnconfirmedException) {
+        if (e is StreamResampledException) {
+            resampleAccepted = e.rate.text()
+            progress("Measure anyway chosen: the session goes on through Music Assistant's resampler (${e.rate.text()})")
+            return
+        }
+        measureAnyway = e.message
+        progress("Measure anyway chosen: the session goes on without confirmation of how Music Assistant processes the test sound")
+    }
+
+    /** v0.3.1: the plain-words stop message for a resampled test sound, with what MA did and the two ways on. */
+    private fun resampledMessage(speaker: String, rc: RateCheck): String {
+        val k = NativeRate::khz
+        val fix = rc.suggested?.let { s ->
+            if (rateLocked) "This session is measured at ${k(rc.generated)}, so start a new session to measure at ${k(s)}, or measure anyway."
+            else "Choose ${k(s)} for the test sounds (the rate Music Assistant sends $speaker), or measure anyway."
+        } ?: "Measure anyway, or check $speaker's sample-rate settings in Music Assistant."
+        return "Music Assistant resampled the test sound for $speaker: ${rc.text()}. A measurement through a resampler is not exact. $fix"
+    }
+
+    private fun playStimulus(player: StimulusPlayer, url: String) {
+        progress("Starting the test sound: $url")
+        player.play(url)
+        progress("Test sound requested: $url")
+    }
+
+    /**
+     * Stops playback and clears the queue; never throws (a capture that worked must not be lost over a failed clean-up).
+     * Returns a warning for the position's result when it failed (null when it worked): the test sound may still be queued.
+     */
+    private fun stopAndClear(player: StimulusPlayer): String? {
+        progress("Stopping playback and clearing the queue")
+        return runCatching { player.stopAndClear() }.fold(
+            onSuccess = { progress("Queue stopped and cleared"); null },
+            onFailure = {
+                progress("Could not stop/clear the queue: ${it.javaClass.simpleName}: ${it.message}")
+                "The queue could not be stopped and cleared after a test sound (${it.javaClass.simpleName}: ${it.message}). " +
+                    "Check the speaker: a test sound may still be queued and start on the next Play."
+            },
+        )
+    }
+
+    /**
+     * v0.3.1: the sweep at the mic's rate for the speaker's rate (the same when they match).
+     * @throws CaptureRateTooLowException when the mic's rate cannot hold the sweep's top frequency.
+     */
+    private fun analysisStimulus(): AnalysisStimulus {
+        check(input.sampleRate > 0) { "The microphone is not open (no sample rate)." }
+        return stimuli.analysis(input.sampleRate)
+    }
+
+    private fun sleepCancellable(ms: Long) {
+        var left = ms
+        while (left > 0) { checkCancel(); val s = minOf(100L, left); clock.sleep(s); left -= s }
+    }
+
+    private fun waitSamples(buf: CaptureBuffer, n: Int, timeoutMs: Long = 120_000) {
+        val t0 = clock.nowMs()
+        var last = buf.size; var lastChange = t0
+        while (buf.size < n) {
+            checkCancel()
+            clock.sleep(20)
+            val now = clock.nowMs()
+            if (buf.size != last) { last = buf.size; lastChange = now }
+            if (now - lastChange > 3_000) throw NoSignalException("The microphone stopped delivering audio.")
+            if (now - t0 > timeoutMs) throw NoSignalException("Timed out waiting for audio.")
+        }
+    }
+
+    /** First block after [from] whose RMS is >= noise + [ONSET_DB] (and above -100 dBFS). */
+    private fun waitForOnset(buf: CaptureBuffer, from: Int, noiseDb: Double): Int {
+        val win = 2048
+        var i = from
+        val t0 = clock.nowMs()
+        val threshold = maxOf(noiseDb + ONSET_DB, -100.0)
+        val fs = input.sampleRate
+        while (true) {
+            checkCancel()
+            while (i + win <= buf.size) {
+                val level = buf.rmsDb(i, i + win)
+                if (level >= threshold) {
+                    progress("Sound detected ${DisplayFmt.sec((i - from).toDouble() / fs)} after the play command (${DisplayFmt.dbfs(level)}; room noise ${DisplayFmt.dbfs(noiseDb)})")
+                    return i
+                }
+                i += win / 2
+            }
+            if (clock.nowMs() - t0 > ONSET_TIMEOUT_MS) {
+                progress("No sound within ${DisplayFmt.sec(ONSET_TIMEOUT_MS / 1000.0)} after the play command (room noise ${DisplayFmt.dbfs(noiseDb)}, detection threshold ${DisplayFmt.dbfs(threshold)})")
+                throw NoSignalException(
+                    "No test sound reached the mic within ${ONSET_TIMEOUT_MS / 1000}\u00A0s. Check that the test-sound link works " +
+                        "(${(stimuli.lastSweepUrl() ?: "").substringBefore('?')}), the speaker volume, and that the right speaker is picked.",
+                )
+            }
+            clock.sleep(20)
+        }
+    }
+
+    companion object {
+        /** Room noise recorded before every test sound and used for the SNR (user request: 2-3 s; was 1 s up to v0.2.4). */
+        const val PRE_ROLL_SEC = 3.0
+        const val ONSET_DB = 10.0
+        const val ONSET_TIMEOUT_MS = 20_000L
+        /** v0.2.7: how long after the sound is detected the capture waits before looking for the timing reference (it is 0.7 s long). */
+        const val REF_WAIT_SEC = 2.0
+        /** v0.2.7: recorded after the second timing reference (its reflections). */
+        const val CAPTURE_TAIL_SEC = 0.25
+
+        /** v0.2.7: about how long a sweep records after its timing reference was found (the step checklist's countdown only). */
+        fun recordSecondsAfterReference(st: StimulusSet): Double {
+            val l = st.referenced
+            return (l.spacing + l.reference.size).toDouble() / l.sampleRate + CAPTURE_TAIL_SEC - REF_WAIT_SEC
+        }
+        const val REDO_SETTLE_MS = 2_000L
+        /** How long after play_media Music Assistant may take to report the player playing (play_media itself waits up to 5 s). */
+        const val PLAYING_TIMEOUT_MS = 6_000L
+        /** How long the stream check waits for streamdetails.audio_processing to attach while the sound plays (the sweep is 6.5 s long). */
+        const val AUDIO_PROCESSING_WAIT_MS = 5_000L
+        const val POLL_MS = 300L
+        /** Used for "hold the mic still ... (about N s)" only: Music Assistant's start (a sweep's "sound detected" is about 2 s after play) and the stop. */
+        const val START_ESTIMATE_SEC = 2.0
+        const val STOP_ESTIMATE_SEC = 1.0
+        const val WORKER_PREFIX = "roomeq-analysis-"
+        /** v0.3.1: a sweep whose timing references measure a clock offset beyond this (ppm) lost samples (real clocks are within +-100). */
+        const val CHIRP_PPM_LIMIT = 250.0
+        /** v0.3.1: ... or one this far (ppm) from the median of the session's earlier sweeps (Speaker 2 0.3.0.1 spread -9 to +17 ppm). */
+        const val CHIRP_PPM_DEVIATION = 60.0
+        fun toDb(a: Double) = if (a > 0) 20 * log10(a) else -200.0
+    }
+}

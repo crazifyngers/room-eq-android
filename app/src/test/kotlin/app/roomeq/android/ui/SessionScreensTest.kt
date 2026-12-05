@@ -1,0 +1,289 @@
+package app.roomeq.android.ui
+
+import android.app.Activity
+import android.content.Intent
+import android.os.Looper
+import android.view.View
+import android.view.ViewGroup
+import android.widget.TextView
+import app.roomeq.android.HomeActivity
+import app.roomeq.android.SessionActivity
+import app.roomeq.android.engine.SavedSession
+import app.roomeq.android.engine.appliedNodeId
+import app.roomeq.android.ma.HighPass
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.Robolectric
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.android.controller.ActivityController
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+import org.robolectric.shadows.ShadowDialog
+
+/**
+ * v0.2.9: the session in its four screens, opened as the activity opens them: screenshots of every screen and sheet (light and dark) and the
+ * navigation: the bottom bar, a spot to its results, the tree to a node and back, the sheets, and that a saved session opens the same screens.
+ * Nothing here reaches Music Assistant (preview mode).
+ */
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = [35])
+class SessionScreensTest {
+    @Test @Config(qualifiers = "w412dp-h915dp-notnight-420dpi") fun shotsLight() = shots("light")
+    @Test @Config(qualifiers = "w412dp-h915dp-night-420dpi") fun shotsDark() = shots("dark")
+
+    private val controllers = ArrayList<ActivityController<SessionActivity>>()
+    private fun settle() = shadowOf(Looper.getMainLooper()).idle()
+
+    private fun live(id: String = "up_living", name: String = "Living Room"): SessionActivity {
+        val i = Intent(RuntimeEnvironment.getApplication(), SessionActivity::class.java).putExtra(HomeActivity.EXTRA_PREVIEW, true).putExtra("player_id", id).putExtra("name", name)
+        val c = Robolectric.buildActivity(SessionActivity::class.java, i); controllers += c
+        return c.setup().get().also { settle() }
+    }
+
+    private fun saved(configure: (SavedSession) -> Unit = {}): SessionActivity {
+        val i = Intent(RuntimeEnvironment.getApplication(), SessionActivity::class.java).putExtra(HomeActivity.EXTRA_PREVIEW, true).putExtra("id", "s3")
+        val c = Robolectric.buildActivity(SessionActivity::class.java, i); controllers += c
+        val a = c.setup().get()
+        val (s, out) = Fake.savedSession(); configure(s)
+        a.previewSaved(s, out); settle()
+        return a
+    }
+
+    /** v0.3.1 part 4: the More menu carries Export, Export to... and a red Delete session that asks first, then removes the saved file and leaves. */
+    @Test @Config(qualifiers = "w412dp-h915dp-notnight-420dpi") fun menuHasExportAndDeleteSession() {
+        val a = saved()
+        val sid = a.sessionRecord!!.id
+        app.roomeq.android.AppState.sessionStore.save(a.sessionRecord!!)
+        assertEquals(1, app.roomeq.android.AppState.sessionStore.list().count { it.id == sid })
+        // v0.3.1 part 5: the session's own ⋯ (header) on every screen, also on a curve's page; the curve's ⋯ no longer exports
+        for (k in listOf("setup", "measure", "results", "curves")) {
+            tapBar(a, k); tap(a, "header-menu")
+            val t = text(dialogRoot()); assertTrue("$k: $t", t.contains("Export session") && t.contains("Delete session"))
+            ShadowDialog.getLatestDialog().dismiss(); settle()
+        }
+        val firstNode = run { ShotKit.layout(a.shellView.root, a.resources.displayMetrics.widthPixels, a.resources.displayMetrics.heightPixels); ShotKit.find(a.shellView.root) { (it.tag as? String)?.startsWith("node-") == true }!!.tag as String }
+        tap(a, firstNode); tap(a, "menu")
+        assertFalse(text(dialogRoot()), text(dialogRoot()).contains("Export session"))
+        ShadowDialog.getLatestDialog().dismiss(); settle()
+        tap(a, "header-menu")
+        val labels = text(dialogRoot())
+        assertTrue(labels, labels.contains("Export session") && labels.contains("Export to\u2026") && labels.contains("Delete session"))
+        val del = ShotKit.tagged(dialogRoot(), "menu-delete-session")
+        assertEquals("the delete item is red", Pal.of(a).danger, ((del as ViewGroup).getChildAt(0) as TextView).currentTextColor)
+        del.performClick(); settle()
+        val d = text(dialogRoot())
+        assertTrue(d, d.contains("Delete this session?") && d.contains("This can't be undone") && d.contains("The speaker's EQ is not changed"))
+        assertEquals("asking deletes nothing", 1, app.roomeq.android.AppState.sessionStore.list().count { it.id == sid })
+        ShotKit.find(dialogRoot()) { it is TextView && it.text.toString() == "Delete" }!!.performClick(); settle()
+        assertEquals("the saved file is gone", 0, app.roomeq.android.AppState.sessionStore.list().count { it.id == sid })
+        assertTrue("the session screen closed", a.isFinishing)
+        done()
+    }
+
+    /** v0.3.1 part 4: the export of a reopened saved session is the measurement's log, then a marker, then this opening; the calibration is the one stored. */
+    @Test @Config(qualifiers = "w412dp-h915dp-notnight-420dpi") fun exportOfAReopenedSessionKeepsItsMeasurement() {
+        val stored = listOf("6:58:47 PM session opened: Living Room (up_living), RAW, app v0.3.1, screen kept on",
+            "6:58:50 PM Test sounds: started the https server at 192.0.2.10 (private network)",
+            "7:01:10 PM Spot 1 (MLP) done: signal -24.5 dBFS, noise -71.2 dBFS, peak -9.8 dBFS, clipped 0",
+            "7:20:00 PM Test sounds: server stopped (22 requests served, 0 connections refused)")
+        val a = saved { it.log = stored; it.streamLine = "Stream check: OK: sound effect, DSP enabled with 2 filters, 48 kHz" }
+        val txt = a.exportText()!!
+        val o = kotlinx.serialization.json.Json.parseToJsonElement(txt) as kotlinx.serialization.json.JsonObject
+        fun str(k: String) = (o[k] as kotlinx.serialization.json.JsonPrimitive).content
+        assertTrue(str("calibration"), str("calibration").startsWith("calibration.txt"))
+        assertTrue(str("stream_text").startsWith("Stream check: OK"))
+        val ev = (o["events"] as kotlinx.serialization.json.JsonArray).map { (it as kotlinx.serialization.json.JsonPrimitive).content }
+        assertEquals(stored, ev.take(stored.size))
+        assertEquals(app.roomeq.android.engine.REOPENED_MARKER, ev[stored.size])
+        assertTrue(ev.last().contains("session export requested"))
+        assertEquals(2, (o["serving_log"] as kotlinx.serialization.json.JsonArray).size)
+        val rec = o["measurement_record"] as kotlinx.serialization.json.JsonObject
+        assertEquals("saved session, reopened", (rec["source"] as kotlinx.serialization.json.JsonPrimitive).content)
+        done()
+    }
+
+    private fun done() { controllers.forEach { runCatching { it.pause().stop().destroy() } }; controllers.clear() }
+
+    private fun all(v: View, f: (View) -> Boolean): List<View> = (if (f(v)) listOf(v) else emptyList()) +
+        ((v as? ViewGroup)?.let { g -> (0 until g.childCount).flatMap { all(g.getChildAt(it), f) } } ?: emptyList())
+    private fun text(v: View): String = (if (v is TextView) v.text.toString() + "\n" else "") + ((v as? ViewGroup)?.let { g -> (0 until g.childCount).joinToString("") { text(g.getChildAt(it)) } } ?: "")
+    private fun tap(a: SessionActivity, tag: String) { ShotKit.layout(a.shellView.root, a.resources.displayMetrics.widthPixels, a.resources.displayMetrics.heightPixels); ShotKit.tagged(a.shellView.root, tag).performClick(); settle() }
+    private fun tapBar(a: SessionActivity, key: String) { a.shellView.barButton(key)!!.performClick(); settle() }
+    private fun dialogRoot(): View = ShadowDialog.getLatestDialog().window!!.decorView
+    private fun sheetShot(a: SessionActivity, name: String, tag: String) {
+        settle()
+        val d = ShadowDialog.getLatestDialog()
+        val sh = ShotKit.find(d.window!!.decorView) { (it.tag as? String)?.startsWith("sheet") == true } ?: error("$name: no sheet in the latest dialog (showing=${d.isShowing}): ${text(d.window!!.decorView).take(200)}")
+        ShotKit.sheetView(a, a.shellView, sh, name, tag)
+    }
+    private fun screenText(a: SessionActivity) = text(a.shellView.root)
+
+    // ---------------------------------------------------------------- screenshots
+
+    private fun shots(tag: String) {
+        java.util.TimeZone.setDefault(java.util.TimeZone.getTimeZone("America/New_York"))
+        ShotKit.dir(tag).listFiles()?.filter { it.name.startsWith("s-") }?.forEach { it.delete() }
+
+        // Setup before the first spot
+        run {
+            val a = live(); a.previewVolume(85.0)
+            a.previewMic(true, Fake.cal, "calibration.txt", Fake.level)
+            a.previewOtherEq(Fake.otherEqLive, listOf("input gain +3 dB"), 1 to HighPass(24, 30.0))
+            ShotKit.screen(a, a.shellView, "s-01-setup", tag)
+            for ((row, name) in listOf("vol" to "s-02-setup-volume", "hp" to "s-03-setup-highpass", "oeq" to "s-04-setup-other-eq", "mic" to "s-05-setup-mic", "mode" to "s-06-setup-mode")) {
+                a.openSetupSheet(row); sheetShot(a, name, tag); ShadowDialog.getLatestDialog().dismiss(); settle()
+            }
+            // not checked yet
+            val b = live(); b.previewVolume(85.0); ShotKit.screen(b, b.shellView, "s-07-setup-mic-not-checked", tag)
+            done()
+        }
+        // after the first spot
+        run {
+            val a = live(); a.previewMic(true, Fake.cal, "calibration.txt", Fake.level)
+            a.previewSession(Fake.liveSession(Fake.positions))
+            ShotKit.screen(a, a.shellView, "s-10-setup-measured-with", tag)
+            a.showScreen("measure"); ShotKit.screen(a, a.shellView, "s-11-measure", tag)
+            a.previewMeasuring(true); settle(); ShotKit.screen(a, a.shellView, "s-12-measure-running", tag); a.previewMeasuring(false)
+            tap(a, "spot-2"); ShotKit.screen(a, a.shellView, "s-13-results-spot3", tag)
+            a.resultsScreen.tab = 0; a.resultsScreen.spot = 0; a.showScreen("results"); ShotKit.screen(a, a.shellView, "s-14-results-response", tag)
+            a.showScreen("curves"); ShotKit.screen(a, a.shellView, "s-15-curves-before-fit", tag)
+            a.curvesScreen.showAddCurve(); settle(); sheetShot(a, "s-16-add-curve", tag); ShadowDialog.getLatestDialog().dismiss(); settle()
+            done()
+        }
+        run { val a = live(); a.showScreen("measure"); ShotKit.screen(a, a.shellView, "s-17-measure-empty", tag); a.showScreen("results"); ShotKit.screen(a, a.shellView, "s-18-results-empty", tag); done() }
+        // a saved session in the same screens
+        run {
+            val a = saved { it.otherEqState = Fake.otherEqState; it.otherEqRecorded = true; it.settings = it.settings.copy(highPass = HighPass(24, 30.0)) }
+            a.previewLiveOtherEq(Fake.otherEqLive.map { it.copy(enabled = false) })
+            ShotKit.screen(a, a.shellView, "s-20-saved-curves-tree", tag)
+            a.showScreen("setup"); ShotKit.screen(a, a.shellView, "s-21-saved-setup", tag)
+            a.showScreen("measure"); ShotKit.screen(a, a.shellView, "s-22-saved-measure", tag)
+            a.showScreen("results"); ShotKit.screen(a, a.shellView, "s-23-saved-results", tag)
+            a.showScreen("curves")
+            val firstNode = a.curvesScreen.let { c -> ShotKit.layout(a.shellView.root, a.resources.displayMetrics.widthPixels, a.resources.displayMetrics.heightPixels); ShotKit.find(a.shellView.root) { (it.tag as? String)?.startsWith("node-") == true }!!.tag as String }
+            tap(a, firstNode); ShotKit.screen(a, a.shellView, "s-24-saved-curve-detail", tag); ShotKit.full(a, a.shellView, "s-24-saved-curve-detail", tag)
+            tap(a, "apply"); sheetShot(a, "s-25-saved-apply", tag); ShadowDialog.getLatestDialog().dismiss(); settle()
+            tap(a, "menu"); sheetShot(a, "s-26-saved-menu", tag); ShadowDialog.getLatestDialog().dismiss(); settle()
+            tap(a, "header-menu"); sheetShot(a, "s-29-session-menu", tag); ShadowDialog.getLatestDialog().dismiss(); settle()
+            tap(a, "refine"); sheetShot(a, "s-27-saved-refine", tag); ShadowDialog.getLatestDialog().dismiss(); settle()
+            tap(a, "fit-settings"); sheetShot(a, "s-28-saved-fit-settings", tag); ShadowDialog.getLatestDialog().dismiss(); settle()
+            done()
+        }
+    }
+
+    // ---------------------------------------------------------------- navigation
+
+    @Test @Config(qualifiers = "w412dp-h915dp-notnight-420dpi") fun `the bottom bar switches the four screens`() {
+        val a = live()
+        assertEquals("setup", a.screenKey)
+        for (k in listOf("measure", "results", "curves", "setup")) { tapBar(a, k); assertEquals(k, a.screenKey) }
+        done()
+    }
+
+    @Test @Config(qualifiers = "w412dp-h915dp-notnight-420dpi") fun `a spot on the Measure screen opens its results`() {
+        val a = live(); a.previewSession(Fake.liveSession(Fake.positions)); a.showScreen("measure"); settle()
+        tap(a, "spot-2")
+        assertEquals("results", a.screenKey)
+        assertEquals(3, a.resultsScreen.spot)   // spot 3 (chip 0 is All spots)
+        assertEquals(1, a.resultsScreen.tab)    // Quality
+        done()
+    }
+
+    @Test @Config(qualifiers = "w412dp-h915dp-notnight-420dpi") fun `the tree opens a node and the back chip returns to all curves`() {
+        val a = saved()
+        assertEquals("curves", a.screenKey)
+        assertNull(a.curvesScreen.openNodeId)
+        ShotKit.layout(a.shellView.root, a.resources.displayMetrics.widthPixels, a.resources.displayMetrics.heightPixels)
+        val node = ShotKit.find(a.shellView.root) { (it.tag as? String)?.startsWith("node-") == true }!!.tag as String
+        tap(a, node)
+        assertEquals(node.removePrefix("node-"), a.curvesScreen.openNodeId)
+        tap(a, "back")
+        assertNull(a.curvesScreen.openNodeId)
+        tapBar(a, "results"); tapBar(a, "curves")
+        assertNull(a.curvesScreen.openNodeId)
+        done()
+    }
+
+    @Test @Config(qualifiers = "w412dp-h915dp-notnight-420dpi") fun `each Setup row opens its sheet and Done closes it`() {
+        val a = live(); a.previewMic(true, Fake.cal, "x.txt", Fake.level); a.previewVolume(40.0)
+        for (row in listOf("vol", "hp", "oeq", "mic", "mode")) {
+            tap(a, "row-$row")
+            val d = ShadowDialog.getLatestDialog()
+            assertTrue(row, d.isShowing)
+            assertNotNull(row, ShotKit.find(d.window!!.decorView) { (it.tag as? String)?.startsWith("sheet") == true })
+            d.dismiss(); settle()
+        }
+        assertNull("the target is not asked in Setup", ShotKit.find(a.shellView.root) { it.tag == "row-target" })
+        assertFalse(screenText(a), "Target" in screenText(a))
+        done()
+    }
+
+    @Test @Config(qualifiers = "w412dp-h915dp-notnight-420dpi") fun `a saved session opens the same screens with Setup read-only and Curves usable`() {
+        val a = saved()
+        tapBar(a, "setup")
+        val t = screenText(a)
+        assertTrue(t, "Measured with" in t && "New session with other conditions" in t)
+        assertTrue("saved Setup has no editable conditions", ShotKit.find(a.shellView.root) { it.tag == "row-vol" || it.tag == "row-hp" || it.tag == "row-oeq" } == null)
+        tapBar(a, "results")
+        assertNotNull(ShotKit.find(a.shellView.root) { it.tag == "tab-0" })
+        tapBar(a, "curves")
+        assertNotNull("Add a curve", ShotKit.find(a.shellView.root) { it.tag == "add-curve" })
+        assertNotNull(ShotKit.find(a.shellView.root) { it.tag == "compare" })
+        tap(a, "add-curve"); assertTrue(ShadowDialog.getLatestDialog().isShowing); ShadowDialog.getLatestDialog().dismiss(); settle()
+        done()
+    }
+
+    @Test @Config(qualifiers = "w412dp-h915dp-notnight-420dpi") fun `no screen shows a spot count`() {
+        val a = live(); a.previewMic(true, Fake.cal, "x.txt", Fake.level); a.previewSession(Fake.liveSession(Fake.positions))
+        val spots = Regex("\\b\\d+ spots?\\b|\\bspot[s]? of \\d+|\\b\\d+ of \\d+ spots", RegexOption.IGNORE_CASE)
+        for (k in listOf("setup", "measure", "results", "curves")) { tapBar(a, k); assertNull("$k: ${spots.find(screenText(a))?.value}", spots.find(screenText(a))) }
+        done()
+    }
+
+    @Test @Config(qualifiers = "w412dp-h915dp-notnight-420dpi") fun `the Re-enable action is offered only while something is still off`() {
+        val a = saved { it.otherEqState = Fake.otherEqState; it.otherEqRecorded = true }
+        // still off: two filters this app switched off, both disabled on the speaker
+        a.previewLiveOtherEq(listOf(
+            app.roomeq.android.ma.OtherEqFilter(2, "parametric_eq", "h2", false, "parametric EQ with 5 bands"),
+            app.roomeq.android.ma.OtherEqFilter(4, "convolution", "h4", false, "convolution (room correction, DRC-living.wav)")))
+        ShotKit.layout(a.shellView.root, a.resources.displayMetrics.widthPixels, a.resources.displayMetrics.heightPixels)
+        val node = ShotKit.find(a.shellView.root) { (it.tag as? String)?.startsWith("node-") == true }!!.tag as String
+        tap(a, node); tap(a, "menu")
+        assertTrue(text(dialogRoot()), "Re-enable other EQ" in text(dialogRoot()))
+        ShadowDialog.getLatestDialog().dismiss(); settle()
+        // everything is back on
+        a.previewLiveOtherEq(listOf(
+            app.roomeq.android.ma.OtherEqFilter(2, "parametric_eq", "h2", true, "parametric EQ with 5 bands"),
+            app.roomeq.android.ma.OtherEqFilter(4, "convolution", "h4", true, "convolution (room correction, DRC-living.wav)")))
+        tap(a, "menu")
+        assertFalse(text(dialogRoot()), "Re-enable other EQ" in text(dialogRoot()))
+        ShadowDialog.getLatestDialog().dismiss(); settle()
+        done()
+    }
+
+    @Test @Config(qualifiers = "w412dp-h915dp-notnight-420dpi") fun `the curve screen shows the other EQ line`() {
+        val a = saved { it.otherEqState = Fake.otherEqState; it.otherEqRecorded = true }
+        a.previewLiveOtherEq(listOf(app.roomeq.android.ma.OtherEqFilter(2, "parametric_eq", "h2", false, "parametric EQ with 5 bands"), app.roomeq.android.ma.OtherEqFilter(4, "convolution", "h4", false, "convolution")))
+        ShotKit.layout(a.shellView.root, a.resources.displayMetrics.widthPixels, a.resources.displayMetrics.heightPixels)
+        val node = ShotKit.find(a.shellView.root) { (it.tag as? String)?.startsWith("node-") == true }!!.tag as String
+        tap(a, node)
+        assertTrue(screenText(a), "Other EQ: switched off (2 filters)" in screenText(a))
+        done()
+    }
+
+    @Test @Config(qualifiers = "w412dp-h915dp-notnight-420dpi") fun `the start screen has no separate Refine entry`() {
+        val i = Intent(RuntimeEnvironment.getApplication(), HomeActivity::class.java).putExtra(HomeActivity.EXTRA_PREVIEW, true)
+        val h = Robolectric.buildActivity(HomeActivity::class.java, i).setup().get(); settle()
+        val t = text(h.findViewById<ViewGroup>(android.R.id.content))
+        assertFalse(t, "Refine the current EQ" in t)
+        assertTrue(t, "New measurement" in t)
+    }
+}

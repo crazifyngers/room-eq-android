@@ -1,0 +1,138 @@
+package app.roomeq.android.engine
+
+import app.roomeq.android.engine.QueueFixtures.PID
+import app.roomeq.android.ma.DspEditor
+import app.roomeq.android.ma.DspService
+import app.roomeq.android.ma.FakeMaServer
+import app.roomeq.android.ma.InMemoryFingerprintStore
+import app.roomeq.android.ma.InMemorySnapshotStore
+import app.roomeq.android.ma.MaConnection
+import app.roomeq.android.ma.MaGroupedPlayerException
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import org.junit.jupiter.api.AfterEach
+import org.junit.jupiter.api.Assertions.*
+import org.junit.jupiter.api.BeforeEach
+import org.junit.jupiter.api.Test
+
+/** v0.2.8: the volume control: the rules (pure) and the engine's write, read-back and session-volume update against the fake server. */
+class VolumeControlTest {
+    private val pid = PID
+    private val stimuli = StimulusSet.of("https://ha.example.invalid/local/room-eq/", StimulusSpec.pinkPeriod(48_000), "c370a5a9cf2c4e57", "f6b6c587f6a4366d")
+    private lateinit var fake: FakeMaServer
+    private lateinit var conn: MaConnection
+    private lateinit var engine: MeasurementEngine
+    private var log = EventLog()
+
+    @BeforeEach fun up() {
+        log = EventLog()
+        fake = FakeMaServer()
+        fake.players[pid] = FakeMaServer.player(pid, "Living Room", volume = 32, powered = true)
+        fake.dsp[pid] = FakeMaServer.obj(FakeMaServer.LIVING_ROOM_DSP)
+        fake.start()
+        fake.queueProvider = { QueueFixtures.queue(dsp = fake.dsp[pid]) }
+        conn = MaConnection({ fake.url }, { fake.adminToken }, fake.httpClient, timeoutMs = 3_000, onEvent = { log.add(it) })
+        val room = FakeRoom(fake, pid, stimuli)
+        val dsp = DspService(conn, DspEditor(InMemoryFingerprintStore()), InMemorySnapshotStore(), onEvent = { log.add(it) })
+        engine = MeasurementEngine(conn, dsp, DspEditor(InMemoryFingerprintStore()), room, stimuli, room, { RoomPlayer(MaStimulusPlayer(conn, it), room) }, { log.add(it) })
+    }
+
+    @AfterEach fun down() { conn.close(); fake.stop() }
+
+    private fun sets() = fake.commandsReceived("players/cmd/volume_set")
+
+    // ---- the rules
+    @Test fun lockedWhileBusyAndAfterTheFirstSpot() {
+        assertNull(VolumeRules.fixedNote(0, false))
+        assertTrue(VolumeRules.fixedNote(0, true)!!.contains("being measured"))
+        assertTrue(VolumeRules.fixedNote(1, false)!!.contains("1 spot "))
+        assertTrue(VolumeRules.fixedNote(3, false)!!.contains("3 spots"))
+        assertNotNull(VolumeRules.fixedNote(2, true))
+    }
+
+    @Test fun stepIsOneAndStaysInRange() {
+        assertEquals(33, VolumeRules.stepped(32.0, +1)); assertEquals(31, VolumeRules.stepped(32.0, -1))
+        assertEquals(100, VolumeRules.stepped(100.0, +1)); assertEquals(0, VolumeRules.stepped(0.0, -1))
+        assertEquals(33, VolumeRules.stepped(32.4, +1), "rounds the read value first")
+        assertEquals(33, VolumeRules.stepped(32.0, 5), "never more than one step")
+        assertNull(VolumeRules.stepped(null, 1))
+    }
+
+    @Test fun parseTakesWholeNumbersInRangeOnly() {
+        assertEquals(40, VolumeRules.parse(" 40 ")); assertEquals(40, VolumeRules.parse("40 %")); assertEquals(0, VolumeRules.parse("0")); assertEquals(100, VolumeRules.parse("100"))
+        for (bad in listOf("", "abc", "-1", "101", "4.5", "1e2")) assertNull(VolumeRules.parse(bad), bad)
+    }
+
+    @Test fun bigJumpAsksAndASmallOneDoesNot() {
+        assertNull(VolumeRules.question("Living Room", 32.0, 33, null))
+        assertNull(VolumeRules.question("Living Room", 32.0, 42, null), "exactly 10 is not more than 10")
+        assertNull(VolumeRules.question("Living Room", null, 90, null), "nothing to compare with")
+        val q = VolumeRules.question("Living Room", 32.0, 93, null)!!
+        assertEquals("Set Living Room to 93\u00A0%?", q.first)
+        assertTrue(q.second.contains("jump of 61"), q.second)
+        assertNotNull(VolumeRules.question("Living Room", 32.0, 21, null))
+    }
+
+    @Test fun afterTheTestSoundsAreConfirmedEveryChangeAsksForTheSession() {
+        val q = VolumeRules.question("Living Room", 32.0, 33, 32.0)!!
+        assertEquals("Change volume for this session?", q.first)
+        assertTrue(q.second.contains("confirmed the test sounds at 32\u00A0%") && q.second.contains("33\u00A0%"), q.second)
+    }
+
+    // ---- the write
+    @Test fun writesOnceReadsBackAndLogsWithoutPlaying() {
+        val c = engine.setVolume(pid, 35)
+        assertTrue(c.applied); assertEquals(35.0, c.readBack); assertEquals(32.0, c.before)
+        val s = sets(); assertEquals(1, s.size, "one call")
+        assertEquals(pid, s[0]["args"]!!.jsonObject["player_id"]!!.jsonPrimitive.content)
+        assertEquals("35", s[0]["args"]!!.jsonObject["volume_level"]!!.jsonPrimitive.content)
+        assertEquals(33.0, engine.setVolume(pid, 33).readBack)
+        assertTrue(fake.received.none { it["command"]!!.jsonPrimitive.content in setOf("player_queues/play_media", "players/cmd/play", "players/cmd/stop") }, "nothing plays")
+        assertTrue(log.lines.any { it.contains("Volume of Living Room set from the app: asked 33") && it.contains("now reports 33") }, log.lines.toString())
+    }
+
+    @Test fun beforeTheSessionIsConfirmedTheSessionVolumeIsNotTouched() {
+        engine.setVolume(pid, 40)
+        assertNull(engine.confirmedVolume)
+        assertTrue(log.lines.none { it.contains("the session's volume is now") })
+    }
+
+    @Test fun afterConfirmingTheChangeBecomesTheSessionVolumeSoNothingTripsLater() {
+        engine.confirmSession(engine.preflight(pid))
+        assertEquals(32.0, engine.confirmedVolume)
+        engine.setVolume(pid, 45)
+        assertEquals(45.0, engine.confirmedVolume)
+        assertDoesNotThrow { engine.preflight(pid) }
+        assertTrue(log.lines.any { it.contains("the session's volume is now 45\u00A0%") }, log.lines.toString())
+        // a change made in Music Assistant itself is still caught
+        fake.players[pid] = FakeMaServer.player(pid, "Living Room", volume = 50, powered = true)
+        assertThrows(SessionVolumeChangedException::class.java) { engine.preflight(pid) }
+    }
+
+    @Test fun aSpeakerThatIgnoresTheCommandIsAnErrorWithTheRealValue() {
+        fake.volumeSetBehavior = { _, _ -> null }   // the device keeps its volume
+        val e = assertThrows(VolumeNotAppliedException::class.java) { engine.setVolume(pid, 40, waitMs = 300, pollMs = 50) }
+        assertTrue(e.message!!.contains("did not take 40\u00A0%") && e.message!!.contains("reports 32\u00A0%"), e.message)
+        assertEquals(1, sets().size, "no second write")
+        assertTrue(log.lines.any { it.contains("NOT what was asked") })
+    }
+
+    @Test fun aServerThatClampsOrRoundsIsReportedAsNotApplied() {
+        fake.volumeSetBehavior = { _, asked -> asked - 1 }
+        assertThrows(VolumeNotAppliedException::class.java) { engine.setVolume(pid, 40, waitMs = 300, pollMs = 50) }
+    }
+
+    @Test fun anUnavailableOrGroupedSpeakerIsRefusedBeforeAnyWrite() {
+        fake.players[pid] = FakeMaServer.player(pid, "Living Room", volume = 32, available = false)
+        assertThrows(PreflightBlockedException::class.java) { engine.setVolume(pid, 40) }
+        fake.players[pid] = FakeMaServer.player(pid, "Living Room", volume = 32, syncedTo = "other")
+        assertThrows(MaGroupedPlayerException::class.java) { engine.setVolume(pid, 40) }
+        assertEquals(0, sets().size)
+    }
+
+    @Test fun aLostAnswerIsNotRetried() {
+        fake.fault("players/cmd/volume_set", FakeMaServer.Fault.ApplyThenSilent)
+        assertThrows(Exception::class.java) { engine.setVolume(pid, 40) }
+        assertEquals(1, sets().size, "one call, no automatic repeat")
+    }
+}

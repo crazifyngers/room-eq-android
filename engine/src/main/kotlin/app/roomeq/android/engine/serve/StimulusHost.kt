@@ -1,0 +1,164 @@
+package app.roomeq.android.engine.serve
+
+import app.roomeq.android.engine.StimulusLayout
+import app.roomeq.android.engine.StimulusSpec
+import app.roomeq.android.engine.StimulusUrls
+import app.roomeq.android.engine.UrlSource
+import java.util.concurrent.Executors
+import java.util.concurrent.ScheduledExecutorService
+import java.util.concurrent.TimeUnit
+import javax.net.ssl.SSLContext
+
+/** The phone's addresses right now (Android: from ConnectivityManager; tests: fixed lists). */
+fun interface AddressSource { fun candidates(): List<PrivateNet.LocalAddress> }
+
+/** The TLS identity of the phone: a self-signed certificate whose key stays in the Android Keystore. Never plain HTTP. */
+interface TlsIdentity {
+    fun sslContext(): SSLContext
+    /** sha256 fingerprint of the certificate, for the event log. */
+    fun fingerprint(): String
+    /** Where the key lives, in plain words (for the check and the event log). */
+    fun kind(): String = "certificate"
+}
+
+/** Keeps the app alive while it serves (Android: a foreground service). */
+interface ServingHooks {
+    fun started()
+    fun stopped()
+    companion object { val NONE = object : ServingHooks { override fun started() {}; override fun stopped() {} } }
+}
+
+class NoPrivateAddressException(message: String) : IllegalStateException(message)
+
+/**
+ * Owns the test sounds and the HTTPS server for one app: makes the files ([StimulusStore]), starts the server on the phone's
+ * private address when a measurement asks for the URLs, gives every start a new random path, and stops it after [idleMs]
+ * without requests, on [stop], or when the address it listens on is gone. It is the [UrlSource] the measurement engine reads.
+ */
+class StimulusHost(
+    private val store: StimulusStore,
+    private val addresses: AddressSource,
+    private val identity: TlsIdentity,
+    private val hooks: ServingHooks = ServingHooks.NONE,
+    private val log: (String) -> Unit = {},
+    private val idleMs: Long = 4 * 60_000L,
+    private val now: () -> Long = System::currentTimeMillis,
+    private val checkEveryMs: Long = 10_000L,
+) : UrlSource {
+    private var server: StimulusServer? = null
+    private var bundle: StimulusStore.Bundle? = null
+    /** What the running server serves: the current bundle's files (replaced when the rate or the sides change; the server reads it live). */
+    private val served = java.util.concurrent.ConcurrentHashMap<String, ByteArray>()
+    private var lastTouch = 0L
+    private var watchdog: ScheduledExecutorService? = null
+    private var boundTo: java.net.InetAddress? = null
+
+    val isServing: Boolean @Synchronized get() = server?.isRunning == true
+    /** The running server's refused-connection count (tests, status). */
+    val refused: Int @Synchronized get() = server?.refusedConnections?.get() ?: 0
+    /** The rate of the files made last (null before the first). */
+    val currentRate: Int? @Synchronized get() = bundle?.rate
+
+    /**
+     * The made files at [rate] with the sides in [layouts] (making them on first use per app version and rate; a few seconds on a phone).
+     * Only one rate is kept in memory and served at a time.
+     */
+    @Synchronized fun bundle(rate: Int, layouts: Set<StimulusLayout> = setOf(StimulusLayout.MONO)): StimulusStore.Bundle {
+        val b = bundle
+        if (b != null && b.rate == rate && b.layouts.keys.containsAll(layouts)) return b
+        val keep = if (b != null && b.rate == rate) b.layouts.keys else emptySet()
+        return store.ensure(rate, layouts + keep).also { use(it) }
+    }
+
+    private fun use(b: StimulusStore.Bundle) {
+        bundle = b
+        val files = b.files()
+        served.keys.retainAll(files.keys); served.putAll(files)
+    }
+
+    @Synchronized override fun hashes(): Map<String, String> = bundle?.hashes() ?: emptyMap()
+    private var last: StimulusUrls? = null
+    @Synchronized override fun lastUrls(): StimulusUrls? = last
+
+    @Synchronized override fun urls(rate: Int, layout: StimulusLayout): StimulusUrls {
+        lastTouch = now()
+        val b = bundle(rate, setOf(StimulusLayout.MONO, layout))
+        var s = server
+        if (s != null && !s.isRunning) { server = null; s = null }
+        if (s == null) s = startServer(rate)
+        val base = s.baseUrl()
+        val f = b.layout(layout)
+        return StimulusUrls(
+            base + f.sweep.name + "?v=" + f.sweep.sha256.take(12),
+            base + f.sweepM6.name + "?v=" + f.sweepM6.sha256.take(12),
+            base + f.pink.name + "?v=" + f.pink.sha256.take(12),
+        ).also { last = it }
+    }
+
+    private fun pickAddress(): PrivateNet.LocalAddress {
+        val pick = PrivateNet.pick(addresses.candidates())
+        if (pick is PrivateNet.Pick.None) {
+            log("Test sounds: not started: ${pick.message}")
+            throw NoPrivateAddressException(pick.message)
+        }
+        return (pick as PrivateNet.Pick.Use).address
+    }
+
+    /**
+     * Runs [block] against a real, short-lived https server on the private address, with NO hooks (no foreground service) and no
+     * watchdog; the server is always stopped afterwards. [block] gets the base url, the address to connect to and a note on the
+     * certificate in use. If a measurement is already being served, that server is used (and left running).
+     */
+    @Synchronized fun <T> withTemporaryServer(rate: Int, block: (baseUrl: String, address: java.net.InetAddress, certNote: String) -> T): T {
+        val running = server?.takeIf { it.isRunning }
+        if (running != null) { bundle(rate); return block(running.baseUrl(), boundTo!!, "${identity.kind()} ${identity.fingerprint().take(16)}…") }
+        val addr = pickAddress()
+        use(store.ensure(rate, bundle?.takeIf { it.rate == rate }?.layouts?.keys ?: setOf(StimulusLayout.MONO)))
+        val srv = StimulusServer(addr.address, identity.sslContext(), served, log, now = now)
+        srv.start()
+        try {
+            return block(srv.baseUrl(), addr.address, "${identity.kind()}, sha256 ${identity.fingerprint().take(16)}…")
+        } finally { runCatching { srv.stop() } }
+    }
+
+    private fun startServer(rate: Int): StimulusServer {
+        val addr = pickAddress()
+        // a fresh check of the files at the start of every serving window; rebuilt when missing or changed
+        use(store.ensure(rate, bundle?.takeIf { it.rate == rate }?.layouts?.keys ?: setOf(StimulusLayout.MONO)))
+        val ctx = identity.sslContext()
+        val srv = StimulusServer(addr.address, ctx, served, log, now = now)
+        srv.start()
+        server = srv
+        boundTo = addr.address
+        log("Test sounds: certificate sha256 ${identity.fingerprint().take(16)}…, address ${addr.address.hostAddress} (${addr.link.name.lowercase()}${if (addr.active) ", active network" else ""})")
+        try { hooks.started() } catch (t: Throwable) { log("Test sounds: could not start the foreground service, serving without it while the screen is on: ${t.javaClass.simpleName}: ${t.message}") }
+        if (watchdog == null) {
+            watchdog = Executors.newSingleThreadScheduledExecutor { r -> Thread(r, "roomeq-serve-watch").apply { isDaemon = true } }.also {
+                it.scheduleWithFixedDelay({ runCatching { check() } }, checkEveryMs, checkEveryMs, TimeUnit.MILLISECONDS)
+            }
+        }
+        return srv
+    }
+
+    /** Stops serving when idle or when the address went away. */
+    @Synchronized fun check() {
+        val s = server ?: return
+        if (!s.isRunning) { stop("server ended"); return }
+        val bound = boundTo
+        if (bound != null && addresses.candidates().none { it.address == bound }) { stop("the phone no longer has the address ${bound.hostAddress}"); return }
+        val last = maxOf(lastTouch, s.lastActivityMs)
+        if (now() - last > idleMs) { stop("idle for ${idleMs / 60_000} min"); return }
+    }
+
+    /** Prepares the files and the server so that a problem (no private address) shows now. */
+    @Synchronized override fun prepare(rate: Int) { urls(rate) }
+
+    @Synchronized fun stop(reason: String = "measurement ended") {
+        val s = server ?: return
+        server = null
+        log("Test sounds: stopping the server ($reason)")
+        s.stop()
+        watchdog?.shutdownNow(); watchdog = null
+        try { hooks.stopped() } catch (t: Throwable) { log("Test sounds: could not stop the foreground service: ${t.javaClass.simpleName}: ${t.message}") }
+    }
+}

@@ -1,0 +1,29 @@
+# Gradle / Kotlin build output and caches
+.gradle/
+build/
+.kotlin/
+
+# Machine-local Android config (sdk.dir etc.)
+local.properties
+
+# Signing material and credentials: never commit
+*.keystore
+*.jks
+keystore.properties
+
+# Build artifacts that should never be committed
+*.apk
+*.aab
+*.ap_
+*.dex
+
+# Android tooling
+captures/
+.externalNativeBuild/
+.cxx/
+
+# IDE / OS
+.idea/
+*.iml
+.vscode/
+.DS_Store

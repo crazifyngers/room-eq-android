@@ -1,0 +1,7 @@
+# Room EQ stimuli v2 (sha256  bytes  name)
+c370a5a9cf2c4e5734381644204f48b556c45252fc9461bdf9a2d99eb6ba3449  936044  roomeq-sweep-48k-5s-v1.wav
+f6b6c587f6a4366d3ed2532efe3ea762e715e04898ec47ce7c61d6f09af1934f  10080044  roomeq-pink-48k-p65536-70s-v1.wav
+ef82914568f40fb46a49a89ab8e96e3a6cfb8f24e7484b7da17804ed4a31d8bb  262200  roomeq-pink-period-v1.wav
+4baff1cf8ce75dfaa82d876803f1a0b6f3dbd29cdf48aecf9f7945801a8bedaf  936044  roomeq-sweep-48k-5s-m6db-v1.wav
+dea0cd3d105d5495ba8414c059244fd5530c1efe32defb49e6e363dc3d35be62  1425644  roomeq-sweep-48k-5s-ref-v2.wav
+3a9e84e0be8bf65af0071ca622b93f38b200a97886b6d53c3a2bb088ae706f94  1425644  roomeq-sweep-48k-5s-ref-m6db-v2.wav
