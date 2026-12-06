@@ -785,7 +785,7 @@ class SessionActivity : Activity() {
     }
 
     private var micRunning: AlertDialog? = null
-    /** The "Mic check finished" dialog (screenshots and tests read it). */
+    /** The mic check's ending dialog (passed, problems found, stopped, failed to run; screenshots and tests read it). */
     internal var micResult: AlertDialog? = null
 
     internal fun micResultFinished(l: LevelCheck): AlertDialog? {
@@ -801,16 +801,17 @@ class SessionActivity : Activity() {
             if (!clean && quiet) add("Lower the mic gain.")
         }
         val ok = todo.isEmpty()
-        return ui.resultDialog("Mic check finished", if (ok) "All checks passed. The mic is ready." else "${rows.count { !it.ok }} of ${rows.size} checks failed.", rows,
+        val sorted = rows.filter { !it.ok } + rows.filter { it.ok }   // failed checks first
+        return ui.resultDialog(if (ok) Ui.Outcome.PASSED else Ui.Outcome.PROBLEMS, if (ok) "All checks passed. The mic is ready." else "${rows.count { !it.ok }} of ${rows.size} checks failed.", sorted,
             if (ok) "Press Done to go on." else todo.joinToString(" ") + " Then press Run again.") { levelCheck() }
     }
 
-    internal fun micResultFailed(what: String): AlertDialog? = ui.resultDialog("Mic check finished", "The check did not finish. It failed.",
+    internal fun micResultFailed(what: String): AlertDialog? = ui.resultDialog(Ui.Outcome.FAILED, "The check could not run. Reason below.",
         listOf(Ui.CheckRow(false, "The mic opened and recorded", what)),
         "Check that the mic is plugged in and the microphone permission is allowed, then press Run again.") { levelCheck() }
 
-    internal fun micResultStopped(): AlertDialog? = ui.resultDialog("Mic check finished", "The check was stopped before it finished.",
-        listOf(Ui.CheckRow(false, "Listening for ${Fmt.withUnit("3", "s")}", "Stopped. Nothing was checked and nothing was saved.")),
+    internal fun micResultStopped(reason: String = "You pressed Stop."): AlertDialog? = ui.resultDialog(Ui.Outcome.STOPPED, "The check was stopped before it finished. $reason",
+        listOf(Ui.CheckRow(false, "Listening for ${Fmt.withUnit("3", "s")}", "Stopped. Nothing was checked and nothing was saved.", label = "Not done")),
         "Press Run again to check the mic.") { levelCheck() }
 
     /** What to do once the mic is open and checked (a refine started from a saved session before the mic was checked). */
@@ -818,7 +819,7 @@ class SessionActivity : Activity() {
 
     override fun onRequestPermissionsResult(code: Int, perms: Array<out String>, res: IntArray) {
         if (res.firstOrNull() == PackageManager.PERMISSION_GRANTED) levelCheck()
-        else fail("Microphone permission", "Room EQ needs the microphone permission to measure. Allow it in the phone's app settings, then check the level again.")
+        else { micResult = micResultFailed("The microphone permission was not allowed. Allow it in the phone's app settings, then run the check again."); log.error("Microphone permission", IllegalStateException("not allowed")); ui.status("Microphone permission: not allowed", Tone.ERROR) }
     }
 
     @Synchronized private fun engine(): MeasurementEngine = engine ?: run {

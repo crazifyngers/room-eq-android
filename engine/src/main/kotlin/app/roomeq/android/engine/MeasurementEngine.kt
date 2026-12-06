@@ -728,19 +728,26 @@ class MeasurementEngine(
             refNoise = TimingReference.noiseLevel(buf.copy(0, preEnd), ref)
             playStimulus(player, url)
             val queue = awaitPlaying(playerId, url, guard)
-            onset = waitForOnset(buf, preEnd, noise)
             checkStream(playerId, url, guard, queue)
             progress("Waiting for the timing reference (${DisplayFmt.hzRange(TimingReference.F1_HZ, TimingReference.F2_HZ)} chirp)")
-            waitSamples(buf, onset + (REF_WAIT_SEC * fs).toInt())
-            // up to 1 s after the level onset: the reference comes first in the file; the sweep's own 5-20 kHz part comes ~4 s later
-            // (the snapshot lives only inside this block, not until the capture returns)
-            hit = buf.copy().let { snap -> TimingReference.detect(snap, preEnd, minOf(onset + fs, snap.size - ref.size), ref, refNoise) }
+            // v0.3.5.4: the search starts at the end of the pre-roll and is not tied to the level onset: a room noise 10 dB above the
+            // pre-roll used to trip the onset before the sound started and closed the window before the chirp arrived. It stops when the
+            // chirp is found (a whole chirp, scored on the same thresholds as before) or REF_SEARCH_SEC after the play command.
+            val searchEnd = preEnd + (REF_SEARCH_SEC * fs).toInt()
+            while (true) {
+                waitSamples(buf, minOf(buf.size + fs / 2, searchEnd))
+                val h = buf.copy().let { snap -> TimingReference.detect(snap, preEnd, snap.size - ref.size, ref, refNoise) }
+                if (h != null) { hit = h; break }
+                if (buf.size >= searchEnd) break
+            }
+            // the level onset only places the sweep when no chirp was found (and times the "sound detected" line)
+            onset = waitForOnset(buf, preEnd, noise)
             val end = if (hit != null) {
                 progress("Timing reference found ${DisplayFmt.ms((hit.position - preEnd) * 1000.0 / fs)} after the play command (${DisplayFmt.dbWhole(hit.scoreDb)} above the room noise)")
                 (hit.position + layout.spacing * (1 + TimingReference.MAX_PPM * 1e-6) + ref.size + CAPTURE_TAIL_SEC * fs).toInt()
             } else {
                 progress(
-                    "Timing reference not found within ${DisplayFmt.sec(REF_WAIT_SEC)} of the sound: placing the sweep by the sound level instead " +
+                    "Timing reference not found within ${DisplayFmt.sec(REF_SEARCH_SEC)} of the play command: placing the sweep by the sound level instead " +
                         "(less exact; clock offset not measured). Check that the speaker plays ${DisplayFmt.hzRange(TimingReference.F1_HZ, TimingReference.F2_HZ)}.",
                 )
                 onset + ((layout.durationSec + 1.0) * fs).toInt()
@@ -1466,7 +1473,7 @@ class MeasurementEngine(
             while (i + win <= buf.size) {
                 val level = buf.rmsDb(i, i + win)
                 if (level >= threshold) {
-                    progress("Sound detected ${DisplayFmt.sec((i - from).toDouble() / fs)} after the play command (${DisplayFmt.dbfs(level)}; room noise ${DisplayFmt.dbfs(noiseDb)})")
+                    progress("Sound detected ${DisplayFmt.sec((i - from).toDouble() / fs)} after the room-noise recording ended (${DisplayFmt.dbfs(level)}; room noise ${DisplayFmt.dbfs(noiseDb)})")
                     return i
                 }
                 i += win / 2
@@ -1489,6 +1496,8 @@ class MeasurementEngine(
         const val ONSET_TIMEOUT_MS = 20_000L
         /** v0.2.7: how long after the sound is detected the capture waits before looking for the timing reference (it is 0.7 s long). */
         const val REF_WAIT_SEC = 2.0
+        /** v0.3.5.4: the timing reference is searched for from the end of the pre-roll until this long after the play command (a cold start of Music Assistant took 3.6 s). */
+        const val REF_SEARCH_SEC = 8.0
         /** v0.2.7: recorded after the second timing reference (its reflections). */
         const val CAPTURE_TAIL_SEC = 0.25
 

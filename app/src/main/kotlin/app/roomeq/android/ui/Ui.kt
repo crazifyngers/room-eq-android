@@ -327,29 +327,44 @@ class Ui(private val a: Activity, private val log: EventLog = EventLog()) {
     }
 
     /** One line of a finished check: [ok] is pass or fail, [what] the check, [detail] the number or the reason. */
-    class CheckRow(val ok: Boolean, val what: String, val detail: String)
+    class CheckRow(val ok: Boolean, val what: String, val detail: String, val label: String? = null)
+
+    /** How a check ended: the dialog's title, icon and colour (green, amber, red, grey). */
+    enum class Outcome(val title: String, val icon: String) {
+        PASSED("Mic check passed", "\u2713"), PROBLEMS("Mic check: problems found", "!"),
+        STOPPED("Mic check stopped", "\u25A0"), FAILED("Mic check failed to run", "\u2715"),
+    }
 
     /**
      * v0.3.5.4: the one ending of a check (mic level check): a dialog titled [title] that says at once what happened. Each
      * [rows] entry reads "Pass" or "Fail" in words and colour, [note] says what to do next, "Done" closes it and
      * [again] ("Run again") starts the check again. Never dismissed by a tap outside it.
      */
-    fun resultDialog(title: String, summary: String, rows: List<CheckRow>, note: String, again: () -> Unit): AlertDialog? {
+    fun resultDialog(outcome: Outcome, summary: String, rows: List<CheckRow>, note: String, again: () -> Unit): AlertDialog? {
         if (a.isFinishing || a.isDestroyed) return null
         val parts = ArrayList<View>()
-        parts += textBlock(summary, pal.text)
+        val (bg, fg) = when (outcome) {
+            Outcome.PASSED -> pal.okBg to pal.okFg; Outcome.PROBLEMS -> pal.warnBg to pal.warnFg
+            Outcome.FAILED -> pal.errBg to pal.errFg; Outcome.STOPPED -> pal.bg to pal.text2
+        }
+        parts += LinearLayout(a).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = android.view.Gravity.CENTER_VERTICAL; tag = "outcome-banner"
+            setPadding(a.dp(12), a.dp(10), a.dp(12), a.dp(10)); background = rounded(bg, a.dpF(10), fg, a.dp(1))
+            addView(TextView(a).apply { text = outcome.icon; textSize = 22f; setTypeface(typeface, Typeface.BOLD); setTextColor(fg); setPadding(0, 0, a.dp(12), 0) })
+            addView(TextView(a).apply { text = summary; textSize = 15f; setTextColor(fg) }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        }
         if (rows.isNotEmpty()) parts += LinearLayout(a).apply {
             orientation = LinearLayout.VERTICAL; setPadding(0, a.dp(8), 0, 0); tag = "check-rows"
             rows.forEach { r ->
                 addView(TextView(a).apply {
-                    text = (if (r.ok) "Pass" else "Fail") + " · " + r.what; textSize = 15f; setTypeface(typeface, Typeface.BOLD)
-                    setTextColor(if (r.ok) pal.okFg else pal.errFg); setPadding(0, a.dp(8), 0, 0)
+                    text = (r.label ?: if (r.ok) "Pass" else "Fail") + " · " + r.what; textSize = 15f; setTypeface(typeface, Typeface.BOLD)
+                    setTextColor(if (r.ok) pal.okFg else if (r.label != null) pal.text2 else pal.errFg); setPadding(0, a.dp(8), 0, 0)
                 })
                 addView(TextView(a).apply { text = Fmt.glue(r.detail); textSize = 14f; setTextColor(pal.text2) })
             }
         }
         if (note.isNotEmpty()) parts += textBlock(note, pal.text, top = 12)
-        val d = dialog(title, listOf(ScrollView(a).apply { addView(LinearLayout(a).apply { orientation = LinearLayout.VERTICAL; parts.forEach { addView(it) } }) }), "Run again", destructive = false, onOk = again, cancel = "Done")
+        val d = dialog(outcome.title, listOf(ScrollView(a).apply { addView(LinearLayout(a).apply { orientation = LinearLayout.VERTICAL; parts.forEach { addView(it) } }) }), "Run again", destructive = false, onOk = again, cancel = "Done")
         d.setCanceledOnTouchOutside(false)
         return d
     }

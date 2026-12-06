@@ -45,6 +45,9 @@ class FakeRoom(
     var compressDb = 0.0
     /** v0.2.7: false = the timing references are not heard (a speaker without highs, or a file without them). */
     var refsAudible = true
+    /** v0.3.5.4: when set, a 0.12 s burst of noise [transientAboveNoiseDb] over the room noise starts this long after the play command (before the sound). */
+    var transientAtSec: Double? = null
+    var transientAboveNoiseDb = 12.0
     /** v0.2.7: the latency of each play, in samples (sub-sample), for checks. */
     val latencies = mutableListOf<Double>()
 
@@ -147,6 +150,11 @@ class FakeRoom(
             if (compressDb != 0.0 && !m6) x = filter(x, Band(BandType.LOW_SHELF, 100.0, compressDb, 0.7071))
         }
         playing = DoubleArray(lat + x.size) { if (it < lat) 0.0 else x[it - lat] * g }
+        // v0.3.5.4: a room noise (not the test sound) before the sound starts
+        transientAtSec?.let { at ->
+            val from = (at * sampleRate).toInt(); val a = 10.0.pow((noiseRmsDbfs + transientAboveNoiseDb) / 20)
+            for (i in from until minOf(from + (0.12 * sampleRate).toInt(), lat)) playing!![i] += rnd.nextGaussian() * a
+        }
         pos = 0
     }
 

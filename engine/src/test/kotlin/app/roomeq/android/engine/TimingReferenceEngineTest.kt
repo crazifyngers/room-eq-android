@@ -96,13 +96,28 @@ class TimingReferenceEngineTest {
         assertEquals(listOf("2"), listOf(p.timing.last().sweep))
         assertTrue(p.timing.all { it.method == SweepTiming.LEVEL && it.ppm == null && !it.corrected })
         assertTrue(p.timing.all { it.text().startsWith("not found; sweep placed by the sound level") }, p.timing[0].text())
-        assertEquals(2, r.events.count { it.startsWith("Timing reference not found within 2\u00A0s of the sound: placing the sweep by the sound level instead") })
+        assertEquals(2, r.events.count { it.startsWith("Timing reference not found within 8\u00A0s of the play command: placing the sweep by the sound level instead") })
         assertTrue(p.warnings.any { it.startsWith("The timing reference was not heard in sweeps 1, 2: placed by the sound level instead") }, p.warnings.toString())
         // the response is still measured (the v0.2.6 placement)
         val f = p.response.freqHz; val exp = r.room.expectedDb(f)
         var worst = 0.0
         for (i in f.indices) if (f[i] in 200.0..5_000.0) worst = maxOf(worst, abs(p.response.levelDb[i] - exp[i]))
         assertTrue(worst < 1.5, "fallback response off by $worst dB")
+    }
+
+    @Test fun `a room noise before the sound starts does not close the search window so the reference is still found`() {
+        val events = java.util.Collections.synchronizedList(mutableListOf<String>())
+        val room = FakeRoom(fake, pid, stimuli, seed = 5, latencySec = 1.4).also { it.transientAtSec = 0.13 }
+        val engine = MeasurementEngine(client, dsp, editor, room, stimuli, room, { RoomPlayer(MaStimulusPlayer(client, it), room) }, { events += it })
+        engine.prepare(pid, MeasureKind.RAW, 0, otherEq = app.roomeq.android.ma.OtherEqMode.KEEP)
+        val c = engine.measureSweep(pid, null)
+        val t = c.timing!!
+        println(events.filter { it.startsWith("Sound detected") || it.startsWith("Timing reference") }.joinToString("\n"))
+        // the level onset really was tripped by the noise, before the sound (it would have ended the old 1 s window at 1.13 s)
+        assertTrue(events.any { it.startsWith("Sound detected 0.1") || it.startsWith("Sound detected 0.2") }, events.toString())
+        assertTrue(t.found, t.text())
+        val lead = stimuli.referenced.ref1Start * 1000.0 / 48_000
+        assertTrue(abs(t.atMs - (1400.0 + lead)) < 2.0, "found at ${t.atMs} ms")
     }
 
     @Test fun `the timing survives the session file and reaches the export`() {
