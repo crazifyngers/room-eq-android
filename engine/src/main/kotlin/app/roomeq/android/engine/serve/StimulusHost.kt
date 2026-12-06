@@ -1,5 +1,6 @@
 package app.roomeq.android.engine.serve
 
+import app.roomeq.android.engine.ServeStat
 import app.roomeq.android.engine.StimulusLayout
 import app.roomeq.android.engine.StimulusSpec
 import app.roomeq.android.engine.StimulusUrls
@@ -78,6 +79,9 @@ class StimulusHost(
 
     @Synchronized override fun hashes(): Map<String, String> = bundle?.hashes() ?: emptyMap()
     private var last: StimulusUrls? = null
+    private val served0 = java.util.concurrent.CopyOnWriteArrayList<ServeStat>()
+    private fun onServed(st: ServeStat) { served0 += st; while (served0.size > 200) runCatching { served0.removeAt(0) } }
+    override fun servedStats(): List<ServeStat> = served0.toList()
     @Synchronized override fun lastUrls(): StimulusUrls? = last
 
     @Synchronized override fun urls(rate: Int, layout: StimulusLayout): StimulusUrls {
@@ -114,7 +118,7 @@ class StimulusHost(
         if (running != null) { bundle(rate); return block(running.baseUrl(), boundTo!!, "${identity.kind()} ${identity.fingerprint().take(16)}…") }
         val addr = pickAddress()
         use(store.ensure(rate, bundle?.takeIf { it.rate == rate }?.layouts?.keys ?: setOf(StimulusLayout.MONO)))
-        val srv = StimulusServer(addr.address, identity.sslContext(), served, log, now = now)
+        val srv = StimulusServer(addr.address, identity.sslContext(), served, log, now = now, onServed = ::onServed)
         srv.start()
         try {
             return block(srv.baseUrl(), addr.address, "${identity.kind()}, sha256 ${identity.fingerprint().take(16)}…")
@@ -126,7 +130,7 @@ class StimulusHost(
         // a fresh check of the files at the start of every serving window; rebuilt when missing or changed
         use(store.ensure(rate, bundle?.takeIf { it.rate == rate }?.layouts?.keys ?: setOf(StimulusLayout.MONO)))
         val ctx = identity.sslContext()
-        val srv = StimulusServer(addr.address, ctx, served, log, now = now)
+        val srv = StimulusServer(addr.address, ctx, served, log, now = now, onServed = ::onServed)
         srv.start()
         server = srv
         boundTo = addr.address

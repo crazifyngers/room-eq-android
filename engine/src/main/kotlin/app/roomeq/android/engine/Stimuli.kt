@@ -138,6 +138,8 @@ interface UrlSource {
     fun hashes(): Map<String, String> = emptyMap()
     /** The URLs given out last (null before the first), without starting anything. For the export and error texts. */
     fun lastUrls(): StimulusUrls? = null
+    /** v0.3.5: how every test sound was delivered so far, oldest first (empty when the source cannot tell). */
+    fun servedStats(): List<ServeStat> = emptyList()
 }
 
 /** The sweep and its timing layout as the analysis uses them for one capture rate. */
@@ -183,6 +185,9 @@ class StimulusSet(
     /** The -6 dB sweep for the compression check. */
     val sweepM6Url: String get() = urls().sweepM6
     fun prepare() = source.prepare(playRate)
+    /** v0.3.5: how many test-sound deliveries the source has recorded, and the ones after the first [n]. */
+    fun servedCount(): Int = source.servedStats().size
+    fun servedSince(n: Int): List<ServeStat> = source.servedStats().drop(n)
     fun hashes(): Map<String, String> = source.hashes()
     /** The links given out last, without starting the server; null when none yet. A link that must not be used reads as null. */
     fun lastSweepUrl(): String? = source.lastUrls()?.let { runCatching { it.sweep }.getOrNull() }

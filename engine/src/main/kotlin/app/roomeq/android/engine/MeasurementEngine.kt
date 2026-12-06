@@ -691,7 +691,9 @@ class MeasurementEngine(
         var hit: ReferenceHit? = null
         var refNoise = 0.0
         var cleanupWarning: String? = null
-        input.start(buf::append)
+        val served0 = stimuli.servedCount()
+        Scheduling.sweepBegin()   // heavy work (the analysis of the last sweep) steps back until this sweep is served and recorded
+        try { input.start(buf::append) } catch (t: Throwable) { Scheduling.sweepEnd(); throw t }
         progress("Mic started (${DisplayFmt.hz(fs.toDouble())}); recording ${DisplayFmt.sec(PRE_ROLL_SEC)} of room noise before the sound")
         input.captureThreadText?.let { if (it != loggedCaptureThread) { loggedCaptureThread = it; progress("perf: capture thread $it") } }
         try {
@@ -723,9 +725,15 @@ class MeasurementEngine(
             guard.observe(conn.player(playerId), "after the capture")
         } finally {
             input.stop()
+            Scheduling.sweepEnd()
             cleanupWarning = stopAndClear(player)
         }
         guard.disturbance?.let { throw CaptureDisturbedException(it) }
+        // v0.3.5: how the phone delivered this test sound (a warning when it was sent slower than it plays)
+        stimuli.servedSince(served0).forEach { st ->
+            progress(st.text())
+            if (st.slowerThanRealTime) { progress("Warning: ${st.warning()}"); cleanupWarning = listOfNotNull(cleanupWarning, st.warning().replaceFirstChar { it.uppercase() } + ".").joinToString(" ") }
+        }
         // v0.3.1: the capture check: no sweep is analysed from a recording that lost samples
         val health = buf.health(fs).withReadErrors(input.readErrors - errors0)
         progress("Capture check: ${health.text(fs)}" + (if (health.maxStallMs > 250) "; longest wait for the mic ${DisplayFmt.ms(health.maxStallMs)}" else ""))
@@ -812,10 +820,14 @@ class MeasurementEngine(
     private class AnalysisWorker {
         private val pending = AtomicInteger()
         private val pool = Executors.newSingleThreadExecutor { r ->
-            // v0.3.1: normal priority (v0.2.7-v0.3.0 had NORM_PRIORITY - 1, which ART maps to nice 10 and the background group: the phone's
-            // small cores). The mic's capture thread runs at audio priority (MicCapture), above this one, and every capture is checked
-            // for lost samples (CaptureHealth), so the analysis cannot cost a sweep its samples unnoticed.
-            Thread({ try { r.run() } finally { Fft.releaseScratch() } }, WORKER_PREFIX + seq.incrementAndGet()).apply { isDaemon = true; priority = Thread.NORM_PRIORITY }
+            // v0.3.1 moved this thread from NORM_PRIORITY - 1 (ART: nice 10, background group) to normal priority, so the analysis of
+            // the last sweep competed on equal terms with the threads that serve the next test sound over https (also nice 0), and
+            // the speaker's stream ran late. since then it is a "heavy" thread of [Scheduling]: background priority while a sweep is
+            // served and recorded, normal priority when nothing plays. Every capture is still checked for lost samples (CaptureHealth).
+            lateinit var th: Thread
+            th = Thread({ try { r.run() } finally { Fft.releaseScratch(); Scheduling.unregisterHeavy(th) } }, WORKER_PREFIX + seq.incrementAndGet()).apply { isDaemon = true }
+            Scheduling.registerHeavy(th)
+            th
         }
         fun submit(task: Callable<SweepCapture>): Future<SweepCapture> {
             pending.incrementAndGet()
@@ -1041,7 +1053,8 @@ class MeasurementEngine(
         var preEnd: Int; var onset: Int; var noise: Double
         val warnings = mutableListOf<String>()
         var cleanupWarning: String? = null
-        input.start(buf::append)
+        Scheduling.sweepBegin()
+        try { input.start(buf::append) } catch (t: Throwable) { Scheduling.sweepEnd(); throw t }
         progress("Mic started (${DisplayFmt.hz(fs.toDouble())}); recording ${DisplayFmt.sec(PRE_ROLL_SEC)} of room noise before the sound")
         try {
             waitSamples(buf, (PRE_ROLL_SEC * fs).toInt())
@@ -1073,6 +1086,7 @@ class MeasurementEngine(
             guard.observe(conn.player(playerId), "after the capture")
         } finally {
             input.stop()
+            Scheduling.sweepEnd()
             cleanupWarning = stopAndClear(player)
         }
         guard.disturbance?.let { throw CaptureDisturbedException(it) }

@@ -90,6 +90,10 @@ object AppState {
             ),
             StimulusService.Hooks(appCtx), log = ::dspEvent, idleMs = 3 * 60_000L,
         )
+        // v0.3.5: the threads that serve the test sounds run at the platform's audio priority (set inside each thread)
+        app.roomeq.android.engine.Scheduling.audioHook = {
+            try { android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_AUDIO); "audio priority" } catch (_: Exception) { "audio priority refused" }
+        }
         inited = true
     }
 

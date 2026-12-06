@@ -1,5 +1,7 @@
 package app.roomeq.android.engine.serve
 
+import app.roomeq.android.engine.Scheduling
+import app.roomeq.android.engine.ServeStat
 import java.io.BufferedInputStream
 import java.io.IOException
 import java.io.OutputStream
@@ -35,6 +37,8 @@ class StimulusServer(
     private val maxConnections: Int = 8,
     private val readTimeoutMs: Int = 20_000,
     private val now: () -> Long = System::currentTimeMillis,
+    /** Called with every file answer (not HEAD, not errors): how fast it was delivered. */
+    private val onServed: (ServeStat) -> Unit = {},
 ) {
     init { require(PrivateNet.isRfc1918(bind)) { "The test-sound server only listens on private addresses (got a public one)." } }
 
@@ -46,6 +50,9 @@ class StimulusServer(
     private var acceptor: Thread? = null
     private var pool: ExecutorService? = null
     private val open = ConcurrentHashMap.newKeySet<Socket>()
+    private val servingThread = ThreadLocal<String>()
+    /** Every file answer so far, oldest first. */
+    val stats = java.util.concurrent.CopyOnWriteArrayList<ServeStat>()
 
     /** The port, valid after [start]. */
     val port: Int get() = server?.localPort ?: -1
@@ -70,9 +77,10 @@ class StimulusServer(
         server = ss
         running = true
         lastActivity.set(now())
-        val tf = java.util.concurrent.ThreadFactory { r -> Thread(r, "roomeq-serve").apply { isDaemon = true } }
+        // the threads that deliver the test sound have a real-time deadline: they raise their own priority once they run (Scheduling)
+        val tf = java.util.concurrent.ThreadFactory { r -> Thread({ servingThread.set(Scheduling.raiseServing()); r.run() }, "roomeq-serve").apply { isDaemon = true } }
         pool = Executors.newCachedThreadPool(tf)
-        acceptor = Thread({ acceptLoop(ss) }, "roomeq-accept").apply { isDaemon = true; start() }
+        acceptor = Thread({ Scheduling.raiseServing(); acceptLoop(ss) }, "roomeq-accept").apply { isDaemon = true; start() }
         log("Test sounds: serving over https on ${bind.hostAddress}:${ss.localPort} (private network only), ${files.size} files")
     }
 
@@ -185,19 +193,33 @@ class StimulusServer(
         val size = bytes.size.toLong()
         val range = parseRange(req.headers["range"], size)
         val head = req.method == "HEAD"
+        val t0 = System.nanoTime()
+        var firstByteMs = 0L
+        fun record(sent: Long, from: Int) {
+            if (head) return
+            val total = (System.nanoTime() - t0) / 1_000_000
+            val st = ServeStat(name, sent, firstByteMs, total, ServeStat.wavSeconds(bytes, sent), servingThread.get() ?: "unknown", Scheduling.sweepActive)
+            stats += st; onServed(st)
+        }
         when (range) {
             is Rng.Unsatisfiable -> { respond(out, 416, "Range Not Satisfiable", closeAfter = !keep, extra = "Content-Range: bytes */$size\r\n"); return keep }
             is Rng.Part -> {
                 val len = range.to - range.from + 1
                 writeHead(out, 206, "Partial Content", len, keep, "Content-Range: bytes ${range.from}-${range.to}/$size\r\n")
-                if (!head) out.write(bytes, range.from.toInt(), len.toInt())
                 out.flush()
+                firstByteMs = (System.nanoTime() - t0) / 1_000_000
+                if (!head) writeBody(out, bytes, range.from.toInt(), len.toInt())
+                out.flush()
+                record(len, range.from.toInt())
                 logLimited("Test sounds: ${req.method} $name bytes ${range.from}-${range.to} to ${peer.hostAddress}")
             }
             else -> {
                 writeHead(out, 200, "OK", size, keep, "")
-                if (!head) out.write(bytes)
                 out.flush()
+                firstByteMs = (System.nanoTime() - t0) / 1_000_000
+                if (!head) writeBody(out, bytes, 0, bytes.size)
+                out.flush()
+                record(size, 0)
                 logLimited("Test sounds: ${req.method} $name (whole file) to ${peer.hostAddress}")
             }
         }
@@ -246,6 +268,12 @@ class StimulusServer(
         } catch (e: NumberFormatException) { Rng.None }
     }
 
+    /** The body in 64 kB writes (one TLS record burst each), so a slow reader is seen as it goes and no write is one huge call. */
+    private fun writeBody(out: OutputStream, b: ByteArray, from: Int, len: Int) {
+        var o = from; val end = from + len
+        while (o < end) { val n = minOf(CHUNK, end - o); out.write(b, o, n); o += n }
+    }
+
     private fun writeHead(out: OutputStream, status: Int, text: String, length: Long, keep: Boolean, extra: String) {
         val sb = StringBuilder()
         sb.append("HTTP/1.1 ").append(status).append(' ').append(text).append("\r\n")
@@ -269,5 +297,5 @@ class StimulusServer(
         try { out.write(sb.toString().toByteArray(Charsets.US_ASCII)); out.write(body); out.flush() } catch (e: IOException) { }
     }
 
-    private companion object { const val MAX_HEADER_BYTES = 16 * 1024 }
+    private companion object { const val MAX_HEADER_BYTES = 16 * 1024; const val CHUNK = 64 * 1024 }
 }
