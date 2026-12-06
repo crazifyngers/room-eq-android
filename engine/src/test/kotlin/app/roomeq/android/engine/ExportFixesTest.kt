@@ -242,14 +242,15 @@ class ExportFixesTest {
     // ------------------------------------------------------------------ C: where the data is noisy or distorted
 
     @Test
-    fun `the raw session has an SNR range under 20 Hz in every spot and no distortion range below the speaker's usable range`() {
+    fun `the raw session reports no SNR range below the speaker's roll-off and no distortion range below its usable range`() {
         val limits = raw.settings.distortionLimits
         raw.positions.forEachIndexed { i, p ->
             val rs = SpotQuality.ranges(p, limits)
             val snr = rs.filter { it.kind == "snr" }
-            assertTrue(snr.any { it.loHz <= 11.0 && it.hiHz in 19.0..22.0 }, "spot ${i + 1}: an SNR range up to about 20 Hz: ${rs.map { SpotQuality.rangeText(it) + it.kind }}")
-            assertTrue(snr.all { it.worst < 20.0 })
-            assertTrue(snr.any { it.red && it.worst < 10.0 && it.limit == 10.0 }, "spot ${i + 1}: the lowest part is under 10 dB (red)")
+            // v0.3.3: the weak bass signal below the speaker's low-end roll-off (about 20 Hz here) is out of range by design, so it is not reported
+            val edge = SpotQuality.snrLowEdgeHz(p, raw.settings.highPass)
+            assertTrue(snr.none { it.hiHz <= 22.0 }, "spot ${i + 1}: an SNR range below the roll-off: ${rs.map { SpotQuality.rangeText(it) + it.kind }}")
+            assertTrue(snr.all { it.loHz >= edge - 1e-9 && it.worst < 20.0 }, "spot ${i + 1}: an SNR range below $edge Hz")
             // v0.2.8: the H2 over its limit at 20 to 30 Hz is below the speaker's roll-off (judged from about 28 to 30 Hz): not a range
             val u = SpotQuality.usableRange(p)!!
             assertTrue(rs.none { it.kind != "snr" && it.loHz < u.lfHz }, "spot ${i + 1}: a distortion range below ${u.lfHz} Hz: ${rs.map { SpotQuality.rangeText(it) + it.kind }}")
@@ -270,13 +271,11 @@ class ExportFixesTest {
         val tight = SpotQuality.ranges(p, DistortionLimits(0.5, 0.2, 0.1))
         assertTrue(loose.count { it.kind != "snr" } < tight.count { it.kind != "snr" })
         val q = SessionFile.qualityJson(p, raw.settings.distortionLimits)
-        assertTrue(q.size >= 1)
-        val first = q[0].jsonObject
-        assertEquals(setOf("lo_hz", "hi_hz", "kind", "worst", "limit"), first.keys)
-        assertEquals("snr", first["kind"]!!.jsonPrimitive.content)
+        assertEquals(SpotQuality.ranges(p, raw.settings.distortionLimits, raw.settings.highPass).size, q.size)
+        q.forEach { assertEquals(setOf("lo_hz", "hi_hz", "kind", "worst", "limit"), it.jsonObject.keys) }
         val line = SpotQuality.rangesLine(p.name, SpotQuality.ranges(p, raw.settings.distortionLimits))!!
         val lineTight = SpotQuality.rangesLine(p.name, tight)!!
-        assertTrue(line.startsWith("Spot 1 (MLP): measurement quality: Very low SNR"), line)
+        assertTrue(line.startsWith("Spot 1 (MLP): measurement quality: "), line)
         assertTrue(Regex("H2 distortion \\d+\\.\\d.to.\\d+\\.\\d.Hz \\(worst \\d+\\.\\d.%, limit 0\\.5.%\\)").containsMatchIn(lineTight), lineTight)
         // the file records the same ranges
         val back = Json.parseToJsonElement(SessionFile.encode(raw)).jsonObject["root"]!!.jsonObject["positions"]!!.jsonArray[0].jsonObject["quality"]!!.jsonArray

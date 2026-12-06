@@ -175,7 +175,7 @@ class ResultsView(private val ui: Ui, private val onVolume: (() -> Unit)? = null
             ui.within(qualBox) {
                 positions.forEachIndexed { i, p ->
                     ui.caption(p.name + (if (i in excludedSpots) "${Fmt.NB}(excluded)" else "")).apply { textSize = 14f; setTextColor(pal.text) }
-                    val rs = SpotQuality.ranges(p, s.distortionLimits)
+                    val rs = SpotQuality.ranges(p, s.distortionLimits, s.highPass)
                     ui.table().set(
                         listOf("Frequency range${Fmt.NB}(Hz)", "Problem", "Worst value", "Limit"),
                         rs.map { r -> listOf(rangeCell(r), r.problem, if (r.isSnr) Fmt.dbU(r.worst) else Fmt.pctU(r.worst), if (r.isSnr) Fmt.dbU(r.limit) else Fmt.pctU(r.limit)) },

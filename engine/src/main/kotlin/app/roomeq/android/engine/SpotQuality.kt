@@ -24,6 +24,13 @@ object SpotQuality {
     /** The speaker's usable range from this spot's own response (v0.2.8); null when the response has no reference level. */
     fun usableRange(p: PositionResult): UsableRange? = UsableRange.find(p.response.freqHz, p.response.levelDb)
 
+    /**
+     * v0.3.3: the lowest frequency a low-SNR check counts for [p]: the higher of the high-pass frequency and the spot's own low-end
+     * roll-off (-6 dB point). Below it the speaker is not playing by design, so a weak signal there is not a fault.
+     */
+    fun snrLowEdgeHz(p: PositionResult, highPass: app.roomeq.android.ma.HighPass?): Double =
+        maxOf(highPass?.frequencyHz ?: 0.0, usableRange(p)?.lfMinus6Hz?.takeIf { it.isFinite() } ?: 0.0)
+
     /** The range distortion (and compression) is judged in: the usable range intersected with the fit range [rangeHz]. */
     fun judgedRange(p: PositionResult, rangeHz: Pair<Double, Double>): Pair<Double, Double> {
         val u = usableRange(p) ?: return rangeHz
@@ -75,11 +82,12 @@ object SpotQuality {
      * equal starts). SNR is the spot's own per-frequency SNR; distortion counts only where the harmonic is reported (at least
      * [Distortion.BELOW_NOISE_MARGIN_DB] above its noise), the same rule as the warnings.
      */
-    fun ranges(p: PositionResult, limits: DistortionLimits): List<QualityRange> {
+    fun ranges(p: PositionResult, limits: DistortionLimits, highPass: app.roomeq.android.ma.HighPass? = null): List<QualityRange> {
         val out = ArrayList<QualityRange>()
         p.response.snrDb?.let { snr ->
             val f = p.response.freqHz
-            merge(f, BooleanArray(f.size) { snr[it].isFinite() && snr[it] < SnrCheck.WARN_DB }).forEach { (a, b) ->
+            val edge = snrLowEdgeHz(p, highPass)
+            merge(f, BooleanArray(f.size) { f[it] >= edge && snr[it].isFinite() && snr[it] < SnrCheck.WARN_DB }).forEach { (a, b) ->
                 val worst = (a..b).filter { snr[it].isFinite() }.minOf { snr[it] }
                 val red = worst < CombinePositions.SNR_FLOOR_DB
                 out += QualityRange(f[a], f[b], "snr", worst, if (red) CombinePositions.SNR_FLOOR_DB else SnrCheck.WARN_DB, red)
@@ -165,7 +173,8 @@ object SpotQuality {
     private const val MAX_STEP_DB = 12.0
 
     fun report(p: PositionResult, s: SessionSettings, rangeHz: Pair<Double, Double>, speaker: String): Report {
-        val (lo, hi) = rangeHz
+        val (lo0, hi) = rangeHz
+        val lo = maxOf(lo0, snrLowEdgeHz(p, s.highPass))
         val f = p.response.freqHz
         val snr = p.response.snrDb
         val runs = snr?.let { SnrCheck.lowRuns(f, it, lo, hi) } ?: emptyList()

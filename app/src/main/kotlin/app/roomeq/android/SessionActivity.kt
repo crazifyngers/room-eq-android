@@ -1144,7 +1144,7 @@ class SessionActivity : Activity() {
     /** Creates the saved record when the first position is done (what the measurement ran through is known by then) and adds [p]. */
     private fun recordPosition(s: SessionSettings, p: PositionResult) {
         val rec = ensureRecorder(s)
-        SpotQuality.rangesLine(p.name, SpotQuality.ranges(p, s.distortionLimits))?.let { log.add(it) }
+        SpotQuality.rangesLine(p.name, SpotQuality.ranges(p, s.distortionLimits, s.highPass))?.let { log.add(it) }
         rec.addPosition(p)
         // the compression check belongs to the session (the first spot's sweeps 1, 1b, 1c), not to the spot
         if (rec.session.compressionCheck == null) p.compression?.let { c -> rec.update { it.compressionCheck = CompressionCheck(c, p.quietSweep, p.repeatSweep) } }
@@ -1153,7 +1153,7 @@ class SessionActivity : Activity() {
     /** v0.3.1: an Individual spot (left then right), with the side check after the first one. */
     private fun recordPair(s: SessionSettings, pr: MeasurementEngine.SidePair) {
         val rec = ensureRecorder(s)
-        for (p in listOf(pr.left, pr.right)) SpotQuality.rangesLine("${p.name} ${p.side?.word ?: ""}".trim(), SpotQuality.ranges(p, s.distortionLimits))?.let { log.add(it) }
+        for (p in listOf(pr.left, pr.right)) SpotQuality.rangesLine("${p.name} ${p.side?.word ?: ""}".trim(), SpotQuality.ranges(p, s.distortionLimits, s.highPass))?.let { log.add(it) }
         rec.addSidePair(pr)
         rec.session.sideCheck?.takeIf { rec.session.positions.size == 2 }?.let { c -> log.add("Side check: ${c.kind.key}${c.text()?.let { t -> ": $t" } ?: ""}") }
     }

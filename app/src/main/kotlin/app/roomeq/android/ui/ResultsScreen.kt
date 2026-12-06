@@ -88,7 +88,7 @@ class ResultsScreen(private val a: Activity, private val ui: Ui) {
         st = state; act = actions
         val s = state.settings
         reports = if (s != null) state.positions.map { SpotQuality.report(it, s, state.rangeHz, state.speaker) } else emptyList()
-        ranges = if (s != null) state.positions.map { SpotQuality.ranges(it, s.distortionLimits) } else emptyList()
+        ranges = if (s != null) state.positions.map { SpotQuality.ranges(it, s.distortionLimits, s.highPass) } else emptyList()
     }
 
     /** Selects spot [index0] (0-based) and [tab] (default Quality): a tap on a spot of the Measure screen. */
@@ -182,8 +182,13 @@ class ResultsScreen(private val a: Activity, private val ui: Ui) {
         g.extraKeys = if (ix.any { s.positions[it].response.noiseFloorDb() != null }) listOf(CurveView.Key("Noise floor", pal.text2, dashed = true)) else emptyList()
         judged(ix)?.let { (lo, hi) -> g.fitRange = lo to hi; g.rangeLabels = "Speaker's usable range" to "Below the low-end roll-off (not judged)" }
         // low SNR: the combined response's skipped points, or the spot's own
-        g.excluded = if (whole && s.positions.size > 1 && s.combined != null) s.combined.let { c -> SessionMath.excludedMask(c)?.let { spans(c.freqHz, it) } } ?: emptyList()
-        else lowSnrSpans(s.positions[ix[0]])
+        // v0.3.3: low signal below the high-pass or the low-end roll-off is out of range by design: it keeps the normal out-of-range hatch, not the noise one
+        val hp = s.settings?.highPass
+        val edge = if (whole && s.positions.size > 1 && s.combined != null)
+            maxOf(hp?.frequencyHz ?: 0.0, s.settings?.let { st0 -> SessionMath.judgedRange(s.positions, s.combined, st0)?.first?.lfMinus6Hz?.takeIf { it.isFinite() } } ?: 0.0)
+        else SpotQuality.snrLowEdgeHz(s.positions[ix[0]], hp)
+        g.excluded = (if (whole && s.positions.size > 1 && s.combined != null) s.combined.let { c -> SessionMath.excludedMask(c)?.let { spans(c.freqHz, it) } } ?: emptyList()
+        else lowSnrSpans(s.positions[ix[0]])).filter { it.second > edge }.map { maxOf(it.first, edge) to it.second }
         ui.caption((s.sideName?.let { "$it side. " } ?: "") +
             if (ix.size == 1) label(ix[0]) + (if (s.positions[ix[0]].isMlp) " · main seat" else "") + (if (ix[0] in s.excluded) " · left out of the combined response" else "") + ". Gray dashed: room noise."
             else "One line per spot" + (if (s.combined != null) ", thick line: combined" else "") + ". Gray dashed: room noise. Hatched: too noisy, the fit skips it.",

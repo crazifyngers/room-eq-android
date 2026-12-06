@@ -25,6 +25,8 @@ import java.io.File
  *    the session's own settings), without a time limit so the search always runs to its end.
  *  - Example 4: an old-format export (not readable as a session), so its exported combined curve, target and SNR
  *    are fitted with the core search and the session's fit numbers (the scratch study's input).
+ * v0.3.3: the fit range's low edge is now the speaker's measured low-end roll-off (and the high-pass), so the goldens of examples 1 and 3 were
+ * rewritten with that range (an intended change at the low end; example 4's core search is unchanged and its golden is the same).
  * ROOMEQ_PERF=1 also prints the wall time of each fit (single and all threads).
  */
 class RealSessionFitGoldenTest {

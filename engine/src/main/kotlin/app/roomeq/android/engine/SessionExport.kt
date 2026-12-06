@@ -260,7 +260,7 @@ object SessionExport {
         q.hint?.let { put("volume_hint", it) }
         q.headroom?.let { h -> put("distortion_headroom_db", r1(h.first)); put("distortion_headroom_harmonic", h.second) }
         // v0.2.7 (additive): the same ranges as the session file's positions[i].quality
-        put("quality", SessionFile.qualityJson(p, s.distortionLimits))
+        put("quality", SessionFile.qualityJson(p, s.distortionLimits, s.highPass))
         p.distortion?.let { d ->
             putJsonObject("distortion") {
                 put("method", "Farina log-sweep harmonics, dB re the fundamental at f (Hk read at k*f, mic cal applied there); reported only >= ${app.roomeq.android.core.analysis.Distortion.BELOW_NOISE_MARGIN_DB.toInt()} dB above the noise floor")

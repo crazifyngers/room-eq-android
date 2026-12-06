@@ -19,6 +19,7 @@ import app.roomeq.android.engine.addCurve
 import app.roomeq.android.engine.addFit
 import app.roomeq.android.engine.addRefinePass
 import app.roomeq.android.engine.appliedNodeId
+import app.roomeq.android.engine.chosenFit
 import app.roomeq.android.engine.curve
 import app.roomeq.android.engine.syncTree
 import app.roomeq.android.ma.HighPass
@@ -42,6 +43,7 @@ class CurvesScreenTest {
     @Test @Config(qualifiers = "w412dp-h915dp-notnight-420dpi") fun light() = shots("light")
     @Test @Config(qualifiers = "w412dp-h915dp-night-420dpi") fun dark() = shots("dark")
     @Test @Config(qualifiers = "w412dp-h915dp-notnight-420dpi") fun taps() = tapTests()
+    @Test @Config(qualifiers = "w412dp-h915dp-notnight-420dpi") fun `the fit graph shows the target and the goal band`() = targetAndGoal()
 
     // ------------------------------------------------------------------------------------------------------------ fixtures
 
@@ -162,6 +164,46 @@ class CurvesScreenTest {
     private fun clickIn(sheet: Sheet, tag: String) = ShotKit.tagged(sheet.root, tag).performClick()
     private fun tags(v: View, pred: (String) -> Boolean) = ShotKit.findAll(v, { (it.tag as? String)?.let(pred) == true }).map { it.tag as String }
     private fun texts(v: View) = ShotKit.findAll(v, { it is TextView }).map { (it as TextView).text.toString() }
+
+    // ------------------------------------------------------------------------------------------------------------ target and goal band
+
+    private fun chartOf(r: Rig): CurveView = ShotKit.tagged(r.shell.root, "chart") as CurveView
+
+    /** The chart of a fitted curve carries the dashed target series and the goal band around it, from the outcome's own numbers. */
+    private fun assertTargetAndGoal(cv: CurveView, o: FitOutcome, who: String = "") {
+        val g = cv.goal
+        assertNotNull("goal band", g)
+        assertEquals(o.flatnessDb, g!!.halfWidthDb, 0.0)
+        assertTrue(o.targetDb.contentEquals(g.centerDb)); assertTrue(o.freqHz.contentEquals(g.f))
+        assertTrue(g.label, g.label.startsWith("Goal band (±"))
+        val t = cv.series.singleOrNull { it.name == "${who}target" }
+        assertNotNull("target series", t)
+        assertTrue(t!!.dashed); assertTrue(o.targetDb.contentEquals(t.db)); assertTrue(o.freqHz.contentEquals(t.f))
+        assertNotNull(cv.series.singleOrNull { it.name == "${who}measured" }); assertNotNull(cv.series.singleOrNull { it.name == "${who}predicted with this EQ" })
+    }
+
+    private fun targetAndGoal() {
+        // mono curve and a refine pass of it
+        val w = world()
+        var r = rig(); r.screen.bind(state(w), actions(r.log)); r.screen.openNode("curve-2"); assertTargetAndGoal(chartOf(r), w.outcomes["curve-2"]!!)
+        val cap = texts(r.shell.root).map { it.replace('\u00A0', ' ') }.single { it.startsWith("Gray dashed: measured") }
+        assertTrue(cap, cap.contains("green dashed: target") && cap.contains("green band: goal (± "))
+        r = rig(); r.screen.bind(state(w), actions(r.log)); r.screen.openNode("curve-2-pass-1"); assertTargetAndGoal(chartOf(r), w.outcomes["curve-2-pass-1"]!!)
+        // a saved session read back from its file: the curve is rebuilt from the stored fit
+        val back = app.roomeq.android.engine.SessionFile.decode(app.roomeq.android.engine.SessionFile.encode(w.s)); back.syncTree()
+        val shown = HashMap<String, FitOutcome>()
+        for (id in listOf("curve-2", "curve-2-pass-1")) shown[id] = app.roomeq.android.engine.Retune.show(back, back.chosenFit(id)!!)
+        r = rig(); r.screen.bind(CurvesState(back, "Living Room", outcome = { shown[it] }, highPassNote = "30 Hz high-pass"), actions(r.log)); r.screen.openNode("curve-2")
+        assertTargetAndGoal(chartOf(r), shown["curve-2"]!!)
+        r.screen.openNode("curve-2-pass-1"); assertTargetAndGoal(chartOf(r), shown["curve-2-pass-1"]!!)
+        // stereo: Left and Right
+        val (ss, so) = Fake031.stereoSession()
+        val left = so["fit-1"]!!; val right = so["fit-1:R"]!!
+        r = rig(); r.screen.bind(CurvesState(ss, "Living Room", outcome = { left }, outcomeRight = { right }, highPassNote = "30 Hz high-pass"), actions(r.log)); r.screen.openNode("curve-1")
+        assertTargetAndGoal(chartOf(r), left, "Left: ")
+        r.screen.side = app.roomeq.android.engine.Side.R; r.screen.openNode("curve-1")
+        assertTargetAndGoal(chartOf(r), right, "Right: ")
+    }
 
     private fun tapTests() {
         val w = world()

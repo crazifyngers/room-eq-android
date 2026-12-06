@@ -259,8 +259,8 @@ object SessionFile {
     }
 
     /** The ranges of [SpotQuality.ranges] as {lo_hz, hi_hz, kind (snr|h2|h3|h45), worst (dB for snr, % else), limit}, values to 1 decimal. */
-    fun qualityJson(p: PositionResult, limits: DistortionLimits): JsonArray = buildJsonArray {
-        SpotQuality.ranges(p, limits).forEach { r -> add(buildJsonObject {
+    fun qualityJson(p: PositionResult, limits: DistortionLimits, highPass: app.roomeq.android.ma.HighPass? = null): JsonArray = buildJsonArray {
+        SpotQuality.ranges(p, limits, highPass).forEach { r -> add(buildJsonObject {
             put("lo_hz", r1(r.loHz)); put("hi_hz", r1(r.hiHz)); put("kind", r.kind); put("worst", r1(r.worst)); put("limit", r1(r.limit))
         }) }
     }

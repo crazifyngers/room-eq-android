@@ -476,11 +476,13 @@ class CurvesScreen(internal val a: Activity, internal val ui: Ui, internal val s
         g.series = listOf(
             CurveView.Series("${who}measured", o.freqHz, o.smoothedDb, pal.measured, 2f, dashed = true),
             CurveView.Series("${who}predicted with this EQ", o.freqHz, o.predictedDb, pal.series[if (side == Side.R) 1 else 0], 3f),
+            CurveView.Series("${who}target", o.freqHz, o.targetDb, pal.target, 2f, dashed = true),
         )
         g.fitRange = range
+        g.goal = CurveView.Goal(o.freqHz, o.targetDb, o.flatnessDb, "Goal band (± ${Fmt.dbU(o.flatnessDb)})")
         g.excluded = o.excludedSpans().filter { (x, y) -> y >= o.fitLowHz && x <= o.fitHighHz }
         val hp = state.highPassNote?.let { FitText.nbUnits(it).replace("/", "\u2060/\u2060") }
-        ui.caption("Gray dashed: measured · ${if (side == Side.R) "orange" else "blue"}: predicted with this EQ${if (hp != null) " and the $hp" else ""}.")
+        ui.caption("Gray dashed: measured · ${if (side == Side.R) "orange" else "blue"}: predicted with this EQ${if (hp != null) " and the $hp" else ""} · green dashed: target · green band: goal (± ${Fmt.dbU(o.flatnessDb)}).")
     }
 
     private fun filterTable(o: FitOutcome) {

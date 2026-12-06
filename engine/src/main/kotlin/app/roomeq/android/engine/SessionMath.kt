@@ -38,13 +38,26 @@ object SessionMath {
         return if (highPass == null) r else r.intersect(FitRange(highPass.frequencyHz, Double.MAX_VALUE))
     }
 
+    /**
+     * v0.3.3: the range the fit and every low-SNR check cover: [fitRange] (mic calibration, high-pass) with its low edge raised to the
+     * measured low-end roll-off (the -6 dB point of [levelDb], see [app.roomeq.android.core.analysis.UsableRange]). Below that edge the
+     * speaker is not playing, so a weak signal there is by design and not a measurement fault.
+     */
+    fun effectiveRange(cal: MicCal?, highPass: HighPass?, freqHz: DoubleArray, levelDb: DoubleArray): FitRange {
+        val r = fitRange(cal, highPass)
+        val lf = app.roomeq.android.core.analysis.UsableRange.find(freqHz, levelDb)?.lfMinus6Hz?.takeIf { it.isFinite() } ?: return r
+        return r.intersect(FitRange(lf, Double.MAX_VALUE))
+    }
+
     /** v0.2.8: the high-pass's response (dB) on [f], zeros without one: Music Assistant's Butterworth sections at the stream's rate. */
     fun highPassDb(f: DoubleArray, s: SessionSettings): DoubleArray =
         s.highPass?.let { HighPassModel.responseDb(f, it.slopeDb, it.frequencyHz, s.highPassRateHz) } ?: DoubleArray(f.size)
 
     /** v0.2.5: the MLP's low-SNR re-measure check covers the fit range of [cal] (20 Hz-20 kHz without one). */
     fun combine(positions: List<PositionResult>, s: SessionSettings, cal: MicCal? = null): CombineResult =
-        CombinePositions.combine(positions.map { PositionInput(it.name, it.response, it.isMlp) }, s.combineMode, s.mlpWeight, fitRange(cal).let { it.lowHz..it.highHz })
+        // v0.3.3: the MLP's low-SNR check covers the effective range of the main spot (the first one without a main spot)
+        CombinePositions.combine(positions.map { PositionInput(it.name, it.response, it.isMlp) }, s.combineMode, s.mlpWeight,
+            (positions.firstOrNull { it.isMlp } ?: positions.first()).let { m -> effectiveRange(cal, s.highPass, m.response.freqHz, m.response.levelDb) }.let { it.lowHz..it.highHz })
 
     /**
      * v0.2.8: the speaker's usable range for the session and where it came from: "combined" (the averaged response of two or more
@@ -107,7 +120,7 @@ object SessionMath {
         val p = prepare(f, combined.levelDb, s, null)
         val fitter = PeqFitter(fitConfig(s), smootherFor(s.smoothingScale))
         val ctl = control ?: FitControl(s.fitTimeLimitSec?.let { it * 1000L })
-        val sr = fitter.search(f, combined.levelDb, p.target, fitRange(cal, s.highPass), excludedMask(combined), ctl, progress)
+        val sr = fitter.search(f, combined.levelDb, p.target, effectiveRange(cal, s.highPass, f, combined.levelDb), excludedMask(combined), ctl, progress)
         // One row per filter count, the best structure of that count (peaks only, or with a shelf). A choice is the search's fit for
         // its count made broader within its limits, so its numbers differ slightly from the search's row: the row of its count then
         // shows the choice itself (v0.2.7: the table and the choice agree, and tapping the row gives the same filters). When two
@@ -190,7 +203,7 @@ object SessionMath {
         val p = prepare(f, combined.levelDb, s, current)
         // Refine is unchanged by the v0.2.4 search: it adjusts the existing filters (the narrow-bass Q limit still applies).
         val fitter = PeqFitter(FitConfig(maxFilters = maxOf(s.maxFilters, current.size + s.refineMaxNewFilters), maxBoostDb = s.maxBoostDb, flatnessDb = s.flatnessDb, narrowBass = s.narrowBass), smootherFor(s.smoothingScale))
-        val r = fitter.refine(f, combined.levelDb, p.target, current, s.refineMaxNewFilters, fitRange(cal, s.highPass), excludedMask(combined))
+        val r = fitter.refine(f, combined.levelDb, p.target, current, s.refineMaxNewFilters, effectiveRange(cal, s.highPass, f, combined.levelDb), excludedMask(combined))
         return outcome(MeasureKind.REFINE, combined, s, p, r, current, cal)
     }
 
@@ -218,7 +231,8 @@ object SessionMath {
     private fun assemble(kind: MeasureKind, c: CombineResult, s: SessionSettings, p: Prepared, r: Stats, previous: List<Band>, cal: MicCal?, withPicks: Boolean = true): FitOutcome {
         val calibrated = cal != null
         val mask = excludedMask(c)
-        val (lo, hi) = rangeHz(cal)
+        val er = effectiveRange(cal, s.highPass, c.freqHz, c.levelDb)
+        val (lo, hi) = er.lowHz to er.highHz
         val excludedNote = mask?.let { m ->
             val runs = SnrCheck.lowRuns(c.freqHz, c.snrDb!!, lo, hi, CombinePositions.SNR_FLOOR_DB, minOctaves = 0.0)
             if (runs.isEmpty()) null else "Left out of the fit (combined SNR under 10${app.roomeq.android.core.DisplayFmt.NB}dB): " + runs.joinToString { SnrCheck.span(it.fromHz, it.toHz) }
@@ -233,6 +247,12 @@ object SessionMath {
         fun note(t: String) { if (t !in notes) notes += t }
         if (!calibrated) note("No mic calibration file loaded: this EQ is relative to the mic's own response.")
         s.highPass?.let { note("The speaker's high-pass (${it.text()}) was on for every sweep: the target includes its roll-off and no filter is placed below ${it.frequencyText()}.") }
+        // v0.3.3: what lies below the fit range is outside it by design (not a measurement fault); say so once
+        val micLow = fitRange(cal).lowHz
+        if (lo > micLow * 1.0001) {
+            val why = if (s.highPass != null && s.highPass.frequencyHz >= lo * 0.999) "the ${s.highPass.frequencyText()} high-pass" else "the speaker's low-end roll-off"
+            note("Below ${app.roomeq.android.core.DisplayFmt.hz(lo)} is outside the fit range (below $why), so it is not fitted and not counted as low signal.")
+        }
         val max = r.summedEqMaxDb
         check(max <= 0.0) { "Fitter returned a summed EQ of %.4f dB > 0 dB; refusing.".format(max) }
         val warnings = if (c.usedPositions.size == 1) listOf(FitOutcome.ONE_POSITION_WARNING) else emptyList()

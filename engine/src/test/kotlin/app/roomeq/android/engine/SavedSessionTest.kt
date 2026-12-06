@@ -403,7 +403,7 @@ class SavedSessionTest {
         val f = c.freqHz
         val sm = SessionMath.smoother.smooth(f, c.levelDb)
         val target = TargetLevel.alignedTargetDb(f, sm, flat.target)
-        val ref = PeqFitter(FitConfig(maxFilters = flat.maxFilters), SessionMath.smoother).search(f, c.levelDb, target, SessionMath.fitRange(null))
+        val ref = PeqFitter(FitConfig(maxFilters = flat.maxFilters), SessionMath.smoother).search(f, c.levelDb, target, SessionMath.effectiveRange(null, flat.highPass, f, c.levelDb))
         assertEquals(ref.chosen.bands, now.bands)
         assertEquals(ref.chosen.result.residualRmsDb, now.residualRmsDb)
         assertEquals(SessionMath.OPTION_TIGHT, now.option)
