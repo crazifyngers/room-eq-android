@@ -119,7 +119,7 @@ object SessionExport {
                 put("peak_allow_db", s.peakAllowDb); put("peak_allow_goal_db", s.peakAllowGoal)
                 put("distortion_limits_pct", buildJsonObject { put("h2", s.distH2Pct); put("h3", s.distH3Pct); put("h4_h5", s.distH45Pct) })
                 // v0.2.8: the protective high-pass every spot was measured with (Music Assistant high_low_pass filter); "off" when none
-                put("highpass", s.highPass?.let { SessionFile.highPassJson(it, s.highPassRateHz) } ?: JsonPrimitive("off"))
+                put("highpass", s.highPass?.let { SessionFile.highPassJson(it, s.eqRateHz) } ?: JsonPrimitive("off"))
                 // v0.2.8: other EQ on the speaker: the setting, the filters switched off (they stay in its DSP list, switched off), the chain that ran, the gains
                 put("other_eq", (ctx.otherEq ?: positions.lastOrNull { it.otherEq != null }?.otherEq)?.let { SessionFile.otherEqJson(it) }
                     ?: buildJsonObject { put("mode", s.otherEq.key); put("recorded", false) })
@@ -339,7 +339,7 @@ object SessionExport {
                 put("spots", s.positions.size); put("kind", if (s.rootIsLegacyRefine) "legacy_refine" else "raw")
                 put("measured_with", buildJsonObject {
                     put("volume", s.volumeText); put("mode", s.settings.mode.name)
-                    put("highpass", s.settings.highPass?.let { SessionFile.highPassJson(it, s.settings.highPassRateHz) } ?: JsonPrimitive("off"))
+                    put("highpass", s.settings.highPass?.let { SessionFile.highPassJson(it, s.settings.eqRateHz) } ?: JsonPrimitive("off"))
                     put("other_eq", s.settings.otherEq.key)
                 })
                 put("compression_check", s.compressionCheck != null || s.positions.any { it.compression != null })

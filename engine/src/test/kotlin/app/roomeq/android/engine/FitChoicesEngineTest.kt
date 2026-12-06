@@ -69,7 +69,7 @@ class FitChoicesEngineTest {
         val all = FitChoices.toggle(o) + o.picks.values
         assertTrue(all.size >= 4)
         for (c in all) {
-            assertTrue(c.summedEqMaxDb <= 0.0 && EqCurve.maxSummedDb(c.bands) <= 0.0, "${c.option}: summed EQ above 0 dB")
+            assertTrue(c.summedEqMaxDb <= 0.0 && EqCurve.maxSummedDb(c.bands, 48_000.0) <= 0.0, "${c.option}: summed EQ above 0 dB")
             assertEquals(c.bands.size, c.optionLabel().let { Regex("(\\d+) filters?").find(it)!!.groupValues[1].toInt() })
         }
         // a picked row is exactly the row's fit
@@ -133,7 +133,7 @@ class FitChoicesEngineTest {
                 assertEquals(key, FitChoiceState(store).last(), "a new screen starts on the last choice")
                 val sel = FitChoiceState(store).resolve(o)
                 assertEquals(key, sel.option)
-                assertEquals(0.0 > 1, ApplyFlow.check(sel.bands, sel.summedEqMaxDb) != null)
+                assertEquals(0.0 > 1, ApplyFlow.check(sel.bands, sel.summedEqMaxDb, 48_000.0) != null)
                 dsp.applyCorrection(pid, sel.bands.toOurEq(), "apply (${sel.optionLabel()})")
                 val written = fake.dsp[pid]!!["filters"]!!.jsonArray.map { it.jsonObject }.first { it["type"]!!.toString().contains("parametric_eq") && it["bands"]!!.jsonArray.size == sel.bands.size && it.toString().contains("\"enabled\"") }
                 assertNotNull(written)

@@ -44,12 +44,12 @@ class BiquadAndExportTest {
     @Test
     fun `a cut-only set never exceeds 0 dB`() {
         val bands = listOf(Band(BandType.PEAK, 40.0, -8.0, 6.0), Band(BandType.HIGH_SHELF, 3000.0, -3.0, 0.7071), Band(BandType.LOW_SHELF, 60.0, -2.0, 0.5))
-        assertTrue(EqCurve.maxSummedDb(bands) <= 0.0)
+        assertTrue(EqCurve.maxSummedDb(bands, 48_000.0) <= 0.0)
     }
 
     @Test
     fun `boost alone breaks the rule and is detected`() {
-        assertEquals(3.0, EqCurve.maxSummedDb(listOf(Band(BandType.PEAK, 100.0, 3.0, 2.0))), 0.01)
+        assertEquals(3.0, EqCurve.maxSummedDb(listOf(Band(BandType.PEAK, 100.0, 3.0, 2.0)), 48_000.0), 0.01)
     }
 
     @Test

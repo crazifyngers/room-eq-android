@@ -51,7 +51,7 @@ object SessionMath {
 
     /** v0.2.8: the high-pass's response (dB) on [f], zeros without one: Music Assistant's Butterworth sections at the stream's rate. */
     fun highPassDb(f: DoubleArray, s: SessionSettings): DoubleArray =
-        s.highPass?.let { HighPassModel.responseDb(f, it.slopeDb, it.frequencyHz, s.highPassRateHz) } ?: DoubleArray(f.size)
+        s.highPass?.let { HighPassModel.responseDb(f, it.slopeDb, it.frequencyHz, s.eqRateHz) } ?: DoubleArray(f.size)
 
     /** v0.2.5: the MLP's low-SNR re-measure check covers the fit range of [cal] (20 Hz-20 kHz without one). */
     fun combine(positions: List<PositionResult>, s: SessionSettings, cal: MicCal? = null): CombineResult =
@@ -91,7 +91,7 @@ object SessionMath {
 
     private fun prepare(f: DoubleArray, levelDb: DoubleArray, s: SessionSettings, current: List<Band>?): Prepared {
         val sm = smootherFor(s.smoothingScale).smooth(f, levelDb)
-        val rawEst = if (current == null) sm else { val eq = EqCurve.sumDb(current, f); DoubleArray(f.size) { sm[it] - eq[it] } }
+        val rawEst = if (current == null) sm else { val eq = EqCurve.sumDb(current, f, s.eqRateHz); DoubleArray(f.size) { sm[it] - eq[it] } }
         // v0.2.8: the measurement already contains the high-pass (it was on for every sweep), so the fit compares it with target x high-pass:
         // the roll-off is never a dip to fill, and the 0 dB level alignment sees the same curve the measurement follows
         val hp = highPassDb(f, s)
@@ -104,7 +104,7 @@ object SessionMath {
 
     /** The fitter settings of [s] (v0.2.4: shelf rule, shelf gain range, narrow bass, RMS tolerance). */
     fun fitConfig(s: SessionSettings, maxFilters: Int = s.maxFilters) = FitConfig(
-        maxFilters = maxFilters, maxBoostDb = s.maxBoostDb, flatnessDb = s.flatnessDb,
+        sampleRate = s.eqRateHz, maxFilters = maxFilters, maxBoostDb = s.maxBoostDb, flatnessDb = s.flatnessDb,
         allowLowShelf = s.allowLowShelf, allowHighShelf = s.allowHighShelf,
         shelfMaxCutDb = s.shelfMaxCutDb, shelfMaxBoostDb = minOf(s.shelfMaxBoostDb, s.maxBoostDb),
         narrowBass = s.narrowBass, rmsToleranceDb = s.rmsToleranceDb,
@@ -128,13 +128,13 @@ object SessionMath {
         val choices = listOf(sr.chosen, sr.chosenGoal, sr.best)
         val table = sr.tableAllStructures().map { row ->
             val c = if (row.n == 0) null else choices.firstOrNull { it.bands.size == row.n }
-            if (c != null) SearchRow(c.structure.label, c.n, c.weightedRmsDb, c.result.residualRmsDb, c.result.residualMaxDb, c.result.residualMinDb, EqCurve.maxSummedDb(c.bands), c.bands)
+            if (c != null) SearchRow(c.structure.label, c.n, c.weightedRmsDb, c.result.residualRmsDb, c.result.residualMaxDb, c.result.residualMinDb, EqCurve.maxSummedDb(c.bands, s.eqRateHz), c.bands)
             else SearchRow(row.structure.label, row.n, row.weightedRmsDb, row.result.residualRmsDb, row.result.residualMaxDb, row.result.residualMinDb, row.result.summedEqMaxDb, row.bands)
         }
         val timing = sr.durationMs to sr.stop?.text()
-        val goal = stats(sr.chosenGoal.result, OPTION_GOAL, sr.chosenGoal.structure.label, table, emptyList(), timing = timing)
-        val best = stats(sr.best.result, OPTION_ACCURATE, sr.best.structure.label, table, emptyList(), timing = timing)
-        val tight = stats(sr.chosen.result, OPTION_TIGHT, sr.chosen.structure.label, table, listOf(goal, best), sr.notes, timing)
+        val goal = stats(sr.chosenGoal.result, s.eqRateHz, OPTION_GOAL, sr.chosenGoal.structure.label, table, emptyList(), timing = timing)
+        val best = stats(sr.best.result, s.eqRateHz, OPTION_ACCURATE, sr.best.structure.label, table, emptyList(), timing = timing)
+        val tight = stats(sr.chosen.result, s.eqRateHz, OPTION_TIGHT, sr.chosen.structure.label, table, listOf(goal, best), sr.notes, timing)
         return assemble(MeasureKind.RAW, combined, s, p, tight, emptyList(), cal)
     }
 
@@ -192,8 +192,8 @@ object SessionMath {
         else -> "Exactly the number of filters you picked from the table."
     }
 
-    private fun stats(r: FitResult, option: String, structure: String, table: List<SearchRow>, alternatives: List<Stats>, extraNotes: List<String> = emptyList(), timing: Pair<Long, String?> = 0L to null) = Stats(
-        r.bands, EqCurve.maxSummedDb(r.bands), r.fitLowHz, r.fitHighHz, r.residualRmsDb, r.residualMaxDb, r.residualMinDb, r.notes + extraNotes,
+    private fun stats(r: FitResult, rateHz: Double, option: String, structure: String, table: List<SearchRow>, alternatives: List<Stats>, extraNotes: List<String> = emptyList(), timing: Pair<Long, String?> = 0L to null) = Stats(
+        r.bands, EqCurve.maxSummedDb(r.bands, rateHz), r.fitLowHz, r.fitHighHz, r.residualRmsDb, r.residualMaxDb, r.residualMinDb, r.notes + extraNotes,
         option, structure, r.weightedRmsDb, table, alternatives, timing.first, timing.second,
     )
 
@@ -202,7 +202,7 @@ object SessionMath {
         val f = combined.freqHz
         val p = prepare(f, combined.levelDb, s, current)
         // Refine is unchanged by the v0.2.4 search: it adjusts the existing filters (the narrow-bass Q limit still applies).
-        val fitter = PeqFitter(FitConfig(maxFilters = maxOf(s.maxFilters, current.size + s.refineMaxNewFilters), maxBoostDb = s.maxBoostDb, flatnessDb = s.flatnessDb, narrowBass = s.narrowBass), smootherFor(s.smoothingScale))
+        val fitter = PeqFitter(FitConfig(sampleRate = s.eqRateHz, maxFilters = maxOf(s.maxFilters, current.size + s.refineMaxNewFilters), maxBoostDb = s.maxBoostDb, flatnessDb = s.flatnessDb, narrowBass = s.narrowBass), smootherFor(s.smoothingScale))
         val r = fitter.refine(f, combined.levelDb, p.target, current, s.refineMaxNewFilters, effectiveRange(cal, s.highPass, f, combined.levelDb), excludedMask(combined))
         return outcome(MeasureKind.REFINE, combined, s, p, r, current, cal)
     }
@@ -226,7 +226,7 @@ object SessionMath {
     }
 
     private fun outcome(kind: MeasureKind, c: CombineResult, s: SessionSettings, p: Prepared, r: FitResult, previous: List<Band>, cal: MicCal?): FitOutcome =
-        assemble(kind, c, s, p, Stats(r.bands, EqCurve.maxSummedDb(r.bands), r.fitLowHz, r.fitHighHz, r.residualRmsDb, r.residualMaxDb, r.residualMinDb, r.notes, weightedRmsDb = r.weightedRmsDb), previous, cal)
+        assemble(kind, c, s, p, Stats(r.bands, EqCurve.maxSummedDb(r.bands, s.eqRateHz), r.fitLowHz, r.fitHighHz, r.residualRmsDb, r.residualMaxDb, r.residualMinDb, r.notes, weightedRmsDb = r.weightedRmsDb), previous, cal)
 
     private fun assemble(kind: MeasureKind, c: CombineResult, s: SessionSettings, p: Prepared, r: Stats, previous: List<Band>, cal: MicCal?, withPicks: Boolean = true): FitOutcome {
         val calibrated = cal != null
@@ -238,7 +238,7 @@ object SessionMath {
             if (runs.isEmpty()) null else "Left out of the fit (combined SNR under 10${app.roomeq.android.core.DisplayFmt.NB}dB): " + runs.joinToString { SnrCheck.span(it.fromHz, it.toHz) }
         }
         val f = c.freqHz
-        val eq = EqCurve.sumDb(r.bands, f)
+        val eq = EqCurve.sumDb(r.bands, f, s.eqRateHz)
         val predicted = DoubleArray(f.size) { p.rawEst[it] + eq[it] }
         // v0.3.1: the notes of a stored fit already hold the two notes below (a fit is stored with them), and [rebuild] passes those stored notes
         // back in: each note is added only when it is not there yet, so showing a saved fit again never repeats one. distinct() also cleans
@@ -263,7 +263,7 @@ object SessionMath {
             normaliseOption(r.option), r.structureLabel, r.weightedRmsDb, r.table, alternatives = r.alternatives.map { assemble(kind, c, s, p, it, previous, cal, withPicks = false) },
             excluded = mask, exclusionNote = excludedNote, durationMs = r.durationMs, stoppedEarly = r.stoppedEarly,
             picks = if (!withPicks) emptyMap() else r.table.filter { it.n >= 1 && it.bands.size == it.n }.associate { row ->
-                row.n to assemble(kind, c, s, p, Stats(row.bands, EqCurve.maxSummedDb(row.bands), r.fitLowHz, r.fitHighHz, row.rmsDb, row.maxDb, row.minDb, emptyList(),
+                row.n to assemble(kind, c, s, p, Stats(row.bands, EqCurve.maxSummedDb(row.bands, s.eqRateHz), r.fitLowHz, r.fitHighHz, row.rmsDb, row.maxDb, row.minDb, emptyList(),
                     pickedKey(row.n), row.structure, row.weightedRmsDb), previous, cal, withPicks = false)
             },
             peakAllowDb = s.peakAllowDb, peakAllowGoalDb = s.peakAllowGoal, rmsToleranceDb = s.rmsToleranceDb,

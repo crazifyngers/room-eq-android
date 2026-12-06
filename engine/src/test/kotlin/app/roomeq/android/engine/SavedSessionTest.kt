@@ -75,7 +75,7 @@ class SavedSessionTest {
     private fun positions(n: Int = 3) = (0 until n).map { spot("Spot ${it + 1}${if (it == 0) " (MLP)" else ""}", it == 0, it.toDouble()) }
 
     private val flat = SessionSettings(pid, "Living Room", BuiltInTargets.FLAT, combineMode = CombineMode.SEAT)
-    private val harman = SessionSettings(pid, "Living Room", BuiltInTargets.harman2013(), combineMode = CombineMode.ROOM)
+    private val harman = SessionSettings(pid, "Living Room", BuiltInTargets.harman2013(48_000.0), combineMode = CombineMode.ROOM)
 
     private fun newSession(kind: MeasureKind = MeasureKind.RAW, positions: List<PositionResult> = positions(), s: SessionSettings = flat) =
         SavedSession(
@@ -179,7 +179,7 @@ class SavedSessionTest {
     @Test fun `a refine session re-fits with the EQ that was on during the measurement`(@TempDir dir: File) {
         val raw = positions()
         val firstFit = SessionMath.fit(SessionMath.combine(raw, flat), flat, null)
-        val eq = EqCurve.sumDb(firstFit.bands, grid)
+        val eq = EqCurve.sumDb(firstFit.bands, grid, 48_000.0)
         // the refine measurement: the same room with our first EQ on
         val withEq = raw.map { p ->
             val l = DoubleArray(grid.size) { p.response.levelDb[it] + eq[it] }
@@ -403,7 +403,7 @@ class SavedSessionTest {
         val f = c.freqHz
         val sm = SessionMath.smoother.smooth(f, c.levelDb)
         val target = TargetLevel.alignedTargetDb(f, sm, flat.target)
-        val ref = PeqFitter(FitConfig(maxFilters = flat.maxFilters), SessionMath.smoother).search(f, c.levelDb, target, SessionMath.effectiveRange(null, flat.highPass, f, c.levelDb))
+        val ref = PeqFitter(FitConfig(sampleRate = 48_000.0, maxFilters = flat.maxFilters), SessionMath.smoother).search(f, c.levelDb, target, SessionMath.effectiveRange(null, flat.highPass, f, c.levelDb))
         assertEquals(ref.chosen.bands, now.bands)
         assertEquals(ref.chosen.result.residualRmsDb, now.residualRmsDb)
         assertEquals(SessionMath.OPTION_TIGHT, now.option)
@@ -425,7 +425,7 @@ class SavedSessionTest {
         // v0.2.4: the goal only limits where filters may be added; the search then picks the fewest within tolerance.
         assertTrue(tight.searchTable.size >= dflt.searchTable.size && dflt.searchTable.size >= loose.searchTable.size, "a tighter goal tries at least as many filters")
         assertTrue(tight.bands.size >= loose.bands.size, "a tighter goal never uses fewer filters")
-        listOf(tight, dflt, loose).forEach { assertTrue(it.summedEqMaxDb <= 0.0); assertTrue(EqCurve.maxSummedDb(it.bands) <= 0.0) }
+        listOf(tight, dflt, loose).forEach { assertTrue(it.summedEqMaxDb <= 0.0); assertTrue(EqCurve.maxSummedDb(it.bands, 48_000.0) <= 0.0) }
         assertEquals(0.5, tight.flatnessDb); assertEquals(3.0, loose.flatnessDb)
         assertThrows(IllegalArgumentException::class.java) { flat.copy(flatnessDb = 0.4) }
         assertThrows(IllegalArgumentException::class.java) { flat.copy(flatnessDb = 3.1) }
@@ -599,10 +599,10 @@ class SavedSessionTest {
 
             val back = store.load(s.id)!!
             val fit = Retune.fit(back, FitParams(harman, listOf(0, 1, 2)))
-            assertNull(ApplyFlow.check(fit.bands, fit.summedEqMaxDb))
+            assertNull(ApplyFlow.check(fit.bands, fit.summedEqMaxDb, 48_000.0))
             val liveBefore = client.getDsp(pid)
             assertFalse(StaleGuard.check(ed, pid, back.dspDuring, back.ourIndexDuring, liveBefore).stale, "nothing changed yet")
-            val rb = ApplyFlow.apply(client.let { app.roomeq.android.ma.MaConnection.fixed(it) }, svc, ed, pid, "Living Room", fit.bands, "apply from session")
+            val rb = ApplyFlow.apply(client.let { app.roomeq.android.ma.MaConnection.fixed(it) }, svc, ed, pid, "Living Room", fit.bands, "apply from session", 48_000.0)
             assertEquals(1, rb.filterIndex)
             assertEquals(fit.bands, rb.stored)
             assertTrue(rb.maxSummedDb <= 0.0)
@@ -657,7 +657,7 @@ class SavedSessionTest {
             val svc = DspService(client, ed, InMemorySnapshotStore())
             val conn = app.roomeq.android.ma.MaConnection.fixed(client)
             // handed bands in fitter (unsorted) order, Apply still writes low to high and the read-back accepts it
-            val rb = ApplyFlow.apply(conn, svc, ed, pid, "Living Room", fitterOrder, "t")
+            val rb = ApplyFlow.apply(conn, svc, ed, pid, "Living Room", fitterOrder, "t", 48_000.0)
             val written = client.getDsp(pid)["filters"]!!.jsonArray[rb.filterIndex].jsonObject["bands"]!!.jsonArray.map { it.jsonObject["frequency"]!!.jsonPrimitive.content.toDouble() }
             assertEquals(listOf(48.0, 90.0, 120.0, 2400.0, 4000.0), written)
             assertEquals(fitterOrder.sortedBy { it.frequency }, rb.stored)

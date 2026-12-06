@@ -261,7 +261,7 @@ class ExportAndSessionsTest {
 
     private val bands = (0 until 4).map { i -> Band(BandType.PEAK, 60.0 * 3.0.pow(i), -3.0 - i, 2.0) }
     private fun saves() = fake.commandsReceived("config/players/dsp/save")
-    private fun apply() = ApplyFlow.apply(conn, dsp, editor, pid, "Speaker 1", bands, "apply test curve")
+    private fun apply() = ApplyFlow.apply(conn, dsp, editor, pid, "Speaker 1", bands, "apply test curve", 48_000.0)
 
     @Test fun `a socket reset right after the save is re-read and the apply still completes with one save`() {
         // reads: before the save (pass), the read-back (reset), the app's final read (pass)

@@ -40,8 +40,8 @@ class HighPassModelTest {
 
     @Test fun cornerIsMinus3DbAndSlopeIsSteeper() {
         val f = doubleArrayOf(40.0, 20.0)
-        val a = HighPassModel.responseDb(f, 12, 40.0)
-        val b = HighPassModel.responseDb(f, 24, 40.0)
+        val a = HighPassModel.responseDb(f, 12, 40.0, 48_000.0)
+        val b = HighPassModel.responseDb(f, 24, 40.0, 48_000.0)
         assertEquals(-3.0103, a[0], 0.01); assertEquals(-3.0103, b[0], 0.01)
         assertEquals(9.29, a[0] - a[1], 0.05)      // -3.01 dB at the corner, -12.30 dB an octave below (approaches 12 dB/octave)
         assertEquals(21.09, b[0] - b[1], 0.05)    // -3.01 and -24.10 dB

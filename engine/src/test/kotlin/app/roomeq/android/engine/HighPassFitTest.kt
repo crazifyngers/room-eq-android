@@ -52,7 +52,7 @@ class HighPassFitTest {
         val o = fit(hp)
         val i1k = o.freqHz.indices.minBy { abs(o.freqHz[it] - 1000.0) }
         val i20 = o.freqHz.indices.minBy { abs(o.freqHz[it] - 20.0) }
-        val hpAt20 = HighPassModel.responseDb(doubleArrayOf(o.freqHz[i20]), 24, 40.0)[0]
+        val hpAt20 = HighPassModel.responseDb(doubleArrayOf(o.freqHz[i20]), 24, 40.0, 48_000.0)[0]
         assertEquals(hpAt20, o.targetDb[i20] - o.targetDb[i1k], 0.3, "target at 20 Hz = flat target + the high-pass's own response")
         assertTrue(o.predictedDb[i20] - o.predictedDb[i1k] < -20.0, "the predicted result keeps the roll-off")
         assertTrue(o.notes.any { it.contains("high-pass") && it.contains("no filter is placed below") }, o.notes.toString())
@@ -72,14 +72,14 @@ class HighPassFitTest {
         val raw = fit(hp)
         assertTrue(raw.bands.isNotEmpty())
         // the phone measures again with the raw fit's EQ on (the high-pass still on)
-        val eq = EqCurve.sumDb(raw.bands, grid)
+        val eq = EqCurve.sumDb(raw.bands, grid, 48_000.0)
         val s = settings(hp)
         val refined = SessionMath.refine(SessionMath.combine(listOf(position(hp, eq)), s), s, null, raw.bands)
         assertEquals(raw.bands.size, refined.bands.size)
         // the same correction: the two EQ curves agree within 0.75 dB over the fit range (the optimiser re-converges from its start, so single band
         // parameters can trade off against each other; the curve is what the speaker hears)
         val f = DoubleArray(grid.size) { grid[it] }
-        val a = EqCurve.sumDb(raw.bands, f); val b = EqCurve.sumDb(refined.bands, f)
+        val a = EqCurve.sumDb(raw.bands, f, 48_000.0); val b = EqCurve.sumDb(refined.bands, f, 48_000.0)
         val worst = f.indices.filter { f[it] in 40.0..20_000.0 }.maxOf { abs(a[it] - b[it]) }
         assertTrue(worst < 0.75, "worst difference between the two EQ curves: $worst dB")
         assertTrue(refined.residualRmsDb <= raw.residualRmsDb + 0.1, "refine ${refined.residualRmsDb} vs raw ${raw.residualRmsDb}")
@@ -100,7 +100,7 @@ class HighPassFitTest {
         val b = HighPassModel.responseDb(f, 24, 40.0, 44_100.0)[0]
         assertNotEquals(a, b, "the biquad is built at the stream's rate, so two rates differ a little")
         assertEquals(a, b, 0.01)
-        val s = settings(hp).copy(highPassRateHz = 44_100.0)
+        val s = settings(hp).copy(eqRateHz = 44_100.0)
         assertEquals(b, SessionMath.highPassDb(f, s)[0], 1e-9)
     }
 
@@ -114,8 +114,8 @@ class HighPassFitTest {
         assertNull(back.settings.highPass); assertNull(back.positions.single().highPass)
         // and a new one round-trips its setting and the rate
         val s2 = SavedSession("20261204-3-$pid-0001", 1L, 1L, "v0.2.8", 9, pid, "Living Room", "32%", MeasureKind.RAW, SessionStatus.IN_PROGRESS,
-            settings(hp).copy(highPassRateHz = 44_100.0), dspDuring = s.dspDuring, ourIndexDuring = null).also { it.positions += position(hp) }
+            settings(hp).copy(eqRateHz = 44_100.0), dspDuring = s.dspDuring, ourIndexDuring = null).also { it.positions += position(hp) }
         val b2 = SessionFile.decode(SessionFile.encode(s2))
-        assertEquals(hp, b2.settings.highPass); assertEquals(44_100.0, b2.settings.highPassRateHz); assertEquals(hp, b2.positions.single().highPass)
+        assertEquals(hp, b2.settings.highPass); assertEquals(44_100.0, b2.settings.eqRateHz); assertEquals(hp, b2.positions.single().highPass)
     }
 }

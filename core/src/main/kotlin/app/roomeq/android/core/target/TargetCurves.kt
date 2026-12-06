@@ -56,6 +56,9 @@ data class RoomCurveParams(
 
 /** The built-in targets. Each `notes` says where it comes from and what is assumed. */
 object BuiltInTargets {
+    /** The names of [all], for lists that need no curve (the curve itself depends on the session's sample rate). */
+    val NAMES: List<String> = listOf("Flat", "Harman 2013", "B&K 1974", "Olive/Toole slope", "Room curve")
+
     val FLAT: TargetCurve = object : TargetCurve {
         override val name = "Flat"
         override val notes = "0\u00A0dB at every frequency."
@@ -73,7 +76,7 @@ object BuiltInTargets {
      * The name stays "Harman 2013": saved sessions store the target by name, so a saved Harman curve refitted with this version uses
      * this curve (its stored fit keeps the bands it was fitted with). Before 0.3.1 it was +6.6 dB @105 Hz and -2.4 dB @2.5 kHz, Q 0.7071.
      */
-    fun harman2013(sampleRate: Double = 48_000.0): TargetCurve = object : TargetCurve {
+    fun harman2013(sampleRate: Double): TargetCurve = object : TargetCurve {
         private val ls = Band(BandType.LOW_SHELF, 100.5, 6.47, 0.652)
         private val hs = Band(BandType.HIGH_SHELF, 5607.0, -4.84, 0.336)
         override val name = "Harman 2013"
@@ -126,7 +129,7 @@ object BuiltInTargets {
         }
     }
 
-    fun all(): List<TargetCurve> = listOf(FLAT, harman2013(), BK_1974, oliveToole(), roomCurve())
+    fun all(sampleRate: Double): List<TargetCurve> = listOf(FLAT, harman2013(sampleRate), BK_1974, oliveToole(), roomCurve())
 }
 
 /**

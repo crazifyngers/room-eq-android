@@ -56,7 +56,6 @@ class SweepStimulus(
 
 /** Test and measurement signal generators. */
 object Stimulus {
-    const val DEFAULT_RATE = 48000
     const val DEFAULT_PEAK_DBFS = -12.0
     const val PINK_LOW_HZ = 10.0
     const val PINK_HIGH_HZ = 28_300.0
@@ -72,7 +71,7 @@ object Stimulus {
      * UNFADED sweep (time-reversed, amplitude falling 6 dB/octave), so the fades only shape the extreme band edges.
      */
     fun logSweep(
-        sampleRate: Int = DEFAULT_RATE,
+        sampleRate: Int,
         durationSec: Double = 5.0,
         fStartHz: Double = 10.0,
         fEndHz: Double = min(24000.0, sampleRate / 2.0),
@@ -127,7 +126,7 @@ object Stimulus {
      * The seed phases use java.util.Random(42) (Resonalyze uses .NET Random(42)), so the waveform differs but the method is the same.
      */
     fun periodicPink(
-        sampleRate: Int = DEFAULT_RATE,
+        sampleRate: Int,
         period: Int = PINK_DEFAULT_PERIOD,
         lowHz: Double = PINK_LOW_HZ,
         highHz: Double = PINK_HIGH_HZ,

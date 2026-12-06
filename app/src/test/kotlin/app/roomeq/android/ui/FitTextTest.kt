@@ -14,7 +14,7 @@ import java.util.TimeZone
 
 class FitTextTest {
     private fun settings(mlpWeight: Double = 2.0, combineMode: CombineMode = CombineMode.SEAT) =
-        SessionSettings("p", "Speaker 1", app.roomeq.android.core.target.BuiltInTargets.all()[0], mlpWeight = mlpWeight, combineMode = combineMode)
+        SessionSettings("p", "Speaker 1", app.roomeq.android.core.target.BuiltInTargets.all(48_000.0)[0], mlpWeight = mlpWeight, combineMode = combineMode)
     private val NB = "\u00A0"
 
     @Test fun `weighting options use the decided names`() {

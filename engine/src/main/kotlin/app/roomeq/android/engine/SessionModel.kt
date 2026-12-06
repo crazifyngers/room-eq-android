@@ -9,6 +9,7 @@ import app.roomeq.android.core.analysis.DistortionResult
 import app.roomeq.android.core.analysis.FrequencyResponse
 import app.roomeq.android.core.analysis.SpotResult
 import app.roomeq.android.core.fit.Band
+import app.roomeq.android.core.fit.LegacyRate
 import app.roomeq.android.core.target.BuiltInTargets
 import app.roomeq.android.core.target.TargetCurve
 import app.roomeq.android.ma.HighPass
@@ -23,7 +24,7 @@ data class SessionSettings(
     val playerId: String,
     val speakerName: String,
     /** The fit's target. A session has none at its start (a curve brings its own); this is the target the next fit starts from. */
-    val target: TargetCurve = BuiltInTargets.all().first(),
+    val target: TargetCurve = BuiltInTargets.FLAT,
     /** Text of an imported curve file, kept for the export (null for built-ins). */
     val targetImportText: String? = null,
     val mode: MeasureMode = MeasureMode.SWEEP_SPOTS,
@@ -68,8 +69,12 @@ data class SessionSettings(
      * times this filter's response and never places a band below it; see [SessionMath].
      */
     val highPass: HighPass? = null,
-    /** v0.2.8: the sample rate the speaker's DSP runs at (the stream's output rate, 48000 Hz unless Music Assistant reported another), for the high-pass model. */
-    val highPassRateHz: Double = 48_000.0,
+    /**
+     * The sample rate the speaker's DSP runs at (the stream's output rate; [MeasurementEngine.streamRateHz]). Every EQ calculation of the
+     * session (the high-pass model, the Harman target, the fit, the predicted response, the 0 dB check) builds its biquads at this rate.
+     * The default is [LegacyRate.HZ], for sessions that stored none; the app sets the session's own rate before measuring.
+     */
+    val eqRateHz: Double = LegacyRate.HZ,
     /** v0.2.8: what is done with the speaker's other EQ (filters in its DSP list that are not this app's): switched off (new sessions) or kept. Fixed once the first spot is kept. */
     val otherEq: OtherEqMode = OtherEqMode.OFF,
     /** v0.2.8: take over a single high-pass of the user's as the app's high-pass when the values are the same (default), instead of adding a second one. */
@@ -83,7 +88,7 @@ data class SessionSettings(
     val matchSideLevels: Boolean = false,
 ) {
     init {
-        require(highPassRateHz in 8_000.0..384_000.0) { "The stream's sample rate must be 8000 to 384000\u00A0Hz." }
+        require(eqRateHz in 8_000.0..384_000.0) { "The stream's sample rate must be 8000 to 384000\u00A0Hz." }
         require(fitTimeLimitSec == null || fitTimeLimitSec in 5..3600) { "Time limit for fitting must be 5 to 3600 seconds" }
         require(sweepsPerSpot in 1..10) { "Sweeps per spot must be 1 to 10." }
         require(movingMicSeconds in 10.0..60.0) { "Moving-mic time must be ${DisplayFmt.sec(10.0)} to ${DisplayFmt.sec(60.0)} (the hosted pink-noise file is ${DisplayFmt.sec(70.0)} long)." }

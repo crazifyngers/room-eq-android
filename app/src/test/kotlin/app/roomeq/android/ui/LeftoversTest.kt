@@ -42,7 +42,7 @@ class LeftoversTest {
     }
 
     @Test fun `the apply refusal for an empty fit says nothing was changed on the speaker`() {
-        assertEquals("No filters to apply; nothing was changed on the speaker.", ApplyFlow.check(emptyList(), 0.0))
+        assertEquals("No filters to apply; nothing was changed on the speaker.", ApplyFlow.check(emptyList(), 0.0, 48_000.0))
     }
 
     @Test fun `a raw sample rate is shown as kHz in the capture line and the stream check`() {

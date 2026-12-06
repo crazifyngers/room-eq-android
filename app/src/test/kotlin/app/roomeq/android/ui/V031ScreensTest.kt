@@ -136,7 +136,7 @@ class V031ScreensTest {
     private fun monoWorld(): Pair<SavedSession, Map<String, FitOutcome>> {
         val (s, out) = Fake.savedSession()
         s.syncTree()
-        val h5 = s.settings.copy(target = BuiltInTargets.harman2013(), flatnessDb = 2.0, maxBoostDb = 5.0)
+        val h5 = s.settings.copy(target = BuiltInTargets.harman2013(48_000.0), flatnessDb = 2.0, maxBoostDb = 5.0)
         val c = s.addCurve(h5, Fake031.at(19, 8, 3))
         val p = FitParams(h5, listOf(0, 1))
         val o = Retune.fit(s, p); s.addFit(Retune.toStored("fit-3", Fake031.at(19, 9, 3), p, o), c.id)

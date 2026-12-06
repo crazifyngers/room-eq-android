@@ -85,7 +85,7 @@ class FitForm(private val ui: Ui, private val kind: MeasureKind, card: Section, 
             timeLimitOn = on; timeLimit = secs
         } else { timeLimitOn = null; timeLimit = null }
         narrowBass = ui.check("Narrow filters below 200 Hz (Q up to 10)", true)
-        ui.caption("Off: every filter is limited to Q ${Fmt.plain(app.roomeq.android.core.fit.FitConfig().wideOnlyMaxQ)}. Either way, boost filters must ring out within 500${Fmt.NB}ms, so very narrow boosts are not used.")
+        ui.caption("Off: every filter is limited to Q ${Fmt.plain(app.roomeq.android.core.fit.FitConfig.DEFAULT_WIDE_ONLY_MAX_Q)}. Either way, boost filters must ring out within 500${Fmt.NB}ms, so very narrow boosts are not used.")
         distH2 = ui.edit("Distortion limit H2 (%)", "3", number = true)
         distH3 = ui.edit("Distortion limit H3 (%)", "1", number = true)
         distH45 = ui.edit("Distortion limit H4 and H5 (%)", "0.5", number = true)

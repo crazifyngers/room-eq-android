@@ -259,9 +259,9 @@ data class AppEq(val bands: List<Band>, val right: List<Band>? = null, val gainD
         return OurEq(b, preamp = shared, perChannelPreamp = pcp)
     }
 
-    /** The summed maximum of each side's bands plus its gain (the combined EQ stays <= 0 dB on every side). Key null = mono. */
-    fun summedMaxDb(): Map<Side?, Double> = if (right == null) mapOf(null to EqCurve.maxSummedDb(bands))
-        else mapOf(Side.L to EqCurve.maxSummedDb(bands) + gain(Side.L), Side.R to EqCurve.maxSummedDb(right) + gain(Side.R))
+    /** The summed maximum, at the sample rate [rateHz] the speaker's DSP runs at, of each side's bands plus its gain (the combined EQ stays <= 0 dB on every side). Key null = mono. */
+    fun summedMaxDb(rateHz: Double): Map<Side?, Double> = if (right == null) mapOf(null to EqCurve.maxSummedDb(bands, rateHz))
+        else mapOf(Side.L to EqCurve.maxSummedDb(bands, rateHz) + gain(Side.L), Side.R to EqCurve.maxSummedDb(right, rateHz) + gain(Side.R))
 
     companion object {
         /** The bands of a parametric_eq filter as stored on the speaker, by channel ("ALL", "FL", "FR"), and its per-side gains. Null with a band type this app does not know. */

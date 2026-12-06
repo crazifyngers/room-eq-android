@@ -16,7 +16,7 @@ class WavData(val sampleRate: Int, val channels: List<DoubleArray>) {
 /** Minimal RIFF/WAVE reader and writer (mono or multichannel; PCM 16/24/32 and float32 on read). */
 object WavIo {
     /** Encode mono (or interleave-free single channel) [samples]. Values are clipped to [-1, 1] for PCM formats. */
-    fun encode(samples: DoubleArray, sampleRate: Int = 48000, format: WavFormat = WavFormat.PCM24): ByteArray {
+    fun encode(samples: DoubleArray, sampleRate: Int, format: WavFormat = WavFormat.PCM24): ByteArray {
         val bytesPer = when (format) { WavFormat.PCM16 -> 2; WavFormat.PCM24 -> 3; WavFormat.FLOAT32 -> 4 }
         val dataLen = samples.size * bytesPer
         val float = format == WavFormat.FLOAT32
@@ -44,14 +44,14 @@ object WavIo {
         return bb.array()
     }
 
-    fun write(file: File, samples: DoubleArray, sampleRate: Int = 48000, format: WavFormat = WavFormat.PCM24) =
+    fun write(file: File, samples: DoubleArray, sampleRate: Int, format: WavFormat = WavFormat.PCM24) =
         file.writeBytes(encode(samples, sampleRate, format))
 
     fun decode(bytes: ByteArray): WavData {
         val bb = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
         require(bytes.size >= 12 && String(bytes, 0, 4) == "RIFF" && String(bytes, 8, 4) == "WAVE") { "not a RIFF/WAVE file" }
         var pos = 12
-        var tag = 1; var ch = 1; var rate = 48000; var bits = 16
+        var tag = 1; var ch = 1; var rate = 0; var bits = 16
         var dataStart = -1; var dataLen = 0
         while (pos + 8 <= bytes.size) {
             val id = String(bytes, pos, 4); val len = bb.getInt(pos + 4)
@@ -83,6 +83,7 @@ object WavIo {
             }
             p += bps
         }
+        require(rate > 0) { "WAV has no fmt chunk" }
         return WavData(rate, out)
     }
 }

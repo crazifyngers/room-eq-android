@@ -30,7 +30,7 @@ private fun <T> CurvesScreen.into(box: LinearLayout, f: () -> T): T { var r: T? 
 internal fun CurvesScreen.addCurveSheet(selected: String? = null): Sheet {
     val sheet = ui.sheet().title("Add a curve").text("Adds a curve for the session's raw sweeps. No new measurement. It is not fitted until you tap Fit this curve.")
     sheet.root.tag = "sheet-add-curve"
-    val names = BuiltInTargets.all().map { it.name }
+    val names = BuiltInTargets.NAMES
     val importedHere = LinkedHashMap<String, String>()
     session.curves.forEach { c -> c.settings.targetImportText?.let { importedHere[c.settings.target.name] = it } }
     importedHere.putAll(imported)

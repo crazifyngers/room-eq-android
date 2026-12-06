@@ -18,7 +18,7 @@ import kotlin.math.sqrt
  */
 data class FitConfig(
     /** Rate the player's DSP runs at; MA builds its biquads at the stream rate (dsp.py:116). */
-    val sampleRate: Double = 48_000.0,
+    val sampleRate: Double,
     /** Stop when every correctable point of the residual is within +-this (REW "flatness target"). */
     val flatnessDb: Double = 1.5,
     /** Upper limit on the number of filters created (REW-like; default 10 per the spec). */
@@ -48,7 +48,7 @@ data class FitConfig(
     val shelfMaxBoostDb: Double? = null,
     /** "Narrow filters below 200 Hz": on = Q up to [maxQAt200Hz] in the bass; off = every filter capped at [wideOnlyMaxQ]. */
     val narrowBass: Boolean = true,
-    val wideOnlyMaxQ: Double = 5.0,
+    val wideOnlyMaxQ: Double = DEFAULT_WIDE_ONLY_MAX_Q,
     /** Selection: smallest N whose weighted RMS <= best + this (dB). */
     val rmsToleranceDb: Double = 0.3,
     /** ... and whose residual max <= best's max + this (dB), so a single big peak is never left uncorrected. */
@@ -113,6 +113,10 @@ data class FitConfig(
             bassWeight * (trebleWeight / bassWeight).pow(t)
         }
     }
+    companion object {
+        /** The cap on every filter's Q when "narrow filters below 200 Hz" is off. */
+        const val DEFAULT_WIDE_ONLY_MAX_Q = 5.0
+    }
 }
 
 /**
@@ -163,7 +167,7 @@ class FitResult(
  * 1/96-octave grid and, if needed, scale boosts down until it holds. A set that breaks the rule is never returned.
  */
 class PeqFitter(
-    private val config: FitConfig = FitConfig(),
+    private val config: FitConfig,
     private val smoother: ResponseSmoother = ResponseSmoother.NONE,
 ) {
     /**

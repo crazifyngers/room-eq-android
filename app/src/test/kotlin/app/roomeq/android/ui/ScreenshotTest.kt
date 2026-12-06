@@ -594,7 +594,7 @@ internal object Fake {
         val outcomes = HashMap<String, FitOutcome>()
         val p1 = FitParams(settings, listOf(0, 1, 2))
         val o1 = Retune.fit(s, p1); s.fits += Retune.toStored("fit-1", at(19, 2, 30), p1, o1); outcomes["fit-1"] = o1
-        val p2 = FitParams(settings.copy(target = BuiltInTargets.harman2013(), flatnessDb = 2.0), listOf(0, 1))
+        val p2 = FitParams(settings.copy(target = BuiltInTargets.harman2013(48_000.0), flatnessDb = 2.0), listOf(0, 1))
         val o2 = Retune.fit(s, p2); s.fits += Retune.toStored("fit-2", at(19, 6, 12), p2, o2); outcomes["fit-2"] = o2
         // the applied choice is fit 1's own (so the Details line names a fit that exists in this session)
         val f1 = s.fits.first()

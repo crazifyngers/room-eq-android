@@ -45,7 +45,7 @@ class SessionConditions(
     /** The speaker volume as Music Assistant reported it ("32", "?" when unknown). */
     val volumeText: String,
     val highPass: HighPass?,
-    val highPassRateHz: Double,
+    val eqRateHz: Double,
     val otherEq: OtherEqMode,
 ) {
     /** The volume as a whole percent, or null when unknown. */
@@ -111,7 +111,7 @@ object SessionTree {
 val SavedSession.rootIsLegacyRefine: Boolean get() = kind == MeasureKind.REFINE
 
 /** The conditions of the root: editable before the first spot, fixed after (shown as "Measured with"). */
-val SavedSession.conditions: SessionConditions get() = SessionConditions(volumeText, settings.highPass, settings.highPassRateHz, settings.otherEq)
+val SavedSession.conditions: SessionConditions get() = SessionConditions(volumeText, settings.highPass, settings.eqRateHz, settings.otherEq)
 
 /** Volume, high-pass and other EQ can be edited until the first spot is kept; spots at other conditions do not combine. */
 val SavedSession.conditionsEditable: Boolean get() = positions.isEmpty() && passes.isEmpty()

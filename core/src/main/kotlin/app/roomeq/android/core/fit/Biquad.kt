@@ -109,7 +109,7 @@ object Biquad {
 }
 
 /** A frequency grid with cos(w), cos(2w) precomputed so many bands can be evaluated cheaply. */
-class EqGrid(val frequencies: DoubleArray, val sampleRate: Double = 48_000.0) {
+class EqGrid(val frequencies: DoubleArray, val sampleRate: Double) {
     private val cos1 = DoubleArray(frequencies.size) { cos(2 * PI * frequencies[it] / sampleRate) }
     private val cos2 = DoubleArray(frequencies.size) { cos(4 * PI * frequencies[it] / sampleRate) }
 
@@ -146,18 +146,18 @@ class EqGrid(val frequencies: DoubleArray, val sampleRate: Double = 48_000.0) {
 
 /** Summed EQ helpers and the dense-grid check of the rule: summed EQ <= 0 dB at every frequency. */
 object EqCurve {
-    fun sumDb(bands: List<Band>, frequencies: DoubleArray, sampleRate: Double = 48_000.0): DoubleArray =
+    fun sumDb(bands: List<Band>, frequencies: DoubleArray, sampleRate: Double): DoubleArray =
         EqGrid(frequencies, sampleRate).sumDb(bands)
 
     /** The dense check grid: 1/[pointsPerOctave] octave from [fMinHz] to just below Nyquist, plus every band centre. */
-    fun verificationGrid(bands: List<Band>, sampleRate: Double = 48_000.0, pointsPerOctave: Int = 96, fMinHz: Double = 5.0): DoubleArray {
+    fun verificationGrid(bands: List<Band>, sampleRate: Double, pointsPerOctave: Int = 96, fMinHz: Double = 5.0): DoubleArray {
         val base = LogGrid.create(fMinHz, sampleRate / 2 * 0.999, pointsPerOctave)
         val centres = bands.map { it.frequency }.filter { it > fMinHz && it < sampleRate / 2 }
         return (base.toList() + centres).sorted().toDoubleArray()
     }
 
     /** Max of the summed EQ (dB) on the 1/96-octave verification grid. */
-    fun maxSummedDb(bands: List<Band>, sampleRate: Double = 48_000.0, pointsPerOctave: Int = 96): Double {
+    fun maxSummedDb(bands: List<Band>, sampleRate: Double, pointsPerOctave: Int = 96): Double {
         if (bands.none { it.enabled }) return 0.0
         return sumDb(bands, verificationGrid(bands, sampleRate, pointsPerOctave), sampleRate).max()
     }

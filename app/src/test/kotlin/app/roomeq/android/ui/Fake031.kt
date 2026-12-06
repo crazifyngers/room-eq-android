@@ -52,7 +52,7 @@ internal object Fake031 {
         for (sd in Side.entries) s.positionsOf(sd).firstNotNullOfOrNull { p -> p.compression?.let { CompressionCheck(it, p.quietSweep, p.repeatSweep) } }?.let { s.compressionBySide[sd] = it }
         val out = HashMap<String, FitOutcome>()
         if (withFit) {
-            val st = s.settings.copy(target = BuiltInTargets.harman2013())
+            val st = s.settings.copy(target = BuiltInTargets.harman2013(48_000.0))
             val c = s.addCurve(st, at(9, 10))
             val so = Retune.fitSides(s, FitParams(st, s.positions.indices.toList()))
             val f = Retune.toStoredStereo("fit-1", at(9, 12), so)

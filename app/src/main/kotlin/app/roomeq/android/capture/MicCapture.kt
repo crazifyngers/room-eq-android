@@ -76,7 +76,8 @@ class MicCapture(private val ctx: Context, private val sink: (FloatArray, Int) -
         synchronized(peakLock) { history.clear() }
         val log = StringBuilder()
         val rates = LinkedHashSet<Int>().apply {
-            add(48000)
+            // the system's native output rate first (the rate the test sounds most likely play at), then what the device reports
+            add(android.media.AudioTrack.getNativeOutputSampleRate(android.media.AudioManager.STREAM_MUSIC))
             device?.sampleRates?.sortedDescending()?.forEach { add(it) }
         }
         val encs = listOf(AudioFormat.ENCODING_PCM_FLOAT, AudioFormat.ENCODING_PCM_16BIT)

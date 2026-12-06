@@ -342,8 +342,8 @@ object SubSample {
 object Resample {
     /** Taps on each side. */
     const val HALF = 32
-    /** Cut-off as a fraction of the sample rate: 22 kHz at 48 kHz; flat (well under 0.01 dB) to 20 kHz. */
-    const val CUTOFF = 22_000.0 / 48_000.0
+    /** Cut-off as a fraction of the sample rate (11/24: 22 kHz at a 48 kHz capture); flat (well under 0.01 dB) to 20 kHz at that rate. */
+    const val CUTOFF = 11.0 / 24.0
     private const val BETA = 8.0
     private const val STEPS = 512
     private val table: DoubleArray by lazy { DoubleArray(HALF * STEPS + 2) { j -> kernel(j.toDouble() / STEPS, HALF.toDouble(), CUTOFF) } }

@@ -10,9 +10,9 @@ import app.roomeq.android.ma.OtherEqMode
 import kotlinx.serialization.json.JsonObject
 
 /** What Apply stored on the speaker, as read back. [eq] holds both sides for an Individual curve ([stored] is then the left side's). */
-class ApplyReadback(val filterIndex: Int, val stored: List<Band>, val maxSummedDb: Double, val eq: AppEq = AppEq(stored)) {
+class ApplyReadback(val filterIndex: Int, val stored: List<Band>, val maxSummedDb: Double, val eq: AppEq = AppEq(stored), val rateHz: Double) {
     /** v0.3.1: the summed maximum of each side (bands + its gain); key null for mono. */
-    val maxSummedBySide: Map<Side?, Double> get() = eq.summedMaxDb()
+    val maxSummedBySide: Map<Side?, Double> get() = eq.summedMaxDb(rateHz)
 }
 
 /** v0.3.1: the session's conditions an Apply also sets (when the applied state says they differ): the app's high-pass and the other-EQ mode. */
@@ -21,32 +21,32 @@ class ApplyConditions(val highPass: HighPass?, val otherEq: OtherEqMode)
 /** The write of this app's own filter and its read-back (the v0.2.2 Apply rules), shared by the live session and saved sessions. */
 object ApplyFlow {
     /** Refusals before anything is written. */
-    fun check(bands: List<Band>, summedEqMaxDb: Double): String? = when {
-        summedEqMaxDb > 0.0 || EqCurve.maxSummedDb(bands) > 0.0 -> "The total boost of this fit is above 0\u00A0dB, so it could clip. Nothing was applied. Fit again."
+    fun check(bands: List<Band>, summedEqMaxDb: Double, rateHz: Double): String? = when {
+        summedEqMaxDb > 0.0 || EqCurve.maxSummedDb(bands, rateHz) > 0.0 -> "The total boost of this fit is above 0\u00A0dB, so it could clip. Nothing was applied. Fit again."
         bands.isEmpty() -> "No filters to apply; nothing was changed on the speaker."
         else -> null
     }
 
     /** v0.3.1: [check] for each side of [eq]: its bands plus its gain must stay at or below 0 dB on the fine grid (EqCurve.maxSummedDb). */
-    fun check(eq: AppEq): String? {
-        if (!eq.stereo) return check(eq.bands, EqCurve.maxSummedDb(eq.bands))
+    fun check(eq: AppEq, rateHz: Double): String? {
+        if (!eq.stereo) return check(eq.bands, EqCurve.maxSummedDb(eq.bands, rateHz), rateHz)
         if (eq.bands.isEmpty() && eq.right!!.isEmpty()) return "No filters to apply; nothing was changed on the speaker."
         if (eq.gainDb.values.any { it > 0.0 }) return "A side's gain is above 0\u00A0dB. Nothing was applied."
-        for ((side, max) in eq.summedMaxDb()) if (max > 0.0) return "The total boost of the ${side!!.word.lowercase()} side is above 0\u00A0dB, so it could clip. Nothing was applied. Fit again."
+        for ((side, max) in eq.summedMaxDb(rateHz)) if (max > 0.0) return "The total boost of the ${side!!.word.lowercase()} side is above 0\u00A0dB, so it could clip. Nothing was applied. Fit again."
         return null
     }
 
     /** Writes only this app's filter (ownership fingerprint, undo entry), reads the chain back and checks the bands. */
-    fun apply(conn: MaConnection, dsp: DspService, editor: DspEditor, playerId: String, speaker: String, bands: List<Band>, label: String): ApplyReadback =
-        apply(conn, dsp, editor, playerId, speaker, AppEq(bands), label)
+    fun apply(conn: MaConnection, dsp: DspService, editor: DspEditor, playerId: String, speaker: String, bands: List<Band>, label: String, rateHz: Double): ApplyReadback =
+        apply(conn, dsp, editor, playerId, speaker, AppEq(bands), label, rateHz)
 
     /**
      * v0.3.1: [eq] mono (channel ALL, preamp 0, exactly as before) or per side (FL / FR bands, per-side preamp) in the one filter. With
      * [conditions] the app's high-pass and the other-EQ mode are set in the same write (one undo entry). The read-back must hold the same bands
      * on each side and the same per-side gain. A stereo [eq] is checked ([check]) before anything is written; a mono one by the caller, as before.
      */
-    fun apply(conn: MaConnection, dsp: DspService, editor: DspEditor, playerId: String, speaker: String, eq: AppEq, label: String, conditions: ApplyConditions? = null): ApplyReadback {
-        if (eq.stereo) check(eq)?.let { throw IllegalStateException(it) }
+    fun apply(conn: MaConnection, dsp: DspService, editor: DspEditor, playerId: String, speaker: String, eq: AppEq, label: String, rateHz: Double, conditions: ApplyConditions? = null): ApplyReadback {
+        if (eq.stereo) check(eq, rateHz)?.let { throw IllegalStateException(it) }
         val ours = eq.toOurEq()
         if (conditions == null) dsp.applyCorrection(playerId, ours, label)
         else dsp.applyCorrectionWithConditions(playerId, ours, conditions.highPass, conditions.otherEq, label)
@@ -55,7 +55,7 @@ object ApplyFlow {
         val stored = AppEq.fromFilter(editor.filters(live)[idx] as JsonObject)
             ?: throw IllegalStateException("read-back: this app's filter on $speaker now holds a band type this app does not know (edited in Music Assistant while writing?)")
         if (!appEqEquivalent(stored, eq)) throw IllegalStateException("read-back differs from what was written")
-        return ApplyReadback(idx, stored.bands, stored.summedMaxDb().values.max(), stored)
+        return ApplyReadback(idx, stored.bands, stored.summedMaxDb(rateHz).values.max(), stored, rateHz)
     }
 
     /** What is on the speaker after an apply that ended in an error. */

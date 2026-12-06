@@ -123,7 +123,7 @@ class DryRunTest {
         println(firstFit.apo)
         assertTrue(firstFit.bands.isNotEmpty())
         assertTrue(firstFit.summedEqMaxDb <= 0.0)
-        assertTrue(EqCurve.maxSummedDb(firstFit.bands) <= 0.0)
+        assertTrue(EqCurve.maxSummedDb(firstFit.bands, 48_000.0) <= 0.0)
         assertTrue(firstFit.bands.any { it.type == BandType.PEAK && it.gain < -3 && it.frequency in 40.0..60.0 }, "cut on the 48 Hz mode")
         val inRange = firstFit.freqHz.indices.filter { firstFit.freqHz[it] in firstFit.fitLowHz..firstFit.fitHighHz }
         fun rms(a: DoubleArray) = sqrt(inRange.sumOf { (a[it] - firstFit.targetDb[it]).let { d -> d * d } } / inRange.size)
@@ -146,7 +146,7 @@ class DryRunTest {
         assertTrue(r.edit.inserted)
         val stored = parametricBands(fl[1].jsonObject)
         assertEquals(firstFit.bands, stored)
-        assertTrue(EqCurve.maxSummedDb(stored) <= 0.0)
+        assertTrue(EqCurve.maxSummedDb(stored, 48_000.0) <= 0.0)
         val preset = dsp.savePreset(pid, "Living Room", settings.target.name)!!
         assertEquals("Living Room - Flat", preset.name)
         assertEquals(3, filters(preset.config).size)

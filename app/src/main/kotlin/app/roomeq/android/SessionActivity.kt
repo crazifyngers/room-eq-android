@@ -23,6 +23,7 @@ import app.roomeq.android.core.DisplayFmt
 import app.roomeq.android.core.analysis.CombineResult
 import app.roomeq.android.core.analysis.MicCal
 import app.roomeq.android.core.fit.Band
+import app.roomeq.android.core.fit.LegacyRate
 import app.roomeq.android.core.target.BuiltInTargets
 import app.roomeq.android.core.target.CurveImporter
 import app.roomeq.android.engine.AppEq
@@ -965,7 +966,7 @@ class SessionActivity : Activity() {
 
     /** The conditions and the mode as typed now; the target and the fit settings are per curve (a placeholder target here, never fitted). */
     private fun readSettings(): SessionSettings? = try {
-        val base = session?.settings ?: SessionSettings(playerId, speaker, BuiltInTargets.FLAT)
+        val base = session?.settings ?: SessionSettings(playerId, speaker, BuiltInTargets.FLAT, eqRateHz = engine?.streamRateHz ?: LegacyRate.HZ)
         base.copy(
             mode = if (modeMoving) MeasureMode.MOVING_MIC else MeasureMode.SWEEP_SPOTS, sweepsPerSpot = sweeps, movingMicSeconds = mmSeconds,
             highPass = highPassView.value(), otherEq = otherEqView.mode, adoptUserHighPass = otherEqView.adopt,
@@ -1366,7 +1367,7 @@ class SessionActivity : Activity() {
         val rec = recorder ?: run { ui.toast("Measure a spot first."); return }
         if (ui.busy) { ui.toast("Still working on the previous step."); return }
         val s = rec.session
-        val target = try { TargetResolver.resolve(targetName, importText) } catch (e: Exception) { log.error("Target curve", e); ui.showError("Could not read the curve", "${EventLog.className(e)}: ${e.message}"); return }
+        val target = try { TargetResolver.resolve(targetName, importText, session?.settings?.eqRateHz ?: engine?.streamRateHz ?: LegacyRate.HZ) } catch (e: Exception) { log.error("Target curve", e); ui.showError("Could not read the curve", "${EventLog.className(e)}: ${e.message}"); return }
         val last = s.curves.lastOrNull()?.settings ?: s.settings
         val st = last.copy(target = target, targetImportText = importText)
         val c = try { rec.session.addCurve(st, System.currentTimeMillis()) } catch (e: Exception) { ui.showError("Add a curve", e.message ?: e.javaClass.simpleName); return }
@@ -1385,7 +1386,7 @@ class SessionActivity : Activity() {
         if (ui.busy) { ui.toast("Still working on the previous step."); return }
         val pass = s.pass(nodeId)
         val curveId = s.curveOf(nodeId)?.id ?: return
-        val st = settings.copy(highPassRateHz = engine?.streamRateHz ?: s.settings.highPassRateHz)
+        val st = settings.copy(eqRateHz = engine?.streamRateHz ?: s.settings.eqRateHz)
         val idx = (pass?.positions ?: s.positions).indices.toList()
         val params = FitParams(st, idx, passId = pass?.id)
         val run = FitRun(log, st, idx.size, persist = { rec.event(SavedSession.EVENT_FIT, null, it) })
@@ -1439,9 +1440,9 @@ class SessionActivity : Activity() {
         val s = session ?: return
         val f = s.chosenFit(nodeId) ?: run { ui.toast("Fit first."); return }
         val sf = fitForKey(f, key)
-        ApplyFlow.check(sf.bands, sf.summedEqMaxDb)?.let { fail("Apply refused", it); return }
+        ApplyFlow.check(sf.bands, sf.summedEqMaxDb, f.params.settings.eqRateHz)?.let { fail("Apply refused", it); return }
         // v0.3.1: an Individual curve writes both sides; each side is checked against 0 dB
-        if (f.right != null) ApplyFlow.check(f.eqFor(key))?.let { fail("Apply refused", it); return }
+        if (f.right != null) ApplyFlow.check(f.eqFor(key), f.params.settings.eqRateHz)?.let { fail("Apply refused", it); return }
         val cond = appliedView(nodeId, key)?.state?.takeIf { it.needsConditions }?.let { app.roomeq.android.engine.ApplyConditions(s.settings.highPass, s.settings.otherEq) }
         if (!fromSaved || s.positions.isEmpty()) { writeApply(f, sf, null, cond); return }
         ui.run("Reading $speaker's DSP chain", {
@@ -1467,7 +1468,7 @@ class SessionActivity : Activity() {
         val eq = if (f.right != null) f.eqFor(sf.option.ifEmpty { f.option }) else AppEq(sf.bands)
         ui.run("Applying to $speaker", {
             staleNote?.let { recorder?.event(SavedSession.EVENT_STALE, f.id, it) }
-            ApplyFlow.apply(AppState.connection, AppState.dspService(), AppState.editor, playerId, speaker, eq, "apply $curveName (${if (fromSaved) "saved session" else sf.kind.name.lowercase()})", conditions)
+            ApplyFlow.apply(AppState.connection, AppState.dspService(), AppState.editor, playerId, speaker, eq, "apply $curveName (${if (fromSaved) "saved session" else sf.kind.name.lowercase()})", f.params.settings.eqRateHz, conditions)
         }, failed = { e -> if (e !is MeasurementCancelled) settleAfterFailedApply(eq) }) { rb ->
             applied = true
             val optKey = SessionMath.appliedOption(sf.kind, sf.option)

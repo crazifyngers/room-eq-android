@@ -41,7 +41,7 @@ class FitChoicesTest {
 
     @Test fun `Living Room data gives three fits, none above 0 dB on a 1 over 96 octave grid`() {
         val b = exampleRoom()
-        val s = PeqFitter(FitConfig()).search(b.f, b.db, DoubleArray(b.f.size) { b.target }, b.range)
+        val s = PeqFitter(FitConfig(sampleRate = 48_000.0)).search(b.f, b.db, DoubleArray(b.f.size) { b.target }, b.range)
         val report = listOf(line("fewest, peaks within 1.0 dB", s.chosen), line("fewest, peaks within 1.5 dB", s.chosenGoal), line("most accurate", s.best)).joinToString("\n")
         println("EXAMPLE ROOM 1/12 oct\n$report")
         java.io.File(System.getProperty("fitchoices.report") ?: "build/fitchoices-example-room.txt").apply { parentFile?.mkdirs() }.writeText(report + "\n")
@@ -59,11 +59,11 @@ class FitChoicesTest {
     @Test fun `equal allowances give the same fit and the second limit follows its own value`() {
         val b = exampleRoom()
         val t = DoubleArray(b.f.size) { b.target }
-        val same = PeqFitter(FitConfig(maxWorseDb = 1.0, maxWorseGoalDb = 1.0)).search(b.f, b.db, t, b.range)
+        val same = PeqFitter(FitConfig(sampleRate = 48_000.0, maxWorseDb = 1.0, maxWorseGoalDb = 1.0)).search(b.f, b.db, t, b.range)
         assertSame(same.chosen, same.chosenGoal)
-        val wide = PeqFitter(FitConfig(maxWorseDb = 1.0, maxWorseGoalDb = 3.0)).search(b.f, b.db, t, b.range)
+        val wide = PeqFitter(FitConfig(sampleRate = 48_000.0, maxWorseDb = 1.0, maxWorseGoalDb = 3.0)).search(b.f, b.db, t, b.range)
         assertTrue(wide.chosenGoal.n <= wide.chosen.n)
-        val old = PeqFitter(FitConfig()).search(b.f, b.db, t, b.range)
+        val old = PeqFitter(FitConfig(sampleRate = 48_000.0)).search(b.f, b.db, t, b.range)
         assertEquals(old.chosen.bands, same.chosen.bands, "the first choice is the v0.2.4 chosen fit whatever the second limit is")
     }
 
@@ -73,7 +73,7 @@ class FitChoicesTest {
         val t = DoubleArray(b.f.size) { b.target }
         var widened = 0
         for ((tol, a1, a2) in listOf(Triple(0.3, 1.0, 1.5), Triple(0.05, 0.1, 0.2), Triple(0.02, 0.0, 0.05), Triple(0.1, 0.4, 0.8))) {
-            val s = PeqFitter(FitConfig(rmsToleranceDb = tol, maxWorseDb = a1, maxWorseGoalDb = a2)).search(b.f, b.db, t, b.range)
+            val s = PeqFitter(FitConfig(sampleRate = 48_000.0, rmsToleranceDb = tol, maxWorseDb = a1, maxWorseGoalDb = a2)).search(b.f, b.db, t, b.range)
             for ((o, allow) in listOf(s.chosen to a1, s.chosenGoal to a2)) {
                 val label = "tol $tol allow $allow N=${o.n}"
                 assertTrue(o.weightedRmsDb <= s.best.weightedRmsDb + tol + 1e-9, "$label: error ${o.weightedRmsDb} over ${s.best.weightedRmsDb} + $tol")

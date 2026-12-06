@@ -246,9 +246,9 @@ class SessionSummary(
 
 /** Built-in curves by name, or an imported curve from its text. */
 object TargetResolver {
-    fun resolve(name: String, importText: String?): TargetCurve =
+    fun resolve(name: String, importText: String?, sampleRate: Double): TargetCurve =
         if (importText != null) CurveImporter.parse(importText, name).curve
-        else BuiltInTargets.all().firstOrNull { it.name == name } ?: throw IllegalArgumentException("unknown target curve \"$name\"")
+        else BuiltInTargets.all(sampleRate).firstOrNull { it.name == name } ?: throw IllegalArgumentException("unknown target curve \"$name\"")
 }
 
 /** Redo a fit from a saved session: no capture, no speaker. */

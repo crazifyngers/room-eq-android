@@ -281,7 +281,7 @@ class CurvesScreenTest {
         click(r3, "add-curve"); var add = r3.screen.lastSheet!!; assertTrue(add.isShowing)
         assertFalse(ShotKit.tagged(add.root, "add-curve-confirm").isEnabled)
         val names = tags(add.root) { it.startsWith("opt-") }
-        assertEquals(BuiltInTargets.all().map { "opt-${it.name}" } + "opt-import", names.filter { it != "opt-Fake" })
+        assertEquals(BuiltInTargets.all(48_000.0).map { "opt-${it.name}" } + "opt-import", names.filter { it != "opt-Fake" })
         clickIn(add, "opt-B&K 1974"); assertTrue(ShotKit.tagged(add.root, "add-curve-confirm").isEnabled)
         clickIn(add, "add-curve-confirm"); assertEquals("add:B&K 1974:false", r3.log.last())
         // import: the picker is called, the imported curve then comes back

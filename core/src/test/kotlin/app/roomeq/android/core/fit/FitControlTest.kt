@@ -11,7 +11,7 @@ import java.util.concurrent.atomic.AtomicLong
 /** v0.2.7: progress, Cancel, "Use the best fit so far" and the optional time limit of [PeqFitter.search]. */
 class FitControlTest {
     private val c = FitGolden.exampleRoom()
-    private fun fitter() = PeqFitter(FitConfig())
+    private fun fitter() = PeqFitter(FitConfig(sampleRate = 48_000.0))
 
     private fun assertValid(s: FitSearchResult) {
         for (o in s.all + s.chosen + s.chosenGoal) assertTrue(o.result.summedEqMaxDb <= 0.0, "summed EQ above 0 dB")

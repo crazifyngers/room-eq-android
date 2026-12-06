@@ -97,7 +97,7 @@ class FakeRoom(
     /** What the room + current chain should read (dB) at [f], for checks. */
     fun expectedDb(f: DoubleArray): DoubleArray {
         val chain = enabledChainBands(fake.dsp[playerId]!!)
-        val a = EqCurve.sumDb(roomBands() + chain, f)
+        val a = EqCurve.sumDb(roomBands() + chain, f, 48_000.0)
         return DoubleArray(f.size) { a[it] + gainDb }
     }
 

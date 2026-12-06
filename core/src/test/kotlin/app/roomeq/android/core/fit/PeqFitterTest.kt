@@ -20,7 +20,7 @@ import kotlin.math.log2
 class PeqFitterTest {
     private val grid = SyntheticRoom.GRID
     private val report = StringBuilder()
-    private val cfg = FitConfig()
+    private val cfg = FitConfig(sampleRate = 48_000.0)
 
     /** Independent 1/96-octave check of the summed EQ (direct cookbook evaluation, not EqGrid). */
     private fun independentMaxSummed(bands: List<Band>, fs: Double = 48_000.0): Double {
@@ -63,7 +63,7 @@ class PeqFitterTest {
 
     /** Residual (measured + EQ - target) on [grid] within the fit range, skipping points within 1/3 oct of [skipHz]. */
     private fun residualExtremes(c: Case, vararg skipHz: Double): Pair<Double, Double> {
-        val eq = EqCurve.sumDb(c.result.bands, grid)
+        val eq = EqCurve.sumDb(c.result.bands, grid, 48_000.0)
         var lo = Double.POSITIVE_INFINITY
         var hi = Double.NEGATIVE_INFINITY
         for (i in grid.indices) {
@@ -96,7 +96,7 @@ class PeqFitterTest {
         val c = run("modes + dips", room)
         val (_, hi) = residualExtremes(c)
         assertTrue(hi <= cfg.flatnessDb + tol, "residual max $hi")
-        val eq = EqCurve.sumDb(c.result.bands, doubleArrayOf(85.0, 400.0))
+        val eq = EqCurve.sumDb(c.result.bands, doubleArrayOf(85.0, 400.0), 48_000.0)
         assertTrue(eq.all { it <= 0.0 })
     }
 
@@ -115,7 +115,7 @@ class PeqFitterTest {
         val c = run("9 dB narrow null @160 Hz", room)
         val (_, hi) = residualExtremes(c)
         assertTrue(hi <= cfg.flatnessDb + tol, "residual max $hi")
-        val atNull = EqCurve.sumDb(c.result.bands, doubleArrayOf(160.0))[0]
+        val atNull = EqCurve.sumDb(c.result.bands, doubleArrayOf(160.0), 48_000.0)[0]
         assertTrue(atNull <= 0.0, "EQ lifts the null: $atNull")
         assertTrue(c.result.bands.none { it.gain > cfg.maxBoostDb })
     }
@@ -125,12 +125,12 @@ class PeqFitterTest {
         // Room with less bass than Harman asks for, plus modes: 120 Hz must be cut. The +1.8 dB sliver at 45 Hz sits
         // between the roll-off crossing (42 Hz) and a 4.5 dB dip; least squares only gives it ~-0.6 dB, so it is dropped.
         val room = SyntheticRoom().highPass(30.0, 2).resonance(45.0, 9.0, 5.0).resonance(120.0, 7.0, 6.0).ripple()
-        val c = run("Harman target + modes", room, BuiltInTargets.harman2013())
+        val c = run("Harman target + modes", room, BuiltInTargets.harman2013(48_000.0))
         val (_, hi) = residualExtremes(c, 45.0)
         assertTrue(hi <= cfg.flatnessDb + tol, "residual max $hi")
         // Modes well inside the range with Harman: all flattened.
         val room2 = SyntheticRoom().highPass(22.0, 2).offset(0.0).resonance(60.0, 12.0, 5.0).resonance(120.0, 10.0, 6.0).resonance(250.0, 6.0, 4.0).ripple()
-        val c2 = run("Harman target + modes 2", room2, BuiltInTargets.harman2013())
+        val c2 = run("Harman target + modes 2", room2, BuiltInTargets.harman2013(48_000.0))
         val (_, hi2) = residualExtremes(c2)
         assertTrue(hi2 <= cfg.flatnessDb + tol, "residual max $hi2")
     }
@@ -141,7 +141,7 @@ class PeqFitterTest {
         val c = run("roll-off 80 Hz + mode 120", room)
         assertTrue(c.result.fitLowHz > 60.0, "fit low ${c.result.fitLowHz}")
         assertTrue(c.result.bands.all { it.frequency >= c.result.fitLowHz - 0.1 })
-        val eqLow = EqCurve.sumDb(c.result.bands, LogGrid.create(15.0, 80.0, 24))
+        val eqLow = EqCurve.sumDb(c.result.bands, LogGrid.create(15.0, 80.0, 24), 48_000.0)
         assertTrue(eqLow.all { it <= 0.0 })
     }
 
@@ -155,7 +155,7 @@ class PeqFitterTest {
     fun `filter limit is respected`() {
         val room = SyntheticRoom().highPass(25.0, 2).resonance(35.0, 8.0, 6.0).resonance(50.0, 9.0, 6.0).resonance(70.0, 7.0, 6.0)
             .resonance(95.0, 10.0, 7.0).resonance(130.0, 8.0, 6.0).resonance(180.0, 6.0, 5.0)
-        val c = run("many modes, max 3 filters", room, config = FitConfig(maxFilters = 3))
+        val c = run("many modes, max 3 filters", room, config = FitConfig(sampleRate = 48_000.0, maxFilters = 3))
         assertTrue(c.result.bands.size <= 3)
     }
 
@@ -164,17 +164,17 @@ class PeqFitterTest {
         val room = SyntheticRoom().highPass(30.0, 2).resonance(40.0, 10.0, 6.0).resonance(63.0, 8.0, 5.0).resonance(110.0, 12.0, 7.0).ripple()
         val measured = room.evaluate(grid)
         val target = TargetLevel.alignedTargetDb(grid, measured, BuiltInTargets.FLAT)
-        val fitted = PeqFitter().fit(grid, measured, target).bands
+        val fitted = PeqFitter(FitConfig(sampleRate = 48_000.0)).fit(grid, measured, target).bands
         val perturbed = fitted.mapIndexed { i, b ->
             val s = if (i % 2 == 0) 1.0 else -1.0
             b.copy(frequency = b.frequency * (1 + 0.06 * s), gain = b.gain * (1 - 0.3 * s), q = b.q * (1 + 0.3 * s))
         }
-        val withEq = DoubleArray(grid.size) { measured[it] + EqCurve.sumDb(perturbed, grid)[it] }
-        val r = PeqFitter().refine(grid, withEq, target, perturbed)
+        val withEq = DoubleArray(grid.size) { measured[it] + EqCurve.sumDb(perturbed, grid, 48_000.0)[it] }
+        val r = PeqFitter(FitConfig(sampleRate = 48_000.0)).refine(grid, withEq, target, perturbed)
         val maxSummed = independentMaxSummed(r.bands)
         report.append(String.format(Locale.ROOT, "%-28s filters=%2d  summedEqMax=%+.4f dB  residual %+.2f..%+.2f dB rms %.2f%n",
             "refine from perturbed", r.bands.size, maxSummed, r.residualMinDb, r.residualMaxDb, r.residualRmsDb))
-        val startEq = EqCurve.sumDb(perturbed, grid)
+        val startEq = EqCurve.sumDb(perturbed, grid, 48_000.0)
         var startMax = Double.NEGATIVE_INFINITY
         for (i in grid.indices) if (grid[i] in r.fitLowHz..r.fitHighHz) startMax = maxOf(startMax, abs(measured[i] + startEq[i] - target[i]))
         report.append(String.format(Locale.ROOT, "    perturbed start |residual| max %.2f dB%n", startMax))
@@ -194,10 +194,10 @@ class PeqFitterTest {
         val measured = room.evaluate(grid)
         val target = TargetLevel.alignedTargetDb(grid, measured, BuiltInTargets.FLAT)
         val one = listOf(Band(BandType.PEAK, 50.0, -8.0, 5.0))
-        val withEq = DoubleArray(grid.size) { measured[it] + EqCurve.sumDb(one, grid)[it] }
-        val r0 = PeqFitter().refine(grid, withEq, target, one)
+        val withEq = DoubleArray(grid.size) { measured[it] + EqCurve.sumDb(one, grid, 48_000.0)[it] }
+        val r0 = PeqFitter(FitConfig(sampleRate = 48_000.0)).refine(grid, withEq, target, one)
         assertEquals(1, r0.bands.size)
-        val r1 = PeqFitter().refine(grid, withEq, target, one, maxNewFilters = 2)
+        val r1 = PeqFitter(FitConfig(sampleRate = 48_000.0)).refine(grid, withEq, target, one, maxNewFilters = 2)
         assertTrue(r1.bands.size in 2..3)
         assertTrue(independentMaxSummed(r1.bands) <= 0.0)
         report.append(String.format(Locale.ROOT, "%-28s summedEqMax=%+.4f / %+.4f dB (K=0 / K=2)%n", "refine add filters",

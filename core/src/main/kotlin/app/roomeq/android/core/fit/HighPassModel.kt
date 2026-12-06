@@ -26,6 +26,6 @@ object HighPassModel {
     fun bands(slopeDb: Int, frequencyHz: Double): List<Band> = sectionQs(slopeDb).map { Band(BandType.HIGH_PASS, frequencyHz, 0.0, it) }
 
     /** Magnitude (dB, 0 in the pass band) of the whole filter at each of [frequencies]. */
-    fun responseDb(frequencies: DoubleArray, slopeDb: Int, frequencyHz: Double, sampleRate: Double = 48_000.0): DoubleArray =
+    fun responseDb(frequencies: DoubleArray, slopeDb: Int, frequencyHz: Double, sampleRate: Double): DoubleArray =
         EqCurve.sumDb(bands(slopeDb, frequencyHz), frequencies, sampleRate)
 }

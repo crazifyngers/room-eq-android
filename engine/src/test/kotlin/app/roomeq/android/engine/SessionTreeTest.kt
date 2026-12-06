@@ -31,7 +31,7 @@ class SessionTreeTest {
     private val pid = "up_test1"
     private val grid = LogGrid.forSampleRate(48_000)
     private val flat = SessionSettings(pid, "Living Room", BuiltInTargets.FLAT, combineMode = CombineMode.SEAT)
-    private val harman = flat.copy(target = BuiltInTargets.harman2013())
+    private val harman = flat.copy(target = BuiltInTargets.harman2013(48_000.0))
 
     private fun resonance(f: Double, f0: Double, db: Double, q: Double): Double {
         val x = q * (f / f0 - f0 / f)

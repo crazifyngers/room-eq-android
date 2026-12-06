@@ -35,7 +35,7 @@ object FitGolden {
         return Case("three-spots", g, m, t, FitRange.of(15.0, 20_000.0))
     }
 
-    fun run(c: Case, cfg: FitConfig = FitConfig()): FitSearchResult = PeqFitter(cfg).search(c.f, c.measured, c.target, c.range)
+    fun run(c: Case, cfg: FitConfig = FitConfig(sampleRate = 48_000.0)): FitSearchResult = PeqFitter(cfg).search(c.f, c.measured, c.target, c.range)
 
     private fun fmt(o: FitOption) = buildString {
         append(String.format(Locale.ROOT, "%s N=%d wrms=%.9f max=%.9f summed=%.9f%n", o.structure.name, o.n, o.weightedRmsDb, o.result.residualMaxDb, o.result.summedEqMaxDb))

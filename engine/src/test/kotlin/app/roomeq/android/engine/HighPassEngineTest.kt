@@ -129,12 +129,12 @@ class HighPassEngineTest {
         assertTrue(sc.parts.any { it.startsWith("DSP enabled with") })
         // the position goes into the session file with it, and an older file (no key) loads without one
         val s = SavedSession("20261204-1-$pid-0001", 1L, 1L, "v0.2.8-test", 9, pid, "Living Room", "32%", MeasureKind.RAW, SessionStatus.IN_PROGRESS,
-            SessionSettings(pid, "Living Room", app.roomeq.android.core.target.BuiltInTargets.FLAT, highPass = hp, highPassRateHz = engine.streamRateHz),
+            SessionSettings(pid, "Living Room", app.roomeq.android.core.target.BuiltInTargets.FLAT, highPass = hp, eqRateHz = engine.streamRateHz),
             dspDuring = fake.dsp.getValue(pid), ourIndexDuring = null).also { it.positions += p }
         val text = SessionFile.encode(s)
         assertTrue(text.contains("\"highpass\""), "the file says which high-pass")
         val back = SessionFile.decode(text)
-        assertEquals(hp, back.settings.highPass); assertEquals(hp, back.positions.single().highPass); assertEquals(48_000.0, back.settings.highPassRateHz)
+        assertEquals(hp, back.settings.highPass); assertEquals(hp, back.positions.single().highPass); assertEquals(48_000.0, back.settings.eqRateHz)
     }
 
     @Test fun aHighPassTakenOutInMusicAssistantStopsTheNextCapture() {

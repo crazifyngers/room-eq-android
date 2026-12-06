@@ -80,7 +80,7 @@ class RealSessionFitGoldenTest {
         val r = Json.parseToJsonElement(text).jsonObject["result"]!!.jsonObject
         val (hz, lvl) = pairs(r["combined"]!!); val (_, target) = pairs(r["target"]!!); val (_, snr) = pairs(r["combined_snr_db"]!!)
         val excl = BooleanArray(hz.size) { snr[it] < 10.0 }
-        val cfg = app.roomeq.android.core.fit.FitConfig(maxFilters = 10, maxBoostDb = 5.0, flatnessDb = 1.5, shelfMaxCutDb = 15.0, shelfMaxBoostDb = 5.0, rmsToleranceDb = 0.3, maxWorseDb = 1.0, maxWorseGoalDb = 1.5)
+        val cfg = app.roomeq.android.core.fit.FitConfig(sampleRate = 48_000.0, maxFilters = 10, maxBoostDb = 5.0, flatnessDb = 1.5, shelfMaxCutDb = 15.0, shelfMaxBoostDb = 5.0, rmsToleranceDb = 0.3, maxWorseDb = 1.0, maxWorseGoalDb = 1.5)
         return { PeqFitter(cfg, SessionMath.smootherFor(1.0)).search(hz, lvl, target, FitRange(40.0, 20_000.0), excl, null, null) }
     }
 

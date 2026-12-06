@@ -139,8 +139,8 @@ class StereoModelTest {
         val ours = eq.toOurEq()
         // Music Assistant helpers/dsp.py:96-98: per side total = preamp + per_channel_preamp[side]
         assertEquals(-2.0, ours.totalGainDb("FL"), 0.05); assertEquals(0.0, ours.totalGainDb("FR"), 1e-12)
-        assertTrue(ApplyFlow.check(eq) == null)
-        assertTrue(eq.summedMaxDb().values.all { it <= 0.0 })
+        assertTrue(ApplyFlow.check(eq, 48_000.0) == null)
+        assertTrue(eq.summedMaxDb(48_000.0).values.all { it <= 0.0 })
         // without the switch no trim
         val so2 = Retune.fitSides(s, FitParams(flat, s.positions.indices.toList()))
         assertTrue(so2.gainDb.isEmpty())
@@ -150,11 +150,11 @@ class StereoModelTest {
 
     @Test fun `twenty left and twenty right bands are applied, read back and undone`() {
         val eq = AppEq(peaks(20), peaks(20, -2.0))
-        val rb = ApplyFlow.apply(conn, dsp, editor, pid, "Speaker 1", eq, "apply 20+20")
+        val rb = ApplyFlow.apply(conn, dsp, editor, pid, "Speaker 1", eq, "apply 20+20", 48_000.0)
         assertEquals(40, editor.filters(conn.getDsp(pid))[rb.filterIndex].jsonObject["bands"]!!.jsonArray.size)
         assertTrue(appEqEquivalent(rb.eq, eq))
         // a mono 20-band fit after it replaces it (same filter), then undo twice gets back to 20+20 and then to the start
-        ApplyFlow.apply(conn, dsp, editor, pid, "Speaker 1", AppEq(peaks(20)), "apply 20 mono")
+        ApplyFlow.apply(conn, dsp, editor, pid, "Speaker 1", AppEq(peaks(20)), "apply 20 mono", 48_000.0)
         val live = conn.getDsp(pid)
         assertEquals(rb.filterIndex, editor.locate(pid, live))
         assertTrue(AppEq.fromFilter(editor.filters(live)[rb.filterIndex].jsonObject)!!.let { !it.stereo && it.bands.size == 20 })
@@ -174,8 +174,8 @@ class StereoModelTest {
 
     @Test fun `a side whose bands sum above 0 dB is refused before anything is written`() {
         val hot = AppEq(peaks(3), listOf(Band(BandType.PEAK, 100.0, 2.0, 1.0)))
-        assertTrue(ApplyFlow.check(hot)!!.contains("right side"))
-        assertThrows(IllegalStateException::class.java) { ApplyFlow.apply(conn, dsp, editor, pid, "Speaker 1", hot, "hot") }
+        assertTrue(ApplyFlow.check(hot, 48_000.0)!!.contains("right side"))
+        assertThrows(IllegalStateException::class.java) { ApplyFlow.apply(conn, dsp, editor, pid, "Speaker 1", hot, "hot", 48_000.0) }
         assertTrue(fake.commandsReceived("config/players/dsp/save").isEmpty())
     }
 
@@ -185,7 +185,7 @@ class StereoModelTest {
         val eq = AppEq(peaks(6))
         val none = AppliedState.compare(editor, pid, conn.getDsp(pid), eq, null, OtherEqMode.KEEP, null)
         assertFalse(none.applied); assertEquals(ApplyChange.Kind.NOT_ON_SPEAKER, none.changes.single().kind)
-        ApplyFlow.apply(conn, dsp, editor, pid, "Speaker 1", eq, "apply")
+        ApplyFlow.apply(conn, dsp, editor, pid, "Speaker 1", eq, "apply", 48_000.0)
         val on = AppliedState.compare(editor, pid, conn.getDsp(pid), eq, null, OtherEqMode.KEEP, 1_796_500_000_000L)
         assertTrue(on.applied); assertTrue(on.buttonText(java.util.TimeZone.getTimeZone("UTC")).startsWith("Applied \u00B7 "))
         // other bands, a high-pass and other EQ switched off in the session: three changes
@@ -195,7 +195,7 @@ class StereoModelTest {
         assertTrue(diff.changes.first { it.kind == ApplyChange.Kind.BANDS }.text.startsWith("Filters: 6 filters \u2192 8 filters"))
         assertTrue(diff.needsConditions)
         // Apply with the conditions: afterwards the same comparison says Applied
-        ApplyFlow.apply(conn, dsp, editor, pid, "Speaker 1", AppEq(peaks(8)), "apply with conditions", ApplyConditions(hp, OtherEqMode.OFF))
+        ApplyFlow.apply(conn, dsp, editor, pid, "Speaker 1", AppEq(peaks(8)), "apply with conditions", 48_000.0, ApplyConditions(hp, OtherEqMode.OFF))
         assertTrue(AppliedState.compare(editor, pid, conn.getDsp(pid), AppEq(peaks(8)), hp, OtherEqMode.OFF, null).applied)
         // mono -> stereo is named as such
         val st = AppliedState.compare(editor, pid, conn.getDsp(pid), AppEq(peaks(4), peaks(5)), hp, OtherEqMode.OFF, null)
@@ -213,7 +213,7 @@ class StereoModelTest {
         s.choose(f.id, SessionMath.OPTION_ACCURATE)
         val picked = s.eqOf(c.id)!!
         assertTrue(bandsEquivalentOrSame(picked.bands, f.optionFit(SessionMath.OPTION_ACCURATE).bands))
-        val rb = ApplyFlow.apply(conn, dsp, editor, pid, "Speaker 1", picked, "apply accurate")
+        val rb = ApplyFlow.apply(conn, dsp, editor, pid, "Speaker 1", picked, "apply accurate", 48_000.0)
         assertTrue(bandsEquivalent(rb.stored, f.optionFit(SessionMath.OPTION_ACCURATE).bands), "the speaker holds the accurate bands")
         s.events += SessionEvent(4_000L, SavedSession.EVENT_APPLY, f.id, "applied", SessionMath.OPTION_ACCURATE)
         // the user looks at another choice afterwards: the export still says what was applied, and what is chosen now
@@ -237,7 +237,7 @@ class StereoModelTest {
 
     @Test fun `curves of the same target get the differing setting or a number, and can be renamed`() {
         val s = session().also { it.positions += spot("Spot 1", null) }
-        val h = flat.copy(target = BuiltInTargets.harman2013())
+        val h = flat.copy(target = BuiltInTargets.harman2013(48_000.0))
         val c1 = s.addCurve(h.copy(maxBoostDb = 3.0), 1L); val c2 = s.addCurve(h.copy(maxBoostDb = 5.0), 2L)
         assertEquals("Harman 2013 \u00B7 boost 3\u00A0dB", s.displayName(c1))
         assertEquals("Harman 2013 \u00B7 boost 5\u00A0dB", s.displayName(c2))

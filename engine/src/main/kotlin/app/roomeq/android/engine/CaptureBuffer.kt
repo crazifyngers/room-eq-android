@@ -8,7 +8,7 @@ import kotlin.math.sqrt
  * v0.3.1: also notes when each block arrived ([timeNanos], read on the capture thread as the block is appended), so [health] can
  * tell whether samples went missing between the microphone and the app (see [CaptureHealth]).
  */
-class CaptureBuffer(initialCapacity: Int = 48_000 * 20, private val timeNanos: () -> Long = System::nanoTime) {
+class CaptureBuffer(initialCapacity: Int = 1 shl 20, private val timeNanos: () -> Long = System::nanoTime) {
     private var data = FloatArray(initialCapacity)
     @Volatile var size = 0; private set
     @Volatile var clipped = 0; private set

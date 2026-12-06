@@ -8,7 +8,7 @@ import org.junit.jupiter.api.Test
 class TargetCurvesTest {
     @Test
     fun `built-in curves have their published values`() {
-        val h = BuiltInTargets.harman2013()
+        val h = BuiltInTargets.harman2013(48_000.0)
         // v0.3.1: the consensus approximation. Expected values: the median of the six free approximations, 1/6-octave smoothed and
         // normalised to 0 dB at 1 kHz, read at these grid points (Hz -> dB); the two-shelf fit must stay within 0.15 dB of each.
         val ref = h.db(1000.0)
@@ -25,7 +25,7 @@ class TargetCurvesTest {
         assertEquals(3.32, room.db(20.0), 0.01)
         assertEquals(3.32, room.db(10.0), 0.01) // held below LF rise end
         assertEquals(-1.66, room.db(10_000.0), 0.01)
-        assertEquals(5, BuiltInTargets.all().size)
+        assertEquals(5, BuiltInTargets.all(48_000.0).size)
     }
 
     @Test

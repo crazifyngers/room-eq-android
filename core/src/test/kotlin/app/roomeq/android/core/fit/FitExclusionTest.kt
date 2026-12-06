@@ -20,7 +20,7 @@ class FitExclusionTest {
     }
     private val target = DoubleArray(grid.size)
     private val excluded = BooleanArray(grid.size) { grid[it] in 30.0..55.0 }
-    private val fitter = PeqFitter(FitConfig())
+    private val fitter = PeqFitter(FitConfig(sampleRate = 48_000.0))
 
     @Test fun excludedPointsAreRemovedAndNoFilterIsCentredOnThem() {
         val free = fitter.search(grid, response(), target, FitRange(20.0, 20_000.0))

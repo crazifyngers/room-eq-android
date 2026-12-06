@@ -20,7 +20,7 @@ import kotlin.math.log2
 class FitSearchTest {
     private val grid = SyntheticRoom.GRID
     private val report = StringBuilder()
-    private val cfg = FitConfig()
+    private val cfg = FitConfig(sampleRate = 48_000.0)
 
     /** Independent 1/96-octave check of the summed EQ (direct cookbook evaluation, not EqGrid). */
     private fun independentMaxSummed(bands: List<Band>, fs: Double = 48_000.0): Double {

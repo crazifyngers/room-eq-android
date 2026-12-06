@@ -113,7 +113,7 @@ class RefineFlowTest {
         val (session, rec) = liveSession(store)
         assertEquals(2, room.plays)
         val (c1, _) = fitCurve(session, rec, settings(OtherEqMode.OFF), 2_000)
-        val (c2, f2) = fitCurve(session, rec, settings(OtherEqMode.OFF, target = BuiltInTargets.harman2013()), 3_000)
+        val (c2, f2) = fitCurve(session, rec, settings(OtherEqMode.OFF, target = BuiltInTargets.harman2013(48_000.0)), 3_000)
         assertTrue(f2.bands.isNotEmpty())
         val compressionBefore = session.compressionCheck
 
@@ -173,7 +173,7 @@ class RefineFlowTest {
         val session = SavedSession("20261204-101500-$pid-0002", 1_000, 1_000, "v0.2.9-test", 19, pid, "Living Room", volume, MeasureKind.RAW, SessionStatus.ENDED, s)
         session.positions += listOf(spot("Spot 1", true, 0.0), spot("Spot 2", false, 1.0))
         val o = SessionMath.fit(SessionMath.combine(session.positions, s), s, null)
-        for ((i, t) in listOf(BuiltInTargets.FLAT, BuiltInTargets.harman2013()).withIndex()) {
+        for ((i, t) in listOf(BuiltInTargets.FLAT, BuiltInTargets.harman2013(48_000.0)).withIndex()) {
             val cs = s.copy(target = t)
             val c = session.addCurve(cs, 2_000L + i)
             session.addFit(Retune.toStored("fit-${i + 1}", 2_000L + i, FitParams(cs, listOf(0, 1)), o), c.id)

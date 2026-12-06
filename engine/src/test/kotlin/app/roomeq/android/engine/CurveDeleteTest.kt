@@ -22,7 +22,7 @@ class CurveDeleteTest {
     private val pid = "player-1"
     private val grid = LogGrid.forSampleRate(48_000)
     private val flat = SessionSettings(pid, "Living Room", BuiltInTargets.FLAT, combineMode = CombineMode.SEAT)
-    private val harman = flat.copy(target = BuiltInTargets.harman2013())
+    private val harman = flat.copy(target = BuiltInTargets.harman2013(48_000.0))
 
     private fun spot(name: String, mlp: Boolean, shift: Double): PositionResult {
         val base = DoubleArray(grid.size) { i -> val f = grid[i]; -30.0 + 6.0 / (1 + ((f - 50.0 * (1 + 0.03 * shift)) / 8.0).pow(2)) - 10 * log10(1 + (30.0 / f).pow(4)) }

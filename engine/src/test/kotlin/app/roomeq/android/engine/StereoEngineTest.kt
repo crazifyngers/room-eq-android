@@ -135,7 +135,7 @@ class StereoEngineTest {
         val so = Retune.fitSides(session, params)
         assertEquals(listOf(0, 2, 4), so.paramsLeft.includedPositions); assertEquals(listOf(1, 3, 5), so.paramsRight.includedPositions)
         val f80 = doubleArrayOf(80.0)
-        val eqL = EqCurve.sumDb(so.left.bands, f80)[0]; val eqR = EqCurve.sumDb(so.right.bands, f80)[0]
+        val eqL = EqCurve.sumDb(so.left.bands, f80, 48_000.0)[0]; val eqR = EqCurve.sumDb(so.right.bands, f80, 48_000.0)[0]
         println("EQ at 80 Hz: left %.1f dB, right %.1f dB; filters %d / %d".format(eqL, eqR, so.left.bands.size, so.right.bands.size))
         assertTrue(eqR < eqL - 3.0, "the right side's 80 Hz mode is cut on the right only")
         for (o in listOf(so.left, so.right)) {
@@ -156,7 +156,7 @@ class StereoEngineTest {
         before = client.getDsp(pid)
         val eq = session.eqOf(fit.nodeId)!!
         assertTrue(eq.stereo)
-        val rb = ApplyFlow.apply(client.let { app.roomeq.android.ma.MaConnection.fixed(it) }, dsp, editor, pid, "Speaker 1", eq, "apply stereo")
+        val rb = ApplyFlow.apply(client.let { app.roomeq.android.ma.MaConnection.fixed(it) }, dsp, editor, pid, "Speaker 1", eq, "apply stereo", 48_000.0)
         val live = client.getDsp(pid)
         val ours = editor.filters(live)[rb.filterIndex].jsonObject
         val chans = ours["bands"]!!.jsonArray.map { it.jsonObject["channel"]!!.jsonPrimitive.content }
@@ -166,7 +166,7 @@ class StereoEngineTest {
         // and on a 200 000-point grid, per side
         for (s in Side.entries) {
             val f = DoubleArray(200_000) { 10.0 * Math.pow(2400.0, it / 199_999.0) }
-            assertTrue(EqCurve.sumDb(eq.side(s), f).max() + eq.gain(s) <= 1e-9)
+            assertTrue(EqCurve.sumDb(eq.side(s), f, 48_000.0).max() + eq.gain(s) <= 1e-9)
         }
         // the applied state now reads Applied
         session.events += SessionEvent(7_000L, SavedSession.EVENT_APPLY, fit.id, "applied", fit.option)

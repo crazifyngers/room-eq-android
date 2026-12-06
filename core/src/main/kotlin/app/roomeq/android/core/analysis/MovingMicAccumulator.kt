@@ -21,7 +21,7 @@ import kotlin.math.pow
  */
 class MovingMicAccumulator(
     private val period: DoubleArray,
-    val sampleRate: Int = 48000,
+    val sampleRate: Int,
     val dropInitialPeriods: Int = 3,
     val overlap: Double = 0.875,
     private val grid: DoubleArray = LogGrid.forSampleRate(sampleRate),

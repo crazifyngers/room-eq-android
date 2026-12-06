@@ -9,6 +9,7 @@ import app.roomeq.android.core.analysis.FrequencyResponse
 import app.roomeq.android.core.analysis.SpotResult
 import app.roomeq.android.core.analysis.SweepFlag
 import app.roomeq.android.core.fit.Band
+import app.roomeq.android.core.fit.LegacyRate
 import app.roomeq.android.core.fit.sortedByFrequency
 import app.roomeq.android.ma.HighPass
 import app.roomeq.android.ma.OtherEqMode
@@ -166,7 +167,9 @@ object SessionFile {
         put("dist_h2_pct", s.distH2Pct); put("dist_h3_pct", s.distH3Pct); put("dist_h45_pct", s.distH45Pct)
         s.fitTimeLimitSec?.let { put("fit_time_limit_s", it) }
         // v0.2.8 (additive): the protective high-pass every spot was measured with; absent = none (older files)
-        s.highPass?.let { put("highpass", highPassJson(it, s.highPassRateHz)) }
+        s.highPass?.let { put("highpass", highPassJson(it, s.eqRateHz)) }
+        // the sample rate every EQ calculation of the session runs at; absent (older files) = the rate of the high-pass, else LegacyRate
+        put("eq_rate_hz", s.eqRateHz)
         // v0.2.8 (additive): "off" | "keep"; an older file has none and is read as "keep"
         put("other_eq", s.otherEq.key); put("adopt_user_high_pass", s.adoptUserHighPass)
         // v0.3.1 (additive): the level-match switch of an Individual curve; absent = off
@@ -215,8 +218,8 @@ object SessionFile {
     }
 
     /** v0.2.8: {type, mode, slope_db_oct, freq_hz, rate_hz}: Music Assistant's high_low_pass filter and the sample rate the model used. */
-    fun highPassJson(h: HighPass, rateHz: Double) = buildJsonObject {
-        put("type", "high_low_pass"); put("mode", "high_pass"); put("slope_db_oct", h.slopeDb); put("freq_hz", h.frequencyHz); put("rate_hz", rateHz)
+    fun highPassJson(h: HighPass, rateHz: Double?) = buildJsonObject {
+        put("type", "high_low_pass"); put("mode", "high_pass"); put("slope_db_oct", h.slopeDb); put("freq_hz", h.frequencyHz); rateHz?.let { put("rate_hz", it) }
     }
 
     private fun readHighPass(o: JsonObject?): HighPass? {
@@ -241,7 +244,7 @@ object SessionFile {
         }) }
         put("warnings", strs(p.warnings))
         // v0.2.8 (additive): the high-pass this position was measured with; absent = none
-        p.highPass?.let { put("highpass", highPassJson(it, 48_000.0).let { j -> JsonObject(j - "rate_hz") }) }
+        p.highPass?.let { put("highpass", highPassJson(it, null)) }
         p.otherEq?.let { put("other_eq", otherEqJson(it)) }
         put("peak_dbfs", p.peakDbfs); put("clipped", p.clippedSamples); put("noise_rms_dbfs", p.noiseRmsDbfs); put("signal_rms_dbfs", p.signalRmsDbfs)
         p.latencyMs?.let { put("latency_ms", it) }
@@ -369,12 +372,12 @@ object SessionFile {
     }
 
     private fun conditionsJson(c: SessionConditions) = buildJsonObject {
-        put("volume", c.volumeText); c.highPass?.let { put("highpass", highPassJson(it, c.highPassRateHz)) }; put("other_eq", c.otherEq.key)
+        put("volume", c.volumeText); c.highPass?.let { put("highpass", highPassJson(it, c.eqRateHz)) }; put("other_eq", c.otherEq.key)
     }
 
     private fun readConditions(o: JsonObject) = SessionConditions(
         o.str("volume") ?: "?", readHighPass(o["highpass"] as? JsonObject),
-        ((o["highpass"] as? JsonObject)?.get("rate_hz") as? JsonPrimitive)?.doubleOrNull ?: 48_000.0, OtherEqMode.of(o.str("other_eq")) ?: OtherEqMode.KEEP,
+        ((o["highpass"] as? JsonObject)?.get("rate_hz") as? JsonPrimitive)?.doubleOrNull ?: LegacyRate.HZ, OtherEqMode.of(o.str("other_eq")) ?: OtherEqMode.KEEP,
     )
 
     // ------------------------------------------------------------------ decode
@@ -526,8 +529,11 @@ object SessionFile {
     fun readSettings(o: JsonObject): SessionSettings {
         val name = o.str("target")!!
         val text = o.str("target_import_text")
+        // the rate the session's EQ model runs at: stored since 0.3.2; before that only inside the high-pass; else the labelled fallback
+        val eqRate = (o["eq_rate_hz"] as? JsonPrimitive)?.doubleOrNull
+            ?: ((o["highpass"] as? JsonObject)?.get("rate_hz") as? JsonPrimitive)?.doubleOrNull ?: LegacyRate.HZ
         return SessionSettings(
-            o.str("player_id")!!, o.str("speaker")!!, TargetResolver.resolve(name, text), text,
+            o.str("player_id")!!, o.str("speaker")!!, TargetResolver.resolve(name, text, eqRate), text,
             MeasureMode.valueOf(o.str("mode")!!), o.int("sweeps_per_spot"), o.dbl("moving_mic_s"),
             CombineMode.valueOf(o.str("combine")!!), o.dbl("mlp_weight"), o.int("max_filters"), o.int("refine_max_new_filters"), o.long("nudge_pause_ms"),
             o.dbl("flatness_db"), o.dbl("align_low_hz"), o.dbl("align_high_hz"), o.dbl("level_offset_db"), o.dbl("smoothing_scale"),
@@ -545,7 +551,7 @@ object SessionFile {
             fitTimeLimitSec = (o["fit_time_limit_s"] as? JsonPrimitive)?.intOrNull,
             // v0.2.8: older sessions were measured without one
             highPass = readHighPass(o["highpass"] as? JsonObject),
-            highPassRateHz = ((o["highpass"] as? JsonObject)?.get("rate_hz") as? JsonPrimitive)?.doubleOrNull ?: 48_000.0,
+            eqRateHz = eqRate,
             // v0.2.8: a file without the key was measured with the other EQ left on
             otherEq = OtherEqMode.of(o.str("other_eq")) ?: OtherEqMode.KEEP,
             adoptUserHighPass = o.optBool("adopt_user_high_pass") ?: true,

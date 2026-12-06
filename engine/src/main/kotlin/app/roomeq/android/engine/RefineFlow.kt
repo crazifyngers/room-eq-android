@@ -114,8 +114,8 @@ class RefineFlow(
         val fit = session.chosenFit(node.id)
         val option = node.chosenOption ?: fit?.option?.ifEmpty { null }
         if (session.appliedNodeId == node.id && speakerHolds(session.playerId, eq)) return PutResult(curveId, node.id, fit?.id, option, bands, false, null, eq)
-        ApplyFlow.check(eq)?.let { throw IllegalStateException(it) }
-        val rb = ApplyFlow.apply(conn, dsp, editor, session.playerId, session.speakerName, eq, "refine ${curve.name}: EQ on for the measurement")
+        ApplyFlow.check(eq, session.settings.eqRateHz)?.let { throw IllegalStateException(it) }
+        val rb = ApplyFlow.apply(conn, dsp, editor, session.playerId, session.speakerName, eq, "refine ${curve.name}: EQ on for the measurement", session.settings.eqRateHz)
         return PutResult(curveId, node.id, fit?.id, option, bands, true, rb, eq)
     }
 
