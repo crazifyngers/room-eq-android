@@ -46,8 +46,8 @@ class StimulusHost(
     private val now: () -> Long = System::currentTimeMillis,
     private val checkEveryMs: Long = 10_000L,
 ) : UrlSource {
-    private var server: StimulusServer? = null
-    private var bundle: StimulusStore.Bundle? = null
+    @Volatile private var server: StimulusServer? = null
+    @Volatile private var bundle: StimulusStore.Bundle? = null
     /** What the running server serves: the current bundle's files (replaced when the rate or the sides change; the server reads it live). */
     private val served = java.util.concurrent.ConcurrentHashMap<String, ByteArray>()
     private var lastTouch = 0L
@@ -90,16 +90,30 @@ class StimulusHost(
     @Synchronized override fun hashes(): Map<String, String> = bundle?.hashes() ?: emptyMap()
     private var last: StimulusUrls? = null
     private val served0 = java.util.concurrent.CopyOnWriteArrayList<ServeStat>()
-    private fun onServed(st: ServeStat) { served0 += st; while (served0.size > 200) runCatching { served0.removeAt(0) } }
+    private val servedTotal = java.util.concurrent.atomic.AtomicInteger()
+    private fun onServed(st: ServeStat) { served0 += st; servedTotal.incrementAndGet(); while (served0.size > 200) runCatching { served0.removeAt(0) } }
     override fun servedStats(): List<ServeStat> = served0.toList()
+    /** v0.3.5.2: every answer counted, also past the 200 kept (servedSince used a list size that stopped at 200). */
+    override fun servedCount(): Int = servedTotal.get()
+
+    /** Sizes of what this holds, for the heap report. Not synchronized: it must answer while [urls] is busy making files (and in the crash handler). */
+    fun memoryText(): String {
+        val b = bundle
+        val bundleBytes = b?.files()?.values?.sumOf { it.size.toLong() } ?: 0L
+        val servedBytes = served.values.sumOf { it.size.toLong() }
+        return "test sounds ${b?.rate ?: "-"}\u00A0Hz, sides ${b?.layouts?.keys?.joinToString("+") { it.name.lowercase() } ?: "none"}: " +
+            "${bundleBytes / 1_048_576}\u00A0MB in the bundle, ${servedBytes / 1_048_576}\u00A0MB in ${served.size} served files, server ${if (server?.isRunning == true) "running" else "stopped"}, ${served0.size} serving stats kept"
+    }
     @Synchronized override fun lastUrls(): StimulusUrls? = last
 
     @Synchronized override fun urls(rate: Int, layout: StimulusLayout): StimulusUrls {
         lastTouch = now()
-        val b = bundle(rate, setOf(StimulusLayout.MONO, layout))
         var s = server
         if (s != null && !s.isRunning) { server = null; s = null }
-        if (s == null) s = startServer(rate)
+        // v0.3.5.2: the server (and its fresh check of the files) first, the bundle after: holding the old bundle in a local while the
+        // check made the new one kept two copies in memory at every serving window (26-260 MB)
+        if (s == null) s = startServer(rate, setOf(StimulusLayout.MONO, layout))
+        val b = bundle(rate, setOf(StimulusLayout.MONO, layout))
         val base = s.baseUrl()
         val f = b.layout(layout)
         return StimulusUrls(
@@ -135,10 +149,10 @@ class StimulusHost(
         } finally { runCatching { srv.stop() } }
     }
 
-    private fun startServer(rate: Int): StimulusServer {
+    private fun startServer(rate: Int, layouts: Set<StimulusLayout> = emptySet()): StimulusServer {
         val addr = pickAddress()
         // a fresh check of the files at the start of every serving window; rebuilt when missing or changed
-        use(store.ensure(rate, releaseForCheck(rate)))
+        use(store.ensure(rate, releaseForCheck(rate) + layouts))
         val ctx = identity.sslContext()
         val srv = StimulusServer(addr.address, ctx, served, log, now = now, onServed = ::onServed)
         srv.start()

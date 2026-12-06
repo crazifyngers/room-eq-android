@@ -43,14 +43,28 @@ class MaConnection private constructor(
     )
 
     @Volatile private var current: MaClient? = initial
-    private val eventListeners = CopyOnWriteArrayList<(JsonObject) -> Unit>()
+    private class Sub(val events: Set<String>, val objectId: String?, val fn: (JsonObject) -> Unit) {
+        fun wants(e: String, o: String?) = e in events && (objectId == null || objectId == o)
+    }
+    private val eventListeners = CopyOnWriteArrayList<Sub>()
 
     /**
-     * Server events ({"event","object_id","data"}) of the live connection, also after a reconnect. MA sends every event to every
-     * authenticated socket, so this costs nothing beyond the parse the client already does. Called on the OkHttp reader thread.
+     * Server events ({"event","object_id","data"}) of the live connection, also after a reconnect, of the types in [events] and only
+     * for [objectId] when it is given. MA sends every event to every authenticated socket; an event no listener wants is dropped
+     * unparsed by the socket (see [MaClient]). Called on the socket's reader thread.
      */
-    fun addEventListener(l: (JsonObject) -> Unit) { eventListeners += l }
-    fun removeEventListener(l: (JsonObject) -> Unit) { eventListeners -= l }
+    fun addEventListener(events: Set<String>, objectId: String?, l: (JsonObject) -> Unit) { eventListeners += Sub(events, objectId, l) }
+
+    /** [MaClient.PLAYER_EVENTS] of every player. */
+    fun addEventListener(l: (JsonObject) -> Unit) = addEventListener(MaClient.PLAYER_EVENTS, null, l)
+
+    fun removeEventListener(l: (JsonObject) -> Unit) { eventListeners.removeAll { it.fn === l } }
+
+    /** Number of registered event listeners (for the heap report). */
+    val eventListenerCount: Int get() = eventListeners.size
+
+    /** Traffic of the live connection (null before the first connect). */
+    fun stats(): MaTrafficStats? = current?.stats()
 
     /** Server info of the live connection (null before the first connect). */
     @Volatile var serverInfo: MaServerInfo? = initial?.serverInfo
@@ -103,7 +117,11 @@ class MaConnection private constructor(
         val c = f()
         onEvent("MA connecting to ${MaClient.safeUrl(c.wsUrl)} ($reason)")
         c.addCloseListener { why -> if (current === c) onEvent("MA socket lost: $why") }
-        c.addEventListener { o -> eventListeners.forEach { l -> runCatching { l(o) } } }
+        c.addEventSub(MaClient.EventSub({ e, o -> eventListeners.any { it.wants(e, o) } }) { o ->
+            val e = (o["event"] as? JsonPrimitive)?.contentOrNull
+            val id = (o["object_id"] as? JsonPrimitive)?.contentOrNull
+            if (e != null) eventListeners.forEach { s -> if (s.wants(e, id)) runCatching { s.fn(o) } }
+        })
         try {
             val info = c.connect()
             current = c; serverInfo = info; generation++

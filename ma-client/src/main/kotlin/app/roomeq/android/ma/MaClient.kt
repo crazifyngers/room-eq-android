@@ -14,10 +14,6 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import okhttp3.OkHttpClient
-import okhttp3.Request
-import okhttp3.Response
-import okhttp3.WebSocket
-import okhttp3.WebSocketListener
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
@@ -25,6 +21,7 @@ import java.util.concurrent.ExecutionException
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
 
 /**
  * Music Assistant WebSocket API client (server 2.10.x, schema 65).
@@ -42,6 +39,12 @@ import java.util.concurrent.atomic.AtomicInteger
  *
  * TLS only: the URL must be wss://host[:port][/ws] (https:// is accepted and rewritten to wss://).
  * ws:// and http:// are refused with [MaInsecureUrlException] before any network access.
+ *
+ * Events: Music Assistant sends every event to every authenticated socket, with no way to subscribe to fewer (server 2.10.15
+ * webserver/websocket_client.py:554-619), and its `tasks_updated` event carries the whole task list (34 MB every 30 s measured on a
+ * server with a metadata backlog). The socket ([MaSocket]) therefore reads each message's head first and only reads in full, parses and
+ * delivers an event that a listener asked for (by event type and, optionally, object id); everything else is dropped unparsed while it
+ * streams in. Command results are always read (up to [MAX_KEPT_MESSAGE_BYTES]). [stats] counts what was read and dropped.
  *
  * Blocking API: call it from a background thread. [http] can be injected (tests use a client that trusts a
  * test certificate).
@@ -66,10 +69,10 @@ class MaClient(
     private val json = Json { ignoreUnknownKeys = true }
     private val ids = AtomicInteger(0)
     private val pending = ConcurrentHashMap<String, Pending>()
-    private val eventListeners = CopyOnWriteArrayList<(JsonObject) -> Unit>()
+    private val eventListeners = CopyOnWriteArrayList<EventSub>()
     private val serverInfoFuture = CompletableFuture<MaServerInfo>()
 
-    @Volatile private var socket: WebSocket? = null
+    @Volatile private var socket: MaSocket? = null
     @Volatile private var closedReason: Throwable? = null
     @Volatile private var authenticated = false
     private val closeLock = Any()
@@ -93,7 +96,33 @@ class MaClient(
         val partial = ArrayList<JsonElement>()
     }
 
-    fun addEventListener(l: (JsonObject) -> Unit) { eventListeners += l }
+    /** A listener and which events it wants: the message is parsed only when some listener's [wants] says yes. */
+    internal class EventSub(val wants: (event: String, objectId: String?) -> Boolean, val fn: (JsonObject) -> Unit)
+
+    /** Events of the types in [PLAYER_EVENTS] (small, per player). */
+    fun addEventListener(l: (JsonObject) -> Unit) = addEventListener(PLAYER_EVENTS, null, l)
+
+    /** Events of the given types, and only for [objectId] when it is not null. Other events are never parsed. */
+    fun addEventListener(events: Set<String>, objectId: String?, l: (JsonObject) -> Unit) {
+        eventListeners += EventSub({ e, o -> e in events && (objectId == null || objectId == o) }, l)
+    }
+
+    internal fun addEventSub(sub: EventSub) { eventListeners += sub }
+
+    private val keptMessages = AtomicLong(); private val keptBytes = AtomicLong()
+    private val droppedMessages = AtomicLong(); private val droppedBytes = AtomicLong()
+    private val largestMessage = AtomicLong(); @Volatile private var largestWhat: String = ""
+
+    /** Traffic counts of this connection, for the heap report and the session log. */
+    fun stats(): MaTrafficStats = MaTrafficStats(
+        keptMessages.get(), keptBytes.get(), droppedMessages.get(), droppedBytes.get(), largestMessage.get(), largestWhat,
+        pending.size, eventListeners.size,
+    )
+
+    private fun count(head: MessageHead?, bytes: Long, kept: Boolean) {
+        if (kept) { keptMessages.incrementAndGet(); keptBytes.addAndGet(bytes) } else { droppedMessages.incrementAndGet(); droppedBytes.addAndGet(bytes) }
+        if (bytes > largestMessage.get()) { largestMessage.set(bytes); largestWhat = head?.toString() ?: "message" }
+    }
 
     /** Called once, from an OkHttp thread, with the reason when this connection stops being usable (also when we close it). */
     fun addCloseListener(l: (String) -> Unit) { closeListeners += l }
@@ -101,8 +130,7 @@ class MaClient(
     /** Opens the socket, waits for server info, sends `auth`. Throws on a bad token. Returns the server info. */
     fun connect(): MaServerInfo {
         check(socket == null) { "already connected" }
-        val req = Request.Builder().url(wsUrl.replaceFirst("wss://", "https://")).build()
-        socket = http.newWebSocket(req, Listener())
+        socket = MaSocket(wsUrl, http, Listener(), MAX_KEPT_MESSAGE_BYTES).also { it.start() }
         val info = try {
             serverInfoFuture.get(timeoutMs, TimeUnit.MILLISECONDS)
         } catch (e: Exception) {
@@ -277,8 +305,26 @@ class MaClient(
         if (first) closeListeners.forEach { l -> runCatching { l(t.message ?: t.javaClass.simpleName) } }
     }
 
-    private inner class Listener : WebSocketListener() {
-        override fun onMessage(webSocket: WebSocket, text: String) {
+    private inner class Listener : MaSocket.Listener {
+        override fun onOpen() {}
+
+        override fun keep(head: MessageHead): Boolean {
+            val e = head.event ?: return true   // results, server info, anything not an event: read
+            val o = head.objectId
+            return eventListeners.any { it.wants(e, o) }
+        }
+
+        override fun onDropped(head: MessageHead, bytes: Long, oversize: Boolean) {
+            count(head, bytes, kept = false)
+            if (!oversize) return
+            // a result too large to read: fail its command now instead of letting it wait for the timeout
+            val id = head.messageId ?: return
+            val p = pending.remove(id) ?: return
+            p.future.completeExceptionally(MaCommandException(p.command, -1, "answer of ${bytes / 1024}\u00A0KB is larger than this app reads (${MAX_KEPT_MESSAGE_BYTES / 1048576}\u00A0MB)"))
+        }
+
+        override fun onMessage(text: String) {
+            count(null, text.length.toLong(), kept = true)
             val o = try { json.parseToJsonElement(text).jsonObject } catch (_: Exception) { return }
             when {
                 o.containsKey("server_version") -> serverInfoFuture.complete(
@@ -290,7 +336,11 @@ class MaClient(
                     ),
                 )
                 o.containsKey("message_id") -> handleResult(o)
-                o.containsKey("event") -> eventListeners.forEach { runCatching { it(o) } }
+                o.containsKey("event") -> {
+                    val e = (o["event"] as? JsonPrimitive)?.contentOrNull ?: return
+                    val id = (o["object_id"] as? JsonPrimitive)?.contentOrNull
+                    eventListeners.forEach { s -> if (s.wants(e, id)) runCatching { s.fn(o) } }
+                }
             }
         }
 
@@ -315,22 +365,30 @@ class MaClient(
         }
 
         /** The server sent a close frame (MA does this to sockets that miss its heartbeat). Answer it and fail all waiting calls. */
-        override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
+        override fun onClosing(code: Int, reason: String) {
             failAll(MaConnectionException("socket closed by the server ($code${if (reason.isBlank()) "" else " $reason"})"))
-            webSocket.close(1000, null)
         }
 
-        override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+        override fun onClosed(code: Int, reason: String) {
             failAll(MaConnectionException("socket closed ($code $reason)"))
         }
 
-        override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+        override fun onFailure(t: Throwable) {
             failAll(MaConnectionException("socket failure: ${t.message}", t))
         }
     }
 
     companion object {
         const val READ_TIMEOUT_MS = 10_000L
+
+        /** Largest message read in full (results and wanted events). Music Assistant's answers this app asks for are far smaller (players/all ~20 KB). */
+        const val MAX_KEPT_MESSAGE_BYTES = 4 * 1024 * 1024
+
+        /** Small per-player events (music_assistant_models enums.py EventType); the default for [addEventListener] without a type list. */
+        val PLAYER_EVENTS: Set<String> = setOf(
+            "player_added", "player_updated", "player_removed", "player_config_updated", "player_dsp_config_updated",
+            "queue_added", "queue_updated", "queue_items_updated", "queue_time_updated",
+        )
 
         /**
          * The URL as it may appear in events, messages and exports: scheme, host, port and path only. A user name, password,
@@ -341,10 +399,12 @@ class MaClient(
             return m.groupValues[1] + m.groupValues[2] + m.groupValues[3]
         }
 
-        /** No read timeout (the socket idles between commands) and an OkHttp ping every 30 s. One instance can serve many connections. */
+        /**
+         * Supplies DNS, TLS (socket factory, hostname verifier, pinning) and the connect timeout to [MaSocket]; the socket itself
+         * pings every 30 s. One instance can serve many connections.
+         */
         fun defaultHttp(): OkHttpClient = OkHttpClient.Builder()
-            .readTimeout(0, TimeUnit.MILLISECONDS)
-            .pingInterval(30, TimeUnit.SECONDS)
+            .connectTimeout(10, TimeUnit.SECONDS)
             .build()
 
         /** Accepts wss://host[/ws] or https://host[/ws]; refuses anything else. Returns the wss URL ending in /ws. */
@@ -374,4 +434,15 @@ class MaClient(
 
         private fun rootMessage(e: Throwable): String = generateSequence(e) { it.cause }.last().let { it.message ?: it.javaClass.simpleName }
     }
+}
+/** What one connection read and dropped; see [MaClient.stats]. */
+data class MaTrafficStats(
+    val keptMessages: Long, val keptBytes: Long, val droppedMessages: Long, val droppedBytes: Long,
+    val largestMessageBytes: Long, val largestMessage: String, val pendingCalls: Int, val eventListeners: Int,
+) {
+    override fun toString(): String =
+        "read $keptMessages messages (${mb(keptBytes)}), dropped unread $droppedMessages (${mb(droppedBytes)}), " +
+            "largest ${mb(largestMessageBytes)} ($largestMessage), $pendingCalls calls waiting, $eventListeners event listeners"
+
+    private fun mb(b: Long) = String.format(java.util.Locale.US, "%.1f\u00A0MB", b / 1048576.0)
 }

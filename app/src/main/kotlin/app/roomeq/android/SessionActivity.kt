@@ -162,6 +162,21 @@ class SessionActivity : Activity() {
             tick.postDelayed(this, 400)
         }
     }
+    /**
+     * v0.3.5.2: the Java heap into the session log every 10 s while the screen is open (the export then shows growth over time), with
+     * the Music Assistant socket's traffic; above 80 % of the limit the full heap report goes into the log and a file (Copy diagnostics).
+     */
+    private val heapWatch = app.roomeq.android.engine.HeapReport.Watch { f -> HeapEvidence.recordHigh(this, f, log) }
+    private val heapTick = object : Runnable {
+        override fun run() {
+            runCatching {
+                val ma = AppState.connection.stats()
+                log.add("heap: ${app.roomeq.android.engine.HeapReport.heapLine()}" + (ma?.let { "; MA socket $it" } ?: ""))
+                heapWatch.check()
+            }
+            tick.postDelayed(this, HEAP_LOG_MS)
+        }
+    }
     private val fitTick = object : Runnable { override fun run() { if (fitRun != null) { if (screen == "curves") bindCurves(); tick.postDelayed(this, 500) } } }
     private var fitRun: FitRun? = null
     /** v0.2.5: what the user chose when the compression check fired ("kept anyway: ..." / "stopped: ..."), for the export. */
@@ -266,6 +281,10 @@ class SessionActivity : Activity() {
         ui.status("")
         render()
         ticker.run()
+        app.roomeq.android.engine.HeapReport.register("This session") {
+            "${recorder?.session?.positions?.size ?: 0} spots kept, ${outcomes.size} fit results, ${log.size} log lines; ${engine?.memoryText() ?: "no measurement running"}"
+        }
+        tick.postDelayed(heapTick, HEAP_LOG_MS)
         if (!intent.getBooleanExtra(HomeActivity.EXTRA_PREVIEW, false)) {
             if (fromSaved) openSaved() else { reloadDevices(); readPlayer() }
         }
@@ -709,6 +728,7 @@ class SessionActivity : Activity() {
         if (isFinishing) Thread { AppState.stimulusHost.stop("the session screen was closed") }.start()
         dismissStopAsk()
         tick.removeCallbacksAndMessages(null)
+        app.roomeq.android.engine.HeapReport.unregister("This session")
         stepSheet?.dismiss()
         engine?.cancel(); input.close(); ui.shutdown()
         recorder?.save(log.lines)
@@ -1922,5 +1942,5 @@ class SessionActivity : Activity() {
         }
     }
 
-    companion object { internal const val RIGHT = ":R"; const val REQ_EXPORT = 13; const val REQ_CAL = 12; const val REQ_CURVE = 11; const val NOT_PLAYED = "(no test sound played yet in this session)" }
+    companion object { internal const val HEAP_LOG_MS = 10_000L; internal const val RIGHT = ":R"; const val REQ_EXPORT = 13; const val REQ_CAL = 12; const val REQ_CURVE = 11; const val NOT_PLAYED = "(no test sound played yet in this session)" }
 }

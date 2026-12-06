@@ -67,7 +67,12 @@ object AppState {
     fun crashes(ctx: Context): app.roomeq.android.engine.CrashStore = app.roomeq.android.engine.CrashStore(
         java.io.File(ctx.applicationContext.filesDir, "last-crash.txt"),
         { "Room EQ ${BuildConfigCompat.version(ctx)}; ${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL}, Android ${android.os.Build.VERSION.RELEASE} (SDK ${android.os.Build.VERSION.SDK_INT})" },
+        recentLog = { sessionLog?.last(app.roomeq.android.engine.CrashStore.RECENT_LINES) ?: connLog.last(app.roomeq.android.engine.CrashStore.RECENT_LINES) },
+        onOutOfMemory = { HeapEvidence.dumpNow(ctx) },
     )
+
+    /** v0.3.5.2: for the heap report. */
+    fun stimuliMemoryText(): String = stimuliCache?.memoryText() ?: "none made yet"
 
     @Synchronized fun init(ctx: Context) {
         if (inited) return
@@ -94,6 +99,7 @@ object AppState {
         app.roomeq.android.engine.Scheduling.audioHook = {
             try { android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_AUDIO); "audio priority" } catch (_: Exception) { "audio priority refused" }
         }
+        HeapEvidence.registerProbes()
         inited = true
     }
 
@@ -157,6 +163,9 @@ object AppState {
         override fun prepare(rate: Int) = current().prepare(rate)
         override fun hashes() = current().hashes()
         override fun lastUrls() = current().lastUrls()
+        // v0.3.5.2: forwarded (they were not, so the per-sweep "perf: served" lines and the slow-delivery warning never ran in the app)
+        override fun servedStats() = current().servedStats()
+        override fun servedCount() = current().servedCount()
     }
 
     /** sha256 of the test sound files made so far (empty before the first measurement); never makes anything, safe on the UI thread. */

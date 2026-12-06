@@ -4,6 +4,7 @@ import android.app.Activity
 import android.content.Intent
 import android.os.Bundle
 import android.view.ViewGroup
+import android.widget.Toast
 import android.widget.Button
 import android.widget.CheckBox
 import android.widget.EditText
@@ -126,8 +127,25 @@ class HomeActivity : Activity() {
         val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(dp(14), 0, dp(14), dp(12)) }
         fun b(t: String, tag: String, f: () -> Unit) = Button(this).apply { text = t; this.tag = tag; Buttons.style(this, ui.pal, false); setOnClickListener { f() } }
         row.addView(b("Copy", "crash-copy") { ui.copy("Crash report", c) }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        row.addView(b("Dismiss", "crash-dismiss") { AppState.crashes(this).dismiss(); render() }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginStart = dp(8) })
+        row.addView(b("Dismiss", "crash-dismiss") { AppState.crashes(this).dismiss(); HeapEvidence.clear(this); render() }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginStart = dp(8) })
         card.custom(row)
+        // v0.3.5.2: after running out of memory the app wrote a heap dump; it goes to Downloads compressed (often 20-60 MB)
+        val dump = HeapEvidence.dumpFile(this)
+        if (dump.isFile) {
+            card.finding(Tone.NEUTRAL, "Heap dump", "A snapshot of the app's memory from the crash (${dump.length() / 1_048_576}\u00A0MB before compression). Save it to Downloads to send it with the report.", tag = "heap-dump")
+            val row2 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(dp(14), 0, dp(14), dp(12)) }
+            row2.addView(b("Save heap dump", "heap-dump-save") {
+                Toast.makeText(this, "Saving the heap dump…", Toast.LENGTH_SHORT).show()
+                Thread {
+                    val r = runCatching { HeapEvidence.saveDump(this) }
+                    runOnUiThread {
+                        Toast.makeText(this, r.fold({ "Saved to $it" }, { "Could not save the heap dump: ${it.message}" }), Toast.LENGTH_LONG).show()
+                        render()
+                    }
+                }.start()
+            }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            card.custom(row2)
+        }
     }
 
     // ------------------------------------------------------------------------------------------------ sheets

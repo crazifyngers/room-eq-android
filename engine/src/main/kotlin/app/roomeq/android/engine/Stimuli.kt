@@ -140,6 +140,8 @@ interface UrlSource {
     fun lastUrls(): StimulusUrls? = null
     /** v0.3.5: how every test sound was delivered so far, oldest first (empty when the source cannot tell). */
     fun servedStats(): List<ServeStat> = emptyList()
+    /** v0.3.5.2: deliveries recorded so far, counting also those no longer kept in [servedStats] (it keeps the last 200). */
+    fun servedCount(): Int = servedStats().size
 }
 
 /** The sweep and its timing layout as the analysis uses them for one capture rate. */
@@ -186,9 +188,19 @@ class StimulusSet(
     val sweepM6Url: String get() = urls().sweepM6
     fun prepare() = source.prepare(playRate)
     /** v0.3.5: how many test-sound deliveries the source has recorded, and the ones after the first [n]. */
-    fun servedCount(): Int = source.servedStats().size
-    fun servedSince(n: Int): List<ServeStat> = source.servedStats().drop(n)
+    fun servedCount(): Int = source.servedCount()
+    fun servedSince(n: Int): List<ServeStat> {
+        val all = source.servedStats()
+        val new = (source.servedCount() - n).coerceIn(0, all.size)
+        return all.takeLast(new)
+    }
     fun hashes(): Map<String, String> = source.hashes()
+    /** v0.3.5.2: the signals held for the analysis, for the heap report (sweep signals and the pink periods; counts, not exact bytes). */
+    fun memoryText(): String {
+        val sweepDoubles = sweeps.values.sumOf { it.signal.size.toLong() } + analyses.values.sumOf { if (it.playRate != it.captureRate) it.sweep.signal.size.toLong() else 0L }
+        val pinkDoubles = pinks.values.sumOf { it.size.toLong() }
+        return "${sweeps.size} played sweeps, ${analyses.size} analysis layouts, ${pinks.size} pink periods: about ${(sweepDoubles + pinkDoubles) * 8 / 1_048_576}\u00A0MB of signal (inverse filters not counted)"
+    }
     /** The links given out last, without starting the server; null when none yet. A link that must not be used reads as null. */
     fun lastSweepUrl(): String? = source.lastUrls()?.let { runCatching { it.sweep }.getOrNull() }
     fun lastSweepM6Url(): String? = source.lastUrls()?.let { runCatching { it.sweepM6 }.getOrNull() }

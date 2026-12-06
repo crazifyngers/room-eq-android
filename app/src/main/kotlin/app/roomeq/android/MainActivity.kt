@@ -257,6 +257,9 @@ class MainActivity : Activity() {
             }
         }
         sb.append("Last crash: ${AppState.crashes(this).last()?.let { "\n" + it } ?: "none recorded"}\n")
+        sb.append("Now: ${app.roomeq.android.engine.HeapReport.heapLine()}\n")
+        sb.append("Heap dump from a crash: ${HeapEvidence.dumpFile(this).takeIf { it.isFile }?.let { "${it.length() / 1_048_576}\u00A0MB (Save heap dump on the start screen)" } ?: "none"}\n")
+        HeapEvidence.highReport(this)?.let { sb.append("Last time the heap passed 80\u00A0%:\n").append(it).append('\n') }
         sb.append("Calibration: ${cal?.let { "${app.roomeq.android.engine.CalNames.shown(calName, it.header)} - ${it.summary()}" } ?: "none"}\n")
         return sb.toString()
     }

@@ -35,6 +35,12 @@ class EventLog(
     /** Every line so far, oldest first. */
     val lines: List<String> get() = synchronized(lock) { all.toList() }
 
+    /** Number of lines kept (no copy). */
+    val size: Int get() = synchronized(lock) { all.size }
+
+    /** The last [n] lines, oldest first (copies only those). */
+    fun last(n: Int): List<String> = synchronized(lock) { all.subList(maxOf(0, all.size - n), all.size).toList() }
+
     /** The most recent ERROR line, or null when nothing failed. */
     val lastError: String? get() = synchronized(lock) { lastErrorLine }
 

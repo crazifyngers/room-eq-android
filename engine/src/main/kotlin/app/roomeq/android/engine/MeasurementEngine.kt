@@ -837,7 +837,28 @@ class MeasurementEngine(
     @Volatile internal var beforeAnalysis: (String) -> Unit = {}
 
     /** Test hook: how many analysis workers are alive. */
-    internal fun liveWorkers(): Int = Thread.getAllStackTraces().keys.count { it.name.startsWith(WORKER_PREFIX) && it.isAlive }
+    internal fun liveWorkers(): Int = HeapReport.analysisThreads()
+
+    @Volatile private var currentWorker: AnalysisWorker? = null
+
+    /** v0.3.5.2: for the heap report: recordings waiting for the analysis and analysis threads alive. */
+    fun memoryText(): String = "${currentWorker?.waiting() ?: 0} recordings waiting for the analysis, ${liveWorkers()} analysis threads"
+
+    /**
+     * v0.3.5.2: a spot that was stopped or failed leaves its running analysis to finish by itself (core code cannot be interrupted),
+     * 20 s or more on a phone, with its 60-120 MB of work arrays. A new spot started at once (Retry) would run its own analysis next to
+     * it. Wait (cancellable, at most [EARLIER_ANALYSIS_WAIT_MS]) until it has ended.
+     */
+    private fun awaitEarlierAnalysis(name: String) {
+        if (liveWorkers() == 0) return
+        val t0 = clock.nowMs()
+        var said = false
+        while (liveWorkers() > 0 && clock.nowMs() - t0 < EARLIER_ANALYSIS_WAIT_MS) {
+            checkCancel()
+            if (!said && clock.nowMs() - t0 >= 500) { said = true; progress("$name: waiting for the analysis of the stopped spot to end before measuring") }
+            clock.sleep(100)
+        }
+    }
 
     private enum class Role { NORMAL, REPEAT, QUIET }
     private class Step(val label: String, val role: Role)
@@ -920,7 +941,9 @@ class MeasurementEngine(
         steps += Step("1", Role.NORMAL)
         if (check) { steps += Step("1b", Role.REPEAT); steps += Step("1c", Role.QUIET) }
         for (i in 2..n) steps += Step("$i", Role.NORMAL)
+        if (pipeline) awaitEarlierAnalysis(name)
         val worker = if (pipeline) AnalysisWorker() else null
+        currentWorker = worker
         val jobs = ArrayList<Job>()
         try {
             if (compressionCheck && !check) progress("$name: ${CompressionResult.SKIPPED_TEXT}")
@@ -976,6 +999,7 @@ class MeasurementEngine(
             throw e
         } finally {
             worker?.shutdown()
+            currentWorker = null
             // the FFT tables and the inverse-filter spectra are rebuilt on the next spot's first sweep (same values): between
             // spots, and after the session, they no longer hold 20-60 MB
             Fft.releaseCaches()
@@ -1232,7 +1256,7 @@ class MeasurementEngine(
                 (o["data"] as? JsonObject)?.let { guard.observeEvent(it) }
             }
         }
-        conn.addEventListener(listener)
+        conn.addEventListener(setOf("player_updated"), playerId, listener)
         try {
             return body(guard)
         } finally {
@@ -1483,6 +1507,7 @@ class MeasurementEngine(
         const val START_ESTIMATE_SEC = 2.0
         const val STOP_ESTIMATE_SEC = 1.0
         const val WORKER_PREFIX = "roomeq-analysis-"
+        const val EARLIER_ANALYSIS_WAIT_MS = 90_000L
         /** the most recordings that may wait for the analysis before the next sweep waits instead (2 x 2.7 MB at 48 kHz). */
         const val MAX_WAITING_CAPTURES = 2
         /** v0.3.1: a sweep whose timing references measure a clock offset beyond this (ppm) lost samples (real clocks are within +-100). */
