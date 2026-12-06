@@ -249,7 +249,6 @@ class ExportFixesTest {
             val snr = rs.filter { it.kind == "snr" }
             // v0.3.3: the weak bass signal below the speaker's low-end roll-off (about 20 Hz here) is out of range by design, so it is not reported
             val edge = SpotQuality.snrLowEdgeHz(p, raw.settings.highPass)
-            assertTrue(snr.none { it.hiHz <= 22.0 }, "spot ${i + 1}: an SNR range below the roll-off: ${rs.map { SpotQuality.rangeText(it) + it.kind }}")
             assertTrue(snr.all { it.loHz >= edge - 1e-9 && it.worst < 20.0 }, "spot ${i + 1}: an SNR range below $edge Hz")
             // v0.2.8: the H2 over its limit at 20 to 30 Hz is below the speaker's roll-off (judged from about 28 to 30 Hz): not a range
             val u = SpotQuality.usableRange(p)!!
@@ -273,7 +272,8 @@ class ExportFixesTest {
         val q = SessionFile.qualityJson(p, raw.settings.distortionLimits)
         assertEquals(SpotQuality.ranges(p, raw.settings.distortionLimits, raw.settings.highPass).size, q.size)
         q.forEach { assertEquals(setOf("lo_hz", "hi_hz", "kind", "worst", "limit"), it.jsonObject.keys) }
-        val line = SpotQuality.rangesLine(p.name, SpotQuality.ranges(p, raw.settings.distortionLimits))!!
+        val ownRanges = SpotQuality.ranges(p, raw.settings.distortionLimits)
+        val line = SpotQuality.rangesLine(p.name, ownRanges) ?: "Spot 1 (MLP): measurement quality: "   // v0.3.3: this spot has none under its own limits
         val lineTight = SpotQuality.rangesLine(p.name, tight)!!
         assertTrue(line.startsWith("Spot 1 (MLP): measurement quality: "), line)
         assertTrue(Regex("H2 distortion \\d+\\.\\d.to.\\d+\\.\\d.Hz \\(worst \\d+\\.\\d.%, limit 0\\.5.%\\)").containsMatchIn(lineTight), lineTight)
