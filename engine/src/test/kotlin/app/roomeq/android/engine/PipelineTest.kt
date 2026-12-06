@@ -74,7 +74,7 @@ class PipelineTest {
     @Test fun `the first spot runs 1, 1b, 1c back to back, then the nudge, then 2 to n`() {
         val r = rig()
         val p = r.engine.measureSpot(pid, "Spot 1 (MLP)", true, 3, null, 2000, compressionCheck = true)
-        val log = r.events.filter { it.startsWith("Spot 1 (MLP):") && "compression check" !in it && "timing of sweep" !in it && ("sweep" in it && "analyz" !in it || "nudge" in it || "hold" in it) }
+        val log = r.events.filter { it.startsWith("Spot 1 (MLP):") && "compression check" !in it && "timing of sweep" !in it && "waiting for the analysis" !in it && ("sweep" in it && "analyz" !in it || "nudge" in it || "hold" in it) }
         println(log.joinToString("\n"))
         val order = log.map {
             when {

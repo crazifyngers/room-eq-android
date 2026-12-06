@@ -87,9 +87,17 @@ class StimulusRateTest {
         }
         val manifest = File(dir, "vt-s2/r48000/manifest.txt").readText()
         for (e in b.entries) assertTrue(manifest.contains("${e.sha256}  ${e.bytes.size}  ${e.name}"), e.name)
-        // the sides made earlier are checked (and kept) on the next start without being asked for
-        val again = StimulusStore(dir, "t", {}).ensure(48_000)
-        assertEquals(b.hashes(), again.hashes())
+        // a later session that does not ask for the sides holds the mono files only; the sides stay on disk and in the manifest,
+        // and are used again (not made again) when asked for
+        val log = mutableListOf<String>()
+        val again = StimulusStore(dir, "t", { log += it }).ensure(48_000)
+        assertEquals(setOf(StimulusLayout.MONO), again.layouts.keys)
+        assertEquals(b.mono.entries.associate { it.name to it.sha256 }, again.hashes())
+        val sides = StimulusStore(dir, "t", { log += it }).ensure(48_000, setOf(StimulusLayout.LEFT, StimulusLayout.RIGHT))
+        assertEquals(b.hashes(), sides.hashes())
+        assertEquals(emptyList<String>(), log, "nothing made again")
+        assertArrayEquals(WavIo.decode(b.pink.bytes).channels[0].copyOfRange(StimulusSpec.pinkPeriodSamples(48_000), 2 * StimulusSpec.pinkPeriodSamples(48_000)), again.pinkPeriod, 0.0,
+            "the pink period read from its slice of the file equals the whole file's decode")
     }
 
     @Test fun `the phone serves the asked rate and side over https from the same server`() {

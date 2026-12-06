@@ -65,25 +65,34 @@ class StepSheet(private val a: Activity, private val pal: Pal, private val onSto
     private val countdowns = ArrayList<Pair<TextView, StepLine>>()
     private val main = Handler(Looper.getMainLooper())
     private var ticking = false
-    private val tick = object : Runnable { override fun run() { if (ticking) { refreshCountdowns(System.currentTimeMillis()); main.postDelayed(this, 250) } } }
+    /** One chain, re-posted only by itself every 250 ms while the sheet shows; [show] and [dismiss] remove it first. */
+    private val tick = object : Runnable { override fun run() { if (ticking) { tickRuns++; refreshCountdowns(System.currentTimeMillis()); main.postDelayed(this, 250) } } }
+    /** one pending scroll at most, however many updates come in before it runs. */
+    private val scrollLater = Runnable { scrollToActive() }
+
+    /** Test hooks: how often the countdown tick ran, and how many countdowns it updates. */
+    internal var tickRuns = 0; private set
+    internal val countdownRows: Int get() = countdowns.size
+    internal val rowCount: Int get() = list.childCount
 
     val isShowing: Boolean get() = dialog?.isShowing == true
 
     fun show() {
         if (a.isFinishing || a.isDestroyed) return
+        if (dialog?.isShowing == true) return   // shown once; a second call would start a second tick chain
         val d = Dialog(a, android.R.style.Theme_DeviceDefault_NoActionBar)
         d.requestWindowFeature(Window.FEATURE_NO_TITLE)
         d.setContentView(root, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         d.window?.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
         d.window?.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(pal.bg))
         d.setCancelable(false)   // a running spot is stopped with Stop; Close appears when it is over
-        d.setOnDismissListener { ticking = false; main.removeCallbacks(tick) }
+        d.setOnDismissListener { ticking = false; main.removeCallbacks(tick); scroll.removeCallbacks(scrollLater) }
         dialog = d
         d.show()
-        ticking = true; main.post(tick)
+        main.removeCallbacks(tick); ticking = true; main.post(tick)
     }
 
-    fun dismiss() { ticking = false; main.removeCallbacks(tick); dialog?.dismiss(); dialog = null }
+    fun dismiss() { ticking = false; main.removeCallbacks(tick); scroll.removeCallbacks(scrollLater); dialog?.dismiss(); dialog = null }
 
     /** Redraws from [m]; [instr] is the big current instruction (null hides it). */
     fun update(m: StepChecklist, instr: String?, nowMs: Long = System.currentTimeMillis()) {
@@ -117,10 +126,17 @@ class StepSheet(private val a: Activity, private val pal: Pal, private val onSto
         // a finished spot shows its end (the result and its warnings); a failed or running one shows the step that matters
         if (running == null && model?.ended == true && list.childCount > 0) running = list.getChildAt(list.childCount - 1)
         active = running
-        if (running != null) scroll.post { scrollToActive() }
+        if (running != null) { scroll.removeCallbacks(scrollLater); scroll.post(scrollLater) }
     }
 
-    private fun refreshCountdowns(nowMs: Long) { countdowns.forEach { (tv, l) -> tv.text = countdownText(l, nowMs) } }
+    /** no iterator or pair per tick, and a text is set only when it changes (no relayout four times a second). */
+    private fun refreshCountdowns(nowMs: Long) {
+        for (i in 0 until countdowns.size) {
+            val (tv, l) = countdowns[i]
+            val t = countdownText(l, nowMs)
+            if (!android.text.TextUtils.equals(tv.text, t)) tv.text = t
+        }
+    }
 
     private fun countdownText(l: StepLine, nowMs: Long): String = l.countdownSec(nowMs)?.let { Fmt.withUnit(it.toString(), "s") } ?: ""
 

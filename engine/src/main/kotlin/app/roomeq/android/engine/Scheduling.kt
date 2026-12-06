@@ -7,9 +7,11 @@ import java.util.concurrent.atomic.AtomicInteger
  * Who may use the CPU while a test sound is being delivered to the speaker.
  *
  * The phone serves the sweep over HTTPS and the speaker plays it as it arrives, so the serving threads have a deadline (real time).
- * The mic capture thread has one too. The analysis of the previous sweep, and any other heavy work, has none, so while a sweep is
- * played and recorded ([sweepBegin] .. [sweepEnd]) every registered heavy thread runs at background priority (Java priority 4, which
- * ART maps to nice 10 and the background group), and goes back to normal priority when nothing plays. The serving threads raise
+ * The mic capture thread has one too. The analysis of the previous sweep, and any other heavy work, has none, so while a test sound
+ * is being sent ([sweepBegin] .. [sweepEnd], called by the server around each answer) every registered heavy thread runs at
+ * background priority (Java priority 4, which ART maps to nice 10 and the background group), and goes back to normal priority when
+ * nothing is being sent. v0.3.5 held the window for the whole capture (pre-roll, start, sound, tail, stop), which left the analysis
+ * at background priority most of the time on the phone; recordings then queued up behind it until the heap ran out. The serving threads raise
  * themselves above normal ([raiseServing]); the app adds the platform's audio priority through [audioHook].
  *
  * Only scheduling changes; no result depends on it.
@@ -28,10 +30,10 @@ object Scheduling {
     private val active = AtomicInteger()
     private val heavy = ConcurrentHashMap.newKeySet<Thread>()
 
-    /** True while a test sound is being served and recorded. */
+    /** True while a test sound is being sent. */
     val sweepActive: Boolean get() = active.get() > 0
 
-    /** Called when a sweep's capture starts: heavy threads go to background priority. Pair with [sweepEnd] (in a finally). */
+    /** Called when a test sound starts being sent: heavy threads go to background priority. Pair with [sweepEnd] (in a finally). Nests. */
     fun sweepBegin() = synchronized(lock) { if (active.incrementAndGet() == 1) heavy.forEach { apply(it, BACKGROUND_PRIORITY) } }
 
     fun sweepEnd() = synchronized(lock) { if (active.decrementAndGet() <= 0) { active.set(0); heavy.forEach { apply(it, NORMAL_PRIORITY) } } }

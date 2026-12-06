@@ -51,7 +51,7 @@ class StimulusServer(
     private var pool: ExecutorService? = null
     private val open = ConcurrentHashMap.newKeySet<Socket>()
     private val servingThread = ThreadLocal<String>()
-    /** Every file answer so far, oldest first. */
+    /** The last [MAX_STATS] file answers, oldest first. */
     val stats = java.util.concurrent.CopyOnWriteArrayList<ServeStat>()
 
     /** The port, valid after [start]. */
@@ -199,9 +199,13 @@ class StimulusServer(
             if (head) return
             val total = (System.nanoTime() - t0) / 1_000_000
             val st = ServeStat(name, sent, firstByteMs, total, ServeStat.wavSeconds(bytes, sent), servingThread.get() ?: "unknown", Scheduling.sweepActive)
-            stats += st; onServed(st)
+            stats += st; while (stats.size > MAX_STATS) runCatching { stats.removeAt(0) }   // the last MAX_STATS only
+            onServed(st)
         }
-        when (range) {
+        // heavy work (the analysis) steps back while a test sound is being sent, and only then (see Scheduling)
+        val sending = !head && range !is Rng.Unsatisfiable
+        if (sending) Scheduling.sweepBegin()
+        try { when (range) {
             is Rng.Unsatisfiable -> { respond(out, 416, "Range Not Satisfiable", closeAfter = !keep, extra = "Content-Range: bytes */$size\r\n"); return keep }
             is Rng.Part -> {
                 val len = range.to - range.from + 1
@@ -222,7 +226,7 @@ class StimulusServer(
                 record(size, 0)
                 logLimited("Test sounds: ${req.method} $name (whole file) to ${peer.hostAddress}")
             }
-        }
+        } } finally { if (sending) Scheduling.sweepEnd() }
         requestsServed.incrementAndGet()
         return keep
     }
@@ -297,5 +301,5 @@ class StimulusServer(
         try { out.write(sb.toString().toByteArray(Charsets.US_ASCII)); out.write(body); out.flush() } catch (e: IOException) { }
     }
 
-    private companion object { const val MAX_HEADER_BYTES = 16 * 1024; const val CHUNK = 64 * 1024 }
+    private companion object { const val MAX_HEADER_BYTES = 16 * 1024; const val CHUNK = 64 * 1024; const val MAX_STATS = 200 }
 }

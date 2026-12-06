@@ -640,7 +640,12 @@ class MeasurementEngine(
      * buffer. Everything that decides a redo (volume or mute changed, clipping counted, sound found) has already happened when this exists.
      */
     private class RawCapture(
-        val rec: DoubleArray, val pre: DoubleArray, val noiseRmsDbfs: Double, val signalRmsDbfs: Double, val latencyMs: Long,
+        /**
+         * The whole recording as the mic delivered it (floats). The pre-roll is its first [playAt] samples. Kept as floats until the
+         * analysis takes it ([takeRecording]): a capture waiting for the analysis holds 4 bytes per sample instead of the 8 + 8 of
+         * v0.3.5's double recording and separate double pre-roll (48 kHz: about 2.7 MB instead of 6.6 MB).
+         */
+        samples: FloatArray, val noiseRmsDbfs: Double, val signalRmsDbfs: Double, val latencyMs: Long,
         val cleanupWarning: String?, val silentSec: Double, val hasSilentFloor: Boolean,
         /** v0.2.7: timing reference 1 in [rec] (null: not found, the sweep is placed by the sound level), the matched filter's noise RMS. */
         val reference: ReferenceHit? = null, val refNoise: Double = 0.0,
@@ -650,7 +655,25 @@ class MeasurementEngine(
         val analysis: AnalysisStimulus,
         /** v0.3.1: the capture check, and why an earlier capture of this sweep was thrown away (null: it was not). */
         val health: CaptureHealth? = null, val redo: String? = null,
-    )
+    ) {
+        private var samples: FloatArray? = samples
+
+        /** The pre-roll (the first [playAt] samples) in doubles: the values of v0.3.5's CaptureBuffer.copy(0, preEnd) (float to double is exact). */
+        @Synchronized fun preRoll(): DoubleArray {
+            val s = samples ?: throw IllegalStateException("capture already analyzed")
+            return DoubleArray(playAt.coerceIn(0, s.size)) { s[it].toDouble() }
+        }
+
+        /**
+         * The whole recording in doubles, the values of v0.3.5's CaptureBuffer.copy(). The floats are dropped here, so a capture is held
+         * once while it is analyzed. One call per capture (after [preRoll]).
+         */
+        @Synchronized fun takeRecording(): DoubleArray {
+            val s = samples ?: throw IllegalStateException("capture already analyzed")
+            samples = null
+            return DoubleArray(s.size) { s[it].toDouble() }
+        }
+    }
 
     /**
      * One sweep: record pre-roll noise, play, wait until Music Assistant reports the test sound playing, detect the sound, record the
@@ -692,8 +715,10 @@ class MeasurementEngine(
         var refNoise = 0.0
         var cleanupWarning: String? = null
         val served0 = stimuli.servedCount()
-        Scheduling.sweepBegin()   // heavy work (the analysis of the last sweep) steps back until this sweep is served and recorded
-        try { input.start(buf::append) } catch (t: Throwable) { Scheduling.sweepEnd(); throw t }
+        // heavy work (the analysis of the last sweep) steps back only while a test sound is being sent (StimulusServer), not for
+        // the whole capture: v0.3.5's whole-capture window left the analysis at background priority most of the time, recordings queued
+        // up behind it and the phone ran out of memory. The serving threads stay at audio priority, above the analysis.
+        input.start(buf::append)
         progress("Mic started (${DisplayFmt.hz(fs.toDouble())}); recording ${DisplayFmt.sec(PRE_ROLL_SEC)} of room noise before the sound")
         input.captureThreadText?.let { if (it != loggedCaptureThread) { loggedCaptureThread = it; progress("perf: capture thread $it") } }
         try {
@@ -707,9 +732,9 @@ class MeasurementEngine(
             checkStream(playerId, url, guard, queue)
             progress("Waiting for the timing reference (${DisplayFmt.hzRange(TimingReference.F1_HZ, TimingReference.F2_HZ)} chirp)")
             waitSamples(buf, onset + (REF_WAIT_SEC * fs).toInt())
-            val snap = buf.copy()
             // up to 1 s after the level onset: the reference comes first in the file; the sweep's own 5-20 kHz part comes ~4 s later
-            hit = TimingReference.detect(snap, preEnd, minOf(onset + fs, snap.size - ref.size), ref, refNoise)
+            // (the snapshot lives only inside this block, not until the capture returns)
+            hit = buf.copy().let { snap -> TimingReference.detect(snap, preEnd, minOf(onset + fs, snap.size - ref.size), ref, refNoise) }
             val end = if (hit != null) {
                 progress("Timing reference found ${DisplayFmt.ms((hit.position - preEnd) * 1000.0 / fs)} after the play command (${DisplayFmt.dbWhole(hit.scoreDb)} above the room noise)")
                 (hit.position + layout.spacing * (1 + TimingReference.MAX_PPM * 1e-6) + ref.size + CAPTURE_TAIL_SEC * fs).toInt()
@@ -725,7 +750,6 @@ class MeasurementEngine(
             guard.observe(conn.player(playerId), "after the capture")
         } finally {
             input.stop()
-            Scheduling.sweepEnd()
             cleanupWarning = stopAndClear(player)
         }
         guard.disturbance?.let { throw CaptureDisturbedException(it) }
@@ -739,8 +763,8 @@ class MeasurementEngine(
         progress("Capture check: ${health.text(fs)}" + (if (health.maxStallMs > 250) "; longest wait for the mic ${DisplayFmt.ms(health.maxStallMs)}" else ""))
         if (!health.ok) throw CaptureGapException(health.text(fs))
         rateLocked = true   // a capture at this rate is kept: the session stays at it
-        val rec = buf.copy()
-        val pre = buf.copy(0, preEnd)
+        // one float copy (the pre-roll is its first preEnd samples); the analysis makes the doubles when it starts
+        val rec = buf.copyFloats()
         val h = hit
         val soundAt = h?.position?.toInt() ?: onset
         val end = soundAt - fs / 10
@@ -748,7 +772,7 @@ class MeasurementEngine(
         val sweepFrom = if (h != null) (h.position + layout.segmentOffset + layout.sweep.preSamples).toInt() else onset
         val sweepTo = if (h != null) sweepFrom + layout.sweep.sweepSamples + layout.sweep.postSamples else rec.size
         RawCapture(
-            rec, pre, buf.rmsDb(0, preEnd), buf.rmsDb(sweepFrom, sweepTo), ((soundAt - preEnd).toLong() * 1000) / fs, cleanupWarning,
+            rec, buf.rmsDb(0, preEnd), buf.rmsDb(sweepFrom, sweepTo), ((soundAt - preEnd).toLong() * 1000) / fs, cleanupWarning,
             maxOf(0, end).toDouble() / fs, end >= fs / 4, h, refNoise, preEnd, (onset - preEnd) * 1000.0 / fs, an, health, redo,
         )
     }
@@ -785,20 +809,25 @@ class MeasurementEngine(
         // v0.2.7: cut the sweep's stretch out at the reference (same t=0 for every sweep) and undo the clock offset; else as before
         // v0.3.1: everything at the capture rate (the sweep built at that rate when the speaker plays another, see StimulusSpec.analysisSweep)
         val fs = raw.analysis.captureRate
+        // the doubles are made here, one capture at a time (the captures waiting for the analysis stay floats)
+        val pre = raw.preRoll()
+        var whole: DoubleArray? = raw.takeRecording()
         val (rec, timing) = raw.reference?.let { hit ->
-            val al = TimingReference.align(raw.rec, raw.analysis.referenced, hit, raw.refNoise)
+            val al = TimingReference.align(whole!!, raw.analysis.referenced, hit, raw.refNoise)
             al.segment to SweepTiming(label, SweepTiming.REFERENCE, (al.first.position - raw.playAt) * 1000.0 / fs, hit.scoreDb, al.clock?.ppm, al.corrected, al.clock?.second?.scoreDb)
-        } ?: (raw.rec to SweepTiming(label, SweepTiming.LEVEL, raw.levelOnsetMs))
+        } ?: (whole!! to SweepTiming(label, SweepTiming.LEVEL, raw.levelOnsetMs))
+        @Suppress("UNUSED_VALUE")
+        whole = null   // with a timing reference only the aligned segment is analyzed: the whole recording can go now
         progress(if (label.isEmpty()) "Timing reference: ${timing.text()}" else "${prefix}timing of sweep $label: ${timing.text()}")
         // v0.3.1: a clock offset far from the rest of the session means samples were lost or added between the references: redo the sweep
         timing.ppm?.let { ppm -> ppmOutlier(ppm)?.let { why -> progress("${prefix}sweep $label: $why"); throw CaptureGapException(why) } }
-        val a = Deconvolve.analyse(rec, raw.analysis.sweep, raw.pre, cal)
+        val a = Deconvolve.analyse(rec, raw.analysis.sweep, pre, cal)
         val grid = a.result.response.freqHz
         val floor = if (raw.hasSilentFloor) a.noiseSmoothedDb?.let { n -> DoubleArray(grid.size) { n[it] - (cal?.dbAt(grid[it]) ?: 0.0) } } else null
         val ms = (System.nanoTime() - t0) / 1_000_000
         if (announce) progress("${prefix}analyzed sweep $label in ${DisplayFmt.sec(ms / 1000.0)}")
         // v0.3.1: per-sweep timing for comparing phone runs (the session log goes into the export)
-        progress("perf: ${prefix}sweep ${label.ifEmpty { "-" }} analysis $ms ms on ${ThreadInfo.current()}")
+        progress("perf: ${prefix}sweep ${label.ifEmpty { "-" }} analysis $ms ms on ${ThreadInfo.current()}; ${heapText()}")
         timing.ppm?.let { sessionPpm += it }
         val t = raw.health?.let { timing.withCapture(it, raw.redo) } ?: timing
         return SweepCapture(a.result, raw.noiseRmsDbfs, raw.signalRmsDbfs, raw.latencyMs, raw.cleanupWarning, a.distortion, SilentStretch(raw.silentSec, floor), ms, t)
@@ -822,20 +851,23 @@ class MeasurementEngine(
         private val pool = Executors.newSingleThreadExecutor { r ->
             // v0.3.1 moved this thread from NORM_PRIORITY - 1 (ART: nice 10, background group) to normal priority, so the analysis of
             // the last sweep competed on equal terms with the threads that serve the next test sound over https (also nice 0), and
-            // the speaker's stream ran late. since then it is a "heavy" thread of [Scheduling]: background priority while a sweep is
-            // served and recorded, normal priority when nothing plays. Every capture is still checked for lost samples (CaptureHealth).
+            // the speaker's stream ran late. since then it is a "heavy" thread of [Scheduling]: background priority while a test sound is
+            // being sent (v0.3.5: the whole capture), normal priority otherwise. Every capture is still checked for lost samples (CaptureHealth).
             lateinit var th: Thread
             th = Thread({ try { r.run() } finally { Fft.releaseScratch(); Scheduling.unregisterHeavy(th) } }, WORKER_PREFIX + seq.incrementAndGet()).apply { isDaemon = true }
             Scheduling.registerHeavy(th)
             th
         }
+        /** captures handed over whose analysis has not started yet (each holds its recording). */
+        private val waiting = AtomicInteger()
         fun submit(task: Callable<SweepCapture>): Future<SweepCapture> {
-            pending.incrementAndGet()
-            return pool.submit(Callable { try { task.call() } finally { pending.decrementAndGet() } })
+            pending.incrementAndGet(); waiting.incrementAndGet()
+            return pool.submit(Callable { waiting.decrementAndGet(); try { task.call() } finally { pending.decrementAndGet() } })
         }
         fun idle() = pending.get() == 0
+        fun waiting() = waiting.get()
         /** Drops what has not started; the analysis running now ends by itself (core code cannot be interrupted) and the thread goes with it. */
-        fun shutdown() { pool.shutdownNow() }
+        fun shutdown() { pool.shutdownNow(); waiting.set(0) }
         companion object { val seq = AtomicInteger() }
     }
 
@@ -901,8 +933,11 @@ class MeasurementEngine(
                 try { f.complete(task.call()) } catch (e: MeasurementCancelled) { throw e } catch (e: Exception) { f.completeExceptionally(e) }
                 return Job(s, f)
             }
-            fun capture(s: Step): RawCapture {
+            fun capture(s: Step, holdStill: Boolean = false): RawCapture {
                 checkCancel()
+                // at most MAX_WAITING_CAPTURES recordings wait for the analysis (v0.3.5 queued every sweep of a spot behind a slow
+                // analysis and the phone ran out of memory). Never inside the hold-still group (1, 1b, 1c), whose sweeps must follow at once.
+                if (worker != null && !holdStill) awaitBacklog(worker, name)
                 progress(when (s.role) {
                     Role.NORMAL -> "$name: sweep ${s.label} of $n"
                     Role.REPEAT -> "$name: sweep 1b - the same again at full level, mic not moved (repeat reference)"
@@ -911,7 +946,7 @@ class MeasurementEngine(
                 return captureSweep(playerId, if (s.role == Role.QUIET) urls.sweepM6 else urls.sweep)
             }
             for ((k, s) in steps.withIndex()) {
-                jobs += submit(s, capture(s))
+                jobs += submit(s, capture(s, holdStill = check && (s.label == "1b" || s.label == "1c")))
                 if (k + 1 >= steps.size) break
                 // no nudge inside the hold-still group (1, 1b, 1c); one after it and between the normal sweeps
                 if (!(check && (s.label == "1" || s.label == "1b"))) nudgePause(name, nudgePauseMs)
@@ -941,7 +976,25 @@ class MeasurementEngine(
             throw e
         } finally {
             worker?.shutdown()
+            // the FFT tables and the inverse-filter spectra are rebuilt on the next spot's first sweep (same values): between
+            // spots, and after the session, they no longer hold 20-60 MB
+            Fft.releaseCaches()
         }
+    }
+
+    /** the Java heap in use (garbage not yet collected included) and its limit, for the perf lines of the session log. */
+    private fun heapText(): String {
+        val rt = Runtime.getRuntime()
+        return "Java heap ${(rt.totalMemory() - rt.freeMemory()) / 1_048_576} of ${rt.maxMemory() / 1_048_576}\u00A0MB in use"
+    }
+
+    /** waits (cancellable) until fewer than [MAX_WAITING_CAPTURES] recordings wait for [worker]; says so in the log once. */
+    private fun awaitBacklog(worker: AnalysisWorker, name: String) {
+        if (worker.waiting() < MAX_WAITING_CAPTURES) return
+        progress("$name: waiting for the analysis to catch up (${worker.waiting()} sweeps waiting) before the next sweep")
+        val t0 = System.nanoTime()
+        while (worker.waiting() >= MAX_WAITING_CAPTURES) { checkCancel(); Thread.sleep(50) }
+        progress("perf: $name: waited ${(System.nanoTime() - t0) / 1_000_000}\u00A0ms for the analysis")
     }
 
     /**
@@ -1053,8 +1106,7 @@ class MeasurementEngine(
         var preEnd: Int; var onset: Int; var noise: Double
         val warnings = mutableListOf<String>()
         var cleanupWarning: String? = null
-        Scheduling.sweepBegin()
-        try { input.start(buf::append) } catch (t: Throwable) { Scheduling.sweepEnd(); throw t }
+        input.start(buf::append)   // heavy work steps back while the noise is being sent (StimulusServer), see captureRaw
         progress("Mic started (${DisplayFmt.hz(fs.toDouble())}); recording ${DisplayFmt.sec(PRE_ROLL_SEC)} of room noise before the sound")
         try {
             waitSamples(buf, (PRE_ROLL_SEC * fs).toInt())
@@ -1086,7 +1138,6 @@ class MeasurementEngine(
             guard.observe(conn.player(playerId), "after the capture")
         } finally {
             input.stop()
-            Scheduling.sweepEnd()
             cleanupWarning = stopAndClear(player)
         }
         guard.disturbance?.let { throw CaptureDisturbedException(it) }
@@ -1432,6 +1483,8 @@ class MeasurementEngine(
         const val START_ESTIMATE_SEC = 2.0
         const val STOP_ESTIMATE_SEC = 1.0
         const val WORKER_PREFIX = "roomeq-analysis-"
+        /** the most recordings that may wait for the analysis before the next sweep waits instead (2 x 2.7 MB at 48 kHz). */
+        const val MAX_WAITING_CAPTURES = 2
         /** v0.3.1: a sweep whose timing references measure a clock offset beyond this (ppm) lost samples (real clocks are within +-100). */
         const val CHIRP_PPM_LIMIT = 250.0
         /** v0.3.1: ... or one this far (ppm) from the median of the session's earlier sweeps (Speaker 2 0.3.0.1 spread -9 to +17 ppm). */

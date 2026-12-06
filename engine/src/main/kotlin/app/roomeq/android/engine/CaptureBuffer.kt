@@ -35,6 +35,12 @@ class CaptureBuffer(initialCapacity: Int = 1 shl 20, private val timeNanos: () -
         DoubleArray(t - f) { data[f + it].toDouble() }
     }
 
+    /** The samples [from, to) as recorded (floats: half the memory of [copy]; toDouble() of each gives [copy]'s values exactly). */
+    fun copyFloats(from: Int = 0, to: Int = size): FloatArray = synchronized(lock) {
+        val t = to.coerceAtMost(size); val f = from.coerceIn(0, t)
+        data.copyOfRange(f, t)
+    }
+
     /** RMS in dBFS of [from, to). */
     fun rmsDb(from: Int, to: Int): Double = synchronized(lock) {
         val t = to.coerceAtMost(size); val f = from.coerceIn(0, t)

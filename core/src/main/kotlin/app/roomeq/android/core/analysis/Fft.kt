@@ -12,20 +12,19 @@ import kotlin.math.sin
 class Fft private constructor(val size: Int) {
     private val cosTable = DoubleArray(size / 2) { cos(2.0 * PI * it / size) }
     private val sinTable = DoubleArray(size / 2) { sin(2.0 * PI * it / size) }
-    private val rev = IntArray(size).also { r ->
-        val bits = Integer.numberOfTrailingZeros(size)
-        for (i in 0 until size) r[i] = if (bits == 0) 0 else Integer.reverse(i) ushr (32 - bits)
-    }
+    /** The bit reversal is computed as it is used (it was a table of 4 bytes per point: 4 MB at 2^20); the same permutation. */
+    private val bits = Integer.numberOfTrailingZeros(size)
 
     init { require(size >= 1 && size and (size - 1) == 0) { "FFT size must be a power of two, got $size" } }
 
     fun forward(re: DoubleArray, im: DoubleArray) = transform(re, im, -1.0)
     fun inverse(re: DoubleArray, im: DoubleArray) = transform(re, im, 1.0)
 
+    /** Transforms the first [size] values of [re] and [im] (longer arrays are allowed: the work arrays are shared between sizes). */
     private fun transform(re: DoubleArray, im: DoubleArray, sign: Double) {
-        require(re.size == size && im.size == size) { "arrays must have length $size" }
+        require(re.size >= size && im.size >= size) { "arrays must have at least length $size" }
         for (i in 0 until size) {
-            val j = rev[i]
+            val j = if (bits == 0) 0 else Integer.reverse(i) ushr (32 - bits)
             if (j > i) {
                 val tr = re[i]; re[i] = re[j]; re[j] = tr
                 val ti = im[i]; im[i] = im[j]; im[j] = ti
@@ -189,14 +188,29 @@ class Fft private constructor(val size: Int) {
             return v
         }
 
-        private val work = ThreadLocal<HashMap<Int, Array<DoubleArray>>>()
-        /** Two arrays of [m] doubles for this thread (contents undefined); freed with [releaseScratch]. */
+        private val work = ThreadLocal<Array<DoubleArray>>()
+        /**
+         * Two arrays of at least [m] doubles for this thread (contents undefined; only the first [m] are used); freed with [releaseScratch].
+         * One pair serves every size up to its own (the recording's 2^19 and the noise pass's 2^20 at 48 kHz used a pair each before).
+         */
         private fun scratch(m: Int): Array<DoubleArray> {
-            val w = work.get() ?: HashMap<Int, Array<DoubleArray>>().also { work.set(it) }
-            return w.getOrPut(m) { arrayOf(DoubleArray(m), DoubleArray(m)) }
+            work.get()?.let { if (it[0].size >= m) return it }
+            work.remove()   // the smaller pair goes before the larger one is made
+            return arrayOf(DoubleArray(m), DoubleArray(m)).also { work.set(it) }
         }
 
         /** Drops this thread's work arrays (16 MB per size at 2^20): the analysis worker calls it when it ends. */
         fun releaseScratch() = work.remove()
+
+        /**
+         * Drops the shared tables ([of], 8 bytes per point: 4 MB at 2^19, 8 MB at 2^20)
+         * spectra ([spectrumOf], 16 bytes per point, up to 4). They are rebuilt on the next use with the same values, so results do not
+         * change; the engine calls this when a spot ends. Before, they stayed for the life of the app, and spectra of an earlier
+         * session's inverse filters (kept by identity) took places the next session could not reuse.
+         */
+        fun releaseCaches() { cache.clear(); synchronized(spectra) { spectra.clear() } }
+
+        /** Test hook: bytes held by [releaseCaches]'s caches. */
+        fun cachedBytes(): Long = cache.keys.sumOf { 8L * it } + synchronized(spectra) { spectra.values.sumOf { 8L * (it.first.size + it.second.size) } }
     }
 }

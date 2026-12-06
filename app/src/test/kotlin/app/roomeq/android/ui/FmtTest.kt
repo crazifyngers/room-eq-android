@@ -97,6 +97,9 @@ class FmtTest {
         // v0.2.7: once the sound is heard the big line says what to do now, not "starting the test sound"
         assertEquals("Starting the test sound", h.from("Waiting for Music Assistant to report Living Room playing the test sound"))
         assertEquals("Spot 1 (MLP) — sweep 2 of 3 — keep the mic still", h.from("Sound detected 1.2 s after the play command (-30.0 dBFS; room noise -72.0 dBFS)"))
+        // the engine holds the next sweep back while two recordings wait for the analysis
+        assertEquals("Spot 2 — the next sweep waits for the analysis to catch up; leave the mic where it is",
+            MeasureInstruction().from("Spot 2: waiting for the analysis to catch up (2 sweeps waiting) before the next sweep"))
         assertNull(MeasureInstruction().from("Sound detected 1.2 s after the play command (-30.0 dBFS; room noise -72.0 dBFS)"))
         assertEquals("Moving mic 1 — 12 of 45\u00A0s — keep moving the mic slowly", m.from("Moving mic 1: 12 of 45 s integrated"))
         assertEquals("Quiet please — recording the room's noise (3\u00A0s)", m.from("Mic started (48000 Hz); recording 3 s of room noise before the sound"))

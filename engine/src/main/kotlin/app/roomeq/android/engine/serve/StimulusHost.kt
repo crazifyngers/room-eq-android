@@ -71,6 +71,16 @@ class StimulusHost(
         return store.ensure(rate, layouts + keep).also { use(it) }
     }
 
+    /**
+     * before a fresh check of the files while nothing is served: the layouts to check, and the files in memory are let go first,
+     * so the check's copy is not held next to the old one (v0.3.5: two bundles at once, 26-130 MB at 48 kHz).
+     */
+    private fun releaseForCheck(rate: Int): Set<StimulusLayout> {
+        val keys = bundle?.takeIf { it.rate == rate }?.layouts?.keys ?: setOf(StimulusLayout.MONO)
+        if (server?.isRunning != true) { bundle = null; served.clear() }
+        return keys
+    }
+
     private fun use(b: StimulusStore.Bundle) {
         bundle = b
         val files = b.files()
@@ -117,7 +127,7 @@ class StimulusHost(
         val running = server?.takeIf { it.isRunning }
         if (running != null) { bundle(rate); return block(running.baseUrl(), boundTo!!, "${identity.kind()} ${identity.fingerprint().take(16)}…") }
         val addr = pickAddress()
-        use(store.ensure(rate, bundle?.takeIf { it.rate == rate }?.layouts?.keys ?: setOf(StimulusLayout.MONO)))
+        use(store.ensure(rate, releaseForCheck(rate)))
         val srv = StimulusServer(addr.address, identity.sslContext(), served, log, now = now, onServed = ::onServed)
         srv.start()
         try {
@@ -128,7 +138,7 @@ class StimulusHost(
     private fun startServer(rate: Int): StimulusServer {
         val addr = pickAddress()
         // a fresh check of the files at the start of every serving window; rebuilt when missing or changed
-        use(store.ensure(rate, bundle?.takeIf { it.rate == rate }?.layouts?.keys ?: setOf(StimulusLayout.MONO)))
+        use(store.ensure(rate, releaseForCheck(rate)))
         val ctx = identity.sslContext()
         val srv = StimulusServer(addr.address, ctx, served, log, now = now, onServed = ::onServed)
         srv.start()

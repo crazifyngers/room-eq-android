@@ -121,6 +121,8 @@ class MeasureInstruction {
             held = null
             return "${spot(m.groupValues[1])}$s — nudge the mic a few inches (next sweep in ${Fmt.withUnit(m.groupValues[2], "s")})"
         }
+        // the next sweep waits while the analysis is more than two sweeps behind
+        WAIT.find(msg)?.let { m -> return "${spot(m.groupValues[1])} — the next sweep waits for the analysis to catch up; leave the mic where it is" }
         MOVING.find(msg)?.let { m -> return "${spot(m.groupValues[1])} — move the mic slowly around the listening area" }
         INTEGRATED.find(msg)?.let { m -> return "${spot(m.groupValues[1])} — ${m.groupValues[2]} of ${Fmt.withUnit(m.groupValues[3], "s")} — keep moving the mic slowly" }
         if (msg.startsWith("Mic started") && "room noise" in msg) return "Quiet please — recording the room's noise (${Fmt.withUnit("3", "s")})"
@@ -138,6 +140,7 @@ class MeasureInstruction {
         val HOLD = Regex("^(.+?): hold the mic still for the next 3 sweeps \\(about (\\d+) s\\)")
         val HOLD_SWEEP = Regex("^(.+?): sweep 1([bc]) - ")
         val MOVING = Regex("^(.+?): test sound heard - move the mic slowly")
+        val WAIT = Regex("^(.+?): waiting for the analysis to catch up")
         val INTEGRATED = Regex("^(.+?): (\\d+) of (\\d+) s integrated$")
         val SPOT = Regex("^(Spot|Moving mic) \\d+")
     }

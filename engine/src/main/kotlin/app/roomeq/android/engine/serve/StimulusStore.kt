@@ -101,8 +101,9 @@ class StimulusStore(
         }
         val made = linkedMapOf(mono to StimulusStore.Files(sweep, m6, pink))
         for (l in listOf(StimulusLayout.LEFT, StimulusLayout.RIGHT)) {
-            // a side asked for now, or made earlier (kept in the manifest): checked like the mono files
-            if (l !in layouts && known.keys.none { it == StimulusSpec.sweepFile(rate, l) }) continue
+            // a side asked for now: checked like the mono files. a side made earlier but not asked for stays on disk only (v0.3.5
+            // loaded both sides into memory for every session once they had been made: 52 MB more at 48 kHz, 103 MB at 96 kHz)
+            if (l !in layouts) continue
             val src = made.getValue(mono)
             var s = load(StimulusSpec.sweepFile(rate, l), expected("", 2, sweepFrames))
             var s6 = load(StimulusSpec.sweepM6File(rate, l), expected("", 2, sweepFrames))
@@ -117,13 +118,15 @@ class StimulusStore(
             }
             made[l] = StimulusStore.Files(s, s6, pk)
         }
-        if (generated) writeManifest(rd, rate, made.values.flatMap { it.entries })
+        if (generated) writeManifest(rd, rate, made.values.flatMap { it.entries }, keep = known.filterKeys { k -> made.values.none { f -> f.entries.any { it.name == k } } })
         check(sweep.bytes.size == expected("", 1, sweepFrames) && pink.bytes.size == expected("", 1, pinkFrames)) { "test sound file has an unexpected size" }
 
         // the analysis uses these exact samples: the pink period is read out of the played file (second period: the first is faded in) ...
-        val decodedPink = WavIo.decode(pink.bytes)
+        // (only that period is decoded, not the whole 70 s file: 27 MB of doubles at 48 kHz; the same samples)
+        val decodedPink = WavIo.decode(pinkSlice(pink.bytes, period, period))
         check(decodedPink.sampleRate == rate) { "pink file is not ${khz(rate)}" }
-        val pinkPeriod = decodedPink.channels[0].copyOfRange(period, 2 * period)
+        val pinkPeriod = decodedPink.channels[0]
+        check(pinkPeriod.size == period) { "pink file is shorter than two periods" }
         // ... and the generator's sweep is checked against the played one
         val played = WavIo.decode(sweep.bytes)
         check(played.sampleRate == rate) { "sweep file is not ${khz(rate)}" }
@@ -146,8 +149,10 @@ class StimulusStore(
         check(tmp.renameTo(File(rd, e.name)) || File(rd, e.name).let { it.delete() && tmp.renameTo(it) }) { "could not store ${e.name}" }
     }
 
-    private fun writeManifest(rd: File, rate: Int, es: List<Entry>) {
-        val text = StimulusFiles.manifest(es.map { StimulusFiles.Generated(it.name, it.bytes) }, rate)
+    private fun writeManifest(rd: File, rate: Int, es: List<Entry>, keep: Map<String, String> = emptyMap()) {
+        // files of a side that was not loaded this time keep their line (hash as recorded, size as on disk)
+        val text = StimulusFiles.manifest(es.map { StimulusFiles.Generated(it.name, it.bytes) }, rate) +
+            keep.entries.filter { File(rd, it.key).isFile }.joinToString("") { "${it.value}  ${File(rd, it.key).length()}  ${it.key}\n" }
         val tmp = File(rd, "$MANIFEST.tmp")
         tmp.writeText(text)
         File(rd, MANIFEST).delete(); tmp.renameTo(File(rd, MANIFEST))
@@ -158,6 +163,17 @@ class StimulusStore(
 
     companion object {
         const val MANIFEST = "manifest.txt"
+
+        /**
+         * a mono PCM24 file's 44-byte header plus only the frames [from, from + n): [WavIo.decode] reads it as those frames, with the
+         * same per-sample conversion as the whole file (the data chunk's length is clamped to the bytes present).
+         */
+        internal fun pinkSlice(file: ByteArray, from: Int, n: Int): ByteArray {
+            val out = ByteArray(44 + n * 3)
+            System.arraycopy(file, 0, out, 0, 44)
+            System.arraycopy(file, 44 + from * 3, out, 44, n * 3)
+            return out
+        }
         /** 44-byte header + PCM24: the sweep file (9.9 s) and the pink file (70 s) at [rate], [channels] channels. */
         fun expectedBytes(rate: Int, channels: Int = 1): Map<String, Int> {
             val l = if (channels == 1) StimulusLayout.MONO else StimulusLayout.LEFT
