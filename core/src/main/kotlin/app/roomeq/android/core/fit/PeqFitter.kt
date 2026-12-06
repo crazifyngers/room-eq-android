@@ -540,6 +540,8 @@ class PeqFitter(
         var qLocked: Boolean = false,
     ) {
         fun band() = fixed ?: Band(type, f, g, q)
+        /** The curve of this slot on [grid] into [out] without making a Band (free slots only; the same numbers as `grid.bandDb(band(), out)`). */
+        fun curve(grid: EqGrid, out: DoubleArray): DoubleArray = if (fixed == null) grid.bandDb(type, f, g, q, out) else grid.bandDb(fixed, out)
         fun isBoost() = fixed == null && type.hasGain && g > 0
         fun isShelf() = type == BandType.LOW_SHELF || type == BandType.HIGH_SHELF
         fun copy() = Slot(type, f, q, g, fLo, fHi, fixed, qLocked)
@@ -628,10 +630,9 @@ class PeqFitter(
         if (s.fixed != null) return
         s.f = s.f.coerceIn(s.fLo, s.fHi)
         s.g = if (s.isShelf() && s.fixed == null) s.g.coerceIn(-config.shelfCutDb, config.shelfBoostDb) else s.g.coerceIn(-config.maxCutDb, config.maxBoostDb)
-        val (qLo, qHi) = when (s.type) {
-            BandType.LOW_SHELF, BandType.HIGH_SHELF -> config.shelfMinQ to config.shelfMaxQ
-            else -> config.minQ to config.maxQ(s.f, s.g > 0)
-        }
+        val shelf = s.type == BandType.LOW_SHELF || s.type == BandType.HIGH_SHELF
+        val qLo = if (shelf) config.shelfMinQ else config.minQ
+        val qHi = if (shelf) config.shelfMaxQ else config.maxQ(s.f, s.g > 0)
         s.q = s.q.coerceIn(qLo, max(qLo, qHi))
     }
 
@@ -647,11 +648,32 @@ class PeqFitter(
         val freeIdx = slots.indices.filter { slots[it].fixed == null }.toIntArray()
         if (freeIdx.isEmpty() || p.empty) return
         val free = freeIdx.map { slots[it] }
+        val scratch = scratches.poll() ?: Scratch()
+        try { optimiseWith(p, slots, scratch, freeIdx, free) } finally { scratches.add(scratch) }
+    }
+
+    /**
+     * Scratch rows of [optimise], kept between calls so a fit makes no new Jacobian or curve arrays per call (every row is written before it is read,
+     * so old contents never matter). One per running call (at most one per thread of the search), freed with the fitter.
+     */
+    private class Scratch {
+        private var rows = ArrayList<DoubleArray>()
+        fun row(i: Int, len: Int): DoubleArray {
+            while (rows.size <= i) rows.add(DoubleArray(0))
+            var r = rows[i]
+            if (r.size < len) { r = DoubleArray(len); rows[i] = r }
+            return r
+        }
+    }
+    private val scratches = java.util.concurrent.ConcurrentLinkedQueue<Scratch>()
+
+    private fun optimiseWith(p: Problem, slots: MutableList<Slot>, scratch: Scratch, freeIdx: IntArray, free: List<Slot>) {
         val nFree = free.size
         val n = nFree * 3
         val m = p.nResiduals
         val gs = p.grid.size
-        val dbs = Array(slots.size) { p.grid.bandDb(slots[it].band()) }
+        val rowLen = max(m, gs)
+        val dbs = Array(slots.size) { slots[it].curve(p.grid, scratch.row(n + it, rowLen)) }
         fun get(s: Slot, k: Int) = when (k) { 0 -> ln(s.f); 1 -> ln(s.q); else -> s.g }
         fun set(s: Slot, k: Int, v: Double) { when (k) { 0 -> s.f = exp(v); 1 -> s.q = exp(v); else -> s.g = v } }
         val steps = doubleArrayOf(1e-4, 1e-4, 1e-3)
@@ -664,7 +686,7 @@ class PeqFitter(
         p.residuals(total, boost, r)
         var cost = sumSq(r)
         var lambda = 1e-2
-        val jac = Array(n) { DoubleArray(m) }
+        val jac = Array(n) { scratch.row(it, rowLen) }
         val rTmp = DoubleArray(m)
         val act = IntArray(m)
         val tmpDb = DoubleArray(gs)
@@ -675,8 +697,9 @@ class PeqFitter(
         val gv = DoubleArray(n)
         val lhs = Array(n) { DoubleArray(n) }
         val rhs = DoubleArray(n)
+        val delta = DoubleArray(n)
         val trial = free.map { it.copy() }
-        val trialDb = Array(nFree) { DoubleArray(gs) }
+        val trialDb = Array(nFree) { scratch.row(n + slots.size + it, rowLen) }
         var tNew = DoubleArray(gs)
         var bNew = DoubleArray(gs)
         val slotFree = IntArray(slots.size) { -1 }.also { for ((si, j) in freeIdx.withIndex()) it[j] = si }
@@ -696,7 +719,7 @@ class PeqFitter(
                     var h = get(s, k) - x0
                     if (abs(h) < 1e-12) { s.f = kf; s.q = kq; s.g = kg; set(s, k, x0 - steps[k]); clamp(s); h = get(s, k) - x0 }
                     if (abs(h) < 1e-12) { jac[col].fill(0.0); s.f = kf; s.q = kq; s.g = kg; continue }
-                    p.grid.bandDb(s.band(), tmpDb)
+                    s.curve(p.grid, tmpDb)
                     val nowBoost = s.isBoost()
                     for (i in 0 until gs) {
                         tTmp[i] = total[i] - base[i] + tmpDb[i]
@@ -732,14 +755,14 @@ class PeqFitter(
                 // the same expression as v0.3.0 (the off-diagonal "+ 0.0" included: it turns -0.0 into +0.0, so it stays)
                 for (i in 0 until n) { val li = lhs[i]; val ai = a[i]; for (j in 0 until n) li[j] = ai[j] + if (i == j) lambda * ai[i] + 1e-9 else 0.0 }
                 for (i in 0 until n) rhs[i] = -gv[i]
-                val delta = solve(lhs, rhs) ?: run { lambda *= 10; null } ?: continue
+                if (!solve(lhs, rhs, delta)) { lambda *= 10; continue }
                 for ((si, s) in trial.withIndex()) {
                     val f = free[si]
                     s.f = f.f; s.q = f.q; s.g = f.g
                     for (k in 0 until 3) set(s, k, get(s, k) + delta[si * 3 + k])
                     clamp(s)
                 }
-                for (si in 0 until nFree) p.grid.bandDb(trial[si].band(), trialDb[si])
+                for (si in 0 until nFree) trial[si].curve(p.grid, trialDb[si])
                 java.util.Arrays.fill(tNew, 0.0); java.util.Arrays.fill(bNew, 0.0)
                 for (j in slots.indices) {
                     val si = slotFree[j]
@@ -771,12 +794,15 @@ class PeqFitter(
     private fun sumSq(x: DoubleArray): Double { var s = 0.0; for (v in x) s += v * v; return s }
 
     /** Gaussian elimination with partial pivoting; null if singular. */
-    private fun solve(a: Array<DoubleArray>, b: DoubleArray): DoubleArray? {
+    private fun solve(a: Array<DoubleArray>, b: DoubleArray): DoubleArray? = DoubleArray(b.size).let { if (solve(a, b, it)) it else null }
+
+    /** [solve] into [x] (b.size long); false if singular. */
+    private fun solve(a: Array<DoubleArray>, b: DoubleArray, x: DoubleArray): Boolean {
         val n = b.size
         for (c in 0 until n) {
             var piv = c
             for (r in c + 1 until n) if (abs(a[r][c]) > abs(a[piv][c])) piv = r
-            if (abs(a[piv][c]) < 1e-15) return null
+            if (abs(a[piv][c]) < 1e-15) return false
             val tr = a[c]; a[c] = a[piv]; a[piv] = tr
             val tb = b[c]; b[c] = b[piv]; b[piv] = tb
             for (r in c + 1 until n) {
@@ -786,13 +812,12 @@ class PeqFitter(
                 b[r] -= f * b[c]
             }
         }
-        val x = DoubleArray(n)
         for (r in n - 1 downTo 0) {
             var s = b[r]
             for (k in r + 1 until n) s -= a[r][k] * x[k]
             x[r] = s / a[r][r]
         }
-        return x
+        return true
     }
 
     /** Add filters one at a time at the largest deviation, re-optimising all after each, until flat or [limit] filters. */
@@ -898,7 +923,7 @@ class PeqFitter(
     private fun boostStackDb(bands: List<Band>): Double {
         val boosts = bands.filter { it.enabled && it.type.hasGain && it.gain > 0 }
         if (boosts.isEmpty()) return 0.0
-        return EqCurve.sumDb(boosts, EqCurve.verificationGrid(boosts, config.sampleRate, config.verifyPointsPerOctave), config.sampleRate).max()
+        return EqCurve.maxSummedDb(boosts, config.sampleRate, config.verifyPointsPerOctave)
     }
 
     private fun finish(p: Problem, slots: List<Slot>, notesIn: List<String>): FitResult {
