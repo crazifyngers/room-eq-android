@@ -767,17 +767,51 @@ class SessionActivity : Activity() {
             requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 1); return
         }
         if (positions.isNotEmpty() && input.isOpen) { ui.toast("The mic stays as it is for the whole session (fixed gain).") }
+        micRunning = ui.runningDialog("Checking the mic", "Listening for ${Fmt.withUnit("3", "s")}. No sound is played. Stay quiet until this finishes.") { engine?.cancel() }
         ui.run("Listening for ${Fmt.withUnit("3", "s")} (no sound)", {
             if (!input.isOpen && !input.open(device())) throw IllegalStateException(input.error ?: "could not open the mic")
             engine().levelCheck(3.0)
-        }, retry = { levelCheck() }) { l ->
+        }, retry = { levelCheck() }, always = { micRunning?.dismiss(); micRunning = null }, handled = { e ->
+            micResult = if (e is MeasurementCancelled) micResultStopped() else micResultFailed("${EventLog.className(e)}: ${e.message ?: "(no message)"}")
+            true
+        }) { l ->
             level = l
             ui.status("")
             log.add("Level check: room noise ${Fmt.dbfsU(l.noiseRmsDbfs)}, peak ${Fmt.dbfsU(l.peakDbfs)}, ${l.clippedSamples} clipped samples, ${Fmt.hzU(l.sampleRate.toDouble())}")
             refreshMicSheet(); render()
+            micResult = micResultFinished(l)
             pendingAfterMic?.let { pendingAfterMic = null; it() }
         }
     }
+
+    private var micRunning: AlertDialog? = null
+    /** The "Mic check finished" dialog (screenshots and tests read it). */
+    internal var micResult: AlertDialog? = null
+
+    internal fun micResultFinished(l: LevelCheck): AlertDialog? {
+        val quiet = l.noiseRmsDbfs <= -45.0; val live = l.noiseRmsDbfs >= -120.0; val clean = l.clippedSamples == 0
+        val rows = listOf(
+            Ui.CheckRow(live, "The mic hears something", if (live) "Room noise ${Fmt.dbfsU(l.noiseRmsDbfs)} at ${Fmt.hzU(l.sampleRate.toDouble())}." else "The input is silent (${Fmt.dbfsU(l.noiseRmsDbfs)})."),
+            Ui.CheckRow(quiet, "The room is quiet enough", if (quiet) "${Fmt.dbfsU(l.noiseRmsDbfs)} is below the limit of ${Fmt.dbfsU(-45.0)}." else "${Fmt.dbfsU(l.noiseRmsDbfs)} is above the limit of ${Fmt.dbfsU(-45.0)}."),
+            Ui.CheckRow(clean, "No clipping", if (clean) "Peak ${Fmt.dbfsU(l.peakDbfs)}, 0 clipped samples." else "${l.clippedSamples} clipped samples with nothing playing."),
+        )
+        val todo = buildList {
+            if (!live) add("Plug in the mic and pick it as the input.")
+            if (!quiet) add("Quiet the room or lower the mic gain.")
+            if (!clean && quiet) add("Lower the mic gain.")
+        }
+        val ok = todo.isEmpty()
+        return ui.resultDialog("Mic check finished", if (ok) "All checks passed. The mic is ready." else "${rows.count { !it.ok }} of ${rows.size} checks failed.", rows,
+            if (ok) "Press Done to go on." else todo.joinToString(" ") + " Then press Run again.") { levelCheck() }
+    }
+
+    internal fun micResultFailed(what: String): AlertDialog? = ui.resultDialog("Mic check finished", "The check did not finish. It failed.",
+        listOf(Ui.CheckRow(false, "The mic opened and recorded", what)),
+        "Check that the mic is plugged in and the microphone permission is allowed, then press Run again.") { levelCheck() }
+
+    internal fun micResultStopped(): AlertDialog? = ui.resultDialog("Mic check finished", "The check was stopped before it finished.",
+        listOf(Ui.CheckRow(false, "Listening for ${Fmt.withUnit("3", "s")}", "Stopped. Nothing was checked and nothing was saved.")),
+        "Press Run again to check the mic.") { levelCheck() }
 
     /** What to do once the mic is open and checked (a refine started from a saved session before the mic was checked). */
     private var pendingAfterMic: (() -> Unit)? = null

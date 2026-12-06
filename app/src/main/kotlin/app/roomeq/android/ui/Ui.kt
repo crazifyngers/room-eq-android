@@ -191,7 +191,7 @@ class Ui(private val a: Activity, private val log: EventLog = EventLog()) {
      * A failure is never silent: it goes to the event log (so into the session export), to the banner (red), and into an
      * AlertDialog with the exception class and message (with a Retry button when [retry] is given). A user stop is an amber banner.
      */
-    fun <T> run(label: String, work: () -> T, retry: (() -> Unit)? = null, always: (() -> Unit)? = null, failed: ((Throwable) -> Unit)? = null, done: (T) -> Unit) {
+    fun <T> run(label: String, work: () -> T, retry: (() -> Unit)? = null, always: (() -> Unit)? = null, failed: ((Throwable) -> Unit)? = null, handled: ((Throwable) -> Boolean)? = null, done: (T) -> Unit) {
         val busyText = "$label…"
         val started = runner.run(
             label, work,
@@ -199,7 +199,8 @@ class Ui(private val a: Activity, private val log: EventLog = EventLog()) {
             onSuccess = { r -> always?.invoke(); if (banner.text.toString() == busyText) status(""); done(r); runner.lastDropNote?.let { toast(it) } },
             onFailure = { e ->
                 always?.invoke(); failed?.invoke(e)
-                if (e is app.roomeq.android.core.fit.FitCancelled) status("Fit canceled. Your measurement is kept.", Tone.WARN)
+                if (handled?.invoke(e) == true) { if (banner.text.toString() == busyText) status("") }   // the caller shows its own ending dialog
+                else if (e is app.roomeq.android.core.fit.FitCancelled) status("Fit canceled. Your measurement is kept.", Tone.WARN)
                 else if (e is MeasurementCancelled) status("$label: stopped.", Tone.WARN)
                 else {
                     val what = "${EventLog.className(e)}: ${e.message ?: "(no message)"}" + (runner.lastDropNote?.let { "\n\n$it" } ?: "")
@@ -321,6 +322,50 @@ class Ui(private val a: Activity, private val log: EventLog = EventLog()) {
                 setPadding(a.dp(20), a.dp(8), a.dp(20), a.dp(8))
             }
         }
+        d.show()
+        return d
+    }
+
+    /** One line of a finished check: [ok] is pass or fail, [what] the check, [detail] the number or the reason. */
+    class CheckRow(val ok: Boolean, val what: String, val detail: String)
+
+    /**
+     * v0.3.5.4: the one ending of a check (mic level check): a dialog titled [title] that says at once what happened. Each
+     * [rows] entry reads "Pass" or "Fail" in words and colour, [note] says what to do next, "Done" closes it and
+     * [again] ("Run again") starts the check again. Never dismissed by a tap outside it.
+     */
+    fun resultDialog(title: String, summary: String, rows: List<CheckRow>, note: String, again: () -> Unit): AlertDialog? {
+        if (a.isFinishing || a.isDestroyed) return null
+        val parts = ArrayList<View>()
+        parts += textBlock(summary, pal.text)
+        if (rows.isNotEmpty()) parts += LinearLayout(a).apply {
+            orientation = LinearLayout.VERTICAL; setPadding(0, a.dp(8), 0, 0); tag = "check-rows"
+            rows.forEach { r ->
+                addView(TextView(a).apply {
+                    text = (if (r.ok) "Pass" else "Fail") + " · " + r.what; textSize = 15f; setTypeface(typeface, Typeface.BOLD)
+                    setTextColor(if (r.ok) pal.okFg else pal.errFg); setPadding(0, a.dp(8), 0, 0)
+                })
+                addView(TextView(a).apply { text = Fmt.glue(r.detail); textSize = 14f; setTextColor(pal.text2) })
+            }
+        }
+        if (note.isNotEmpty()) parts += textBlock(note, pal.text, top = 12)
+        val d = dialog(title, listOf(ScrollView(a).apply { addView(LinearLayout(a).apply { orientation = LinearLayout.VERTICAL; parts.forEach { addView(it) } }) }), "Run again", destructive = false, onOk = again, cancel = "Done")
+        d.setCanceledOnTouchOutside(false)
+        return d
+    }
+
+    /** Shown while a check runs, with a Stop button; the caller dismisses it and shows [resultDialog]. */
+    fun runningDialog(title: String, msg: String, onStop: () -> Unit): AlertDialog? {
+        if (a.isFinishing || a.isDestroyed) return null
+        val v = LinearLayout(a).apply {
+            orientation = LinearLayout.VERTICAL; setPadding(a.dp(24), a.dp(20), a.dp(24), a.dp(4))
+            addView(TextView(a).apply { text = title; textSize = 20f; setTypeface(typeface, Typeface.BOLD); setTextColor(pal.text); setPadding(0, 0, 0, a.dp(12)) })
+            addView(android.widget.ProgressBar(a).apply { isIndeterminate = true })
+            addView(textBlock(msg, pal.text2, top = 12))
+        }
+        val d = AlertDialog.Builder(a).setView(v).setCancelable(false).setNegativeButton("Stop") { _, _ -> onStop() }.create()
+        d.window?.setBackgroundDrawable(rounded(pal.card, a.dpF(16), pal.stroke, a.dp(1)))
+        d.setOnShowListener { d.getButton(AlertDialog.BUTTON_NEGATIVE)?.apply { isAllCaps = false; textSize = 15f; minHeight = a.dp(48); setTextColor(pal.accent) } }
         d.show()
         return d
     }
