@@ -79,13 +79,29 @@ class ReferenceHit(
 /** The two references' spacing in the capture and the clock offset it gives. */
 class ClockEstimate(
     val second: ReferenceHit,
-    /** Measured spacing (capture samples). */
+    /** Measured spacing (capture samples), from the cross-correlation of the two references' matched-filter outputs. */
     val spacing: Double,
     /** Capture samples per played sample. */
     val ratio: Double,
+    /** The file's spacing of the two references (played samples). */
+    val nominal: Int = 0,
+    /**
+     * Spacing of the two references' FIRST arrivals (capture samples; null when either could not be found). A reflection never
+     * arrives before the direct sound, so this does not move when a reflection is stronger in one reference than in the other,
+     * which the strongest-peak positions and the cross-correlation can both follow (own design).
+     */
+    val firstArrivalSpacing: Double? = null,
+    /** Where reference 1's strongest peak was found (capture samples). */
+    val firstPosition: Double = 0.0,
 ) {
     /** Positive: the mic's clock runs fast relative to the speaker's (more samples recorded for the same played stretch). */
     val ppm: Double get() = (ratio - 1.0) * 1e6
+    /** Spacing of the two references' strongest peaks (the detections), capture samples. */
+    val peakSpacing: Double get() = second.position - firstPosition
+    /** The clock offset the first arrivals' spacing gives (ppm), or null. */
+    val firstArrivalPpm: Double? get() = if (nominal > 0) firstArrivalSpacing?.let { (it / nominal - 1.0) * 1e6 } else null
+    /** The clock offset the strongest peaks' spacing gives (ppm). */
+    val peakPpm: Double get() = if (nominal > 0) (peakSpacing / nominal - 1.0) * 1e6 else 0.0
 }
 
 object TimingReference {
@@ -115,6 +131,14 @@ object TimingReference {
      * above its noise.
      */
     const val CORRECT_ABOVE_PPM = 0.5
+    /** A first arrival counts from this share of the reference's strongest peak (amplitude, -12 dB; own choice). */
+    const val FIRST_ARRIVAL_FRACTION = 0.25
+    /**
+     * Two spacings (cross-correlation and first arrivals) agree when they are within this many capture samples (own choice: 16 samples
+     * = 0.33 ms, about 40 ppm of the 8.2 s spacing; the session's sweeps scatter by a few samples, a lost stretch or a mispicked
+     * path by 30 or more).
+     */
+    const val SPACING_AGREE_SAMPLES = 16.0
 
     /** The 5-20 kHz log sweep, [SECONDS] long, with [FADE_SEC] raised-cosine fades, scaled to [peak]. */
     fun chirp(sampleRate: Int, peak: Double): DoubleArray {
@@ -253,7 +277,36 @@ object TimingReference {
         val spacing = d0 + SubSample.peak(r, best)
         val ratio = spacing / nominal
         if (abs(ratio - 1) * 1e6 > MAX_PPM) return null
-        return ClockEstimate(hit2, spacing, ratio)
+        val e1 = firstArrival(x, first.position, ref, noiseRms); val e2 = firstArrival(x, hit2.position, ref, noiseRms)
+        return ClockEstimate(hit2, spacing, ratio, nominal, if (e1 != null && e2 != null) e2 - e1 else null, first.position)
+    }
+
+    /**
+     * Where the reference first arrives near [pos] (the position of its strongest peak): the first point within 10 ms before the
+     * peak where the matched filter's envelope reaches [FIRST_ARRIVAL_FRACTION] of the peak (and 10 sigma of the room noise), taken
+     * to the top of that pulse and refined to a sub-sample position. Null when no such point is found.
+     */
+    fun firstArrival(x: DoubleArray, pos: Double, ref: DoubleArray, noiseRms: Double): Double? {
+        val rate = ref.size / SECONDS
+        val w = (0.010 * rate).toInt()
+        val p = pos.roundToInt()
+        val lo = max(0, p - w); val hi = min(x.size - ref.size / 2, p + 9)
+        if (hi - lo < 16) return null
+        val m = matchedFilter(x, lo, hi, ref)
+        val (re, im) = analytic(m)
+        val env = DoubleArray(m.size) { sqrt(re[it] * re[it] + im[it] * im[it]) }
+        var top = 0
+        for (i in env.indices) if (env[i] > env[top]) top = i
+        val thr = max(FIRST_ARRIVAL_FRACTION * env[top], 10 * noiseRms)
+        var i = 0
+        while (i < env.size && env[i] < thr) i++
+        if (i >= env.size) return null
+        // the top of this pulse: its main lobe is a few samples wide, so the highest point within 8 samples after the crossing
+        var j = i
+        for (k in i..min(env.size - 1, i + 8)) if (env[k] > env[j]) j = k
+        i = j
+        val t = SubSample.maximize(i) { u -> val a = SubSample.at(re, u); val b = SubSample.at(im, u); a * a + b * b }
+        return lo + t
     }
 
     /** A capture placed by its timing references: [segment] is the stretch to deconvolve (the sweep's own pre-silence, sweep, post-silence). */
@@ -273,10 +326,23 @@ object TimingReference {
      * is above [correctAbovePpm], is resampled by the measured ratio. Without a second reference the offset is unknown and nothing is
      * corrected.
      */
-    fun align(rec: DoubleArray, layout: ReferencedSweep, first: ReferenceHit, noiseRms: Double, correctAbovePpm: Double = CORRECT_ABOVE_PPM): Aligned {
-        val clock = clock(rec, first, layout.spacing, layout.reference, noiseRms, layout.sampleRate)
-        val r = clock?.ratio ?: 1.0
-        val corrected = clock != null && abs(clock.ppm) > correctAbovePpm
+    fun align(rec: DoubleArray, layout: ReferencedSweep, first: ReferenceHit, noiseRms: Double, correctAbovePpm: Double = CORRECT_ABOVE_PPM): Aligned =
+        alignWith(rec, layout, first, measureClock(rec, layout, first, noiseRms), correctAbovePpm)
+
+    /** The second reference and the clock ratio of a capture whose first reference is [first] (null: the second was not found). */
+    fun measureClock(rec: DoubleArray, layout: ReferencedSweep, first: ReferenceHit, noiseRms: Double): ClockEstimate? =
+        clock(rec, first, layout.spacing, layout.reference, noiseRms, layout.sampleRate)
+
+    /**
+     * [align] with the clock already measured. [ratioOverride] (capture samples per played sample) replaces the measured ratio when
+     * the caller judged the measured one unreliable and took the first arrivals' spacing instead (see [ClockEstimate.firstArrivalPpm]).
+     */
+    fun alignWith(
+        rec: DoubleArray, layout: ReferencedSweep, first: ReferenceHit, clock: ClockEstimate?, correctAbovePpm: Double = CORRECT_ABOVE_PPM,
+        ratioOverride: Double? = null,
+    ): Aligned {
+        val r = ratioOverride ?: clock?.ratio ?: 1.0
+        val corrected = (clock != null || ratioOverride != null) && abs((r - 1.0) * 1e6) > correctAbovePpm
         val hit = if (corrected) refine(rec, first, layout.reference, r) else first
         val start = hit.position + layout.segmentOffset * r
         val seg = Resample.segment(rec, start, if (corrected) r else 1.0, layout.sweep.signal.size)

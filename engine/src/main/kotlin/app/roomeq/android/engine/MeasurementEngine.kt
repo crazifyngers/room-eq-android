@@ -792,12 +792,14 @@ class MeasurementEngine(
     private val sessionPpm = java.util.Collections.synchronizedList(ArrayList<Double>())
 
     /** A sweep's clock offset that says samples were lost or added between its timing references, or null when it is in line. */
-    private fun ppmOutlier(ppm: Double): String? {
-        if (kotlin.math.abs(ppm) > CHIRP_PPM_LIMIT) return "the timing references measured a clock offset of ${DisplayFmt.ppm(ppm)}, more than ${CHIRP_PPM_LIMIT.toInt()}\u00A0ppm: samples were probably lost during the sweep"
+    private fun ppmOutlier(ppm: Double, recordingComplete: Boolean): String? {
+        // v0.3.5.5: the recording's own check found no gap, so the offset is not blamed on the recording
+        val cause = if (recordingComplete) "the capture check saw no gap (it cannot see a loss under 5\u00A0ms) and two ways of measuring the spacing agree, so samples were probably lost or added between the references, in the recording or in the speaker's stream" else "samples were probably lost during the sweep"
+        if (kotlin.math.abs(ppm) > CHIRP_PPM_LIMIT) return "the timing references measured a clock offset of ${DisplayFmt.ppm(ppm)}, more than ${CHIRP_PPM_LIMIT.toInt()}\u00A0ppm: $cause"
         val seen = synchronized(sessionPpm) { sessionPpm.sorted() }
         if (seen.size < 2) return null
         val med = if (seen.size % 2 == 1) seen[seen.size / 2] else (seen[seen.size / 2 - 1] + seen[seen.size / 2]) / 2
-        if (kotlin.math.abs(ppm - med) > CHIRP_PPM_DEVIATION) return "the timing references measured a clock offset of ${DisplayFmt.ppm(ppm)}, ${DisplayFmt.ppm(kotlin.math.abs(ppm - med)).removePrefix("+")} away from this session's other sweeps (median ${DisplayFmt.ppm(med)}): samples were probably lost during the sweep"
+        if (kotlin.math.abs(ppm - med) > CHIRP_PPM_DEVIATION) return "the timing references measured a clock offset of ${DisplayFmt.ppm(ppm)}, ${DisplayFmt.ppm(kotlin.math.abs(ppm - med)).removePrefix("+")} away from this session's other sweeps (median ${DisplayFmt.ppm(med)}): $cause"
         return null
     }
 
@@ -819,15 +821,35 @@ class MeasurementEngine(
         // the doubles are made here, one capture at a time (the captures waiting for the analysis stay floats)
         val pre = raw.preRoll()
         var whole: DoubleArray? = raw.takeRecording()
+        val complete = raw.health?.let { it.gapCount == 0 && it.samplesGot >= it.samplesExpected } == true
         val (rec, timing) = raw.reference?.let { hit ->
-            val al = TimingReference.align(whole!!, raw.analysis.referenced, hit, raw.refNoise)
-            al.segment to SweepTiming(label, SweepTiming.REFERENCE, (al.first.position - raw.playAt) * 1000.0 / fs, hit.scoreDb, al.clock?.ppm, al.corrected, al.clock?.second?.scoreDb)
+            val layout = raw.analysis.referenced
+            val clk = TimingReference.measureClock(whole!!, layout, hit, raw.refNoise)
+            // v0.3.5.5: a clock offset far from the session's others is only taken for lost samples when the capture check agrees. A complete
+            // recording first gets the spacing of the two references measured a second way (their first arrivals, which a reflection that
+            // is stronger in one reference than in the other cannot move); when the two ways disagree, the cross-correlation is
+            // unreliable: the first arrivals' offset is used when it is in line with the session, and the sweep is not redone for it.
+            var ratio: Double? = null; var note: String? = null
+            if (clk != null && complete && ppmOutlier(clk.ppm, false) != null) {
+                val fa = clk.firstArrivalSpacing
+                if (fa != null && kotlin.math.abs(fa - clk.spacing) > TimingReference.SPACING_AGREE_SAMPLES) {
+                    val alt = clk.firstArrivalPpm!!
+                    if (ppmOutlier(alt, false) == null) {
+                        ratio = 1.0 + alt * 1e-6
+                        note = "timing reference unreliable: the cross-correlation of the two references gave ${DisplayFmt.ppm(clk.ppm)} but the capture is complete (${raw.health?.text(fs)}) and their first arrivals give ${DisplayFmt.ppm(alt)}; used ${DisplayFmt.ppm(alt)}"
+                    }
+                }
+            }
+            val al = TimingReference.alignWith(whole!!, layout, hit, clk, ratioOverride = ratio)
+            val ppm = ratio?.let { (it - 1.0) * 1e6 } ?: clk?.ppm
+            note?.let { progress("${prefix}sweep $label: $it") }
+            al.segment to SweepTiming(label, SweepTiming.REFERENCE, (al.first.position - raw.playAt) * 1000.0 / fs, hit.scoreDb, ppm, al.corrected, clk?.second?.scoreDb, timingNote = note)
         } ?: (whole!! to SweepTiming(label, SweepTiming.LEVEL, raw.levelOnsetMs))
         @Suppress("UNUSED_VALUE")
         whole = null   // with a timing reference only the aligned segment is analyzed: the whole recording can go now
         progress(if (label.isEmpty()) "Timing reference: ${timing.text()}" else "${prefix}timing of sweep $label: ${timing.text()}")
         // v0.3.1: a clock offset far from the rest of the session means samples were lost or added between the references: redo the sweep
-        timing.ppm?.let { ppm -> ppmOutlier(ppm)?.let { why -> progress("${prefix}sweep $label: $why"); throw CaptureGapException(why) } }
+        timing.ppm?.let { ppm -> ppmOutlier(ppm, complete)?.let { why -> progress("${prefix}sweep $label: $why"); throw CaptureGapException(why) } }
         val a = Deconvolve.analyse(rec, raw.analysis.sweep, pre, cal)
         val grid = a.result.response.freqHz
         val floor = if (raw.hasSilentFloor) a.noiseSmoothedDb?.let { n -> DoubleArray(grid.size) { n[it] - (cal?.dbAt(grid[it]) ?: 0.0) } } else null

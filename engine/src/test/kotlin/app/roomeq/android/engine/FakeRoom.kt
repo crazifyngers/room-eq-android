@@ -56,7 +56,9 @@ class FakeRoom(
      * but never delivered (an overrun), or the blocks of [holdMs] held back and then delivered all at once (late, nothing lost), or
      * [readErrors] read errors reported by the "microphone".
      */
-    class Fault(val onPlay: Int, val atSec: Double, val dropSamples: Int = 0, val holdMs: Long = 0, val readErrors: Int = 0) { var done = false }
+    class Fault(val onPlay: Int, val atSec: Double, val dropSamples: Int = 0, val holdMs: Long = 0, val readErrors: Int = 0, val echoSamples: Int = 0) { var done = false }
+    // v0.3.5.5: [Fault.echoSamples] > 0 (on play [Fault.onPlay], atSec ignored): the first timing reference reaches the mic mostly as a
+    // reflection that arrives that many samples after a weak direct sound, the second one as a direct sound (nothing is lost)
     val faults = mutableListOf<Fault>()
     private var errorCount = 0
     override val readErrors: Int get() = errorCount
@@ -154,6 +156,13 @@ class FakeRoom(
         transientAtSec?.let { at ->
             val from = (at * sampleRate).toInt(); val a = 10.0.pow((noiseRmsDbfs + transientAboveNoiseDb) / 20)
             for (i in from until minOf(from + (0.12 * sampleRate).toInt(), lat)) playing!![i] += rnd.nextGaussian() * a
+        }
+        faults.firstOrNull { it.onPlay == plays && it.echoSamples > 0 }?.let { f ->
+            val l = stimuli.referenced; val p = playing!!
+            val from = lat + l.ref1Start; val to = from + l.reference.size
+            val orig = p.copyOfRange(from, to)
+            for (i in orig.indices) { p[from + i] = 0.35 * orig[i] }
+            for (i in orig.indices) if (from + i + f.echoSamples < p.size) p[from + i + f.echoSamples] += orig[i]
         }
         pos = 0
     }

@@ -327,7 +327,7 @@ class Ui(private val a: Activity, private val log: EventLog = EventLog()) {
     }
 
     /** One line of a finished check: [ok] is pass or fail, [what] the check, [detail] the number or the reason. */
-    class CheckRow(val ok: Boolean, val what: String, val detail: String, val label: String? = null)
+    class CheckRow(val ok: Boolean, val what: String, val detail: String, val label: String? = null, val tone: Tone? = null)
 
     /** How a check ended: the dialog's title, icon and colour (green, amber, red, grey). */
     enum class Outcome(val title: String, val icon: String) {
@@ -358,7 +358,7 @@ class Ui(private val a: Activity, private val log: EventLog = EventLog()) {
             rows.forEach { r ->
                 addView(TextView(a).apply {
                     text = (r.label ?: if (r.ok) "Pass" else "Fail") + " · " + r.what; textSize = 15f; setTypeface(typeface, Typeface.BOLD)
-                    setTextColor(if (r.ok) pal.okFg else if (r.label != null) pal.text2 else pal.errFg); setPadding(0, a.dp(8), 0, 0)
+                    setTextColor(when (r.tone) { Tone.OK -> pal.okFg; Tone.WARN -> pal.warnFg; Tone.ERROR -> pal.red; else -> if (r.ok) pal.okFg else if (r.label != null) pal.text2 else pal.errFg }); setPadding(0, a.dp(8), 0, 0)
                 })
                 addView(TextView(a).apply { text = Fmt.glue(r.detail); textSize = 14f; setTextColor(pal.text2) })
             }

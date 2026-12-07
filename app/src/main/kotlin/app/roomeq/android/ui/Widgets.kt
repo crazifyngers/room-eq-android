@@ -322,10 +322,11 @@ class Callouts(ctx: Context, private val pal: Pal) : LinearLayout(ctx) {
     }
 
     companion object {
-        fun callout(ctx: Context, pal: Pal, t: Tone, s: String) = TextView(ctx).apply {
+        /** [plain]: [s] is shown as it is (no "OK:" / "Warning:" lead), for a line that carries its own mark such as "\u2713 ...". */
+        fun callout(ctx: Context, pal: Pal, t: Tone, s: String, plain: Boolean = false) = TextView(ctx).apply {
             val (bg, fg, line) = pal.tone(t)
             background = rounded(bg, ctx.dpF(8), line, ctx.dp(1))
-            setTextColor(fg); textSize = 14f; text = toneText(t, s); setTextIsSelectable(true)
+            setTextColor(fg); textSize = 14f; text = if (plain) s else toneText(t, s); setTextIsSelectable(true)
             setPadding(ctx.dp(12), ctx.dp(10), ctx.dp(12), ctx.dp(10))
         }
     }

@@ -189,9 +189,11 @@ class SweepTiming(
     val samplesGot: Long? = null,
     /** v0.3.1: why an earlier capture of this sweep was thrown away and the sweep measured again (null: it was not). */
     val redoReason: String? = null,
+    /** v0.3.5.5: set when the references' cross-correlation spacing was judged unreliable and the first arrivals' spacing was used (what was measured, what was used). */
+    val timingNote: String? = null,
 ) {
     fun withCapture(h: CaptureHealth, redo: String?) =
-        SweepTiming(sweep, method, atMs, scoreDb, ppm, corrected, endScoreDb, h.gapCount, h.samplesExpected, h.samplesGot, redo)
+        SweepTiming(sweep, method, atMs, scoreDb, ppm, corrected, endScoreDb, h.gapCount, h.samplesExpected, h.samplesGot, redo, timingNote)
     val found: Boolean get() = method == REFERENCE
 
     /** "found at 1234 ms, clock offset +42.3 ppm (corrected)", the row on the results screen (non-breaking spaces before units). */

@@ -171,15 +171,16 @@ class ResultsScreen(private val a: Activity, private val ui: Ui) {
         g.emptyText = "Measure a spot to see its response."
         val series = ArrayList<CurveView.Series>()
         val whole = ix.size == s.positions.size
+        var anyNoiseFloor = false   // v0.3.5.5: the noise floor (a second smoothing of the response) is computed once per spot, not again for the key
         for (i in ix) {
             val p = s.positions[i]; val col = pal.series[i % pal.series.size]
             val out = i in s.excluded
             series += CurveView.Series(label(i) + if (out) " (excluded)" else "", p.response.freqHz, SessionMath.smoother.smooth(p.response.freqHz, p.response.levelDb), col, if (out) 1.2f else 2f)
-            p.response.noiseFloorDb()?.let { series += CurveView.Series("", p.response.freqHz, it, pal.text2, 1.2f, dashed = true) }
+            p.response.noiseFloorDb()?.let { series += CurveView.Series("", p.response.freqHz, it, pal.text2, 1.2f, dashed = true); anyNoiseFloor = true }
         }
         if (whole && s.positions.size > 1) s.combined?.let { c -> series += CurveView.Series("Combined", c.freqHz, SessionMath.smoother.smooth(c.freqHz, c.levelDb), pal.ink, 3.5f) }
         g.series = series
-        g.extraKeys = if (ix.any { s.positions[it].response.noiseFloorDb() != null }) listOf(CurveView.Key("Noise floor", pal.text2, dashed = true)) else emptyList()
+        g.extraKeys = if (anyNoiseFloor) listOf(CurveView.Key("Noise floor", pal.text2, dashed = true)) else emptyList()
         judged(ix)?.let { (lo, hi) -> g.fitRange = lo to hi; g.rangeLabels = "Speaker's usable range" to "Below the low-end roll-off (not judged)" }
         // low SNR: the combined response's skipped points, or the spot's own
         // v0.3.3: low signal below the high-pass or the low-end roll-off is out of range by design: it keeps the normal out-of-range hatch, not the noise one
@@ -431,10 +432,15 @@ class ResultsScreen(private val a: Activity, private val ui: Ui) {
         val first = st!!.positions[ix[0]].distortion!!
         val f = first.freqHz
         val ds = ix.map { st!!.positions[it].distortion!! }.filter { it.freqHz.size == f.size }
-        fun env(ks: List<Int>): DoubleArray = DoubleArray(f.size) { i ->
-            var m = Double.NaN
-            for (d in ds) for (k in ks) if (k <= d.maxHarmonic) { val v = d.judgedRelativeDb(k)[i]; if (v.isFinite() && (m.isNaN() || v > m)) m = v }
-            m
+        fun env(ks: List<Int>): DoubleArray {
+            // v0.3.5.5: the per-harmonic arrays are taken once, not once per frequency point
+            val rel = ArrayList<DoubleArray>()
+            for (d in ds) for (k in ks) if (k <= d.maxHarmonic) rel += d.judgedRelativeDb(k)
+            return DoubleArray(f.size) { i ->
+                var m = Double.NaN
+                for (r in rel) { val v = r[i]; if (v.isFinite() && (m.isNaN() || v > m)) m = v }
+                m
+            }
         }
         val h2 = DistortionResult.db(s.distH2Pct); val h3 = DistortionResult.db(s.distH3Pct); val h45 = DistortionResult.db(s.distH45Pct)
         return buildList {

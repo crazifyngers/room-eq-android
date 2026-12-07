@@ -25,6 +25,9 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import org.robolectric.shadows.ShadowDialog
+import app.roomeq.android.engine.MeasurementCancelled
+import app.roomeq.android.core.analysis.MicCal
 import java.io.File
 
 /**
@@ -85,14 +88,84 @@ class MicCheckResultTest {
 
     @Test fun `stopped ending is the same dialog`() { check(session().micResultStopped(), "Mic check stopped", "You pressed Stop", "stopped before it finished", "nothing was saved") }
 
+    // ---------------------------------------------------------------- v0.3.5.5: the picker closes, the calibration state is green
+    private fun shown() = ShadowDialog.getShownDialogs().filter { it.isShowing }
+
+    private fun openPicker(a: SessionActivity) { a.openSetupSheet("mic"); settle(); assertTrue("the picker is open", a.micSheetOpen()) }
+
+    private fun assertOnlyResult(a: SessionActivity, title: String) {
+        settle()
+        assertFalse("the picker is closed", a.micSheetOpen())
+        val open = shown()
+        assertEquals("only the result dialog is open: " + open.map { it.javaClass.simpleName }, 1, open.size)
+        assertTrue(texts(open[0].window!!.decorView), title in texts(open[0].window!!.decorView).replace("\u00A0", " "))
+    }
+
+    @Test fun `every ending closes the picker and leaves only the result dialog`() {
+        val a = session(); a.previewMic(true, MicCal.parse(Fake.CAL_TEXT), "x.txt")
+        openPicker(a); a.micCheckDone(good); assertOnlyResult(a, "Mic check passed")
+        shown().forEach { it.dismiss() }
+        openPicker(a); a.micCheckDone(bad); assertOnlyResult(a, "Mic check: problems found")
+        shown().forEach { it.dismiss() }
+        openPicker(a); a.micCheckFailed(MeasurementCancelled()); assertOnlyResult(a, "Mic check stopped")
+        shown().forEach { it.dismiss() }
+        openPicker(a); a.micCheckFailed(IllegalStateException("could not open the mic")); assertOnlyResult(a, "Mic check failed to run")
+    }
+
+    @Test fun `starting the check closes the picker at once and the real run ends in one result dialog`() {
+        val a = session(); a.previewMic(true, MicCal.parse(Fake.CAL_TEXT), "x.txt")
+        shadowOf(RuntimeEnvironment.getApplication()).grantPermissions(android.Manifest.permission.RECORD_AUDIO)
+        openPicker(a)
+        a.levelCheck(); settle()
+        assertFalse("the picker closed when the check started", a.micSheetOpen())
+        val end = System.currentTimeMillis() + 15_000
+        while (a.micResult == null && System.currentTimeMillis() < end) { Thread.sleep(50); settle() }
+        assertNotNull("the check ended in a dialog (no mic in the test: it could not run)", a.micResult)
+        assertOnlyResult(a, "Mic check")
+    }
+
+    private fun tagged(v: View, tag: String): View? = if (v.tag == tag) v else (v as? ViewGroup)?.let { g -> (0 until g.childCount).firstNotNullOfOrNull { tagged(g.getChildAt(it), tag) } }
+
+    @Test fun `a valid calibration file is green with a check mark in the Setup row, the picker and the result dialog`() {
+        val a = session(); a.previewMic(true, MicCal.parse(Fake.CAL_TEXT), "mic.txt", good)
+        val pal = Pal.of(a)
+        val row = tagged(a.shellView.root, "row-cal")!!
+        val rt = texts(row)
+        assertTrue(rt, "\u2713 Loaded" in rt)
+        val value = (row as ViewGroup).let { r -> (0 until r.childCount).map { r.getChildAt(it) }.filterIsInstance<TextView>().first { "Loaded" in it.text } }
+        assertEquals(pal.okFg, value.currentTextColor)
+        openPicker(a)
+        val callout = tagged(shown()[0].window!!.decorView, "cal-status") as TextView
+        assertTrue(callout.text.toString(), callout.text.startsWith("\u2713 Calibration file loaded"))
+        assertEquals(pal.okFg, callout.currentTextColor)
+        shown().forEach { it.dismiss() }
+        val d = a.micResultFinished(good)!!; settle()
+        val line = tagged(d.window!!.decorView, "check-rows")!!.let { r -> (r as ViewGroup).let { g -> (0 until g.childCount).map { g.getChildAt(it) as TextView }.first { "Calibration file" in it.text } } }
+        assertTrue(line.text.toString(), line.text.startsWith("\u2713 Loaded"))
+        assertEquals(pal.okFg, line.currentTextColor)
+    }
+
+    @Test fun `a missing calibration file stays amber with its reason`() {
+        val a = session(); a.previewMic(true, null, null, good)
+        val pal = Pal.of(a)
+        val s = a.calStatus()
+        assertEquals(Tone.WARN, s.tone); assertTrue(s.line, "No calibration file" in s.line && "relative to the mic" in s.line)
+        openPicker(a)
+        val callout = tagged(shown()[0].window!!.decorView, "cal-status") as TextView
+        assertEquals(pal.warnFg, callout.currentTextColor)
+        assertFalse(callout.text.toString(), "\u2713" in callout.text)
+    }
+
     @Test @Config(qualifiers = "w412dp-h915dp-notnight-420dpi") fun light() = shots("light")
     @Test @Config(qualifiers = "w412dp-h915dp-night-420dpi") fun dark() = shots("dark")
 
     private fun shots(tag: String) {
         val out = File("build/screenshots-micresult/$tag").apply { deleteRecursively(); mkdirs() }
-        val a = session()
+        val a = session(); a.previewMic(true, MicCal.parse(Fake.CAL_TEXT), "mic-calibration.txt")   // a valid calibration file is loaded: its row is green
+        val b = session()   // no calibration file: the row stays amber
         listOf("1-passed" to { a.micResultFinished(good) }, "2-problems" to { a.micResultFinished(bad) },
-            "4-failed" to { a.micResultFailed("IllegalStateException: could not open the mic") }, "3-stopped" to { a.micResultStopped() }).forEach { (name, make) ->
+            "4-failed" to { a.micResultFailed("IllegalStateException: could not open the mic") }, "3-stopped" to { a.micResultStopped() },
+            "5-passed-no-calibration" to { b.micResultFinished(good) }).forEach { (name, make) ->
             val d = check(make(), "")
             val dm = a.resources.displayMetrics
             val dv = d.window!!.decorView

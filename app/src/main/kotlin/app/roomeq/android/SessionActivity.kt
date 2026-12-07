@@ -177,7 +177,22 @@ class SessionActivity : Activity() {
             tick.postDelayed(this, HEAP_LOG_MS)
         }
     }
-    private val fitTick = object : Runnable { override fun run() { if (fitRun != null) { if (screen == "curves") bindCurves(); tick.postDelayed(this, 500) } } }
+    private val fitTick = object : Runnable { override fun run() { if (fitRun != null) { if (screen == "curves" && !updateFitProgress()) bindCurves(); tick.postDelayed(this, 500) } } }
+
+    /**
+     * v0.3.5.5: while a fit runs the Curves screen showed a rebuilt view tree twice a second (about 28 times in a 14 s fit, each a few
+     * hundred views and their lambdas) while the fitter was allocating hardest. The progress bar and text are updated in place;
+     * the screen is rebuilt only when the progress panel is not on screen yet. False: nothing to update, rebuild.
+     */
+    private fun updateFitProgress(): Boolean {
+        val run = fitRun ?: return false
+        val bar = shell.root.findViewWithTag<android.widget.ProgressBar>("fit-bar") ?: return false
+        val text = shell.root.findViewWithTag<TextView>("fit-progress-text") ?: return false
+        val f = run.fraction()
+        if (f.isFinite()) { bar.isIndeterminate = false; bar.progress = (f * 1000).toInt() } else bar.isIndeterminate = true
+        text.text = run.text() ?: "Fitting…"
+        return true
+    }
     private var fitRun: FitRun? = null
     /** v0.2.5: what the user chose when the compression check fired ("kept anyway: ..." / "stopped: ..."), for the export. */
     private var compressionChoice: String? = null
@@ -186,6 +201,8 @@ class SessionActivity : Activity() {
     private var deviceIdx = 0
     private var cal: MicCal? = null
     private var calName: String? = null
+    /** Why the stored calibration file for the chosen input could not be used (null: none stored, or it is fine). */
+    private var calError: String? = null
     private var micSheet: Sheet? = null
     /** The speaker volume Music Assistant reported at the last preflight ("?" until the first read worked). */
     private var volume: String = "?"
@@ -372,13 +389,26 @@ class SessionActivity : Activity() {
 
     private fun micReady() = previewMic || (level != null && input.isOpen)
 
+    /** v0.3.5.5: the calibration file's state as one tone and line: green with a check mark when a valid file is loaded, amber when there is none, red with the reason when it cannot be used. */
+    internal class CalStatus(val tone: Tone, val value: String, val line: String)
+    internal fun calStatus(): CalStatus {
+        val c = cal
+        if (c != null) {
+            val shown = CalNames.shown(calName, c.headerLines.firstOrNull())
+            return CalStatus(Tone.OK, "\u2713 Loaded", "\u2713 Calibration file loaded: $shown (${Fmt.hzRange(c.minHz, c.maxHz)}, ${c.freqHz.size} points). The result is corrected for this mic.")
+        }
+        calError?.let { why -> return CalStatus(Tone.ERROR, "Not usable", "The stored calibration file cannot be used: $why. Load the mic's file again.") }
+        return CalStatus(Tone.WARN, "None", "No calibration file for this input: the result is relative to the mic. Load the mic's file for a real result.")
+    }
+
     private fun setupState(): SetupState {
         val dev = devices.getOrNull(deviceIdx)
-        val micSub = (dev?.let { AudioInputs.label(it) } ?: "No input chosen") + " · " + (if (cal != null) "calibrated" else "no calibration file")
+        val micSub = (dev?.let { AudioInputs.label(it) } ?: "No input chosen")
         val sessionRows = listOf(
             SetupRow("spk", "Speaker", null, speaker.ifEmpty { "…" }, editable = false),
         ) + channelRows() + listOf(
             SetupRow("mic", "Microphone", micSub, if (micReady()) "Ready" else "Not checked", editable = !fromSaved || true, tone = if (micReady()) Tone.OK else Tone.WARN),
+            calStatus().let { cs -> SetupRow("cal", "Mic calibration", if (cs.tone == Tone.OK) CalNames.shown(calName, cal?.headerLines?.firstOrNull()) else if (cs.tone == Tone.ERROR) calError else "Load the mic's file for a real result", cs.value, tone = cs.tone) },
             SetupRow("mode", "Mode", if (modeMoving) "Pink noise while you move the mic, ${mmSeconds.toInt()} s" else "$sweeps sweeps per spot", if (modeMoving) "Moving mic" else "Spots", editable = conditionsEditable() || positions.isEmpty()),
         )
         val locked = !conditionsEditable()
@@ -418,7 +448,7 @@ class SessionActivity : Activity() {
 
     internal fun openSetupSheet(tag: String) {
         when (tag) {
-            "mic" -> micSheet()
+            "mic", "cal" -> micSheet()
             "mode" -> modeSheet()
             "vol" -> holderSheet("Volume", "Sets the $speaker volume in Music Assistant. It is fixed after the first spot.", listOf(volumeHolder), "Done") { refreshVolume(force = true) }.also { refreshVolume(force = true) }
             "hp" -> holderSheet("High-pass", "Protects the amplifier. On from the first test sound, for every spot.", listOf(hpHolder), "Done")
@@ -476,7 +506,8 @@ class SessionActivity : Activity() {
             if (devices.isEmpty()) sh.note("No audio input found. Plug in the USB mic.")
             devices.forEachIndexed { i, d -> sh.option(AudioInputs.label(d), null, on = i == deviceIdx, tag = "mic-$i") { if (input.isOpen && positions.isNotEmpty()) ui.toast("The mic stays as it is for the whole session (fixed gain).") else { deviceIdx = i; loadCal(); draw() } } }
             val c = cal
-            sh.note(if (c == null) "No calibration file for this input: the result is relative to the mic. Load the mic's file for a real result." else "Calibration: ${CalNames.shown(calName, c.headerLines.firstOrNull())} (${Fmt.hzRange(c.minHz, c.maxHz)})", top = 10)
+            val cs = calStatus()
+            sh.add(Callouts.callout(this, ui.pal, cs.tone, cs.line, plain = true).apply { tag = "cal-status" }, top = 10)
             level?.let { l ->
                 val kv = KvList(this, ui.pal).apply { set(listOf("Room noise (RMS)" to Fmt.dbfsU(l.noiseRmsDbfs), "Peak" to Fmt.dbfsU(l.peakDbfs), "Clipped samples" to l.clippedSamples.toString(), "Sample rate" to Fmt.hzU(l.sampleRate.toDouble()))) }
                 sh.add(kv, top = 10)
@@ -492,6 +523,9 @@ class SessionActivity : Activity() {
     }
 
     /** Called after the level check or a calibration file: redraws the mic sheet when it is open. */
+    internal fun closeMicSheet() { micSheet?.let { micSheet = null; it.dismiss() } }
+    /** True while the mic picker is open (tests). */
+    internal fun micSheetOpen() = micSheet?.isShowing == true
     private fun refreshMicSheet() { micSheet?.takeIf { it.isShowing }?.let { micSheet() } }
 
     /** The setting views' locks (a spot is running); only the high-pass hint is shown now, once a spot exists. */
@@ -758,30 +792,39 @@ class SessionActivity : Activity() {
     private fun loadCal() {
         val d = device()
         val t = d?.let { calPrefs.getString("text." + AudioInputs.key(it), null) }
-        cal = t?.let { try { MicCal.parse(it) } catch (e: Exception) { log.error("Stored calibration file", e); null } }
+        calError = null
+        cal = t?.let { try { MicCal.parse(it) } catch (e: Exception) { log.error("Stored calibration file", e); calError = e.message ?: EventLog.className(e); null } }
         calName = d?.let { calPrefs.getString("name." + AudioInputs.key(it), null) }
     }
 
-    private fun levelCheck() {
+    internal fun levelCheck() {
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 1); return
         }
+        closeMicSheet()   // v0.3.5.5: the picker closes when the check starts; whatever the ending, only its result dialog is left on screen
         if (positions.isNotEmpty() && input.isOpen) { ui.toast("The mic stays as it is for the whole session (fixed gain).") }
         micRunning = ui.runningDialog("Checking the mic", "Listening for ${Fmt.withUnit("3", "s")}. No sound is played. Stay quiet until this finishes.") { engine?.cancel() }
         ui.run("Listening for ${Fmt.withUnit("3", "s")} (no sound)", {
             if (!input.isOpen && !input.open(device())) throw IllegalStateException(input.error ?: "could not open the mic")
             engine().levelCheck(3.0)
-        }, retry = { levelCheck() }, always = { micRunning?.dismiss(); micRunning = null }, handled = { e ->
-            micResult = if (e is MeasurementCancelled) micResultStopped() else micResultFailed("${EventLog.className(e)}: ${e.message ?: "(no message)"}")
-            true
-        }) { l ->
-            level = l
-            ui.status("")
-            log.add("Level check: room noise ${Fmt.dbfsU(l.noiseRmsDbfs)}, peak ${Fmt.dbfsU(l.peakDbfs)}, ${l.clippedSamples} clipped samples, ${Fmt.hzU(l.sampleRate.toDouble())}")
-            refreshMicSheet(); render()
-            micResult = micResultFinished(l)
-            pendingAfterMic?.let { pendingAfterMic = null; it() }
-        }
+        }, retry = { levelCheck() }, always = { micRunning?.dismiss(); micRunning = null; closeMicSheet() }, handled = { e -> micCheckFailed(e); true }) { l -> micCheckDone(l) }
+    }
+
+    /** The mic check ended with a result: every ending closes the picker and shows its own dialog, with nothing left open behind it. */
+    internal fun micCheckDone(l: LevelCheck) {
+        closeMicSheet()
+        level = l
+        ui.status("")
+        log.add("Level check: room noise ${Fmt.dbfsU(l.noiseRmsDbfs)}, peak ${Fmt.dbfsU(l.peakDbfs)}, ${l.clippedSamples} clipped samples, ${Fmt.hzU(l.sampleRate.toDouble())}")
+        render()
+        micResult = micResultFinished(l)
+        pendingAfterMic?.let { pendingAfterMic = null; it() }
+    }
+
+    /** The mic check was stopped or could not run. */
+    internal fun micCheckFailed(e: Throwable) {
+        closeMicSheet()
+        micResult = if (e is MeasurementCancelled) micResultStopped() else micResultFailed("${EventLog.className(e)}: ${e.message ?: "(no message)"}")
     }
 
     private var micRunning: AlertDialog? = null
@@ -801,9 +844,20 @@ class SessionActivity : Activity() {
             if (!clean && quiet) add("Lower the mic gain.")
         }
         val ok = todo.isEmpty()
-        val sorted = rows.filter { !it.ok } + rows.filter { it.ok }   // failed checks first
+        val sorted = rows.filter { !it.ok } + rows.filter { it.ok } + calRow()   // failed checks first; the calibration file's state last (it does not decide the outcome)
         return ui.resultDialog(if (ok) Ui.Outcome.PASSED else Ui.Outcome.PROBLEMS, if (ok) "All checks passed. The mic is ready." else "${rows.count { !it.ok }} of ${rows.size} checks failed.", sorted,
             if (ok) "Press Done to go on." else todo.joinToString(" ") + " Then press Run again.") { levelCheck() }
+    }
+
+    /** The calibration file's state as a row of the mic-check dialog: green with a check mark when loaded, amber when missing, red with the reason when unusable. */
+    private fun calRow(): Ui.CheckRow {
+        val cs = calStatus()
+        val c = cal
+        return when (cs.tone) {
+            Tone.OK -> Ui.CheckRow(true, "Calibration file", "${CalNames.shown(calName, c?.headerLines?.firstOrNull())}, ${Fmt.hzRange(c!!.minHz, c.maxHz)}.", label = "\u2713 Loaded", tone = Tone.OK)
+            Tone.ERROR -> Ui.CheckRow(false, "Calibration file", cs.line, label = "Not usable", tone = Tone.ERROR)
+            else -> Ui.CheckRow(false, "Calibration file", "None for this input: the result is relative to the mic.", label = "None", tone = Tone.WARN)
+        }
     }
 
     internal fun micResultFailed(what: String): AlertDialog? = ui.resultDialog(Ui.Outcome.FAILED, "The check could not run. Reason below.",
@@ -819,7 +873,7 @@ class SessionActivity : Activity() {
 
     override fun onRequestPermissionsResult(code: Int, perms: Array<out String>, res: IntArray) {
         if (res.firstOrNull() == PackageManager.PERMISSION_GRANTED) levelCheck()
-        else { micResult = micResultFailed("The microphone permission was not allowed. Allow it in the phone's app settings, then run the check again."); log.error("Microphone permission", IllegalStateException("not allowed")); ui.status("Microphone permission: not allowed", Tone.ERROR) }
+        else { closeMicSheet(); micResult = micResultFailed("The microphone permission was not allowed. Allow it in the phone's app settings, then run the check again."); log.error("Microphone permission", IllegalStateException("not allowed")); ui.status("Microphone permission: not allowed", Tone.ERROR) }
     }
 
     @Synchronized private fun engine(): MeasurementEngine = engine ?: run {

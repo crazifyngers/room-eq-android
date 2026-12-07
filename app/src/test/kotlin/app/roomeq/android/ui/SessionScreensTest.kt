@@ -214,7 +214,7 @@ class SessionScreensTest {
 
     @Test @Config(qualifiers = "w412dp-h915dp-notnight-420dpi") fun `each Setup row opens its sheet and Done closes it`() {
         val a = live(); a.previewMic(true, Fake.cal, "x.txt", Fake.level); a.previewVolume(40.0)
-        for (row in listOf("vol", "hp", "oeq", "mic", "mode")) {
+        for (row in listOf("vol", "hp", "oeq", "mic", "cal", "mode")) {
             tap(a, "row-$row")
             val d = ShadowDialog.getLatestDialog()
             assertTrue(row, d.isShowing)

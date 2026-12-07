@@ -211,4 +211,55 @@ class TimingReferenceTest {
         for (k in y.indices) err = maxOf(err, abs(y[k] - f.sumOf { sin(2 * PI * it * (5_000.37 + k) / fs) }))
         assertTrue(err < 2e-3, "error $err (of amplitude 3)") // -63 dB re one tone
     }
+
+    // ---------------------------------------------------------------- v0.3.5.5: the clock offset from two paths
+    /**
+     * A capture whose references meet different rooms: reference 1 is mostly a reflection ([refl1] at +[delay] samples), reference 2
+     * mostly the direct sound. No clock offset, no lost sample. The strongest peaks and the cross-correlation of the two references then
+     * both follow the stronger path and measure a spacing [delay] samples too short.
+     */
+    private fun twoRooms(delay: Int, direct1: Double, refl1: Double, direct2: Double, refl2: Double): Sim {
+        val pre = 3 * fs
+        val start = pre + 20_000
+        val n = start + layout.signal.size + fs
+        val x = DoubleArray(n)
+        val gain = 10.0.pow(-63.0 / 20)
+        for (i in layout.signal.indices) {
+            val inRef2 = i >= layout.sweepSignalStart + sweep.signal.size
+            val (a, b) = if (inRef2) direct2 to refl2 else direct1 to refl1
+            x[start + i] += a * gain * layout.signal[i]
+            if (start + i + delay < n) x[start + i + delay] += b * gain * layout.signal[i]
+        }
+        val rnd = Random(5)
+        val sigma = 10.0.pow(-83.0 / 20)
+        for (i in x.indices) x[i] += sigma * rnd.nextGaussian()
+        return Sim(x, x.copyOfRange(0, pre), (start + layout.ref1Start).toDouble(), 0.0)
+    }
+
+    @Test fun `a reflection stronger in one reference than in the other fools the cross-correlation, the first arrivals do not`() {
+        val delay = 65   // 1.35 ms, 0.46 m of path: -165.5 ppm over the 8.2 s spacing, the size of the -165.9 ppm that rejected a complete capture
+        val s = twoRooms(delay, direct1 = 0.35, refl1 = 1.0, direct2 = 1.0, refl2 = 0.35)
+        val nr = TimingReference.noiseLevel(s.noise, layout.reference)
+        val hit = requireNotNull(detect(s))
+        val c = requireNotNull(TimingReference.measureClock(s.capture, layout, hit, nr))
+        println("two rooms: cross-correlation ${"%.1f".format(c.ppm)} ppm, strongest peaks ${"%.1f".format(c.peakPpm)} ppm, first arrivals ${"%.1f".format(c.firstArrivalPpm)} ppm (true 0)")
+        assertTrue(c.ppm < -150 && c.ppm > -180, "cross-correlation ${c.ppm}")
+        assertTrue(abs(c.peakPpm - c.ppm) < 20, "strongest peaks ${c.peakPpm}")
+        assertTrue(abs(c.firstArrivalPpm!!) < 10, "first arrivals ${c.firstArrivalPpm}")
+        assertTrue(abs(c.firstArrivalSpacing!! - c.spacing) > TimingReference.SPACING_AGREE_SAMPLES, "the two spacings disagree")
+    }
+
+    @Test fun `for good captures the first arrivals give the same clock offset as the cross-correlation`() {
+        val rnd = Random(9)
+        var worst = 0.0
+        for (ppm in listOf(-100.0, -37.5, 0.0, 12.0, 28.0, 100.0)) {
+            val s = simulate(ppm, 2_000 + rnd.nextDouble() * 60_000, gainDb = -63.0, noiseDbfs = -83.0, seed = 21L + ppm.toInt())
+            val nr = TimingReference.noiseLevel(s.noise, layout.reference)
+            val c = requireNotNull(TimingReference.measureClock(s.capture, layout, requireNotNull(detect(s)), nr))
+            val d = abs(c.firstArrivalSpacing!! - c.spacing)
+            worst = maxOf(worst, d)
+            assertTrue(d < TimingReference.SPACING_AGREE_SAMPLES / 2, "$ppm ppm: spacings differ by $d samples")
+        }
+        println("good captures: worst disagreement between the two spacings ${"%.2f".format(worst)} samples (limit ${TimingReference.SPACING_AGREE_SAMPLES})")
+    }
 }

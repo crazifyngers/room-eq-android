@@ -165,4 +165,22 @@ class CaptureGapTest {
         assertTrue(abs(t3.ppm!! - 12.0) < 1.0, "${t3.ppm}")
         assertTrue(t3.redoReason!!.contains("clock offset"), t3.redoReason)
     }
+
+    @Test fun `a complete capture with an implausible clock offset from a changed reflection is not redone - the first arrivals are used`() {
+        // A real session: sweep 3 of a spot was thrown away for -165.9 ppm although the capture check said 671744 of 671744 samples and
+        // 0 gaps. Here reference 1 arrives mostly as a reflection 65 samples after a weak direct sound (-165 ppm for the cross-correlation
+        // and the strongest peaks), reference 2 as a direct sound; nothing is lost. The first arrivals say +12 ppm, like the other sweeps.
+        val r = rig(FakeRoom.Fault(onPlay = 3, atSec = 0.0, echoSamples = 65))
+        val p = r.engine.measureSpot(pid, "Spot 1", true, 3, null, 500, pipeline = false)
+        println(r.events.filter { "clock offset" in it || "unreliable" in it || "Capture check" in it }.joinToString("\n"))
+        assertEquals(3, r.room.plays, "no sweep was played again")
+        val t3 = p.timing.first { it.sweep == "3" }
+        assertNull(t3.redoReason)
+        assertEquals(0, t3.captureGaps); assertEquals(t3.samplesGot, t3.samplesExpected)
+        assertTrue(abs(t3.ppm!! - 12.0) < 2.0, "ppm ${t3.ppm}")
+        assertTrue(t3.timingNote!!.startsWith("timing reference unreliable"), t3.timingNote)
+        assertEquals(t3.timingNote, SessionFile.timingJson(p.timing)[2].jsonObject["timing_note"]!!.jsonPrimitive.content)
+        assertTrue(r.events.any { "sweep 3: timing reference unreliable" in it }, r.events.toString())
+        assertTrue(p.timing.filter { it.sweep != "3" }.all { it.timingNote == null && abs(it.ppm!! - 12.0) < 1.0 })
+    }
 }

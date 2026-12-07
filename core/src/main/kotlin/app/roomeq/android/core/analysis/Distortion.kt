@@ -54,10 +54,19 @@ class DistortionResult(
     val fundamentalRefDb: DoubleArray by lazy { UsableRange.smooth(freqHz, fundamentalDb, 1.0) }
 
     /** Harmonic k relative to the 1-octave smoothed fundamental (dB) where it is reported; NaN elsewhere. What is judged and warned about. */
-    fun judgedRelativeDb(k: Int): DoubleArray = DoubleArray(freqHz.size) { i ->
-        val h = harmonicDb[k - 2][i]; val n = noiseDb[k - 2][i]
-        if (h.isFinite() && fundamentalRefDb[i].isFinite() && !(n.isFinite() && h < n + Distortion.JUDGED_NOISE_MARGIN_DB)) h - fundamentalRefDb[i] else Double.NaN
+    fun judgedRelativeDb(k: Int): DoubleArray {
+        // v0.3.5.5: one array per harmonic, kept (4 x about 4 KB per spot). The Distortion tab asked for it once per frequency point and
+        // spot, a fresh 540-point array each time: about 46 MB of garbage per draw with 5 spots. Callers only read it.
+        val slot = k - 2
+        judgedCache[slot]?.let { return it }
+        val a = DoubleArray(freqHz.size) { i ->
+            val h = harmonicDb[slot][i]; val n = noiseDb[slot][i]
+            if (h.isFinite() && fundamentalRefDb[i].isFinite() && !(n.isFinite() && h < n + Distortion.JUDGED_NOISE_MARGIN_DB)) h - fundamentalRefDb[i] else Double.NaN
+        }
+        judgedCache[slot] = a
+        return a
     }
+    private val judgedCache = arrayOfNulls<DoubleArray>(harmonicDb.size)
 
     /** Harmonic k relative to the fundamental (dB) where it is reported ([HarmonicStatus.OK]); NaN elsewhere. */
     fun relativeDb(k: Int): DoubleArray = DoubleArray(freqHz.size) { i ->
