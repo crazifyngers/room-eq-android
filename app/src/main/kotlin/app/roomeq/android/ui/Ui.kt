@@ -301,7 +301,7 @@ class Ui(private val a: Activity, private val log: EventLog = EventLog()) {
      * The one dialog look: surface [Pal.card] (#1e2226 in dark), title and body in [Pal.text] / [Pal.text2] (both at least 4.5:1
      * on it), Cancel as a quiet text button and the action as a filled button (accent, or red when [destructive]).
      */
-    private fun dialog(title: String, parts: List<View>, ok: String, destructive: Boolean, onOk: () -> Unit, cancel: String = "Cancel"): AlertDialog {
+    private fun dialog(title: String, parts: List<View>, ok: String, destructive: Boolean, onOk: () -> Unit, cancel: String = "Cancel", okPrimary: Boolean = true): AlertDialog {
         val v = LinearLayout(a).apply {
             orientation = LinearLayout.VERTICAL; setPadding(a.dp(24), a.dp(20), a.dp(24), a.dp(4))
             addView(TextView(a).apply { text = title; textSize = 20f; setTypeface(typeface, Typeface.BOLD); setTextColor(pal.text); setPadding(0, 0, 0, a.dp(12)) })
@@ -311,16 +311,19 @@ class Ui(private val a: Activity, private val log: EventLog = EventLog()) {
         d.window?.setBackgroundDrawable(rounded(pal.card, a.dpF(16), pal.stroke, a.dp(1)))   // before show: the surface never depends on the show listener having run
         d.setOnShowListener {
             d.window?.setBackgroundDrawable(rounded(pal.card, a.dpF(16), pal.stroke, a.dp(1)))
-            d.getButton(AlertDialog.BUTTON_NEGATIVE)?.apply {
+            fun quiet(b: android.widget.Button?) = b?.apply {
                 isAllCaps = false; textSize = 15f; minHeight = a.dp(48); background = null
                 setTextColor(pal.text2); setTypeface(Typeface.DEFAULT)
             }
-            d.getButton(AlertDialog.BUTTON_POSITIVE)?.apply {
+            fun filled(b: android.widget.Button?) = b?.apply {
                 isAllCaps = false; textSize = 15f; minHeight = a.dp(48); setTypeface(typeface, Typeface.BOLD)
                 background = rounded(if (destructive) pal.danger else pal.accent, a.dpF(10))
                 setTextColor(if (destructive) pal.onDanger else pal.onAccent)
                 setPadding(a.dp(20), a.dp(8), a.dp(20), a.dp(8))
             }
+            // the filled button is the likely next step: the action by default, the other button when [okPrimary] is false
+            if (okPrimary) { quiet(d.getButton(AlertDialog.BUTTON_NEGATIVE)); filled(d.getButton(AlertDialog.BUTTON_POSITIVE)) }
+            else { filled(d.getButton(AlertDialog.BUTTON_NEGATIVE)); quiet(d.getButton(AlertDialog.BUTTON_POSITIVE)) }
         }
         d.show()
         return d
@@ -338,7 +341,7 @@ class Ui(private val a: Activity, private val log: EventLog = EventLog()) {
     /**
      * v0.3.5.4: the one ending of a check (mic level check): a dialog titled [title] that says at once what happened. Each
      * [rows] entry reads "Pass" or "Fail" in words and colour, [note] says what to do next, "Done" closes it and
-     * [again] ("Run again") starts the check again. Never dismissed by a tap outside it.
+     * [again] ("Run again") starts the check again. The filled button is the likely next step: Done when it passed or was stopped, Run again when problems were found or it failed to run. Never dismissed by a tap outside it.
      */
     fun resultDialog(outcome: Outcome, summary: String, rows: List<CheckRow>, note: String, again: () -> Unit): AlertDialog? {
         if (a.isFinishing || a.isDestroyed) return null
@@ -364,7 +367,8 @@ class Ui(private val a: Activity, private val log: EventLog = EventLog()) {
             }
         }
         if (note.isNotEmpty()) parts += textBlock(note, pal.text, top = 12)
-        val d = dialog(outcome.title, listOf(ScrollView(a).apply { addView(LinearLayout(a).apply { orientation = LinearLayout.VERTICAL; parts.forEach { addView(it) } }) }), "Run again", destructive = false, onOk = again, cancel = "Done")
+        val d = dialog(outcome.title, listOf(ScrollView(a).apply { addView(LinearLayout(a).apply { orientation = LinearLayout.VERTICAL; parts.forEach { addView(it) } }) }), "Run again", destructive = false, onOk = again, cancel = "Done",
+            okPrimary = outcome == Outcome.PROBLEMS || outcome == Outcome.FAILED)   // Done is the filled button unless the user has something to fix and re-check
         d.setCanceledOnTouchOutside(false)
         return d
     }

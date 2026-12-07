@@ -63,6 +63,24 @@ class MicCheckResultTest {
     private val good = LevelCheck(-71.4, -52.3, 0, 48000, emptyList())
     private val bad = LevelCheck(-38.0, -1.0, 12, 48000, listOf("x"))
 
+    /** The filled (bold, with a background) button is the primary one; the other is a plain text button. */
+    private fun primaryOf(d: AlertDialog): String {
+        settle()
+        val done = d.getButton(AlertDialog.BUTTON_NEGATIVE); val again = d.getButton(AlertDialog.BUTTON_POSITIVE)
+        assertEquals("Done", done.text.toString()); assertEquals("Run again", again.text.toString())
+        fun filled(b: Button) = b.background != null && b.typeface.isBold
+        assertTrue("exactly one button is filled", filled(done) != filled(again))
+        return if (filled(done)) "Done" else "Run again"
+    }
+
+    @Test fun `the filled button is the likely next step for each ending`() {
+        val a = session()
+        assertEquals("passed: Done", "Done", primaryOf(a.micResultFinished(good)!!))
+        assertEquals("problems: Run again", "Run again", primaryOf(a.micResultFinished(bad)!!))
+        assertEquals("stopped: Done", "Done", primaryOf(a.micResultStopped()!!))
+        assertEquals("failed: Run again", "Run again", primaryOf(a.micResultFailed("IllegalStateException: could not open the mic")!!))
+    }
+
     @Test fun `finished with every check passed`() {
         val d = check(session().micResultFinished(good), "Mic check passed", "All checks passed", "Pass · The mic hears something", "Pass · No clipping")
         assertFalse(texts(d.window!!.decorView), "Fail" in texts(d.window!!.decorView))
