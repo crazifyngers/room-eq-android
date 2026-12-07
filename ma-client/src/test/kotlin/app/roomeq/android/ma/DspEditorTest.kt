@@ -110,9 +110,11 @@ class DspEditorTest {
         val e1 = ed.withOurs("p", exampleRoom(), ours1); ed.commit(e1)
         val raw = ed.withoutOurs("p", e1.updated)
         val cfg = ed.presetConfig("p", raw.updated)!!
-        assertEquals(3, cfg["filters"]!!.jsonArray.size)
+        // v0.4: the app's level-match gain (off, 0 dB) sits between our filter and the limiter
+        assertEquals(4, cfg["filters"]!!.jsonArray.size)
         assertEquals(true, cfg["filters"]!!.jsonArray[1].jsonObject["enabled"]!!.jsonPrimitive.booleanOrNull)
-        assertEquals(others(e1.updated, 1), others(cfg, 1)) // HP x2, shelves, limiter intact
+        assertEquals("""{"enabled":false,"type":"gain","gain":0.0}""", cfg["filters"]!!.jsonArray[2].toString())
+        assertEquals(others(e1.updated, 1), others(cfg, 1).filterIndexed { i, _ -> i != 1 }) // HP x2, shelves, limiter intact
         assertEquals("Living Room - req - Harman", DspEditor.presetName("Living Room", "Harman"))
         assertNull(DspEditor().presetConfig("p", exampleRoom()))
     }
@@ -160,14 +162,14 @@ class DspServiceTest {
         val p1 = svc.savePreset("up4e", "Living Room", "Harman")!!
         assertEquals("Living Room - req - Harman", p1.name)
         val saved = fake.presets.getValue(p1.presetId!!)["config"]!!.jsonObject
-        assertEquals(3, saved["filters"]!!.jsonArray.size)
+        assertEquals(4, saved["filters"]!!.jsonArray.size)      // v0.4: plus the level-match gain filter, off
         // same name again updates the same preset rather than adding a second
         val p2 = svc.savePreset("up4e", "Living Room", "Harman")!!
         assertEquals(p1.presetId, p2.presetId); assertEquals(1, fake.presets.size)
         // apply_preset round trip returns the whole chain with preset_id set
         val applied = client.applyPreset("up4e", p1.presetId!!)
         assertEquals(p1.presetId, applied["preset_id"]!!.jsonPrimitive.content)
-        assertEquals(3, applied["filters"]!!.jsonArray.size)
+        assertEquals(4, applied["filters"]!!.jsonArray.size)
     }
 
     @Test fun groupedPlayerIsRefusedAndNothingIsWritten() {

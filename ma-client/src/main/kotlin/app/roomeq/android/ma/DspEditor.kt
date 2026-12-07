@@ -138,6 +138,8 @@ data class DspEdit(
     val adopted: Boolean = false,
     /** The other-EQ filters this edit deletes from [updated] (switched off by this app for the sweeps, still off). Empty when none. */
     val removed: List<SwitchedOffFilter> = emptyList(),
+    /** The ownership of the app's level-match gain after this edit (key [DspEditor.gainKey]); null when the edit leaves it alone. */
+    val gainFingerprint: OurFingerprint? = null,
 )
 
 /** What [DspEditor.withOtherEqBackOn] found. */
@@ -228,6 +230,7 @@ class DspEditor(private val store: FingerprintStore = InMemoryFingerprintStore()
      */
     fun resolvePending(playerId: String, live: JsonObject): PendingOutcome? {
         resolveHpPending(playerId, live)
+        resolveGainPending(playerId, live)
         val p = store.getPending(playerId) ?: return null
         val idx = filters(live).indexOfFirst { isParametric(it) && hashMatches(it as JsonObject, p.hash) }
         // commit before clearing: a kill in between leaves both records, and the next resolve just commits again
@@ -258,6 +261,7 @@ class DspEditor(private val store: FingerprintStore = InMemoryFingerprintStore()
                 store.putPending(hp)
             }
         }
+        edit.gainFingerprint?.let { g -> if (store.get(g.playerId)?.hash != g.hash) store.putPending(g) }
         val fp = edit.fingerprint ?: return
         // the index is not part of the identity (the filter is found again by its hash): a move alone needs no pending record
         if (fp.hash == store.get(fp.playerId)?.hash) return
@@ -277,7 +281,8 @@ class DspEditor(private val store: FingerprintStore = InMemoryFingerprintStore()
         if (existing != null) {
             fl[existing] = newFilter; index = existing; inserted = false
         } else {
-            val limiter = fl.indexOfFirst { (it as? JsonObject)?.get("type")?.str() == "safety_limiter" }
+            // the correction filter goes before the app's level-match gain (when there is one), else before the first safety_limiter
+            val limiter = tailIndex(playerId, fl)
             // v0.2.8: our high-pass, when there is one, sits directly before the correction filter
             val hpAt = locateHp(playerId, live, resolve = false)
             index = if (hpAt != null) hpAt + 1 else if (limiter >= 0) limiter else fl.size
@@ -306,7 +311,7 @@ class DspEditor(private val store: FingerprintStore = InMemoryFingerprintStore()
         var hpIdx = setup.hpFingerprint?.filterIndex
         val index: Int
         if (existing != null) { fl[existing] = newFilter; index = existing } else {
-            val limiter = fl.indexOfFirst { (it as? JsonObject)?.get("type")?.str() == "safety_limiter" }
+            val limiter = tailIndex(playerId, fl)
             index = if (hpIdx != null) hpIdx + 1 else if (limiter >= 0) limiter else fl.size
             fl.add(index, newFilter)
             if (hpIdx != null && hpIdx >= index) hpIdx += 1
@@ -388,7 +393,7 @@ class DspEditor(private val store: FingerprintStore = InMemoryFingerprintStore()
                 if (!JsonCanon.equivalent(fl[adoptIndex] as JsonObject, newF, ignoreTopLevelKeys = emptySet())) { fl[adoptIndex] = newF; changed = true }
             } else {
                 val oursAt = locateIn(playerId, fl)
-                val limiter = fl.indexOfFirst { (it as? JsonObject)?.get("type")?.str() == "safety_limiter" }
+                val limiter = tailIndex(playerId, fl)
                 val at = if (oursAt != null) oursAt else if (limiter >= 0) limiter else fl.size
                 fl.add(at, newF); changed = true; hpIdx = at
             }
@@ -576,23 +581,144 @@ class DspEditor(private val store: FingerprintStore = InMemoryFingerprintStore()
         edit.fingerprint?.let { store.put(it); store.clearPending(it.playerId) }
         edit.hpFingerprint?.let { store.put(it); store.clearPending(it.playerId) }
         edit.hpRemovedKey?.let { store.remove(it); store.clearPending(it) }
+        edit.gainFingerprint?.let { store.put(it); store.clearPending(it.playerId) }
     }
 
-    fun forget(playerId: String) { store.remove(playerId); store.clearPending(playerId); store.remove(hpKey(playerId)); store.clearPending(hpKey(playerId)) }
+    fun forget(playerId: String) {
+        store.remove(playerId); store.clearPending(playerId); store.remove(hpKey(playerId)); store.clearPending(hpKey(playerId))
+        store.remove(gainKey(playerId)); store.clearPending(gainKey(playerId))
+    }
 
     /**
-     * Full chain for a preset "<Speaker> - <Curve>": the live config with our filter present and enabled and DSP on.
+     * Full chain for a preset "<Speaker> - req - <Curve>": the live config with our filter present and enabled and DSP on.
      * apply_preset copies the whole config and forces DSP enabled (dsp.py:85-98), so the speaker's other filters must be in it.
+     * v0.4: the app's level-match gain is always in it, SWITCHED OFF, at [gainDb] (0 dB by default, or the matched value the preset already
+     * stores), directly before the safety limiter (see [LevelGain]); a gain filter of ours found elsewhere in [live] is moved there.
      * Returns null when no filter of ours is in the chain.
      */
-    fun presetConfig(playerId: String, live: JsonObject): JsonObject? {
+    fun presetConfig(playerId: String, live: JsonObject, gainDb: Double = 0.0): JsonObject? {
         val idx = locate(playerId, live) ?: return null
         val fl = filters(live).toMutableList()
         val f = fl[idx] as JsonObject
         fl[idx] = JsonObject(f.toMutableMap().apply { put("enabled", JsonPrimitive(true)) })
-        return JsonObject(live.toMutableMap().apply {
+        return withGainOff(playerId, JsonObject(live.toMutableMap().apply {
             put("filters", JsonArray(fl)); put("enabled", JsonPrimitive(true)); put("preset_id", kotlinx.serialization.json.JsonNull)
-        })
+        }), gainDb)
+    }
+
+    /**
+     * The config of the preset "<Speaker> - req - Uncorrected": the live chain WITHOUT the app's correction filter (the speaker's other
+     * filters and the app's high-pass stay as they are), the level-match gain switched off at [gainDb] before the limiter, DSP on.
+     */
+    fun uncorrectedConfig(playerId: String, live: JsonObject, gainDb: Double = 0.0): JsonObject {
+        val idx = locate(playerId, live)
+        val fl = filters(live).filterIndexed { i, _ -> i != idx }
+        return withGainOff(playerId, JsonObject(live.toMutableMap().apply {
+            put("filters", JsonArray(fl)); put("enabled", JsonPrimitive(true)); put("preset_id", kotlinx.serialization.json.JsonNull)
+        }), gainDb)
+    }
+
+    /** [config] with the app's gain filter (the one this app recorded, else the one in the slot) removed and a switched-off one at [gainDb] put in the slot. */
+    private fun withGainOff(playerId: String, config: JsonObject, gainDb: Double): JsonObject {
+        val at = locateGainIn(playerId, filters(config))
+        val rest = if (at == null) config else JsonObject(config.toMutableMap().apply { put("filters", JsonArray(filters(config).filterIndexed { i, _ -> i != at })) })
+        // a gain filter that is not the app's (a user's own, in the slot or anywhere) stays untouched: ours is inserted next to the limiter
+        return LevelGain.place(rest, enabled = false, gainDb = gainDb, replaceSlot = false).first
+    }
+
+    // ---------------------------------------------------------------- v0.4 level-match gain
+
+    /** The key the ownership record of the app's level-match gain is stored under (the same stores as the EQ's, another key). */
+    fun gainKey(playerId: String) = playerId + GAIN_SUFFIX
+
+    /** Where the filter placed in the chain after the correction EQ goes: the app's gain when recorded, else the first safety_limiter, else the end. */
+    private fun tailIndex(playerId: String, fl: List<JsonElement>): Int =
+        locateGainIn(playerId, fl) ?: fl.indexOfFirst { (it as? JsonObject)?.get("type")?.str() == "safety_limiter" }.takeIf { it >= 0 } ?: fl.size
+
+    /** The values (as [gainHashOf] hashes) the app's gain may hold now: every one it committed for this speaker, plus the one of an unconfirmed save. */
+    private fun gainCandidates(playerId: String): Set<String> =
+        (store.history(gainKey(playerId)) + listOfNotNull(store.getPending(gainKey(playerId))?.hash)).toSet()
+
+    /**
+     * Index of the app's level-match gain in [fl], or null. THE RULE (a gain filter has nothing but `enabled` and `gain`, so no content hash can
+     * tell it from a user's own gain filter, and its value changes all the time): a filter is the app's only if ALL of these hold:
+     *  1. its type is `gain`;
+     *  2. its value (not its `enabled` flag) is one the app wrote for this speaker: the hash [gainHashOf] of it is in the persisted record under
+     *     [gainKey] (the committed one and its history, [FingerprintStore.history], and the one of an unconfirmed save, [FingerprintStore.getPending],
+     *     which is written before the save is sent) - so it is found again after the value changed and after the app was restarted or killed;
+     *  3. it sits at the recorded index, or else directly before the first safety_limiter (at the end when there is none): the app's slot.
+     * Any other gain filter (another place, another value) is the user's own and is never read, changed or removed. The stored index wins over the slot.
+     * What the rule cannot tell apart: a user's gain filter of the very same value standing in the very same slot as the app's.
+     */
+    fun locateGain(playerId: String, config: JsonObject, resolve: Boolean = true): Int? {
+        if (resolve) resolveGainPending(playerId, config)
+        return locateGainIn(playerId, filters(config))
+    }
+
+    private fun locateGainIn(playerId: String, fl: List<JsonElement>): Int? {
+        val ok = gainCandidates(playerId)
+        if (ok.isEmpty()) return null
+        fun mine(i: Int) = fl.getOrNull(i)?.let { LevelGain.isGain(it) && gainHashOf(it as JsonObject) in ok } == true
+        store.get(gainKey(playerId))?.filterIndex?.let { if (mine(it)) return it }
+        return (LevelGain.slot(fl) - 1).takeIf { it >= 0 && mine(it) }
+    }
+
+    /** An unconfirmed save of the gain was either applied (its value is in the chain: commit it) or not (drop the record). */
+    private fun resolveGainPending(playerId: String, live: JsonObject) {
+        val key = gainKey(playerId)
+        val p = store.getPending(key) ?: return
+        val fl = filters(live)
+        fun at(i: Int) = fl.getOrNull(i)?.let { LevelGain.isGain(it) && gainHashOf(it as JsonObject) == p.hash } == true
+        val idx = if (at(p.filterIndex)) p.filterIndex else (LevelGain.slot(fl) - 1).takeIf { it >= 0 && at(it) }
+        // commit before clearing: a kill in between leaves both records, and the next resolve just commits again
+        if (idx != null) store.put(OurFingerprint(key, idx, p.hash))
+        store.clearPending(key)
+    }
+
+    /** The app's level-match gain in [config] (position, switched on, value), or null. Read-only: nothing pending is settled. */
+    fun levelGainIn(playerId: String, config: JsonObject): LevelGainState? =
+        locateGain(playerId, config, resolve = false)?.let { LevelGain.stateOf(it, filters(config)[it] as JsonObject) }
+
+    /**
+     * [live] with ONLY the app's level-match gain set to ([enabled], [gainDb]): found by [locateGain], else inserted directly before the limiter.
+     * Every other filter and key is the same JSON as before. Nothing is sent or remembered; [markPending] / [commit] do that around the save.
+     */
+    fun withLevelGain(playerId: String, live: JsonObject, enabled: Boolean, gainDb: Double): DspEdit {
+        LevelGain.checked(gainDb)
+        resolveGainPending(playerId, live)
+        val existing = locateGainIn(playerId, filters(live))
+        val (updated, idx) = LevelGain.place(live, enabled, gainDb, at = existing, replaceSlot = false)
+        return gainEdit(playerId, live, updated, idx, inserted = existing == null)
+    }
+
+    /**
+     * [presetConfig] (the stored config of a preset of the set; its gain filter in the slot is taken to be the app's) as the live config for a comparison: its gain filter (the one in the slot,
+     * inserted when the preset has none) set to [gainOn] with the value the preset stores; DSP on; everything else exactly as stored.
+     */
+    fun withPresetGain(playerId: String, live: JsonObject, presetConfig: JsonObject, gainOn: Boolean): DspEdit {
+        resolveGainPending(playerId, live)
+        val value = LevelGain.clampDb(LevelGain.stateIn(presetConfig)?.gainDb ?: 0.0)
+        val hadSlot = LevelGain.indexIn(filters(presetConfig)) != null
+        val (placed, idx) = LevelGain.place(presetConfig, gainOn, value)
+        val updated = JsonObject(placed.toMutableMap().apply { put("enabled", JsonPrimitive(true)); put("preset_id", kotlinx.serialization.json.JsonNull) })
+        return gainEdit(playerId, live, updated, idx, inserted = !hadSlot)
+    }
+
+    private fun gainEdit(playerId: String, live: JsonObject, updated: JsonObject, idx: Int, inserted: Boolean): DspEdit {
+        val fp = OurFingerprint(gainKey(playerId), idx, gainHashOf(filters(updated)[idx] as JsonObject))
+        val wasEnabled = (live["enabled"] as? JsonPrimitive)?.booleanOrNull ?: false
+        return DspEdit(updated, live, null, null, inserted, !wasEnabled && (updated["enabled"] as? JsonPrimitive)?.booleanOrNull == true,
+            changed = !JsonCanon.equivalent(updated, live, ignoreTopLevelKeys = emptySet()), gainFingerprint = fp)
+    }
+
+    /**
+     * After a config was restored as it was (end of a comparison): record where the app's gain is in [config] now, or forget the current record
+     * when it has none. The value history stays, so a gain left behind by a crash is still recognised.
+     */
+    fun settleGainOwnership(playerId: String, config: JsonObject) {
+        store.clearPending(gainKey(playerId))
+        val idx = locateGainIn(playerId, filters(config))
+        if (idx == null) store.remove(gainKey(playerId)) else store.put(OurFingerprint(gainKey(playerId), idx, gainHashOf(filters(config)[idx] as JsonObject)))
     }
 
     companion object {
@@ -604,6 +730,14 @@ class DspEditor(private val store: FingerprintStore = InMemoryFingerprintStore()
         private fun isHighPass(e: JsonElement) = (e as? JsonObject)?.let { it["type"].str() == "high_low_pass" && it["mode"].str() == "high_pass" } == true
 
         const val HP_SUFFIX = "#highpass"
+        const val GAIN_SUFFIX = "#levelgain"
+
+        /**
+         * SHA-256 over the VALUE of a level-match gain (type + canonical gain; `enabled` is not part of it). The identity of the filter is this
+         * hash together with its place and the persisted record; see [locateGain].
+         */
+        fun gainHashOf(filter: JsonObject): String =
+            sha256("levelgain;gain=${JsonCanon.formatNumber((filter["gain"] as? JsonPrimitive)?.doubleOrNull ?: 0.0)};")
 
         /** SHA-256 over the high-pass's mode, cutoff and slope (numbers canonical, like [hashOf]); `enabled` is not part of it. */
         fun hpHashOf(filter: JsonObject): String {

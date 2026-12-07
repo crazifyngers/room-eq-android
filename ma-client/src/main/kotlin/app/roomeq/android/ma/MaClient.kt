@@ -281,6 +281,9 @@ class MaClient(
         return MaDspPreset.fromJson(command("config/dsp_presets/save", buildJsonObject { put("preset", preset) }).jsonObject)
     }
 
+    /** config/dsp_presets/remove {preset_id} (config/dsp.py:140-152, scope config.players.write). Also clears the preset selection of players that used it. */
+    fun removePreset(presetId: String) { command("config/dsp_presets/remove", args("preset_id" to presetId)) }
+
     /**
      * config/players/dsp/apply_preset {player_id, preset_id} (config/dsp.py:85-98). Copies the WHOLE preset config over the
      * player's config (a KeyError if unknown) and sets preset_id.

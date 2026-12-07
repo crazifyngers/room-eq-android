@@ -165,6 +165,26 @@ class FakeMaServer(val adminToken: String = "admin-token", val readOnlyToken: St
     /** Called for every command the server receives (after it is recorded, before it is handled): lets a test change server state mid-flow. */
     @Volatile var onReceive: ((command: String, args: JsonObject) -> Unit)? = null
 
+    /**
+     * DSP saves per player (config/players/dsp/save and apply_preset), whatever they carried, and the stream restarts they caused. Music Assistant
+     * 2.10.15 (controllers/config/dsp.py:286-304) calls on_player_dsp_change when the previous or the new config is enabled, and that restarts
+     * the queue stream of a player that is PLAYING (players/controller.py:2581-2597), even when the config is identical: so every such save
+     * counts one restart.
+     */
+    val dspSaves = ConcurrentHashMap<String, AtomicInteger>()
+    val streamRestarts = ConcurrentHashMap<String, AtomicInteger>()
+    fun dspSaveCount(playerId: String) = dspSaves[playerId]?.get() ?: 0
+    fun streamRestartCount(playerId: String) = streamRestarts[playerId]?.get() ?: 0
+    /** Forget the counters and the request log (a test calls this after its set-up writes). */
+    fun resetCounters() { dspSaves.clear(); streamRestarts.clear(); received.clear() }
+
+    private fun countDspChange(playerId: String, previous: JsonObject?, config: JsonObject) {
+        dspSaves.getOrPut(playerId) { AtomicInteger() }.incrementAndGet()
+        fun on(c: JsonObject?) = (c?.get("enabled") as? JsonPrimitive)?.content == "true"
+        if ((on(previous) || on(config)) && (players[playerId]?.get("playback_state") as? JsonPrimitive)?.content == "playing")
+            streamRestarts.getOrPut(playerId) { AtomicInteger() }.incrementAndGet()
+    }
+
     private var presetSeq = 0
     private val sockets = CopyOnWriteArrayList<WebSocket>()
     private val allSockets = CopyOnWriteArrayList<WebSocket>()
@@ -285,7 +305,7 @@ class FakeMaServer(val adminToken: String = "admin-token", val readOnlyToken: St
                 return
             }
             if (user == null) { err(20, "Authentication required. Please send auth command first."); return }
-            val write = cmd in setOf("players/cmd/volume_set", "config/players/dsp/save", "config/players/dsp/apply_preset", "config/dsp_presets/save")
+            val write = cmd in setOf("players/cmd/volume_set", "config/players/dsp/save", "config/players/dsp/apply_preset", "config/dsp_presets/save", "config/dsp_presets/remove")
             if (write && user != "admin") { err(22, "This command requires the config.players.write scope"); return }
             when (val f = faults[cmd]?.poll()) {
                 is Fault.Silent -> return
@@ -320,7 +340,7 @@ class FakeMaServer(val adminToken: String = "admin-token", val readOnlyToken: St
                 "config/players/dsp/save" -> {
                     val cfg = JsonObject(args["config"]!!.jsonObject.toMutableMap().apply { put("preset_id", JsonNull) }).let { transformOnSave?.invoke(it) ?: it }
                     val invalid = if (validateLikeMa) maValidationError(cfg) else null
-                    if (invalid != null) err(0, invalid) else { dsp[args.s("player_id")] = cfg; ok(cfg) }
+                    if (invalid != null) err(0, invalid) else { countDspChange(args.s("player_id"), dsp[args.s("player_id")], cfg); dsp[args.s("player_id")] = cfg; ok(cfg) }
                 }
                 "config/dsp_presets/get" -> ok(JsonArray(presets.values.toList()))
                 "config/dsp_presets/save" -> {
@@ -332,8 +352,9 @@ class FakeMaServer(val adminToken: String = "admin-token", val readOnlyToken: St
                 "config/players/dsp/apply_preset" -> {
                     val p = presets[args.s("preset_id")]; if (p == null) { err(3, "DSP preset not found"); return }
                     val cfg = JsonObject(p["config"]!!.jsonObject.toMutableMap().apply { put("preset_id", JsonPrimitive(args.s("preset_id"))) })
-                    dsp[args.s("player_id")] = cfg; ok(cfg)
+                    countDspChange(args.s("player_id"), dsp[args.s("player_id")], cfg); dsp[args.s("player_id")] = cfg; ok(cfg)
                 }
+                "config/dsp_presets/remove" -> { presets.remove(args.s("preset_id")); ok(JsonNull) }
                 else -> err(12, "Invalid command: $cmd")
             }
         }

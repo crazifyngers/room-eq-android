@@ -63,6 +63,11 @@ data class SetupPlan(
     val needsConfirm: Boolean get() = (dspWasOff && others.isNotEmpty()) || switchedOff.isNotEmpty() || notes.isNotEmpty() || adopted != null || gainsReported.isNotEmpty()
 }
 
+/** One preset of a speaker's level-matched set: [curve] is the label after "<speaker> - req - " ("Uncorrected" for the reference), [gainDb] the matched cut it stores (0 dB or lower). */
+data class PresetSetEntry(val name: String, val presetId: String, val gainDb: Double, val curve: String, val preset: MaDspPreset) {
+    val isUncorrected: Boolean get() = curve == DspService.UNCORRECTED
+}
+
 data class ApplyResult(val edit: DspEdit, val saved: JsonObject, val snapshot: DspSnapshot?)
 
 /**
@@ -220,23 +225,165 @@ class DspService(
     /**
      * Save the current full chain (our filter on) as preset "<speaker> - req - <curve>". An existing preset with that name is updated
      * in place (same id) so names do not pile up. Returns null when our filter is not in the chain.
+     * v0.4: the chain always carries the app's level-match gain, switched OFF, before the limiter: with the value the preset already
+     * stores (0 dB for a new one). No prompt at this layer: an overwrite confirmation is the UI's.
      */
     fun savePreset(playerId: String, speaker: String, curve: String): MaDspPreset? {
         val live = conn.getDsp(playerId)
-        val cfg = editor.presetConfig(playerId, live) ?: return null
         val name = DspEditor.presetName(speaker, curve)
         val existing = conn.getPresets().firstOrNull { it.name == name }
-        return try {
-            conn.connected().savePreset(name, cfg, existing?.presetId)
+        val cfg = editor.presetConfig(playerId, live, storedGainDb(existing)) ?: return null
+        return savePresetChecked(name, cfg, existing)
+    }
+
+    /** The matched gain a preset stores (0 dB when it has none; a stored boost is read as 0 dB). */
+    private fun storedGainDb(p: MaDspPreset?): Double = p?.let { LevelGain.stateIn(it.config)?.gainDb }?.let { LevelGain.clampDb(it) } ?: 0.0
+
+    private fun savePresetChecked(name: String, cfg: JsonObject, existing: MaDspPreset?): MaDspPreset = try {
+        conn.connected().savePreset(name, cfg, existing?.presetId)
+    } catch (e: MaConnectionException) {
+        if (!conn.canReconnect) throw e
+        // Without an id a repeat would create a second preset of the same name: look first, then update that one.
+        onEvent("DSP: saving preset \"$name\" failed (${e.message}); reconnecting and reading the presets before deciding")
+        conn.reconnect("preset save failed: ${e.message}")
+        val now = conn.getPresets().firstOrNull { it.name == name }
+        if (now != null && same(now.config, cfg)) { onEvent("DSP: preset \"$name\" was saved; not repeating"); now }
+        else conn.connected().savePreset(name, cfg, now?.presetId ?: existing?.presetId)
+    }
+
+    // ---------------------------------------------------------------- v0.4 level-matched preset sets
+
+    /**
+     * The presets of the set of [speaker]: exactly "<speaker> - req - Uncorrected" and "<speaker> - req - <curve>" ([DspEditor.presetName]).
+     * Uncorrected comes first, the others in the server's order. A name that does not start with the exact prefix ("<speaker> - req - ") is
+     * not in the set, whatever else it says. Read-only.
+     */
+    fun listPresetSet(speaker: String): List<PresetSetEntry> {
+        val prefix = DspEditor.presetName(speaker, "")
+        val all = conn.getPresets().filter { it.name.startsWith(prefix) && it.name.length > prefix.length && it.presetId != null }
+            .map { PresetSetEntry(it.name, it.presetId!!, LevelGain.stateIn(it.config)?.gainDb?.let { g -> LevelGain.clampDb(g) } ?: 0.0, it.name.removePrefix(prefix), it) }
+        return all.filter { it.isUncorrected } + all.filterNot { it.isUncorrected }
+    }
+
+    /**
+     * Save the "<speaker> - req - Uncorrected" preset from the live chain: the live chain minus the app's correction filter, the app's
+     * high-pass and every other filter kept, the level-match gain present, switched off, before the limiter. An existing Uncorrected preset
+     * is updated in place (same id) and keeps its stored gain value.
+     */
+    fun saveUncorrectedPreset(playerId: String, speaker: String): MaDspPreset {
+        val live = conn.getDsp(playerId)
+        val name = DspEditor.presetName(speaker, UNCORRECTED)
+        val existing = conn.getPresets().firstOrNull { it.name == name }
+        return savePresetChecked(name, editor.uncorrectedConfig(playerId, live, storedGainDb(existing)), existing)
+    }
+
+    /**
+     * Store the matched gain [gainDb] (0 dB or lower) in [preset], still switched off. Only that filter of the stored config changes (the
+     * preset is read again by id first; one that is gone is an error). Returns the saved preset.
+     */
+    fun saveMatchedGain(preset: MaDspPreset, gainDb: Double): MaDspPreset {
+        LevelGain.checked(gainDb)
+        requireSetName(preset.name)
+        val id = preset.presetId ?: throw MaException("The preset \"${preset.name}\" has no id.")
+        val current = conn.getPresets().firstOrNull { it.presetId == id } ?: throw MaException("The preset \"${preset.name}\" is not on the server any more.")
+        val cfg = LevelGain.place(current.config, enabled = false, gainDb = gainDb).first
+        return savePresetChecked(current.name, cfg, current)
+    }
+
+    /** Delete a preset of a set (its name must be "<speaker> - req - <curve>"; any other preset is refused). Not repeated blindly. */
+    fun deleteSetPreset(preset: MaDspPreset) {
+        requireSetName(preset.name)
+        val id = preset.presetId ?: throw MaException("The preset \"${preset.name}\" has no id.")
+        val c = conn.connected()
+        try {
+            c.removePreset(id)
         } catch (e: MaConnectionException) {
             if (!conn.canReconnect) throw e
-            // Without an id a repeat would create a second preset of the same name: look first, then update that one.
-            onEvent("DSP: saving preset \"$name\" failed (${e.message}); reconnecting and reading the presets before deciding")
-            conn.reconnect("preset save failed: ${e.message}")
-            val now = conn.getPresets().firstOrNull { it.name == name }
-            if (now != null && same(now.config, cfg)) { onEvent("DSP: preset \"$name\" was saved; not repeating"); now }
-            else conn.connected().savePreset(name, cfg, now?.presetId ?: existing?.presetId)
+            onEvent("DSP: deleting preset \"${preset.name}\" failed (${e.message}); reconnecting and reading the presets before deciding")
+            conn.reconnectAfterFailure(c, "preset delete failed: ${e.message}")
+            if (conn.getPresets().any { it.presetId == id }) conn.connected().removePreset(id) else onEvent("DSP: preset \"${preset.name}\" was deleted; not repeating")
         }
+    }
+
+    private fun requireSetName(name: String) =
+        require(name.contains(" - req - ") && !name.startsWith(" - req - ") && !name.endsWith(" - req - ")) { "\"$name\" is not a preset of this app." }
+
+    // ---- comparisons
+
+    /**
+     * Start of a comparison: the live config as it is now, with the ownership records valid for it. Read-only (no write, no undo entry): keep
+     * the result and hand it to [endComparison]. Not pushed to the undo store: a comparison writes dozens of times.
+     */
+    fun beginComparison(playerId: String): DspSnapshot {
+        conn.player(playerId).requireUngrouped()
+        val live = conn.getDsp(playerId)
+        return DspSnapshot(playerId, "before comparison", clock(), live, editor.ownedIn(playerId, live), ownershipKnown = true, hpFingerprint = editor.ownedHpIn(playerId, live))
+    }
+
+    /**
+     * ONE `config/players/dsp/save` of [preset]'s full config with the app's gain filter switched [gainOn] (and the value the preset stores),
+     * then a read-back that must equal what was sent. The calls are the same every time, also when the target equals what is live
+     * (players/get, dsp/get, dsp/save, dsp/get): the identical config is saved and read back. Save, not apply_preset: apply_preset would
+     * leave the gain disabled and need a second save and a second stream restart. No undo entry. Never repeated blindly after a connection
+     * failure ([saveChecked]). Returns the config read back.
+     */
+    fun switchComparison(playerId: String, preset: MaDspPreset, gainOn: Boolean): JsonObject {
+        conn.player(playerId).requireUngrouped()
+        val live = conn.getDsp(playerId)
+        return writeGain(playerId, live, editor.withPresetGain(playerId, live, preset.config, gainOn), "comparison: ${preset.name}, gain ${if (gainOn) "on" else "off"}")
+    }
+
+    /**
+     * End of a comparison: the config of [before] (from [beginComparison]) is saved back exactly, with the app's level-match gain off, and
+     * the ownership records of that moment are restored. When the live config already is that config nothing is saved.
+     */
+    fun endComparison(playerId: String, before: DspSnapshot): JsonObject {
+        conn.player(playerId).requireUngrouped()
+        val live = conn.getDsp(playerId)
+        val target = editor.levelGainIn(playerId, before.config)?.takeIf { it.enabled }
+            ?.let { LevelGain.place(before.config, enabled = false, gainDb = it.gainDb, at = it.index).first } ?: before.config
+        val back = if (same(live, target)) live else saveChecked(playerId, target, live, "end of comparison").let {
+            conn.getDsp(playerId).also { b -> verifySame(target, b, "end of comparison") }
+        }
+        onEvent("DSP: the comparison ended; ${if (same(live, target)) "the config already was the one from before it" else "the config from before it is restored"}")
+        onEvent("DSP: " + editor.restoreOwnership(playerId, before, back))
+        editor.settleGainOwnership(playerId, back)
+        return back
+    }
+
+    /**
+     * Flip ONLY the app's level-match gain in the live config: switched [enabled] at [gainDb] (0 dB or lower; inserted before the limiter when
+     * the chain has none). For the level-matching passes: load a preset with the gain at 0 dB, then switch it on with the measured value.
+     * One `config/players/dsp/save` and a read-back that must equal it, every time (also when nothing changes). No undo entry.
+     */
+    fun setLevelGain(playerId: String, enabled: Boolean, gainDb: Double): JsonObject {
+        conn.player(playerId).requireUngrouped()
+        val live = conn.getDsp(playerId)
+        return writeGain(playerId, live, editor.withLevelGain(playerId, live, enabled, gainDb), "level-match gain ${if (enabled) "on" else "off"} at $gainDb dB")
+    }
+
+    /**
+     * Crash recovery: when the speaker's live DSP has the app's level-match gain switched ON (a comparison was cut short), switch it back off
+     * with ONE save (only that filter changes), log it, and return true. Returns false, without any write, when it is not there or already off.
+     * Needs only the persisted fingerprint store (see [DspEditor.locateGain]), so it works after the app was restarted.
+     */
+    fun recoverLevelGain(playerId: String): Boolean {
+        val live = conn.getDsp(playerId)
+        val state = editor.locateGain(playerId, live)?.let { LevelGain.stateOf(it, editor.filters(live)[it] as JsonObject) }
+        if (state == null || !state.enabled) return false
+        onEvent("DSP: the level-match gain on $playerId was left switched on (${state.gainDb} dB); switching it off")
+        writeGain(playerId, live, editor.withLevelGain(playerId, live, false, LevelGain.clampDb(state.gainDb)), "level-match gain off (recovery)")
+        return true
+    }
+
+    /** One save + read-back of a gain edit, without an undo entry. The record of the value is written (pending) before the save and committed after the read-back. */
+    private fun writeGain(playerId: String, live: JsonObject, edit: DspEdit, label: String): JsonObject {
+        editor.markPending(edit)
+        saveChecked(playerId, edit.updated, live, label)
+        val back = conn.getDsp(playerId)
+        verifySame(edit.updated, back, label)
+        editor.commit(edit)
+        return back
     }
 
     private fun write(playerId: String, live: JsonObject, edit: DspEdit, label: String): ApplyResult {
@@ -315,4 +462,9 @@ class DspService(
      * strings and booleans exactly; `preset_id` is ignored because the server clears it on every save.
      */
     private fun same(a: JsonObject, b: JsonObject): Boolean = JsonCanon.equivalent(a, b, ignoreTopLevelKeys = setOf("preset_id"))
+
+    companion object {
+        /** The curve label of the reference preset of a set: "<speaker> - req - Uncorrected". */
+        const val UNCORRECTED = "Uncorrected"
+    }
 }
