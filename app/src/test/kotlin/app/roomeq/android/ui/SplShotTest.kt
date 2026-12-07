@@ -32,7 +32,7 @@ import java.io.File
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [35])
 class SplShotTest {
-    private val outDir = File(System.getProperty("spl.shots") ?: "/srv/hermes-agents/home-assistant/releases/room-eq/dev/screens").apply { mkdirs() }
+    private val outDir = File(System.getProperty("spl.shots") ?: "build/shots").apply { mkdirs() }
     private val rangeHz = SessionMath.rangeHz(Fake.cal)
     private val estimate = SplScale.estimate(-25.014)!!
     private val calibrated = SplScale.calibrated(SplCalibration.of("7001234", 74.0, -38.5, 1_796_700_000_000L))

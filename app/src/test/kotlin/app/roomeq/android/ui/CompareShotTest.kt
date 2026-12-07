@@ -37,7 +37,7 @@ import java.util.concurrent.Executor
 @Config(sdk = [35])
 class CompareShotTest {
     private val fx = CompareFixtures
-    private val outDir = File(System.getProperty("compare.shots") ?: "/srv/hermes-agents/home-assistant/releases/room-eq/0.3.7rc1/screens").apply { mkdirs() }
+    private val outDir = File(System.getProperty("compare.shots") ?: "build/shots").apply { mkdirs() }
 
     @Test @Config(qualifiers = "w412dp-h915dp-notnight-420dpi") fun light() = all("light")
     @Test @Config(qualifiers = "w412dp-h915dp-night-420dpi") fun dark() = all("dark")
