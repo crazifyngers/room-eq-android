@@ -1,0 +1,173 @@
+package app.roomeq.android.engine
+
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.buildJsonArray
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.doubleOrNull
+import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.longOrNull
+import kotlinx.serialization.json.put
+
+/**
+ * v0.4, what a session keeps of its level matches and listening comparisons. Stored in the session file and the export as the top-level
+ * `comparison` section (additive: an older file has none and opens as before).
+ *
+ * A blind run's X sequence is in no record until the run is over: a [ComparisonRunRecord] is made only from a finished (or ended) run,
+ * and its trial log is the finished log of [app.roomeq.android.core.loudness.AbxSession.logJson].
+ */
+data class LevelMatchPresetRecord(
+    val presetId: String,
+    val name: String,
+    /** The level (dB, relative, K-weighted) with the gain at 0 dB: the mean of the two measurements. */
+    val levelAt0Db: Double,
+    /** The matched gain (0 dB or lower). */
+    val gainDb: Double,
+    /** The level measured with [gainDb] enabled (the last verification). */
+    val verifyLevelDb: Double,
+    /** Difference between the two measurements at 0 dB. */
+    val repeatabilityDb: Double,
+    val repeatabilityFlagged: Boolean,
+    /** 95 % half width of the longest measurement of this preset. */
+    val halfWidthDb: Double,
+    /** Verification measurements made of this preset. */
+    val verifyMeasurements: Int,
+)
+
+data class LevelMatchRecord(
+    val startedAtMs: Long,
+    val endedAtMs: Long,
+    val playerId: String,
+    val speaker: String,
+    /** The player volume the noise was played at (0-100); null when it was not reported. */
+    val volume: Double?,
+    val referencePresetId: String,
+    val referenceName: String,
+    val presets: List<LevelMatchPresetRecord>,
+    val adjustmentPasses: Int,
+    val verificationPasses: Int,
+    val matched: Boolean,
+    /** Largest minus smallest verification level of the last pass (dB). */
+    val finalSpreadDb: Double,
+    val loHz: Double,
+    val hiHz: Double,
+    val rateHz: Int,
+    val noiseFile: String?,
+    val noiseSha256: String?,
+    val summary: String,
+    /** Whether the gains were written into the presets (the user confirmed), and when. */
+    val saved: Boolean = false,
+    val savedAtMs: Long? = null,
+    val notes: List<String> = emptyList(),
+)
+
+data class ComparisonRunRecord(
+    /** "ab" (sighted) or "abx" (blind). */
+    val kind: String,
+    val startedAtMs: Long,
+    val endedAtMs: Long,
+    val playerId: String,
+    val speaker: String,
+    val presetAId: String,
+    val presetAName: String,
+    val presetBId: String,
+    val presetBName: String,
+    /** True when every planned trial was answered (always false for a sighted A/B). */
+    val completed: Boolean,
+    val trialsPlanned: Int,
+    val trialsAnswered: Int,
+    val correct: Int,
+    val pValue: Double?,
+    val verdict: String?,
+    /** Presses of A, B and X (sighted: A and B). */
+    val switches: Int,
+    /** [app.roomeq.android.core.loudness.AbxSession.logJson] of the finished run (null for a sighted A/B). */
+    val trialLogJson: String?,
+) {
+    val isBlind: Boolean get() = kind == KIND_ABX
+
+    companion object {
+        const val KIND_AB = "ab"
+        const val KIND_ABX = "abx"
+    }
+}
+
+/** The `comparison` section of the session file and the export. */
+object ComparisonJson {
+    fun section(levelMatches: List<LevelMatchRecord>, runs: List<ComparisonRunRecord>): JsonObject = buildJsonObject {
+        put("level_matches", buildJsonArray { levelMatches.forEach { add(levelMatch(it)) } })
+        put("runs", buildJsonArray { runs.forEach { add(run(it)) } })
+    }
+
+    fun levelMatch(r: LevelMatchRecord): JsonObject = buildJsonObject {
+        put("started_ms", r.startedAtMs); put("ended_ms", r.endedAtMs)
+        put("player_id", r.playerId); put("speaker", r.speaker)
+        r.volume?.let { put("volume", it) }
+        put("reference_preset_id", r.referencePresetId); put("reference", r.referenceName)
+        put("presets", buildJsonArray { r.presets.forEach { p -> add(buildJsonObject {
+            put("preset_id", p.presetId); put("name", p.name)
+            put("level_at_0db", p.levelAt0Db); put("gain_db", p.gainDb); put("verify_level", p.verifyLevelDb)
+            put("repeatability_db", p.repeatabilityDb); put("repeatability_flagged", p.repeatabilityFlagged)
+            put("half_width_db", p.halfWidthDb); put("verify_measurements", p.verifyMeasurements)
+        }) } })
+        put("adjustment_passes", r.adjustmentPasses); put("verification_passes", r.verificationPasses)
+        put("matched", r.matched); put("final_spread_db", r.finalSpreadDb)
+        put("band_hz", JsonArray(listOf(JsonPrimitive(r.loHz), JsonPrimitive(r.hiHz)))); put("rate_hz", r.rateHz)
+        r.noiseFile?.let { put("noise_file", it) }; r.noiseSha256?.let { put("noise_sha256", it) }
+        put("summary", r.summary); put("saved", r.saved); r.savedAtMs?.let { put("saved_ms", it) }
+        if (r.notes.isNotEmpty()) put("notes", JsonArray(r.notes.map { JsonPrimitive(it) }))
+    }
+
+    fun run(r: ComparisonRunRecord): JsonObject = buildJsonObject {
+        put("kind", r.kind); put("started_ms", r.startedAtMs); put("ended_ms", r.endedAtMs)
+        put("player_id", r.playerId); put("speaker", r.speaker)
+        put("preset_a_id", r.presetAId); put("preset_a", r.presetAName); put("preset_b_id", r.presetBId); put("preset_b", r.presetBName)
+        put("completed", r.completed); put("trials_planned", r.trialsPlanned); put("trials_answered", r.trialsAnswered); put("correct", r.correct)
+        r.pValue?.let { put("p_value", it) }; r.verdict?.let { put("verdict", it) }
+        put("switches", r.switches)
+        r.trialLogJson?.let { put("trial_log", Json.parseToJsonElement(it)) }
+    }
+
+    private fun JsonObject.str(k: String) = (this[k] as? JsonPrimitive)?.takeIf { it !is JsonNull }?.contentOrNull
+    private fun JsonObject.dbl(k: String) = (this[k] as? JsonPrimitive)?.takeIf { it !is JsonNull }?.doubleOrNull
+    private fun JsonObject.int(k: String) = (this[k] as? JsonPrimitive)?.intOrNull
+    private fun JsonObject.lng(k: String) = (this[k] as? JsonPrimitive)?.longOrNull
+    private fun JsonObject.bool(k: String) = (this[k] as? JsonPrimitive)?.booleanOrNull
+
+    /** Reads the section; every field missing or damaged in one record drops that record only. */
+    fun read(o: JsonObject?, levelMatches: MutableList<LevelMatchRecord>, runs: MutableList<ComparisonRunRecord>) {
+        if (o == null) return
+        (o["level_matches"] as? JsonArray)?.forEach { e -> runCatching { readLevelMatch(e as JsonObject) }.getOrNull()?.let { levelMatches += it } }
+        (o["runs"] as? JsonArray)?.forEach { e -> runCatching { readRun(e as JsonObject) }.getOrNull()?.let { runs += it } }
+    }
+
+    private fun readLevelMatch(o: JsonObject): LevelMatchRecord {
+        val band = o["band_hz"] as? JsonArray
+        return LevelMatchRecord(
+            o.lng("started_ms")!!, o.lng("ended_ms")!!, o.str("player_id")!!, o.str("speaker") ?: "", o.dbl("volume"),
+            o.str("reference_preset_id")!!, o.str("reference") ?: "",
+            (o["presets"] as JsonArray).map { pe -> val p = pe as JsonObject
+                LevelMatchPresetRecord(p.str("preset_id")!!, p.str("name") ?: "", p.dbl("level_at_0db") ?: Double.NaN, p.dbl("gain_db") ?: 0.0,
+                    p.dbl("verify_level") ?: Double.NaN, p.dbl("repeatability_db") ?: Double.NaN, p.bool("repeatability_flagged") == true,
+                    p.dbl("half_width_db") ?: Double.NaN, p.int("verify_measurements") ?: 0)
+            },
+            o.int("adjustment_passes") ?: 0, o.int("verification_passes") ?: 0, o.bool("matched") == true, o.dbl("final_spread_db") ?: Double.NaN,
+            (band?.getOrNull(0) as? JsonPrimitive)?.doubleOrNull ?: 0.0, (band?.getOrNull(1) as? JsonPrimitive)?.doubleOrNull ?: 0.0, o.int("rate_hz") ?: 0,
+            o.str("noise_file"), o.str("noise_sha256"), o.str("summary") ?: "", o.bool("saved") == true, o.lng("saved_ms"),
+            (o["notes"] as? JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull } ?: emptyList(),
+        )
+    }
+
+    private fun readRun(o: JsonObject) = ComparisonRunRecord(
+        o.str("kind")!!, o.lng("started_ms")!!, o.lng("ended_ms")!!, o.str("player_id")!!, o.str("speaker") ?: "",
+        o.str("preset_a_id")!!, o.str("preset_a") ?: "", o.str("preset_b_id")!!, o.str("preset_b") ?: "",
+        o.bool("completed") == true, o.int("trials_planned") ?: 0, o.int("trials_answered") ?: 0, o.int("correct") ?: 0,
+        o.dbl("p_value"), o.str("verdict"), o.int("switches") ?: 0, (o["trial_log"] as? JsonElement)?.takeIf { it !is JsonNull }?.toString(),
+    )
+}

@@ -160,6 +160,8 @@ object SessionExport {
                 }
             }
             session?.let { put("tree", tree(it)) }
+            // v0.4 (additive): the level matches and the A/B / blind ABX runs of the session (a blind run only once it is finished)
+            session?.takeIf { it.levelMatches.isNotEmpty() || it.comparisons.isNotEmpty() }?.let { put("comparison", comparisonJson(it)) }
             if (fit != null) putJsonObject("result") {
                 result(this, fit)
                 if (sideFits != null) putJsonObject("sides") { for ((side, f) in sideFits) putJsonObject(side.key) { result(this, f) } }
@@ -171,6 +173,12 @@ object SessionExport {
         }
         return o.toString()
     }
+
+    /** v0.4: the `comparison` section: the file's records plus the plain-words lines of each level match and run. */
+    fun comparisonJson(s: SavedSession): JsonObject = SessionFile.noNonFinite(buildJsonObject {
+        put("level_matches", buildJsonArray { s.levelMatches.forEach { add(ComparisonJson.levelMatch(it)) } })
+        put("runs", buildJsonArray { s.comparisons.forEach { add(ComparisonJson.run(it)) } })
+    }) as JsonObject
 
     private val SERVING_LINE = Regex("""\bTest sounds[: ]""")
 

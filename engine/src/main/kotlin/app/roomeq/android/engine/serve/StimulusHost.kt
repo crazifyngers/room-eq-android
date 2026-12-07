@@ -45,11 +45,13 @@ class StimulusHost(
     private val idleMs: Long = 4 * 60_000L,
     private val now: () -> Long = System::currentTimeMillis,
     private val checkEveryMs: Long = 10_000L,
-) : UrlSource {
+) : UrlSource, app.roomeq.android.engine.LevelNoiseSource {
     @Volatile private var server: StimulusServer? = null
     @Volatile private var bundle: StimulusStore.Bundle? = null
     /** What the running server serves: the current bundle's files (replaced when the rate or the sides change; the server reads it live). */
     private val served = java.util.concurrent.ConcurrentHashMap<String, ByteArray>()
+    /** v0.4: the level-match noise being served next to the bundle's files (one at a time; kept when the bundle is replaced). */
+    private var levelNoise: StimulusStore.Entry? = null
     private var lastTouch = 0L
     private var watchdog: ScheduledExecutorService? = null
     private var boundTo: java.net.InetAddress? = null
@@ -84,8 +86,27 @@ class StimulusHost(
     private fun use(b: StimulusStore.Bundle) {
         bundle = b
         val files = b.files()
-        served.keys.retainAll(files.keys); served.putAll(files)
+        val extra = levelNoise?.takeIf { it.name !in files.keys }
+        served.keys.retainAll(files.keys + listOfNotNull(extra?.name)); served.putAll(files)
+        if (extra != null) served[extra.name] = extra.bytes
     }
+
+    /**
+     * v0.4: the URL of the level-match noise for [spec] on the running server (started when needed, like [urls]): generated on first use,
+     * cached by content hash in the store and served next to the sweeps; the URL carries the first 12 hex digits of its sha256 (`?v=`).
+     */
+    @Synchronized override fun levelNoiseUrl(spec: app.roomeq.android.engine.LevelNoiseSpec): String {
+        urls(spec.rate)   // the server (and the bundle at this rate) first
+        val e = store.ensureLevelNoise(spec)
+        levelNoise = e
+        served[e.name] = e.bytes
+        return server!!.baseUrl() + e.name + "?v=" + e.sha256.take(12)
+    }
+
+    @Synchronized override fun noiseSha256(spec: app.roomeq.android.engine.LevelNoiseSpec): String? = levelNoise?.takeIf { it.name == spec.fileName() }?.sha256
+
+    /** name -> sha256 of the level-match noise being served (empty before the first). */
+    @Synchronized fun levelNoiseHashes(): Map<String, String> = levelNoise?.let { mapOf(it.name to it.sha256) } ?: emptyMap()
 
     @Synchronized override fun hashes(): Map<String, String> = bundle?.hashes() ?: emptyMap()
     private var last: StimulusUrls? = null

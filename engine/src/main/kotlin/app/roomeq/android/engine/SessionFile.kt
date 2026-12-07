@@ -134,6 +134,8 @@ object SessionFile {
         // events that belong to no node (the stale guard, the compression choice, ...)
         put("events", buildJsonArray { s.events.filter { s.nodeOfEvent(it) == null }.forEach { add(eventJson(it)) } })
         put("log", strs(s.log))
+        // v0.4 (additive): level matches and A/B / blind ABX runs; absent when there are none (older files read as none)
+        if (s.levelMatches.isNotEmpty() || s.comparisons.isNotEmpty()) put("comparison", ComparisonJson.section(s.levelMatches, s.comparisons))
     }).toString()
 
     /**
@@ -452,6 +454,7 @@ object SessionFile {
         s.sideCheck = readSideCheck(o["side_check"] as? JsonObject)
         if (fmt == FORMAT) readTree(o, s) else readFlat(o, s)
         s.log = o.strList("log")
+        ComparisonJson.read(o["comparison"] as? JsonObject, s.levelMatches, s.comparisons)
         return s
     }
 

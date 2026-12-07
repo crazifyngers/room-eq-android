@@ -51,7 +51,7 @@ class ApplyPresetTest {
         assertEquals("Living Room - req - Harman", rb.preset?.name); assertNull(rb.presetError)
         assertEquals(listOf("high_low_pass", "parametric_eq", "safety_limiter"), types())      // the user's own disabled high-pass stays
         assertEquals(listOf("Living Room - req - Harman"), fake.presets.values.map { it["name"]!!.jsonPrimitive.content })
-        assertEquals(3, rb.preset!!.config["filters"]!!.jsonArray.size)                             // the preset holds the cleaned chain
+        assertEquals(4, rb.preset!!.config["filters"]!!.jsonArray.size)                             // the cleaned chain plus the app's level-match gain (switched off)
         // Undo gives the switched-off filters back, still switched off
         dsp.undo(pid)
         assertEquals(listOf("parametric_eq", "tone_control", "high_low_pass", "safety_limiter"), types())

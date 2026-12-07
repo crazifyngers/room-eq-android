@@ -141,6 +141,33 @@ class StimulusStore(
         return Bundle(rate, made, pinkPeriod, secs)
     }
 
+    /**
+     * v0.4: the level-match noise for [spec], generated on the phone and kept next to the other test sounds of its rate with its SHA-256 in
+     * the same `manifest.txt`. A stored file is used only when its hash matches the manifest line; otherwise it is made again.
+     */
+    @Synchronized fun ensureLevelNoise(spec: app.roomeq.android.engine.LevelNoiseSpec): Entry {
+        val rd = rateDir(spec.rate); rd.mkdirs()
+        val name = spec.fileName()
+        val f = File(rd, name)
+        val want = readManifest(rd)[name]
+        if (want != null && f.isFile) {
+            val b = runCatching { f.readBytes() }.getOrNull()
+            if (b != null) { val e = Entry(name, b); if (e.sha256 == want) return e }
+            log("Test sounds: $name does not match its stored hash; making it again")
+        }
+        val t = nanoTime()
+        val e = Entry(name, spec.generateWav())
+        write(rd, e)
+        // keep every other manifest line as it is; add (or replace) this file's
+        val lines = runCatching { File(rd, MANIFEST).readLines() }.getOrDefault(emptyList()).filterNot { it.trim().endsWith("  $name") }
+        val head = lines.ifEmpty { StimulusFiles.manifest(emptyList(), spec.rate).trimEnd().lines() }
+        val tmp = File(rd, "$MANIFEST.tmp")
+        tmp.writeText((head + "${e.sha256}  ${e.bytes.size}  $name").joinToString("\n", postfix = "\n"))
+        File(rd, MANIFEST).delete(); tmp.renameTo(File(rd, MANIFEST))
+        log("Test sounds: made the level-match noise (${khz(spec.rate)}, ${spec.loHz.toInt()}-${spec.hiHz.toInt()}\u00A0Hz) in ${"%.1f".format((nanoTime() - t) / 1e9)}\u00A0s (sha256 ${e.sha256.take(12)})")
+        return e
+    }
+
     private fun khz(rate: Int) = app.roomeq.android.ma.NativeRate.khz(rate)
 
     private fun write(rd: File, e: Entry) {

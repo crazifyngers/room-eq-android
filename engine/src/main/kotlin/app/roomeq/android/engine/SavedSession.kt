@@ -168,6 +168,12 @@ class SavedSession(
     /** v0.3.1, Individual: the compression check of each side (run once per side at the start, mic untouched). */
     val compressionBySide: MutableMap<Side, CompressionCheck> = linkedMapOf(),
 ) {
+    /** v0.4: the level matches of this session's preset set, oldest first (see [ComparisonRecords.kt]). Empty in older files. */
+    val levelMatches: MutableList<LevelMatchRecord> = mutableListOf()
+
+    /** v0.4: the sighted A/B and blind ABX runs of this session, oldest first. Empty in older files. */
+    val comparisons: MutableList<ComparisonRunRecord> = mutableListOf()
+
     /** v0.3.1: the positions of one side (Individual), or all of them (mono / Combined, [side] null). */
     fun positionsOf(side: Side?): List<PositionResult> = if (side == null) positions else positions.filter { it.side == side }
 
