@@ -119,6 +119,7 @@ class HomeActivity : Activity() {
             enabled = snap != null, tag = "row-undo",
         ) { undo() }
         tools.row("Compare presets", "Level-match, A/B and blind test", enabled = p != null, tag = "row-compare") { openCompare() }
+        tools.row("Calibrate dB SPL", "Optional: set the dB SPL numbers against an SPL meter", enabled = p != null, tag = "row-spl-cal") { openMeterCal() }
         tools.row("Test sounds", "Check them on this phone", if (soundsResult != null) "\u2713 Checked" else null, valueTone = if (soundsResult != null) Tone.OK else Tone.NEUTRAL, tag = "row-sounds") { soundsSheet() }
         tools.row("Details", "Server, speaker type, connection events", tag = "row-details") { detailsSheet() }
         shell.footer()
@@ -375,6 +376,11 @@ class HomeActivity : Activity() {
         val p = selected() ?: return
         if (p.dspForcedOffByGroup) { ui.toast("${p.name} is grouped: ungroup it in Music Assistant first."); return }
         startActivity(CompareActivity.intent(this, p.playerId, p.name, null, null))
+    }
+
+    private fun openMeterCal() {
+        val p = selected() ?: return
+        startActivity(MeterCalActivity.intent(this, p.playerId, p.name, null))
     }
 
     private fun openSaved(id: String) { startActivity(Intent(this, SessionActivity::class.java).putExtra("id", id)) }

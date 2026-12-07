@@ -22,6 +22,9 @@ import app.roomeq.android.capture.displayNameOf
 import app.roomeq.android.core.DisplayFmt
 import app.roomeq.android.core.analysis.CombineResult
 import app.roomeq.android.core.analysis.MicCal
+import app.roomeq.android.core.analysis.MicDrift
+import app.roomeq.android.core.analysis.SplScale
+import app.roomeq.android.engine.SplRecord
 import app.roomeq.android.core.fit.Band
 import app.roomeq.android.core.fit.LegacyRate
 import app.roomeq.android.core.target.BuiltInTargets
@@ -402,6 +405,27 @@ class SessionActivity : Activity() {
         return CalStatus(Tone.WARN, "None", "No calibration file for this input: the result is relative to the mic. Load the mic's file for a real result.")
     }
 
+    // ---------------------------------------------------------------- dB SPL (v0.3.7)
+
+    /** The mic-gain note of this session (set by the mic check when the room noise is over 6 dB from earlier sessions of this mic). */
+    private var driftNote: String? = null
+    /** The id the meter calibration and the gain history of this mic are kept under (the file's serial number, else the input's key). */
+    internal fun currentMicId(): String? = MeterCalActivity.micIdOf(cal, device())
+
+    /**
+     * How the dB SPL numbers of this session are made: the one stored with the session when there is one (it never changes afterwards), else a
+     * meter calibration of this mic, else the Sens Factor's estimate, else null (dBFS only).
+     */
+    internal fun splScale(): SplScale? {
+        session?.spl?.scale()?.let { return it }
+        if (fromSaved) return SplScale.estimate(cal?.sensFactorDb)
+        return SplScale.choose(cal?.sensFactorDb, currentMicId()?.let { AppState.splCalibrations.get(it) })
+    }
+    private fun splRecord(): SplRecord? = splScale()?.let { SplRecord.of(it, currentMicId(), driftNote) }
+    private fun shownDriftNote(): String? = session?.spl?.driftNote ?: driftNote
+    /** " (≈ 57 dB SPL, estimate)" after a dBFS number, or "" when dB SPL is not available. */
+    private fun splAfter(dbfs: Double): String = splScale()?.takeIf { dbfs.isFinite() && dbfs > -150.0 }?.let { " (${it.text(dbfs)})" } ?: ""
+
     private fun setupState(): SetupState {
         val dev = devices.getOrNull(deviceIdx)
         val micSub = (dev?.let { AudioInputs.label(it) } ?: "No input chosen")
@@ -510,13 +534,16 @@ class SessionActivity : Activity() {
             val cs = calStatus()
             sh.add(Callouts.callout(this, ui.pal, cs.tone, cs.line, plain = true).apply { tag = "cal-status" }, top = 10)
             level?.let { l ->
-                val kv = KvList(this, ui.pal).apply { set(listOf("Room noise (RMS)" to Fmt.dbfsU(l.noiseRmsDbfs), "Peak" to Fmt.dbfsU(l.peakDbfs), "Clipped samples" to l.clippedSamples.toString(), "Sample rate" to Fmt.hzU(l.sampleRate.toDouble()))) }
+                val sc = splScale()
+                val kv = KvList(this, ui.pal).apply { set(listOf("Room noise (RMS)" to Fmt.dbfsU(l.noiseRmsDbfs), "Peak" to Fmt.dbfsU(l.peakDbfs)) + (if (sc != null) listOf("Room noise (${sc.unitTag()})" to sc.text(l.noiseRmsDbfs).substringBefore(" (")) else emptyList()) + listOf("Clipped samples" to l.clippedSamples.toString(), "Sample rate" to Fmt.hzU(l.sampleRate.toDouble()))) }
                 sh.add(kv, top = 10)
+                shownDriftNote()?.let { n -> sh.add(Callouts.callout(this, ui.pal, Tone.WARN, n, plain = true).apply { tag = "drift-note" }, top = 8) }
                 sh.note(if (l.warnings.isEmpty()) "Keep the mic gain and the speaker volume the same for the whole session." else l.warnings.joinToString(" "), top = 6)
             }
         }
         draw()
         sh.secondary("Load calibration file") { pick(REQ_CAL) }
+        if (!fromSaved) sh.secondary("Calibrate dB SPL with an SPL meter") { startActivity(MeterCalActivity.intent(this, playerId, speaker, device()?.let { AudioInputs.key(it) })) }
         sh.primary("Check the mic level (no sound)") { levelCheck() }
         sh.onDismiss = { micSheet = null; render() }
         micSheet = sh
@@ -622,8 +649,12 @@ class SessionActivity : Activity() {
         val choice = compressionChoice ?: s.events.lastOrNull { it.type == SavedSession.EVENT_COMPRESSION }?.detail
         val top = if (s.channelMode == ChannelMode.COMBINED && app.roomeq.android.ma.PlayerChannels.isStereo(s.outputChannels) && (s.outputChannels != null || s.speakerLayout != null))
             listOf(Triple(Tone.INFO, "Both sides played together", app.roomeq.android.engine.COMBINED_RESULTS_NOTE.removePrefix("Combined: both sides played together. "))) else emptyList()
-        return ResultsState(s.positions, st, SessionMath.rangeHz(cal), speaker, combined, combineError, comp, choice, streamNotes(), topNotes = top)
+        return ResultsState(s.positions, st, SessionMath.rangeHz(cal), speaker, combined, combineError, comp, choice, streamNotes() + splNotes(), topNotes = top + driftTop(), spl = splScale())
     }
+
+    /** v0.3.7: how the dB SPL numbers were made, as a note in the full quality table. */
+    private fun splNotes(): List<Pair<Tone, String>> = splScale()?.let { listOf(Tone.INFO to it.methodLine()) } ?: emptyList()
+    private fun driftTop(): List<Triple<Tone, String, String>> = if (splScale() == null) emptyList() else shownDriftNote()?.let { listOf(Triple(Tone.WARN, "Mic gain", "$it The room noise differs from earlier sessions of this mic by more than ${Fmt.withUnit("6", "dB")}.")) } ?: emptyList()
 
     /** v0.3.1 Individual: the Results of one side (Left / Right chips), or Both (the two averaged responses overlaid). */
     private fun sideResultsState(s: SavedSession): ResultsState {
@@ -646,7 +677,7 @@ class SessionActivity : Activity() {
             val (f, db) = when { c != null -> c.freqHz to c.levelDb; one != null -> one.response.freqHz to one.response.levelDb; else -> return@mapNotNull null }
             app.roomeq.android.ui.CurveView.Series(sd.word, f, SessionMath.smoother.smooth(f, db), ui.pal.series[if (sd == Side.L) 0 else 1], 2.5f)
         }
-        return ResultsState(ps, st, SessionMath.rangeHz(cal), speaker, combinedOf(side), null, comp, choice, streamNotes(), sideChips = true, sideSel = resultsSide, topNotes = top, both = both, sideName = side.word)
+        return ResultsState(ps, st, SessionMath.rangeHz(cal), speaker, combinedOf(side), null, comp, choice, streamNotes() + splNotes(), sideChips = true, sideSel = resultsSide, topNotes = top + driftTop(), both = both, sideName = side.word, spl = splScale())
     }
 
     // ---------------------------------------------------------------- the speaker (read, volume, other EQ)
@@ -816,10 +847,24 @@ class SessionActivity : Activity() {
         closeMicSheet()
         level = l
         ui.status("")
-        log.add("Level check: room noise ${Fmt.dbfsU(l.noiseRmsDbfs)}, peak ${Fmt.dbfsU(l.peakDbfs)}, ${l.clippedSamples} clipped samples, ${Fmt.hzU(l.sampleRate.toDouble())}")
+        log.add("Level check: room noise ${Fmt.dbfsU(l.noiseRmsDbfs)}${splAfter(l.noiseRmsDbfs)}, peak ${Fmt.dbfsU(l.peakDbfs)}${splAfter(l.peakDbfs)}, ${l.clippedSamples} clipped samples, ${Fmt.hzU(l.sampleRate.toDouble())}")
+        checkDrift(l)
         render()
         micResult = micResultFinished(l)
         pendingAfterMic?.let { pendingAfterMic = null; it() }
+    }
+
+    /** v0.3.7: compares this check's room noise with earlier sessions of the same mic; stores it for the next ones. */
+    private fun checkDrift(l: LevelCheck) {
+        driftNote = null
+        val id = currentMicId() ?: return
+        if (l.noiseRmsDbfs < -120.0 || session?.positions?.isNotEmpty() == true) return
+        val sc = splScale()
+        val entry = MicDrift.Entry(openedAtMs.toString(), id, MicDrift.conditions(l.sampleRate, device()?.let { AudioInputs.key(it) } ?: "?"), System.currentTimeMillis(),
+            l.noiseRmsDbfs, sc?.spl(l.noiseRmsDbfs), l.peakDbfs)
+        val note = runCatching { AppState.micDrift.recordAndCheck(entry) }.onFailure { log.error("Mic gain history", it) }.getOrNull()
+        driftNote = note.takeIf { sc != null }
+        if (note != null) log.add("Mic gain: room noise ${Fmt.dbfsU(l.noiseRmsDbfs)} is more than ${Fmt.dbU(MicDrift.LIMIT_DB)} from the median of earlier sessions of this mic. $note")
     }
 
     /** The mic check was stopped or could not run. */
@@ -835,9 +880,9 @@ class SessionActivity : Activity() {
     internal fun micResultFinished(l: LevelCheck): AlertDialog? {
         val quiet = l.noiseRmsDbfs <= -45.0; val live = l.noiseRmsDbfs >= -120.0; val clean = l.clippedSamples == 0
         val rows = listOf(
-            Ui.CheckRow(live, "The mic hears something", if (live) "Room noise ${Fmt.dbfsU(l.noiseRmsDbfs)} at ${Fmt.hzU(l.sampleRate.toDouble())}." else "The input is silent (${Fmt.dbfsU(l.noiseRmsDbfs)})."),
-            Ui.CheckRow(quiet, "The room is quiet enough", if (quiet) "${Fmt.dbfsU(l.noiseRmsDbfs)} is below the limit of ${Fmt.dbfsU(-45.0)}." else "${Fmt.dbfsU(l.noiseRmsDbfs)} is above the limit of ${Fmt.dbfsU(-45.0)}."),
-            Ui.CheckRow(clean, "No clipping", if (clean) "Peak ${Fmt.dbfsU(l.peakDbfs)}, 0 clipped samples." else "${l.clippedSamples} clipped samples with nothing playing."),
+            Ui.CheckRow(live, "The mic hears something", if (live) "Room noise ${Fmt.dbfsU(l.noiseRmsDbfs)}${splAfter(l.noiseRmsDbfs)} at ${Fmt.hzU(l.sampleRate.toDouble())}." else "The input is silent (${Fmt.dbfsU(l.noiseRmsDbfs)})."),
+            Ui.CheckRow(quiet, "The room is quiet enough", if (quiet) "${Fmt.dbfsU(l.noiseRmsDbfs)}${splAfter(l.noiseRmsDbfs)} is below the limit of ${Fmt.dbfsU(-45.0)}." else "${Fmt.dbfsU(l.noiseRmsDbfs)} is above the limit of ${Fmt.dbfsU(-45.0)}."),
+            Ui.CheckRow(clean, "No clipping", if (clean) "Peak ${Fmt.dbfsU(l.peakDbfs)}${splAfter(l.peakDbfs)}, 0 clipped samples." else "${l.clippedSamples} clipped samples with nothing playing."),
         )
         val todo = buildList {
             if (!live) add("Plug in the mic and pick it as the input.")
@@ -845,10 +890,13 @@ class SessionActivity : Activity() {
             if (!clean && quiet) add("Lower the mic gain.")
         }
         val ok = todo.isEmpty()
-        val sorted = rows.filter { !it.ok } + rows.filter { it.ok } + calRow()   // failed checks first; the calibration file's state last (it does not decide the outcome)
+        val sorted = rows.filter { !it.ok } + rows.filter { it.ok } + calRow() + listOfNotNull(driftRow())   // failed checks first; the calibration file's state last (it does not decide the outcome)
         return ui.resultDialog(if (ok) Ui.Outcome.PASSED else Ui.Outcome.PROBLEMS, if (ok) "All checks passed. The mic is ready." else "${rows.count { !it.ok }} of ${rows.size} checks failed.", sorted,
             if (ok) "Press Done to go on." else todo.joinToString(" ") + " Then press Run again.") { levelCheck() }
     }
+
+    /** The mic-gain note as a row of the mic-check dialog (amber; it does not decide the outcome); null when there is none. */
+    private fun driftRow(): Ui.CheckRow? = driftNote?.let { Ui.CheckRow(false, "Mic gain", it, label = "Note", tone = Tone.WARN) }
 
     /** The calibration file's state as a row of the mic-check dialog: green with a check mark when loaded, amber when missing, red with the reason when unusable. */
     private fun calRow(): Ui.CheckRow {
@@ -1042,7 +1090,7 @@ class SessionActivity : Activity() {
         val st = s.settings
         val bySide = Side.entries.associateWith { side ->
             val ps = s.positionsOf(side)
-            verdicts.setState(ResultsState(ps, st, SessionMath.rangeHz(cal), speaker, null, null, s.compressionOf(side), null, emptyList()))
+            verdicts.setState(ResultsState(ps, st, SessionMath.rangeHz(cal), speaker, null, null, s.compressionOf(side), null, emptyList(), spl = splScale()))
             ps.indices.map { verdicts.verdict(it) }
         }
         val names = s.positionsOf(Side.L).map { it.name }
@@ -1307,6 +1355,7 @@ class SessionActivity : Activity() {
                 ourIndexDuring = dspDuring?.let { runCatching { AppState.editor.locate(playerId, it, resolve = false) }.getOrNull() },
                 ourFilterSwitchedOff = prep?.disabledOurs == true,
                 levelCheck = level,
+                spl = splRecord(),
                 otherEqState = engine?.sessionOtherEq,
             )
             ss.phone = "${Build.MANUFACTURER} ${Build.MODEL}, Android ${Build.VERSION.RELEASE} (SDK ${Build.VERSION.SDK_INT})"

@@ -8,7 +8,7 @@ import kotlin.math.ln
  * Rules (REW calfiles.html): only lines that start with a number are data,
  * `freq dB [phase]` separated by space, tab, comma or semicolon; every other line (the quoted `"Sens Factor =...` header,
  * `*1000Hz<TAB>-40.0`, blank lines, comments) is ignored; CRLF/LF/BOM tolerated. The dB values are SUBTRACTED from the measurement.
- * The Sens Factor is parsed for display only and never applied (relative measurements only).
+ * The Sens Factor never changes the measured response (relative measurements); it only gives the dB SPL estimate ([SplScale]).
  */
 class MicCal(val freqHz: DoubleArray, val db: DoubleArray, val headerLines: List<String> = emptyList(), val sensFactorDb: Double? = null) {
     init {
@@ -17,6 +17,9 @@ class MicCal(val freqHz: DoubleArray, val db: DoubleArray, val headerLines: List
         for (i in 1 until freqHz.size) require(freqHz[i] > freqHz[i - 1]) { "frequencies must ascend" }
         require(freqHz[0] > 0)
     }
+
+    /** The mic's serial number from the header ("SERNO: 8001234" with or without spaces or a colon); null when the file has none. */
+    val serial: String? get() = serialOf(headerLines)
 
     val minHz: Double get() = freqHz.first()
     val maxHz: Double get() = freqHz.last()
@@ -42,7 +45,11 @@ class MicCal(val freqHz: DoubleArray, val db: DoubleArray, val headerLines: List
     fun apply(r: FrequencyResponse): FrequencyResponse = r.copy(levelDb = subtractFrom(r.freqHz, r.levelDb))
 
     companion object {
-        private val sensRegex = Regex("""Sens\s*Factor\s*=\s*(-?[0-9.]+)\s*dB""", RegexOption.IGNORE_CASE)
+        private val sensRegex = Regex("""Sens\s*Factor\s*=\s*([-+]?[0-9]*\.?[0-9]+)\s*dB""", RegexOption.IGNORE_CASE)
+        private val serialRegex = Regex("""SER\s*NO\s*[:=]?\s*([A-Za-z0-9_-]+)""", RegexOption.IGNORE_CASE)
+
+        /** The serial number in the first header line that has one. */
+        fun serialOf(header: List<String>): String? = header.firstNotNullOfOrNull { serialRegex.find(it)?.groupValues?.get(1) }
 
         /** @throws IllegalArgumentException when fewer than two numeric lines are found or frequencies do not ascend after sorting. */
         fun parse(text: String): MicCal {

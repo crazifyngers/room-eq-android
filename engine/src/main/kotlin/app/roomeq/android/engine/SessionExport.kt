@@ -130,9 +130,12 @@ object SessionExport {
                     ?: buildJsonObject { put("mode", s.otherEq.key); put("recorded", false) })
                 put("adopt_user_high_pass", s.adoptUserHighPass)
             }
+            val splScale = session?.spl?.scale()
+            (session?.spl)?.let { r -> put("spl", r.toJson()) }
             if (level != null) putJsonObject("level_check") {
                 put("noise_rms_dbfs", r1(level.noiseRmsDbfs)); put("peak_dbfs", r1(level.peakDbfs)); put("clipped", level.clippedSamples)
                 put("rate", level.sampleRate); put("warnings", strs(level.warnings))
+                splScale?.let { put("noise_rms_spl_db", r1(it.spl(level.noiseRmsDbfs))); put("peak_spl_db", r1(it.spl(level.peakDbfs))) }
             }
             if (prep != null) putJsonObject("prepare") {
                 put("kind", prep.kind.name); put("disabled_ours", prep.disabledOurs); put("reenabled_ours", prep.reenabledOurs)
@@ -144,6 +147,7 @@ object SessionExport {
                     p.side?.let { put("side", it.key) }
                     put("peak_dbfs", r1(p.peakDbfs)); put("clipped", p.clippedSamples)
                     put("noise_rms_dbfs", r1(p.noiseRmsDbfs)); put("signal_rms_dbfs", r1(p.signalRmsDbfs))
+                    splScale?.let { sc -> put("noise_rms_spl_db", r1(sc.spl(p.noiseRmsDbfs))); put("signal_rms_spl_db", r1(sc.spl(p.signalRmsDbfs))); put("peak_spl_db", r1(sc.spl(p.peakDbfs))) }
                     p.latencyMs?.let { put("latency_ms", it) }
                     p.spot?.let { sp -> put("sweeps_used", JsonArray(sp.usedIndices.map { JsonPrimitive(it) })); put("sweep_flags", JsonArray(sp.flags.map { JsonPrimitive(it.joinToString()) })) }
                     put("warnings", strs(p.warnings))

@@ -39,6 +39,9 @@ object AppState {
     lateinit var kv: app.roomeq.android.engine.KeyValuePort; private set
     lateinit var presetWatcher: app.roomeq.android.engine.PresetSetWatcher; private set
     lateinit var comparisonMarker: app.roomeq.android.engine.ComparisonMarker; private set
+    /** v0.3.7: the offsets of meter calibrations (per mic) and the room noise of past sessions (per mic) for the gain-drift note. */
+    lateinit var splCalibrations: app.roomeq.android.engine.SplCalibrationStore; private set
+    lateinit var micDrift: app.roomeq.android.engine.MicDriftStore; private set
     lateinit var fingerprints: FingerprintStore; private set
     lateinit var snapshots: SnapshotStore; private set
     lateinit var editor: DspEditor; private set
@@ -86,6 +89,8 @@ object AppState {
         kv = PrefsKeyValue(appCtx.getSharedPreferences("compare", Context.MODE_PRIVATE))
         presetWatcher = app.roomeq.android.engine.PresetSetWatcher(kv)
         comparisonMarker = app.roomeq.android.engine.ComparisonMarker(kv)
+        splCalibrations = app.roomeq.android.engine.SplCalibrationStore(kv)
+        micDrift = app.roomeq.android.engine.MicDriftStore(kv)
         fingerprints = PrefsFingerprintStore(appCtx.getSharedPreferences("fingerprints", Context.MODE_PRIVATE))
         snapshots = PrefsSnapshotStore(appCtx.getSharedPreferences("snapshots", Context.MODE_PRIVATE))
         editor = DspEditor(fingerprints)

@@ -122,6 +122,7 @@ object SessionFile {
         s.levelCheck?.let { l -> put("level_check", buildJsonObject {
             put("noise_rms_dbfs", l.noiseRmsDbfs); put("peak_dbfs", l.peakDbfs); put("clipped", l.clippedSamples); put("rate", l.sampleRate); put("warnings", strs(l.warnings))
         }) }
+        s.spl?.let { put("spl", it.toJson()) }
         s.measureAnyway?.let { put("measure_anyway", it) }
         s.streamLine?.let { put("stream", it) }
         // v0.2.9: the root (the one raw measurement: its spots and the session's compression check), then the curves
@@ -452,6 +453,7 @@ object SessionFile {
         s.ourIndexDuring = (o["our_index_during"] as? JsonPrimitive)?.intOrNull
         s.ourFilterSwitchedOff = (o["our_filter_switched_off"] as? JsonPrimitive)?.booleanOrNull == true
         s.currentBands = (o["current_bands"] as? JsonArray)?.let { readBands(it) }
+        (o["spl"] as? JsonObject)?.let { s.spl = SplRecord.fromJson(it) }
         (o["level_check"] as? JsonObject)?.let { l -> s.levelCheck = LevelCheck(l.dbl("noise_rms_dbfs"), l.dbl("peak_dbfs"), l.int("clipped"), l.int("rate"), l.strList("warnings")) }
         s.measureAnyway = o.str("measure_anyway"); s.streamLine = o.str("stream")
         // v0.3.1: older files have no channel mode: they open as mono (combined when Music Assistant's setting was recorded as stereo)

@@ -129,6 +129,8 @@ class SavedSession(
     val fits: MutableList<StoredFit> = mutableListOf(),
     val events: MutableList<SessionEvent> = mutableListOf(),
     var levelCheck: LevelCheck? = null,
+    /** v0.3.7: how the dB SPL numbers of this session were made (estimate from the Sens Factor, or calibrated with a meter) and the mic-drift note, if any; null: none (no Sens Factor, or an older file). */
+    var spl: SplRecord? = null,
     /** "Measure anyway" was chosen: what Music Assistant did not confirm. */
     var measureAnyway: String? = null,
     var streamLine: String? = null,

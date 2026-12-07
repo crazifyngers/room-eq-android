@@ -2,6 +2,7 @@ package app.roomeq.android.ui
 
 import android.app.Activity
 import app.roomeq.android.core.DisplayFmt
+import app.roomeq.android.core.analysis.SplScale
 import app.roomeq.android.core.analysis.CombineResult
 import app.roomeq.android.core.analysis.CompressionResult
 import app.roomeq.android.core.analysis.CompressionStatus
@@ -52,6 +53,8 @@ class ResultsState(
     val both: List<CurveView.Series> = emptyList(),
     /** v0.3.1, Individual: "Left" / "Right", named in the chart captions. */
     val sideName: String? = null,
+    /** v0.3.7: how to turn dBFS into dB SPL (an estimate from the mic file's Sens Factor, or a meter calibration); null: dBFS only. */
+    val spl: SplScale? = null,
 )
 
 /** Taps the screen reports. [onVolume] != null puts a "Go to the volume control" button under volume advice (null = no button). */
@@ -137,7 +140,7 @@ class ResultsScreen(private val a: Activity, private val ui: Ui) {
         ui.reset()
         ui.tabs().set(tabNames, tab) { tab = it; draw() }
         if (s.sideChips) ui.chips().set(listOf("Left", "Right", "Both"), s.sideSel, prefix = "side") { act.onSide?.invoke(it) }
-        if (s.topNotes.isNotEmpty() && tab == 0) { val c = ui.rowCard(); s.topNotes.forEachIndexed { k, (t, title, line) -> c.finding(t, title, line, tag = "top-note-$k") } }
+        if (s.topNotes.isNotEmpty() && (tab == 0 || tab == 1)) { val c = ui.rowCard(); s.topNotes.forEachIndexed { k, (t, title, line) -> c.finding(t, title, line, tag = "top-note-$k") } }
         if (s.sideChips && s.sideSel == 2) {
             if (tab == 0) {
                 val g = ui.graph(); g.series = s.both; g.emptyText = "Measure a spot to see its response."
@@ -266,7 +269,7 @@ class ResultsScreen(private val a: Activity, private val ui: Ui) {
         val clip = ix.filter { ps[it].clippedSamples > 0 }
         if (clip.isNotEmpty()) out += F(
             Tone.WARN, "Clipping",
-            clip.joinToString("\n") { "${label(it)} · ${Fmt.count(ps[it].clippedSamples, "clipped sample")}, peak ${Fmt.dbfsU(ps[it].peakDbfs)}" } + "\nLower the volume or the mic gain.",
+            clip.joinToString("\n") { "${label(it)} · ${Fmt.count(ps[it].clippedSamples, "clipped sample")}, peak ${Fmt.dbfsU(ps[it].peakDbfs)}${splAfter(ps[it].peakDbfs)}" } + "\nLower the volume or the mic gain.",
             "Clipping", clip,
         )
         // timing reference
@@ -288,9 +291,10 @@ class ResultsScreen(private val a: Activity, private val ui: Ui) {
             val all = advSpots.flatMap { reports[it]!!.screenAdvice }.joinToString(" ")
             val down = all.contains("quieter"); val up = all.contains("louder") || all.contains("Raise")
             val rest = advSpots - lead
+            val aim = splAim(ps[lead].peakDbfs, amount(lead), down, up)
             out += F(
                 Tone.WARN, if (down) "Turn the volume down" else if (up) "Turn the volume up" else "Volume",
-                (if (ix.size > 1) "${label(lead)}: " else "") + lines.joinToString(" ") + (if (rest.isNotEmpty()) "\n${who(rest)} need${if (rest.size == 1) "s" else ""} a change too." else ""),
+                (if (ix.size > 1) "${label(lead)}: " else "") + lines.joinToString(" ") + (aim?.let { " $it" } ?: "") + (if (rest.isNotEmpty()) "\n${who(rest)} need${if (rest.size == 1) "s" else ""} a change too." else ""),
                 if (down) "Volume too high" else if (up) "Volume low" else "Volume",
                 advSpots, volume = true,
             )
@@ -341,6 +345,25 @@ class ResultsScreen(private val a: Activity, private val ui: Ui) {
         return out.sortedBy { rank(it.tone) }
     }
 
+    /** " (≈ 98 dB SPL, estimate)" after a dBFS figure; "" without a dB SPL scale. */
+    private fun splAfter(dbfs: Double): String = st?.spl?.takeIf { dbfs.isFinite() && dbfs > -150.0 }?.let { " (${it.text(dbfs)})" } ?: ""
+
+    /** The loudest peak of the spots in [spots] as dB SPL: " The sweep peaked at ≈ 80 dB SPL (estimate)." (empty without a scale). */
+    private fun sweepPeakLine(spots: List<Int>): String {
+        val sc = st?.spl ?: return ""
+        val peak = spots.maxOfOrNull { st!!.positions[it].peakDbfs }?.takeIf { it.isFinite() && it > -150.0 } ?: return ""
+        return " The sweep peaked at ${sc.text(peak)}."
+    }
+
+    /** The volume advice in dB SPL: where the loudest sweep peak is now and where the advice would put it ("about 6 dB quieter"). */
+    private fun splAim(peakDbfs: Double, amountDb: Int, down: Boolean, up: Boolean): String? {
+        val sc = st?.spl ?: return null
+        if (!peakDbfs.isFinite() || peakDbfs < -150.0 || amountDb <= 0 || down == up) return null
+        val now = sc.spl(peakDbfs); val aim = now + if (down) -amountDb else amountDb
+        val e = if (sc.calibrated) "" else "\u2248${Fmt.NB}"
+        return "Sweep peak now ${e}${Math.round(now)}${Fmt.NB}dB${Fmt.NB}SPL, aim for ${e}${Math.round(aim)}${Fmt.NB}dB${Fmt.NB}SPL${sc.tag}."
+    }
+
     private fun flagText(f: SweepFlag) = when (f) { SweepFlag.CLIPPED -> "clipped"; SweepFlag.NOISY -> "noisy"; SweepFlag.LEVEL_OUTLIER -> "level differs" }
 
     private fun judgedLine(ix: List<Int>): String? {
@@ -381,7 +404,7 @@ class ResultsScreen(private val a: Activity, private val ui: Ui) {
                 val sp = list.map { it.first }.distinct()
                 items += F(
                     Tone.WARN, "${SpotQuality.harmonicName(k)} over its limit",
-                    (if (ix.size > 1) "${who(sp)} · " else "") + "up to ${Fmt.pctU(worst.maxPct)} at ${Fmt.hzU(worst.atHz)} (limit ${Fmt.pctU(worst.limitPct)}) · ${DisplayFmt.hzSpan(worst.fromHz, worst.toHz)}",
+                    (if (ix.size > 1) "${who(sp)} · " else "") + "up to ${Fmt.pctU(worst.maxPct)} at ${Fmt.hzU(worst.atHz)} (limit ${Fmt.pctU(worst.limitPct)}) · ${DisplayFmt.hzSpan(worst.fromHz, worst.toHz)}" + sweepPeakLine(sp),
                     "H$k over limit", sp,
                 )
             }
@@ -389,7 +412,7 @@ class ResultsScreen(private val a: Activity, private val ui: Ui) {
             val noteSpots = withD.filter { reports.getOrNull(it)?.distortionNotes?.isNotEmpty() == true }
             if (noteSpots.isNotEmpty()) {
                 val worstN = noteSpots.flatMap { reports[it]!!.distortionNotes }.maxByOrNull { it.maxPct }!!
-                items += F(Tone.INFO, "Second harmonic (H2) note", (if (ix.size > 1) "${who(noteSpots)} · " else "") + SpotQuality.noteText(worstN), "H2 note", noteSpots)
+                items += F(Tone.INFO, "Second harmonic (H2) note", (if (ix.size > 1) "${who(noteSpots)} · " else "") + SpotQuality.noteText(worstN) + sweepPeakLine(noteSpots), "H2 note", noteSpots)
             }
             if (byK.isEmpty()) {
                 var best: Triple<String, Pair<Double, Double>, Double>? = null   // label, (pct, hz), limit
@@ -538,7 +561,16 @@ class ResultsScreen(private val a: Activity, private val ui: Ui) {
                 ix.map { i -> val p = s.positions[i]; listOf(short(p.name) + (if (i in s.excluded) "${Fmt.NB}(excluded)" else ""), sweepsUsed(p), Fmt.db(p.signalRmsDbfs), Fmt.db(p.noiseRmsDbfs), Fmt.db(p.peakDbfs), if (p.clippedSamples == 0) "None" else "${p.clippedSamples}") },
                 numeric = setOf(2, 3, 4),
             )
-            ui.caption("0 dBFS is full scale. Clips counts clipped samples.")
+            ui.caption("dBFS is the RMS of the samples (0 dBFS = full-scale square wave; a full-scale sine reads -3 dBFS). Clips counts clipped samples.")
+            s.spl?.let { sc ->
+                ui.caption("Levels (${sc.unitTag()})").apply { textSize = 14f; setTextColor(pal.text) }
+                ui.table().set(
+                    listOf("Spot", "Signal (dB SPL)", "Noise (dB SPL)", "Peak (dB SPL)"),
+                    ix.map { i -> val p = s.positions[i]; listOf(short(p.name) + (if (i in s.excluded) "${Fmt.NB}(excluded)" else ""), sc.number(p.signalRmsDbfs), sc.number(p.noiseRmsDbfs), sc.number(p.peakDbfs)) },
+                    numeric = setOf(1, 2, 3),
+                )
+                ui.caption(sc.methodLine())
+            }
             val timed = ix.filter { s.positions[it].timing.isNotEmpty() }
             if (timed.isNotEmpty()) {
                 ui.caption("Timing reference").apply { textSize = 14f; setTextColor(pal.text) }
