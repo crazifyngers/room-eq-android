@@ -163,6 +163,11 @@ data class PositionResult(
     val otherEq: OtherEqState? = null,
     /** v0.3.1: the side this position measured in an Individual (left, then right) session; null for mono and Combined (both sides at once). */
     val side: Side? = null,
+    /**
+     * v0.3.7: the second harmonic of the -6 dB sweep of the compression check (first spot only), so a bass H2 that rises sharply with
+     * level can be told from one that does not ([app.roomeq.android.core.analysis.Distortion.H2_RISE_RATIO]); null where there was no such sweep and in older files.
+     */
+    val quietDistortion: DistortionResult? = null,
 )
 
 /**

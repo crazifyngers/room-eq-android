@@ -164,14 +164,18 @@ class UsableRangeRealDataTest {
     private fun warnings(p: PositionResult, limits: DistortionLimits = DistortionLimits()) =
         Distortion.warnings(p.distortion!!, limits, max(20.0, range(p).lfHz), min(20_000.0, range(p).hfHz))
 
-    @Test fun `volume 71 sessions give no distortion warning, volume 93 still warns on H2 and H3`() {
+    @Test fun `volume 71 sessions give no distortion warning, volume 93 warns on H3 and has the bass H2 as a note`() {
         need()
         for ((t, i, p) in spots) {
             val w = warnings(p)
             println("$t spot$i warnings: " + (if (w.isEmpty()) "none" else w.joinToString { "H${it.k} %.0f-%.0f Hz max %.1f %% at %.0f Hz".format(it.fromHz, it.toHz, it.maxPct, it.atHz) }))
             if (t == "3") {
-                val h2 = w.firstOrNull { it.k == 2 }; val h3 = w.firstOrNull { it.k == 3 }
-                assertNotNull(h2, "H2 must still warn at volume 93"); assertNotNull(h3, "H3 must still warn at volume 93")
+                val h3 = w.firstOrNull { it.k == 3 }
+                assertNotNull(h3, "H3 must still warn at volume 93")
+                // rule 2: its bass H2 (about 10 %, not over it) is a note, not a warning
+                assertTrue(w.none { it.k == 2 }, "bass H2 at about 10 % is a note")
+                val h2 = Distortion.notes(p.distortion!!, DistortionLimits(), max(20.0, range(p).lfHz), min(20_000.0, range(p).hfHz)).firstOrNull()
+                assertNotNull(h2, "H2 must be a note at volume 93")
                 assertTrue(h2!!.maxPct in 9.5..10.1, "H2 max ${h2.maxPct}"); assertTrue(h2.fromHz < 31.0 && h2.toHz in 40.0..44.0, "H2 ${h2.fromHz}-${h2.toHz}")
                 assertTrue(h3!!.maxPct in 1.9..2.3, "H3 max ${h3.maxPct}"); assertTrue(h3.fromHz < 31.0 && h3.toHz in 38.0..46.0, "H3 ${h3.fromHz}-${h3.toHz}")
             } else assertTrue(w.isEmpty(), "$t spot$i warned: ${w.map { "H${it.k} ${it.fromHz}-${it.toHz}" }}")

@@ -70,6 +70,11 @@ object SessionExport {
     ): String {
         val o = buildJsonObject {
             put("format", "room-eq-session-1")
+            putJsonObject("distortion_rule") {
+                put("version", app.roomeq.android.core.analysis.Distortion.RULE_VERSION)
+                put("saved_with", session?.savedDistortionRule ?: app.roomeq.android.core.analysis.Distortion.RULE_VERSION)
+                put("text", "Rule 2: above ${app.roomeq.android.core.analysis.Distortion.H2_NOTE_BELOW_HZ.toInt()} Hz every harmonic over its limit is a warning. Below it H3, H4 and H5 warn over their limits; H2 over its limit is a note, and a warning only over ${app.roomeq.android.core.analysis.Distortion.H2_BASS_WARN_PCT.toInt()} % or when it is more than ${app.roomeq.android.core.analysis.Distortion.H2_RISE_RATIO.toInt()}x higher on the full-level sweep than on the -6 dB sweep. Judged again from the stored curves when a session is opened; the volume hint follows warnings only.")
+            }
             put("app", ctx.appVersion)
             ctx.appVersionCode?.let { put("app_version_code", it) }
             put("phone", ctx.phone); put("ma_server", ctx.maServer)
@@ -283,7 +288,8 @@ object SessionExport {
                 put("judged_range_hz", JsonArray(listOf(JsonPrimitive(r1(q.judgedLoHz)), JsonPrimitive(r1(q.judgedHiHz)))))
                 put("not_judged", "below ${r1(q.judgedLoHz)} Hz the speaker is rolling off; above ${r1(q.judgedHiHz)} Hz the fit range (mic calibration) ends; points below the noise are not judged either: shown, not judged")
                 for (k in d.harmonics) putJsonObject("h${k}_judged") { put("db", curve(d.freqHz, d.judgedRelativeDb(k))) }
-                put("warnings", JsonArray(q.distortionWarnings.map { w -> JsonPrimitive("H${w.k} > ${w.limitPct} %% at ${w.fromHz.toInt()}-${w.toHz.toInt()} Hz, max %.2f %% at %.0f Hz, %.0f %% of the range".format(java.util.Locale.US, w.maxPct, w.atHz, w.fraction * 100)) }))
+                put("warnings", JsonArray(q.distortionWarnings.map { w -> JsonPrimitive("H${w.k} > ${w.limitPct} %% at ${w.fromHz.toInt()}-${w.toHz.toInt()} Hz, max %.2f %% at %.0f Hz, %.0f %% of the range".format(java.util.Locale.US, w.maxPct, w.atHz, w.fraction * 100) + (if (w.risesWithLevel) " (rises sharply with level)" else "")) }))
+                put("notes", JsonArray(q.distortionNotes.map { n -> JsonPrimitive(SpotQuality.noteText(n) + " (H2 > ${n.limitPct} %% at ${n.fromHz.toInt()}-${n.toHz.toInt()} Hz)".format(java.util.Locale.US)) }))
             }
         }
     }

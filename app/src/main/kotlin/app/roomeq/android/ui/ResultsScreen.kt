@@ -302,6 +302,9 @@ class ResultsScreen(private val a: Activity, private val ui: Ui) {
             val kk = ks.joinToString(", ") { "H$it" }
             out += F(Tone.WARN, "Distortion over its limit", "${who(dist)} · $kk · see Distortion", "$kk over limit", dist, goTab = 2)
         }
+        // rule 2: bass H2 over its limit that is only a note (information, no warning, no volume advice)
+        val h2n = ix.filter { reports.getOrNull(it)?.distortionNotes?.isNotEmpty() == true }
+        if (h2n.isNotEmpty()) out += F(Tone.INFO, "Bass H2 note", "${who(h2n)} · ${SpotQuality.noteText(h2n.flatMap { reports[it]!!.distortionNotes }.maxByOrNull { it.maxPct }!!)}", "H2 note", h2n, goTab = 2)
         // the spots against each other
         val c = s.combined
         if (s.combineError != null) out += F(Tone.ERROR, "Combining the spots failed", s.combineError, "Combine failed", goTab = null)
@@ -381,6 +384,12 @@ class ResultsScreen(private val a: Activity, private val ui: Ui) {
                     (if (ix.size > 1) "${who(sp)} · " else "") + "up to ${Fmt.pctU(worst.maxPct)} at ${Fmt.hzU(worst.atHz)} (limit ${Fmt.pctU(worst.limitPct)}) · ${DisplayFmt.hzSpan(worst.fromHz, worst.toHz)}",
                     "H$k over limit", sp,
                 )
+            }
+            // rule 2: bass H2 over its limit but not a warning: an information line, never a warning and never a volume command
+            val noteSpots = withD.filter { reports.getOrNull(it)?.distortionNotes?.isNotEmpty() == true }
+            if (noteSpots.isNotEmpty()) {
+                val worstN = noteSpots.flatMap { reports[it]!!.distortionNotes }.maxByOrNull { it.maxPct }!!
+                items += F(Tone.INFO, "Second harmonic (H2) note", (if (ix.size > 1) "${who(noteSpots)} · " else "") + SpotQuality.noteText(worstN), "H2 note", noteSpots)
             }
             if (byK.isEmpty()) {
                 var best: Triple<String, Pair<Double, Double>, Double>? = null   // label, (pct, hz), limit

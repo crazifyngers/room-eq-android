@@ -110,13 +110,13 @@ class DistortionAndLevelTest {
             listOf(DoubleArray(n) { -150.0 }, DoubleArray(n) { -250.0 }),
         )
         val lim = DistortionLimits()
-        // 5 % over 25-45 Hz (> 1/3 octave): warning; 1 % elsewhere
-        val w = Distortion.warnings(withH2 { if (it in 25.0..45.0) 5.0 else 1.0 }, lim, 20.0, 20000.0)
+        // 12 % over 25-45 Hz (> 1/3 octave; over the 10 % bass line): warning; 1 % elsewhere
+        val w = Distortion.warnings(withH2 { if (it in 25.0..45.0) 12.0 else 1.0 }, lim, 20.0, 20000.0)
         assertEquals(1, w.size); assertEquals(2, w[0].k); assertTrue(w[0].fromHz < 26 && w[0].toHz > 44)
         // 5 % over only 1/6 octave: silent
         assertTrue(Distortion.warnings(withH2 { if (it in 30.0..33.0) 5.0 else 1.0 }, lim, 20.0, 20000.0).isEmpty())
         // a higher limit as a setting: silent
-        assertTrue(Distortion.warnings(withH2 { if (it in 25.0..45.0) 5.0 else 1.0 }, DistortionLimits(h2Pct = 6.0), 20.0, 20000.0).isEmpty())
+        assertTrue(Distortion.warnings(withH2 { if (it in 250.0..450.0) 5.0 else 1.0 }, DistortionLimits(h2Pct = 6.0), 20.0, 20000.0).isEmpty())
         // headroom: 1 % H2 against 3 % = 9.5 dB
         val h = Distortion.headroomDb(withH2 { 1.0 }, lim, 20.0, 20000.0)!!
         assertEquals(20 * log10(3.0), h.first, 0.01); assertEquals(2, h.second)

@@ -145,6 +145,8 @@ class SavedSession(
     var imported: Boolean = false,
     /** The format this session was read from ("room-eq-session-2" sessions have no distortion or compression data). */
     var readFormat: String = SessionFile.FORMAT,
+    /** v0.3.7: the distortion judging rule the file was saved with (1 when the file has none). It is always judged again with the current rule from the stored curves. */
+    var savedDistortionRule: Int = app.roomeq.android.core.analysis.Distortion.RULE_VERSION,
     /** v0.2.8: what was done with the speaker's other EQ in this session (filters switched off, chain that ran); null before the first prepare and in older files. */
     var otherEqState: OtherEqState? = null,
     /** v0.2.8: false for a file saved before 0.2.8 (no record): it is read as "Keep". */

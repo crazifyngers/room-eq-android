@@ -121,7 +121,12 @@ class DistortionWarning(
     val k: Int, val limitPct: Double, val fromHz: Double, val toHz: Double, val maxPct: Double, val atHz: Double,
     /** Share of the range's points above the limit. */
     val fraction: Double,
+    /** Rule 2: a bass H2 that is a warning only because it is more than [Distortion.H2_RISE_RATIO] x higher than on the -6 dB sweep. */
+    val risesWithLevel: Boolean = false,
 )
+
+/** Rule 2 note: bass H2 over [limitPct] but not a warning: longest run [fromHz]-[toHz], peak [maxPct] at [atHz]. Never changes the volume hint. */
+class DistortionNote(val k: Int, val limitPct: Double, val fromHz: Double, val toHz: Double, val maxPct: Double, val atHz: Double)
 
 /**
  * Harmonic distortion from the same log sweep (Farina, "Simultaneous measurement of impulse response and distortion with a
@@ -226,47 +231,110 @@ object Distortion {
         return out
     }
 
+    /** [d] reduced to the second harmonic (what the level-rise check of rule 2 needs; kept small in a saved session). */
+    fun h2Only(d: DistortionResult): DistortionResult = DistortionResult(d.freqHz, d.fundamentalDb, d.harmonicDb.take(1), d.noiseDb.take(1))
+
+    /** How one point of one harmonic is judged (v0.3.7 rule 2). */
+    enum class Verdict { OK, NOTE, WARN }
+
+    /** Version of the judging rule; saved sessions and exports carry it. 1 = every harmonic over its limit warns; 2 = bass H2 over 3 % is a note unless over 10 % or rising sharply with level. */
+    const val RULE_VERSION = 2
+    /** Below this fundamental frequency (Hz) the rule-2 treatment of H2 applies; at and above it the limits warn exactly as in rule 1. */
+    const val H2_NOTE_BELOW_HZ = 200.0
+    /** Below [H2_NOTE_BELOW_HZ] an H2 over this (% of the fundamental) is a warning, not a note. */
+    const val H2_BASS_WARN_PCT = 10.0
+    /** Bass H2 (% of the fundamental) more than this many times higher on the full-level sweep than on the -6 dB sweep (same frequency) is a warning. */
+    const val H2_RISE_RATIO = 2.0
+
+    private fun usableQuiet(d: DistortionResult, quiet: DistortionResult?): DoubleArray? =
+        quiet?.takeIf { it.freqHz.size == d.freqHz.size && it.maxHarmonic >= 2 }?.judgedRelativeDb(2)
+
+    /** Whether the bass H2 at point [i] is more than [H2_RISE_RATIO] x its level on the quieter sweep (both reported). */
+    private fun rises(rel: DoubleArray, q: DoubleArray?, i: Int): Boolean =
+        q != null && rel[i].isFinite() && q[i].isFinite() && rel[i] - q[i] > 20.0 * log10(H2_RISE_RATIO)
+
+    private fun verdict(d: DistortionResult, k: Int, i: Int, limits: DistortionLimits, rel: DoubleArray, q: DoubleArray?): Verdict {
+        val v = rel[i]
+        if (!v.isFinite() || v <= limits.limitDb(k)) return Verdict.OK
+        if (k != 2 || d.freqHz[i] >= H2_NOTE_BELOW_HZ) return Verdict.WARN
+        return if (v > DistortionResult.db(H2_BASS_WARN_PCT) || rises(rel, q, i)) Verdict.WARN else Verdict.NOTE
+    }
+
+    /** Longest run (>= [RUN_OCTAVES]) of the [over] points of harmonic k: (first index, last index, peak index, share of [idx]); null when none. */
+    private fun longestRun(d: DistortionResult, idx: List<Int>, over: List<Int>, rel: DoubleArray): IntArray? {
+        if (over.isEmpty()) return null
+        var bestA = over[0]; var bestB = over[0]; var a = over[0]; var prev = over[0]
+        for (i in over.drop(1)) {
+            if (log2(d.freqHz[i] / d.freqHz[prev]) >= RUN_GAP_OCTAVES) a = i
+            prev = i
+            if (log2(d.freqHz[i] / d.freqHz[a]) > log2(d.freqHz[bestB] / d.freqHz[bestA])) { bestA = a; bestB = i }
+        }
+        if (log2(d.freqHz[bestB] / d.freqHz[bestA]) < RUN_OCTAVES - 1e-9) return null
+        return intArrayOf(bestA, bestB, over.maxBy { rel[it] })
+    }
+
     /**
      * Warnings for harmonics above [limits] (judged against the 1-octave smoothed fundamental, see [DistortionResult.fundamentalRefDb])
      * inside [lowHz]-[highHz] (the speaker's usable range intersected with the fit range, by fundamental frequency): a harmonic is
-     * flagged only over a contiguous run of at least [RUN_OCTAVES]. Only reported points count (>= [BELOW_NOISE_MARGIN_DB] above noise).
+     * flagged only over a contiguous run of at least [RUN_OCTAVES]. Only reported points count (>= [JUDGED_NOISE_MARGIN_DB] above noise).
+     * Rule 2 ([RULE_VERSION]): below [H2_NOTE_BELOW_HZ] an H2 over its limit warns only over [H2_BASS_WARN_PCT] % or when it is more than
+     * [H2_RISE_RATIO] x higher than on [quiet] (the -6 dB sweep's distortion, where it exists); otherwise it is a note ([notes]).
      */
-    fun warnings(d: DistortionResult, limits: DistortionLimits, lowHz: Double, highHz: Double): List<DistortionWarning> {
+    fun warnings(d: DistortionResult, limits: DistortionLimits, lowHz: Double, highHz: Double, quiet: DistortionResult? = null): List<DistortionWarning> {
         val idx = d.freqHz.indices.filter { d.freqHz[it] in lowHz..highHz }
         if (idx.isEmpty()) return emptyList()
+        val q = usableQuiet(d, quiet)
         val out = ArrayList<DistortionWarning>()
         for (k in d.harmonics) {
             val rel = d.judgedRelativeDb(k)
-            val lim = limits.limitDb(k)
-            val over = idx.filter { rel[it].isFinite() && rel[it] > lim }
-            if (over.isEmpty()) continue
-            // longest run, over-limit points joined across gaps under RUN_GAP_OCTAVES
-            var bestA = over[0]; var bestB = over[0]; var a = over[0]; var prev = over[0]
-            for (i in over.drop(1)) {
-                if (log2(d.freqHz[i] / d.freqHz[prev]) >= RUN_GAP_OCTAVES) a = i
-                prev = i
-                if (log2(d.freqHz[i] / d.freqHz[a]) > log2(d.freqHz[bestB] / d.freqHz[bestA])) { bestA = a; bestB = i }
-            }
-            val frac = over.size.toDouble() / idx.size
-            if (log2(d.freqHz[bestB] / d.freqHz[bestA]) >= RUN_OCTAVES - 1e-9) {
-                val peak = over.maxBy { rel[it] }
-                out += DistortionWarning(k, limits.pct(k), d.freqHz[bestA], d.freqHz[bestB], DistortionResult.percent(rel[peak]), d.freqHz[peak], frac)
-            }
+            val over = idx.filter { verdict(d, k, it, limits, rel, q) == Verdict.WARN }
+            val run = longestRun(d, idx, over, rel) ?: continue
+            val peak = run[2]
+            // the limit shown for a bass H2 warning: the 10 % line, or the plain limit when it only rose sharply with level
+            val bass = k == 2 && d.freqHz[peak] < H2_NOTE_BELOW_HZ
+            val byRise = bass && rel[peak] <= DistortionResult.db(H2_BASS_WARN_PCT)
+            val lim = if (bass && !byRise) H2_BASS_WARN_PCT else limits.pct(k)
+            out += DistortionWarning(k, lim, d.freqHz[run[0]], d.freqHz[run[1]], DistortionResult.percent(rel[peak]), d.freqHz[peak], over.size.toDouble() / idx.size, risesWithLevel = byRise)
         }
         return out
     }
 
+    /** Rule 2 notes: bass H2 over its limit (and not a warning) over a run of at least [RUN_OCTAVES], inside the same range as [warnings]. */
+    fun notes(d: DistortionResult, limits: DistortionLimits, lowHz: Double, highHz: Double, quiet: DistortionResult? = null): List<DistortionNote> {
+        val idx = d.freqHz.indices.filter { d.freqHz[it] in lowHz..highHz }
+        if (idx.isEmpty() || d.maxHarmonic < 2) return emptyList()
+        val q = usableQuiet(d, quiet)
+        val rel = d.judgedRelativeDb(2)
+        val over = idx.filter { verdict(d, 2, it, limits, rel, q) == Verdict.NOTE }
+        val run = longestRun(d, idx, over, rel) ?: return emptyList()
+        return listOf(DistortionNote(2, limits.h2Pct, d.freqHz[run[0]], d.freqHz[run[1]], DistortionResult.percent(rel[run[2]]), d.freqHz[run[2]]))
+    }
+
+    /** Per-frequency H2 % of the points that are notes (NaN elsewhere), for the quality ranges. */
+    fun verdicts(d: DistortionResult, k: Int, limits: DistortionLimits, quiet: DistortionResult? = null): Array<Verdict> {
+        val q = usableQuiet(d, quiet); val rel = d.judgedRelativeDb(k)
+        return Array(d.freqHz.size) { verdict(d, k, it, limits, rel, q) }
+    }
+
     /**
-     * Volume headroom (dB) before any harmonic reaches its limit, from the highest reported level of each harmonic in the range,
-     * assuming harmonic k grows (k-1) dB per dB of level (weakly non-linear speaker; an approximation). Negative = already over.
+     * Volume headroom (dB) before any harmonic reaches the level that WARNS (notes do not count: below [H2_NOTE_BELOW_HZ] H2 is held
+     * to [H2_BASS_WARN_PCT] %, or to its plain limit where it rises sharply with level), from the highest reported level of each harmonic
+     * in the range, assuming harmonic k grows (k-1) dB per dB of level (weakly non-linear speaker; an approximation). Negative = already over.
      * Null when no harmonic is reported in the range.
      */
-    fun headroomDb(d: DistortionResult, limits: DistortionLimits, lowHz: Double, highHz: Double): Pair<Double, Int>? {
+    fun headroomDb(d: DistortionResult, limits: DistortionLimits, lowHz: Double, highHz: Double, quiet: DistortionResult? = null): Pair<Double, Int>? {
+        val q = usableQuiet(d, quiet)
         var best: Pair<Double, Int>? = null
         for (k in d.harmonics) {
             val rel = d.judgedRelativeDb(k)
-            val mx = d.freqHz.indices.filter { d.freqHz[it] in lowHz..highHz && rel[it].isFinite() }.maxOfOrNull { rel[it] } ?: continue
-            val h = (limits.limitDb(k) - mx) / (k - 1)
+            var h = Double.POSITIVE_INFINITY
+            for (i in d.freqHz.indices) {
+                if (d.freqHz[i] !in lowHz..highHz || !rel[i].isFinite()) continue
+                var lim = limits.limitDb(k)
+                if (k == 2 && d.freqHz[i] < H2_NOTE_BELOW_HZ && !(rises(rel, q, i) && rel[i] > lim)) lim = maxOf(lim, DistortionResult.db(H2_BASS_WARN_PCT))
+                h = minOf(h, (lim - rel[i]) / (k - 1))
+            }
+            if (h.isInfinite()) continue
             if (best == null || h < best.first) best = h to k
         }
         return best

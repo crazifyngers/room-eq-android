@@ -7,6 +7,7 @@ import app.roomeq.android.core.analysis.CompressionResult
 import app.roomeq.android.core.analysis.CompressionStatus
 import app.roomeq.android.core.analysis.UsableRange
 import app.roomeq.android.core.analysis.CombineResult
+import app.roomeq.android.core.analysis.Distortion
 import app.roomeq.android.core.analysis.DistortionResult
 import app.roomeq.android.core.analysis.SnrCheck
 import app.roomeq.android.core.fit.BandType
@@ -149,16 +150,17 @@ class ResultsView(private val ui: Ui, private val onVolume: (() -> Unit)? = null
         vis(withDist.isNotEmpty() && s != null, distHead, distCaption, distTable)
         if (s != null) {
             distCaption.text = "Highest level of each harmonic inside the speaker's usable range (see below), % of the fundamental smoothed over one octave (where it is above the noise), so a room null does not inflate it. " +
-                "Limits: H2 (second harmonic) ${Fmt.pctU(s.distH2Pct)}, H3 (third) ${Fmt.pctU(s.distH3Pct)}, H4 and H5 ${Fmt.pctU(s.distH45Pct)}. A value marked ! is over its limit."
+                "Limits: H2 (second harmonic) ${Fmt.pctU(s.distH2Pct)}, H3 (third) ${Fmt.pctU(s.distH3Pct)}, H4 and H5 ${Fmt.pctU(s.distH45Pct)}. A value marked ! is a warning. Below ${Fmt.hzU(Distortion.H2_NOTE_BELOW_HZ)}, H2 over its limit is only a note (marked note) unless it is over ${Fmt.pctU(Distortion.H2_BASS_WARN_PCT)} or rises sharply with level."
             distTable.set(
                 listOf("Spot", "H2${Fmt.NB}(%)", "H3${Fmt.NB}(%)", "H4-H5${Fmt.NB}(%)", "Over limit"),
                 positions.mapIndexedNotNull { i, p ->
                     val d = p.distortion ?: return@mapIndexedNotNull null
                     val dw = reports.getOrNull(i)?.distortionWarnings ?: emptyList()
+                    val dn = reports.getOrNull(i)?.distortionNotes ?: emptyList()
                     val (jl, jh) = reports.getOrNull(i)?.let { it.judgedLoHz to it.judgedHiHz }?.takeIf { it.first.isFinite() } ?: (lo to hi)
                     val h45 = listOf(maxPct(d, 4, jl, jh), maxPct(d, 5, jl, jh)).filterNotNull().maxOrNull()
-                    listOf(short(p.name), ResultsViewMarks.marked(maxPct(d, 2, jl, jh), s.distH2Pct), ResultsViewMarks.marked(maxPct(d, 3, jl, jh), s.distH3Pct), ResultsViewMarks.marked(h45, s.distH45Pct),
-                        if (dw.isEmpty()) "No" else dw.joinToString { "H${it.k}" })
+                    listOf(short(p.name), ResultsViewMarks.markedH2(maxPct(d, 2, jl, jh), s.distH2Pct, dw.any { it.k == 2 }, dn.isNotEmpty()), ResultsViewMarks.marked(maxPct(d, 3, jl, jh), s.distH3Pct), ResultsViewMarks.marked(h45, s.distH45Pct),
+                        if (dw.isEmpty()) (if (dn.isEmpty()) "No" else "No (H2 note)") else dw.joinToString { "H${it.k}" } + (if (dn.isEmpty()) "" else " (H2 note)"))
                 },
                 numeric = setOf(1, 2, 3),
             )
@@ -170,17 +172,17 @@ class ResultsView(private val ui: Ui, private val onVolume: (() -> Unit)? = null
         volumeBtn?.visibility = if (s != null && positions.isNotEmpty()) View.VISIBLE else View.GONE
         if (s != null) {
             qualCaption.text = "Frequency ranges where the data is noisy or distorted, per spot. Amber: SNR under ${Fmt.withUnit(SnrCheck.WARN_DB.toInt().toString(), "dB")}, or a harmonic over its limit " +
-                "(H2 ${Fmt.pctU(s.distH2Pct)}, H3 ${Fmt.pctU(s.distH3Pct)}, H4 and H5 ${Fmt.pctU(s.distH45Pct)}). Red: SNR under ${Fmt.withUnit("10", "dB")}. " +
+                "(H2 ${Fmt.pctU(s.distH2Pct)}, H3 ${Fmt.pctU(s.distH3Pct)}, H4 and H5 ${Fmt.pctU(s.distH45Pct)}). Red: SNR under ${Fmt.withUnit("10", "dB")}. No color: a note (bass H2 over its limit; normal at this level). " +
                 "Worst value: lowest SNR, or highest harmonic as % of the fundamental (counted where it is above the noise)."
             ui.within(qualBox) {
                 positions.forEachIndexed { i, p ->
                     ui.caption(p.name + (if (i in excludedSpots) "${Fmt.NB}(excluded)" else "")).apply { textSize = 14f; setTextColor(pal.text) }
-                    val rs = SpotQuality.ranges(p, s.distortionLimits, s.highPass)
+                    val rs = SpotQuality.ranges(p, s.distortionLimits, s.highPass, includeNotes = true)
                     ui.table().set(
                         listOf("Frequency range${Fmt.NB}(Hz)", "Problem", "Worst value", "Limit"),
                         rs.map { r -> listOf(rangeCell(r), r.problem, if (r.isSnr) Fmt.dbU(r.worst) else Fmt.pctU(r.worst), if (r.isSnr) Fmt.dbU(r.limit) else Fmt.pctU(r.limit)) },
                         numeric = setOf(2, 3), empty = "No range is noisy or over a distortion limit.",
-                        rowBg = rs.mapIndexed { n, r -> n to (if (r.red) pal.errBg else pal.warnBg) }.toMap(),
+                        rowBg = rs.mapIndexedNotNull { n, r -> if (r.note) null else n to (if (r.red) pal.errBg else pal.warnBg) }.toMap(),
                     )
                 }
             }
@@ -321,4 +323,8 @@ class ResultsView(private val ui: Ui, private val onVolume: (() -> Unit)? = null
 /** The table cell for a harmonic's highest level: its percent, with " !" when it is over [limitPct] (the caption says what "!" means). */
 object ResultsViewMarks {
     fun marked(v: Double?, limitPct: Double): String = if (v == null) "—" else Fmt.pct(v) + if (v > limitPct) " !" else ""
+
+    /** H2 (rule 2): "!" only when it is a warning; "note" when it is over its limit but only a note; bass H2 under 10 % is not a fault. */
+    fun markedH2(v: Double?, limitPct: Double, warns: Boolean, note: Boolean): String =
+        if (v == null) "—" else Fmt.pct(v) + if (warns) " !" else if (note) " note" else ""
 }

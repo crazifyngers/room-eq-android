@@ -9,6 +9,7 @@ import app.roomeq.android.core.analysis.Fft
 import app.roomeq.android.core.analysis.Deconvolve
 import app.roomeq.android.core.analysis.ReferenceHit
 import app.roomeq.android.core.analysis.TimingReference
+import app.roomeq.android.core.analysis.Distortion
 import app.roomeq.android.core.analysis.DistortionResult
 import app.roomeq.android.core.analysis.LogGrid
 import app.roomeq.android.core.analysis.MicCal
@@ -1110,7 +1111,7 @@ class MeasurementEngine(
             name, isMlp, MeasureMode.SWEEP_SPOTS, spot.response, caps.map { it.result.response }, spot, warnings,
             toDb(caps.maxOf { it.result.peakAbs }), clipped, caps.map { it.noiseRmsDbfs }.average(),
             caps.map { it.signalRmsDbfs }.average(), caps.map { it.latencyMs }.average().toLong(),
-            distortion = dist, silences = caps.mapNotNull { it.silence }, quietSweep = quiet?.result?.response, compression = comp,
+            distortion = dist, silences = caps.mapNotNull { it.silence }, quietSweep = quiet?.result?.response, quietDistortion = quiet?.distortion?.let { Distortion.h2Only(it) }, compression = comp,
             preRollSec = PRE_ROLL_SEC, repeatSweep = repeat?.result?.response, analysisMs = ms, timing = timing, highPass = sessionHighPass, otherEq = sessionOtherEq,
         )
     }

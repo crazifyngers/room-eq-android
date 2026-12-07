@@ -78,6 +78,8 @@ object SessionFile {
     fun encode(s: SavedSession): String = noNonFinite(buildJsonObject {
         s.syncTree()
         put("format", FORMAT)
+        // v0.3.7: the distortion judging rule in force when this was saved (the file is judged again with the current rule on opening)
+        put("distortion_rule", app.roomeq.android.core.analysis.Distortion.RULE_VERSION)
         put("id", s.id); put("created_ms", s.createdAtMs); put("updated_ms", s.updatedAtMs)
         put("app", s.appVersion); s.appVersionCode?.let { put("app_version_code", it) }
         put("player_id", s.playerId); put("speaker", s.speakerName); put("volume", s.volumeText)
@@ -256,6 +258,10 @@ object SessionFile {
             put("f", packDoubles(d.freqHz)); put("fund", packDoubles(d.fundamentalDb))
             put("harm", JsonArray(d.harmonicDb.map { JsonPrimitive(packDoubles(it)) })); put("noise", JsonArray(d.noiseDb.map { JsonPrimitive(packDoubles(it)) }))
         }) }
+        p.quietDistortion?.let { d -> put("distortion_quiet", buildJsonObject {
+            put("f", packDoubles(d.freqHz)); put("fund", packDoubles(d.fundamentalDb))
+            put("harm", JsonArray(d.harmonicDb.take(1).map { JsonPrimitive(packDoubles(it)) })); put("noise", JsonArray(d.noiseDb.take(1).map { JsonPrimitive(packDoubles(it)) }))
+        }) }
         if (p.silences.isNotEmpty()) put("silences", buildJsonArray { p.silences.forEach { x -> add(buildJsonObject { put("s", x.seconds); x.noiseFloorDb?.let { put("nf", packDoubles(it)) } }) } })
         if (p.analysisMs.isNotEmpty()) put("analysis_ms", buildJsonObject { p.analysisMs.forEach { (k, v) -> put(k, v) } })
         // v0.2.7 (additive): how each sweep was placed (timing reference + clock offset, or sound level)
@@ -266,8 +272,9 @@ object SessionFile {
 
     /** The ranges of [SpotQuality.ranges] as {lo_hz, hi_hz, kind (snr|h2|h3|h45), worst (dB for snr, % else), limit}, values to 1 decimal. */
     fun qualityJson(p: PositionResult, limits: DistortionLimits, highPass: app.roomeq.android.ma.HighPass? = null): JsonArray = buildJsonArray {
-        SpotQuality.ranges(p, limits, highPass).forEach { r -> add(buildJsonObject {
+        SpotQuality.ranges(p, limits, highPass, includeNotes = true).forEach { r -> add(buildJsonObject {
             put("lo_hz", r1(r.loHz)); put("hi_hz", r1(r.hiHz)); put("kind", r.kind); put("worst", r1(r.worst)); put("limit", r1(r.limit))
+            if (r.note) put("note", true)
         }) }
     }
 
@@ -395,7 +402,7 @@ object SessionFile {
             null -> throw SessionFileException("This is not a Room EQ session file (no \"format\" field).")
             else -> throw SessionFileException("Unknown session format \"$fmt\" (this app reads $FORMAT). Update the app, or measure again.")
         }
-        return try { read(o, fmt!!).also { it.readFormat = fmt!! } } catch (e: SessionFileException) { throw e } catch (e: Exception) {
+        return try { read(o, fmt!!).also { it.readFormat = fmt!!; it.savedDistortionRule = (o["distortion_rule"] as? JsonPrimitive)?.intOrNull ?: 1 } } catch (e: SessionFileException) { throw e } catch (e: Exception) {
             throw SessionFileException("The session file is damaged or incomplete: ${e.javaClass.simpleName}: ${e.message}")
         }
     }
@@ -632,6 +639,12 @@ object SessionFile {
             o["sweeps"]!!.jsonArray.map { readResponse(it.jsonObject) }, spot, o.strList("warnings"),
             o.dbl("peak_dbfs"), o.int("clipped"), o.dbl("noise_rms_dbfs"), o.dbl("signal_rms_dbfs"), (o["latency_ms"] as? JsonPrimitive)?.longOrNull,
             distortion = (o["distortion"] as? JsonObject)?.let { d ->
+                DistortionResult(
+                    unpackDoubles(d.str("f")!!), unpackDoubles(d.str("fund")!!),
+                    d["harm"]!!.jsonArray.map { unpackDoubles(it.jsonPrimitive.content) }, d["noise"]!!.jsonArray.map { unpackDoubles(it.jsonPrimitive.content) },
+                )
+            },
+            quietDistortion = (o["distortion_quiet"] as? JsonObject)?.let { d ->
                 DistortionResult(
                     unpackDoubles(d.str("f")!!), unpackDoubles(d.str("fund")!!),
                     d["harm"]!!.jsonArray.map { unpackDoubles(it.jsonPrimitive.content) }, d["noise"]!!.jsonArray.map { unpackDoubles(it.jsonPrimitive.content) },

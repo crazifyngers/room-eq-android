@@ -267,19 +267,19 @@ class ExportFixesTest {
     fun `ranges follow the limits and are written to the file and the log line with one decimal`() {
         val p = raw.positions[0]
         val loose = SpotQuality.ranges(p, DistortionLimits(30.0, 30.0, 30.0))
-        val tight = SpotQuality.ranges(p, DistortionLimits(0.5, 0.2, 0.1))
+        val tight = SpotQuality.ranges(p, DistortionLimits(0.5, 0.2, 0.1), includeNotes = true)
         assertTrue(loose.count { it.kind != "snr" } < tight.count { it.kind != "snr" })
         val q = SessionFile.qualityJson(p, raw.settings.distortionLimits)
-        assertEquals(SpotQuality.ranges(p, raw.settings.distortionLimits, raw.settings.highPass).size, q.size)
-        q.forEach { assertEquals(setOf("lo_hz", "hi_hz", "kind", "worst", "limit"), it.jsonObject.keys) }
+        assertEquals(SpotQuality.ranges(p, raw.settings.distortionLimits, raw.settings.highPass, includeNotes = true).size, q.size)
+        q.forEach { assertEquals(setOf("lo_hz", "hi_hz", "kind", "worst", "limit"), it.jsonObject.keys - "note") }
         val ownRanges = SpotQuality.ranges(p, raw.settings.distortionLimits)
         val line = SpotQuality.rangesLine(p.name, ownRanges) ?: "Spot 1 (MLP): measurement quality: "   // v0.3.3: this spot has none under its own limits
         val lineTight = SpotQuality.rangesLine(p.name, tight)!!
         assertTrue(line.startsWith("Spot 1 (MLP): measurement quality: "), line)
-        assertTrue(Regex("H2 distortion \\d+\\.\\d.to.\\d+\\.\\d.Hz \\(worst \\d+\\.\\d.%, limit 0\\.5.%\\)").containsMatchIn(lineTight), lineTight)
+        assertTrue(Regex("H2 (distortion|note \\(normal at this level\\)) \\d+\\.\\d.to.\\d+\\.\\d.Hz \\(worst \\d+\\.\\d.%, limit 0\\.5.%\\)").containsMatchIn(lineTight), lineTight)
         // the file records the same ranges
         val back = Json.parseToJsonElement(SessionFile.encode(raw)).jsonObject["root"]!!.jsonObject["positions"]!!.jsonArray[0].jsonObject["quality"]!!.jsonArray
-        assertEquals(SpotQuality.ranges(p, raw.settings.distortionLimits).size, back.size)
+        assertEquals(SpotQuality.ranges(p, raw.settings.distortionLimits, includeNotes = true).size, back.size)
         // a file read and written again keeps the format name and its other keys
         assertEquals(SessionFile.FORMAT, Json.parseToJsonElement(SessionFile.encode(raw)).jsonObject["format"]!!.jsonPrimitive.content)
     }

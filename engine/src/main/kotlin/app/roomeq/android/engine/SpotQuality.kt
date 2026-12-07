@@ -6,6 +6,7 @@ import app.roomeq.android.core.analysis.CompressionStatus
 import app.roomeq.android.core.analysis.Distortion
 import app.roomeq.android.core.analysis.DistortionLimits
 import app.roomeq.android.core.analysis.DistortionResult
+import app.roomeq.android.core.analysis.DistortionNote
 import app.roomeq.android.core.analysis.DistortionWarning
 import app.roomeq.android.core.analysis.FreqRun
 import app.roomeq.android.core.analysis.SnrCheck
@@ -41,6 +42,8 @@ object SpotQuality {
         /** Per-frequency SNR spans under 20 dB inside the fit range. */
         val lowSnr: List<FreqRun>,
         val distortionWarnings: List<DistortionWarning>,
+        /** Rule 2 (v0.3.7): bass H2 over its limit that is not a warning. Information only: never part of [lines] hint or [headroom]. */
+        val distortionNotes: List<DistortionNote> = emptyList(),
         /** The compression warning (first spot), or null. */
         val compressionWarning: String?,
         /** Which way to move the volume and roughly by how much, from the measured margins; null without an SNR. */
@@ -67,10 +70,10 @@ object SpotQuality {
      * [worst] is the lowest SNR (dB) or the highest harmonic level (% of the fundamental); [limit] the matching limit (the red SNR
      * limit 10 dB when [red], else 20 dB; the harmonic limit in %). Nothing here changes the fit.
      */
-    class QualityRange(val loHz: Double, val hiHz: Double, val kind: String, val worst: Double, val limit: Double, val red: Boolean) {
+    class QualityRange(val loHz: Double, val hiHz: Double, val kind: String, val worst: Double, val limit: Double, val red: Boolean, val note: Boolean = false) {
         val isSnr: Boolean get() = kind == "snr"
         /** "Low SNR", "Very low SNR", "H2 distortion" ... */
-        val problem: String get() = when (kind) { "snr" -> if (red) "Very low SNR" else "Low SNR"; "h2" -> "H2 distortion"; "h3" -> "H3 distortion"; else -> "H4/H5 distortion" }
+        val problem: String get() = when (kind) { "snr" -> if (red) "Very low SNR" else "Low SNR"; "h2" -> if (note) "H2 note (normal at this level)" else "H2 distortion"; "h3" -> "H3 distortion"; else -> "H4/H5 distortion" }
         fun overlaps(lo: Double, hi: Double) = hiHz >= lo && loHz <= hi
     }
 
@@ -82,7 +85,7 @@ object SpotQuality {
      * equal starts). SNR is the spot's own per-frequency SNR; distortion counts only where the harmonic is reported (at least
      * [Distortion.BELOW_NOISE_MARGIN_DB] above its noise), the same rule as the warnings.
      */
-    fun ranges(p: PositionResult, limits: DistortionLimits, highPass: app.roomeq.android.ma.HighPass? = null): List<QualityRange> {
+    fun ranges(p: PositionResult, limits: DistortionLimits, highPass: app.roomeq.android.ma.HighPass? = null, includeNotes: Boolean = false): List<QualityRange> {
         val out = ArrayList<QualityRange>()
         p.response.snrDb?.let { snr ->
             val f = p.response.freqHz
@@ -96,18 +99,22 @@ object SpotQuality {
         p.distortion?.let { d ->
             // v0.2.8: only inside the speaker's usable range, against the 1-octave smoothed fundamental, and only runs of >= 1/3 octave
             val u = usableRange(p)
-            fun add(kind: String, ks: List<Int>, limitPct: Double) {
+            val h2v = if (d.maxHarmonic >= 2) Distortion.verdicts(d, 2, limits, p.quietDistortion) else null
+            fun add(kind: String, ks: List<Int>, limitPct: Double, want: ((Int) -> Boolean)? = null, note: Boolean = false) {
                 val judged = ks.filter { it <= d.maxHarmonic }.map { d.judgedRelativeDb(it) }
                 val pct = DoubleArray(d.freqHz.size) { i ->
                     if (u != null && !u.contains(d.freqHz[i])) Double.NaN
                     else judged.map { it[i] }.filter { it.isFinite() }.maxOrNull()?.let { DistortionResult.percent(it) } ?: Double.NaN
                 }
-                merge(d.freqHz, BooleanArray(pct.size) { pct[it].isFinite() && pct[it] > limitPct }, Distortion.RUN_GAP_OCTAVES)
+                merge(d.freqHz, BooleanArray(pct.size) { pct[it].isFinite() && pct[it] > limitPct && (want == null || want(it)) }, Distortion.RUN_GAP_OCTAVES)
                     .filter { (a, b) -> kotlin.math.log2(d.freqHz[b] / d.freqHz[a]) >= Distortion.RUN_OCTAVES - 1e-9 }.forEach { (a, b) ->
-                    out += QualityRange(d.freqHz[a], d.freqHz[b], kind, (a..b).filter { pct[it].isFinite() }.maxOf { pct[it] }, limitPct, false)
+                    out += QualityRange(d.freqHz[a], d.freqHz[b], kind, (a..b).filter { pct[it].isFinite() && (want == null || want(it)) }.maxOf { pct[it] }, limitPct, false, note)
                 }
             }
-            add("h2", listOf(2), limits.h2Pct); add("h3", listOf(3), limits.h3Pct); add("h45", listOf(4, 5), limits.h45Pct)
+            // rule 2: bass H2 over its limit is a warning only over 10 % or when it rises sharply with level; otherwise a note
+            add("h2", listOf(2), limits.h2Pct, want = { h2v != null && h2v[it] == Distortion.Verdict.WARN })
+            if (includeNotes) add("h2", listOf(2), limits.h2Pct, want = { h2v != null && h2v[it] == Distortion.Verdict.NOTE }, note = true)
+            add("h3", listOf(3), limits.h3Pct); add("h45", listOf(4, 5), limits.h45Pct)
         }
         val order = listOf("snr", "h2", "h3", "h45")
         return out.sortedWith(compareBy({ it.loHz }, { order.indexOf(it.kind) }))
@@ -182,8 +189,9 @@ object SpotQuality {
         val dist = p.distortion
         val usable = usableRange(p)
         val (jlo, jhi) = judgedRange(p, rangeHz)
-        val dw = dist?.let { Distortion.warnings(it, limits, jlo, jhi) } ?: emptyList()
-        val head = dist?.let { Distortion.headroomDb(it, limits, jlo, jhi) }
+        val dw = dist?.let { Distortion.warnings(it, limits, jlo, jhi, p.quietDistortion) } ?: emptyList()
+        val dn = dist?.let { Distortion.notes(it, limits, jlo, jhi, p.quietDistortion) } ?: emptyList()
+        val head = dist?.let { Distortion.headroomDb(it, limits, jlo, jhi, p.quietDistortion) }
         val comp = p.compression?.takeIf { it.fired }?.let { c ->
             "$speaker compresses at this volume: ${c.worstDropText() ?: "its response dropped by ${DisplayFmt.db(c.maxAbsDb)} at ${hz(c.atHz)}"}, between the normal sweep and the one ${DisplayFmt.dbWhole(c.stepDb)} quieter. Turn the volume down and measure again."
         }
@@ -194,7 +202,8 @@ object SpotQuality {
             lines += "Room noise: the test sound is less than ${DisplayFmt.dbWhole(SnrCheck.WARN_DB)} above the noise at $where."
         }
         for (w in dw) {
-            lines += "${harmonicName(w.k)} distortion is over its ${DisplayFmt.pct(w.limitPct, trim = true)} limit at ${SnrCheck.span(w.fromHz, w.toHz)} (up to ${DisplayFmt.pct(w.maxPct)} at ${hz(w.atHz)})."
+            lines += if (w.risesWithLevel) "${harmonicName(w.k)} rises sharply with level at ${SnrCheck.span(w.fromHz, w.toHz)}: up to ${DisplayFmt.pct(w.maxPct)} at ${hz(w.atHz)}, more than double its level on the sweep ${DisplayFmt.dbWhole(p.compression?.stepDb ?: 6.0)} quieter."
+            else "${harmonicName(w.k)} distortion is over its ${DisplayFmt.pct(w.limitPct, trim = true)} limit at ${SnrCheck.span(w.fromHz, w.toHz)} (up to ${DisplayFmt.pct(w.maxPct)} at ${hz(w.atHz)})."
         }
         comp?.let { lines += it }
         // v0.2.7: two sweeps at one level with the mic held still differed by more than 1 dB, so the check says nothing either way
@@ -210,9 +219,13 @@ object SpotQuality {
         }
         if (comp != null) summary += "$speaker compresses at this volume (see the compression table). Turn the volume down and measure again."
         if (shaky != null) summary += "${CompressionResult.NOT_RELIABLE_TEXT} (see the compression table)."
-        return Report(runs, dw, comp, adv?.sentences?.joinToString(" "), lines, head, if (adv == null || adv.fine) emptyList() else adv.sentences, summary,
+        return Report(runs, dw, dn, comp, adv?.sentences?.joinToString(" "), lines, head, if (adv == null || adv.fine) emptyList() else adv.sentences, summary,
             if (adv == null || adv.fine) emptyList() else adv.screen, usable, jlo, jhi)
     }
+
+    /** The note for bass H2 over its limit (not a warning): plain wording, never a volume command. */
+    fun noteText(n: DistortionNote): String =
+        "H2 up to ${DisplayFmt.pct(n.maxPct)} at ${hz(n.atHz)}: normal at this level and mostly inaudible. Lower the volume if you want a cleaner measurement."
 
     /** "Second harmonic (H2)" ... for the distortion lines; H4 and H5 are spelled out too. */
     fun harmonicName(k: Int): String = when (k) {
