@@ -29,7 +29,7 @@ class ShellKitTest {
         val card = ui.rowCard()
         card.row("Spot 1 · main seat", "3 sweeps", "✓", valueTone = Tone.OK) { tapped = "spot1" }
         card.row("Spot 3", "3 sweeps · SNR low 22-26 Hz", "!", valueTone = Tone.WARN) { tapped = "spot3" }
-        card.row("Harman 2013", "Fit: 9 filters · 1.83 dB", pill = "On speaker", onClick = { tapped = "h1" })
+        card.row("Harman", "Fit: 9 filters · 1.83 dB", pill = "On speaker", onClick = { tapped = "h1" })
         card.row("Refine pass 2", "3 spots with this EQ on · 7 filters · 1.21 dB", indent = 1, onClick = { tapped = "h2" })
         card.row("+ Add a curve", "Fits the same sweeps to another target", titleColor = ui.pal.accent, onClick = {})
         ui.chips().set(listOf("All spots", "Spot 1", "Spot 2", "Spot 3"), 0) { tapped = "chip$it" }

@@ -1442,7 +1442,7 @@ class SessionActivity : Activity() {
     private fun remainingOff(): List<app.roomeq.android.ma.SwitchedOffFilter> {
         val st = otherEqState() ?: return emptyList()
         val live = liveOtherEq
-        return st.switchedOff.filter { sw -> live == null || live.none { it.type == sw.type && it.hash == sw.hash && it.enabled } }
+        return st.switchedOff.filter { sw -> live == null || live.any { it.type == sw.type && it.hash == sw.hash && !it.enabled } }
     }
 
     private fun otherEqLine(): String? {
@@ -1467,6 +1467,7 @@ class SessionActivity : Activity() {
             otherEq = when { st == null -> null; st.mode == OtherEqMode.KEEP -> st.kept.size.takeIf { it > 0 }?.let { "Other EQ (${Fmt.count(it, "filter")})" }; else -> off.size.takeIf { it > 0 }?.let { "Other EQ (${Fmt.count(it, "filter")})" } },
             otherEqState = if (st?.mode == OtherEqMode.KEEP) "kept" else "off",
             limiterState = if (st?.activeChain?.any { it.contains("limiter", ignoreCase = true) } == true) "kept" else null,
+            removes = off.map { it.description },
         )
     }
 
@@ -1545,7 +1546,20 @@ class SessionActivity : Activity() {
 
     private fun optionName(f: StoredFit) = f.params.settings.let { SessionMath.optionText(f.option, f.bands.size, it.peakAllowDb, it.peakAllowGoal) }
 
+    /**
+     * v0.3.6: Apply also saves the speaker's preset "<speaker> - req - <curve>". When one with that name exists the user is asked first
+     * ([Ui.confirmOverwrite]): Overwrite goes on and replaces it; Cancel aborts the whole Apply, so the speaker and its presets stay as they are.
+     */
     private fun applyNode(nodeId: String, key: String) {
+        val s = session ?: return
+        val curve = s.curveOf(nodeId)?.let { s.displayName(it) } ?: run { applyNodeChecked(nodeId, key); return }
+        ui.run("Checking $speaker's presets", { AppState.dspService().findPreset(speaker, curve) }, retry = { applyNode(nodeId, key) }) { existing ->
+            if (existing == null) applyNodeChecked(nodeId, key)
+            else ui.confirmOverwrite("Overwrite the preset?", "A preset named ${existing.name} already exists on this speaker. Overwrite it?") { applyNodeChecked(nodeId, key) }
+        }
+    }
+
+    private fun applyNodeChecked(nodeId: String, key: String) {
         val s = session ?: return
         val f = s.chosenFit(nodeId) ?: run { ui.toast("Fit first."); return }
         val sf = fitForKey(f, key)
@@ -1577,14 +1591,18 @@ class SessionActivity : Activity() {
         val eq = if (f.right != null) f.eqFor(sf.option.ifEmpty { f.option }) else AppEq(sf.bands)
         ui.run("Applying to $speaker", {
             staleNote?.let { recorder?.event(SavedSession.EVENT_STALE, f.id, it) }
-            ApplyFlow.apply(AppState.connection, AppState.dspService(), AppState.editor, playerId, speaker, eq, "apply $curveName (${if (fromSaved) "saved session" else sf.kind.name.lowercase()})", f.params.settings.eqRateHz, conditions)
+            ApplyFlow.apply(AppState.connection, AppState.dspService(), AppState.editor, playerId, speaker, eq, "apply $curveName (${if (fromSaved) "saved session" else sf.kind.name.lowercase()})", f.params.settings.eqRateHz, conditions,
+                remove = remainingOff(), presetCurve = curveName)
         }, failed = { e -> if (e !is MeasurementCancelled) settleAfterFailedApply(eq) }) { rb ->
             applied = true
             val optKey = SessionMath.appliedOption(sf.kind, sf.option)
             val detail = SessionMath.appliedDetail(SessionMath.appliedLabel(sf.kind, optionName(sf)), rb.stored.size, rb.filterIndex + 1, rb.maxSummedDb, s.isReapply(f.id, optKey))
             log.add(detail)
             recorder?.event(SavedSession.EVENT_APPLY, f.id, detail, optKey)
-            ui.status("Applied to $speaker and read back: ${Fmt.count(rb.stored.size, "band")} in filter ${rb.filterIndex + 1} of the chain, highest combined boost ${Fmt.dbSignedU(rb.maxSummedDb)}.")
+            val extra = (if (rb.removed.isNotEmpty()) " Removed ${Fmt.count(rb.removed.size, "other EQ filter")} this app had switched off." else "") +
+                (rb.preset?.let { " Preset \"${it.name}\" saved." } ?: rb.presetError?.let { " The preset was NOT saved: $it" } ?: "")
+            rb.preset?.let { p -> recorder?.event(SavedSession.EVENT_PRESET, f.id, "preset \"${p.name}\" (id ${p.presetId})") }
+            ui.status("Applied to $speaker and read back: ${Fmt.count(rb.stored.size, "band")} in filter ${rb.filterIndex + 1} of the chain, highest combined boost ${Fmt.dbSignedU(rb.maxSummedDb)}.$extra", if (rb.presetError != null) Tone.WARN else Tone.OK)
             render(); readLiveDsp(force = true)
         }
     }
@@ -1601,13 +1619,18 @@ class SessionActivity : Activity() {
 
     private fun savePreset(nodeId: String) {
         val s = session ?: return
-        val curve = s.curveOf(nodeId)?.name ?: return
-        ui.confirm("Save preset?", "Saves $speaker's whole current sound-processing chain (with this app's EQ on) as the Music Assistant preset \"${DspEditor.presetName(speaker, curve)}\". An existing preset with that name is updated.", "Save") {
+        val curve = s.curveOf(nodeId)?.let { s.displayName(it) } ?: return
+        fun go() {
             ui.run("Saving the preset", { AppState.dspService().savePreset(playerId, speaker, curve) }) { p ->
                 ui.status(if (p == null) "This app has no EQ on $speaker yet: apply a fit first." else "Preset saved: \"${p.name}\" (id ${p.presetId}).", if (p == null) Tone.WARN else Tone.OK)
                 log.add("preset ${p?.name}")
                 if (p != null) recorder?.event(SavedSession.EVENT_PRESET, s.chosenFit(nodeId)?.id, "preset \"${p.name}\" (id ${p.presetId})")
             }
+        }
+        // the preset is read first: with a same-named one the user is asked (Cancel is the filled default)
+        ui.run("Checking $speaker's presets", { AppState.dspService().findPreset(speaker, curve) }) { existing ->
+            if (existing == null) ui.confirm("Save preset?", "Saves $speaker's whole current sound-processing chain (with this app's EQ on) as the Music Assistant preset \"${DspEditor.presetName(speaker, curve)}\".", "Save") { go() }
+            else ui.confirmOverwrite("Overwrite the preset?", "A preset named ${existing.name} already exists on this speaker. Overwrite it?") { go() }
         }
     }
 

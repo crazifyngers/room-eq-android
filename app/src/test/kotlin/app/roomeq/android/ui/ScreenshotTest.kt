@@ -547,7 +547,7 @@ internal object Fake {
     }.timeInMillis
 
     fun summaries(): List<SessionSummary> = listOf(
-        SessionSummary("s3", at(18, 58, 47), at(19, 10, 0), "Living Room", "up_living", MeasureKind.RAW, SessionStatus.ENDED, 3, "Harman 2013", true, 2, "v0.2.6", appliedOption = SessionMath.OPTION_TIGHT, appliedLabel = "Fewest filters, peaks within 1.0 dB (7 filters)"),
+        SessionSummary("s3", at(18, 58, 47), at(19, 10, 0), "Living Room", "up_living", MeasureKind.RAW, SessionStatus.ENDED, 3, "Harman", true, 2, "v0.2.6", appliedOption = SessionMath.OPTION_TIGHT, appliedLabel = "Fewest filters, peaks within 1.0 dB (7 filters)"),
         SessionSummary("s2", at(7, 12, 5), at(7, 30, 0), "Living Room", "up_living_room", MeasureKind.REFINE, SessionStatus.ENDED, 4, "Flat", true, 1, "v0.2.5", appliedOption = "best"),
         SessionSummary("s1", at(21, 4, 0, 2), at(21, 9, 0, 2), "Speaker 1", "up_speaker_1", MeasureKind.RAW, SessionStatus.IN_PROGRESS, 1, "Room curve", false, 0, "v0.2.5"),
     )

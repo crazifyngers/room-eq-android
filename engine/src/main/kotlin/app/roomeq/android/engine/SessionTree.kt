@@ -180,7 +180,7 @@ fun SavedSession.renameCurve(curveId: String, name: String?) {
 
 /**
  * v0.3.1: the name a curve is shown with. The user's name when set; else the target's name, and when other curves of this session have the same
- * target name, " · " plus each fit setting that differs among them with this curve's value ("Harman 2013 · boost 5 dB"); when none differs, " · 2",
+ * target name, " · " plus each fit setting that differs among them with this curve's value ("Harman · boost 5 dB"); when none differs, " · 2",
  * " · 3" ... by the order they were added (the first keeps the plain name).
  */
 fun SavedSession.displayName(c: Curve): String {

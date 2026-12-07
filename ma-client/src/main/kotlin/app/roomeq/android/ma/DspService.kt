@@ -91,22 +91,36 @@ class DspService(
     ) : this(MaConnection.fixed(client), editor, snapshots, clock, {})
 
     /** Insert or replace our filter, leave the rest. Refuses grouped players. */
-    fun applyCorrection(playerId: String, ours: OurEq, label: String = "apply correction"): ApplyResult {
+    fun applyCorrection(playerId: String, ours: OurEq, label: String = "apply correction", remove: List<SwitchedOffFilter> = emptyList()): ApplyResult {
         conn.player(playerId).requireUngrouped()
         val live = conn.getDsp(playerId)
-        val edit = editor.withOurs(playerId, live, ours)
-        return write(playerId, live, edit, label)
+        val (base, gone) = editor.withoutFilters(playerId, live, remove)
+        return write(playerId, live, withRemoved(editor.withOurs(playerId, base, ours), live, gone), label)
     }
+
+    /** [edit] was built on [base] (= [live] minus [gone]): it now reads as an edit of [live], with the removal counted as a change. */
+    private fun withRemoved(edit: DspEdit, live: JsonObject, gone: List<SwitchedOffFilter>) =
+        if (gone.isEmpty()) edit else edit.copy(previous = live, changed = true, removed = gone)
 
     /**
      * v0.3.1: [applyCorrection] that also sets the app's high-pass to [hp] and the speaker's other EQ to [otherEq] (the session's
      * conditions), in ONE write with one undo entry ([DspEditor.withOursAndSetup]).
      */
-    fun applyCorrectionWithConditions(playerId: String, ours: OurEq, hp: HighPass?, otherEq: OtherEqMode, label: String = "apply correction"): ApplyResult {
+    fun applyCorrectionWithConditions(playerId: String, ours: OurEq, hp: HighPass?, otherEq: OtherEqMode, label: String = "apply correction", remove: List<SwitchedOffFilter> = emptyList()): ApplyResult {
         conn.player(playerId).requireUngrouped()
         val live = conn.getDsp(playerId)
-        val edit = editor.withOursAndSetup(playerId, live, ours, hp, otherEq)
-        return write(playerId, live, edit, label)
+        val (base, gone) = editor.withoutFilters(playerId, live, remove)
+        return write(playerId, live, withRemoved(editor.withOursAndSetup(playerId, base, ours, hp, otherEq), live, gone), label)
+    }
+
+    /** What Apply would delete from the speaker now: the filters of [wanted] that are still there and still switched off. Read-only. */
+    fun plannedRemoval(playerId: String, wanted: List<SwitchedOffFilter>): List<SwitchedOffFilter> =
+        editor.withoutFilters(playerId, conn.getDsp(playerId), wanted).second
+
+    /** The preset named "<speaker> - req - <curve>" if there is one (config/dsp_presets/get). Read-only. */
+    fun findPreset(speaker: String, curve: String): MaDspPreset? {
+        val name = DspEditor.presetName(speaker, curve)
+        return conn.getPresets().firstOrNull { it.name == name }
     }
 
     /**
@@ -204,7 +218,7 @@ class DspService(
     }
 
     /**
-     * Save the current full chain (our filter on) as preset "<speaker> - <curve>". An existing preset with that name is updated
+     * Save the current full chain (our filter on) as preset "<speaker> - req - <curve>". An existing preset with that name is updated
      * in place (same id) so names do not pile up. Returns null when our filter is not in the chain.
      */
     fun savePreset(playerId: String, speaker: String, curve: String): MaDspPreset? {

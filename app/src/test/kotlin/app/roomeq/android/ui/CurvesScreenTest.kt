@@ -100,11 +100,41 @@ class CurvesScreenTest {
         settingsChanged = { id, s -> log += "settings:$id:${s.maxFilters}" }, renameCurve = { id, n -> log += "rename:$id:$n" }, deleteCurve = { log += "delete-curve:$it" }, deletePass = { log += "delete-pass:$it" },
     )
 
-    private fun state(w: World, canUndo: Boolean = true, reenable: Boolean = true, fitting: String? = null, fittingNode: String? = null, block: RefineBlock? = null, shown: Map<String, String> = emptyMap(), outcomes: Map<String, FitOutcome> = w.outcomes) = CurvesState(
+    private fun state(w: World, canUndo: Boolean = true, reenable: Boolean = true, fitting: String? = null, fittingNode: String? = null, block: RefineBlock? = null, shown: Map<String, String> = emptyMap(), outcomes: Map<String, FitOutcome> = w.outcomes, facts: ApplyFacts = ApplyFacts("30 Hz 24 dB", "kept", "Parametric EQ (user)", "off", "kept")) = CurvesState(
         w.s, "Living Room", outcome = { outcomes[it] }, shownOption = { shown[it] }, fitProgressText = fitting, fittingNodeId = fittingNode, canUndo = canUndo, reenableOffered = reenable,
         otherEqLine = "Other EQ: switched off (1 filter) · limiter kept", highPassNote = "30 Hz high-pass", refineBlock = block,
-        applyFacts = { ApplyFacts("30 Hz 24 dB", "kept", "Parametric EQ (user)", "off", "kept") },
+        applyFacts = { facts },
     )
+
+    private val removing = ApplyFacts("30 Hz 24 dB", "kept", "Parametric EQ (user)", "off", "kept",
+        removes = listOf("Parametric EQ, 3 bands (user)", "Tone control: bass +2 dB, treble -1 dB"))
+
+    @Test @Config(qualifiers = "w412dp-h915dp-notnight-420dpi") fun `the apply sheet lists the filters it removes and says Undo brings them back`() {
+        val w = world(); val r = rig(); r.screen.bind(state(w, facts = removing), actions(r.log)); r.screen.openNode("curve-2")
+        val sh = r.screen.applySheet("curve-2")
+        val t = texts(sh.root).map { it.replace('\u00A0', ' ') }
+        assertTrue(t.toString(), t.contains("Other EQ removed") && t.contains("2 filters"))
+        assertTrue(t.toString(), t.any { it.contains("Parametric EQ, 3 bands (user)") && it.contains("Tone control") && it.contains("Undo puts them back") })
+        assertFalse("the plain 'stays as it is' other-EQ row is replaced", ShotKit.findAll(sh.root, { it.tag == "apply-row-oeq" }).isNotEmpty())
+        // nothing to remove: no such row
+        val r2 = rig(); r2.screen.bind(state(w), actions(r2.log)); r2.screen.openNode("curve-2")
+        assertTrue(ShotKit.findAll(r2.screen.applySheet("curve-2").root, { it.tag == "apply-row-removed" }).isEmpty())
+    }
+
+    @Test @Config(qualifiers = "w412dp-h915dp-notnight-420dpi") fun `the filter table keeps its Type column when every filter is a peak, and the apply lines name the type`() {
+        val w = world()
+        val st = Fake.settings.copy(allowLowShelf = false, allowHighShelf = false)
+        val o = Retune.fit(w.s, FitParams(st, listOf(0, 1, 2)))
+        assertTrue("all peaks: " + o.bands.map { it.type }, o.bands.isNotEmpty() && o.bands.all { it.type == app.roomeq.android.core.fit.BandType.PEAK })
+        val r = rig(); r.screen.bind(state(w, outcomes = w.outcomes + ("curve-2" to o)), actions(r.log)); r.screen.openNode("curve-2")
+        ShotKit.layout(r.shell.root, r.a.resources.displayMetrics.widthPixels, r.a.resources.displayMetrics.heightPixels)
+        val table = ShotKit.tagged(r.shell.root, "filters")
+        val cells = texts(table).map { it.replace('\u00A0', ' ') }
+        assertEquals(listOf("Type", "Hz", "Gain dB", "Q"), cells.take(4))
+        assertEquals(o.bands.size, cells.drop(4).chunked(4).count { it[0] == "Peak" })
+        // the Apply diff names the type of a peak too
+        assertTrue(app.roomeq.android.ui.ApplyDiff.band(app.roomeq.android.core.fit.Band(app.roomeq.android.core.fit.BandType.PEAK, 63.0, 3.0, 2.0)).startsWith("Peak"))
+    }
 
     private fun bar(r: Rig) = r.shell.bar(listOf(BarItem("setup", "Setup", "⚙"), BarItem("measure", "Measure", "◉", "3"), BarItem("results", "Results", "▤", "1", Tone.WARN),
         BarItem("curves", "Curves", "≋", r.screen.badge()?.first, r.screen.badge()?.second ?: Tone.OK)), "curves") {}
@@ -138,7 +168,7 @@ class CurvesScreenTest {
 
         // sheets
         r = rig(); r.screen.bind(state(w), actions(r.log)); r.screen.openNode("curve-2")
-        sheetShot(r, r.screen.addCurveSheet("B&K 1974"), "add-curve", tag)
+        sheetShot(r, r.screen.addCurveSheet("B&K"), "add-curve", tag)
         r.screen.imported["My room curve"] = "20 -3\n20000 -6\n"
         sheetShot(r, r.screen.addCurveSheet("My room curve"), "add-curve-imported", tag); r.screen.imported.clear()
         sheetShot(r, r.screen.compareSheet(), "compare", tag)
@@ -149,6 +179,9 @@ class CurvesScreenTest {
         r = rig(); r.screen.bind(state(w, block = block), actions(r.log)); r.screen.openNode("curve-2")
         sheetShot(r, r.screen.refineSheet("curve-2"), "refine-blocked", tag)
         sheetShot(r, r.screen.applySheet("curve-2"), "apply", tag)
+        r = rig(); r.screen.bind(state(w, facts = removing), actions(r.log)); r.screen.openNode("curve-2")
+        sheetShot(r, r.screen.applySheet("curve-2"), "apply-removing", tag)
+        r = rig(); r.screen.bind(state(w), actions(r.log)); r.screen.openNode("curve-2")
         sheetShot(r, r.screen.menuSheet("curve-2"), "menu", tag)
         r = rig(); r.screen.bind(state(w, canUndo = false, reenable = false), actions(r.log)); r.screen.openNode("curve-2")
         sheetShot(r, r.screen.menuSheet("curve-2"), "menu-minimal", tag)
@@ -217,14 +250,14 @@ class CurvesScreenTest {
         assertTrue(t.contains("Compare curves")); assertTrue(t.contains("+ Add a curve"))
         // row -> node -> back chip -> tree
         click(r, "node-curve-2"); assertEquals("curve-2", r.screen.openNodeId); assertEquals("node:curve-2", r.log.last())
-        assertTrue(texts(r.shell.root).contains("Harman 2013"))
+        assertTrue(texts(r.shell.root).contains("Harman"))
         assertTrue(texts(r.shell.root).contains("Other EQ: switched off (1 filter) · limiter kept"))
         assertTrue(texts(r.shell.root).any { it.replace('\u00A0', ' ').startsWith("Gray dashed: measured · blue: predicted with this EQ and the 30 Hz high-pass") })
         assertTrue(texts(r.shell.root).map { it.replace('\u00A0', ' ') }.any { Regex("\\d+ filters? · boost up to 3 dB per filter · combined never above 0 dB · listed low to high").matches(it) })
         assertTrue(texts(r.shell.root).contains("Apply to Living Room"))
         click(r, "back"); assertNull(r.screen.openNodeId); assertEquals("node:null", r.log.last())
         // pass node: named under its curve, footer names the curve
-        click(r, "node-curve-2-pass-1"); assertTrue(texts(r.shell.root).contains("Harman 2013 · refine pass 1")); assertTrue(texts(r.shell.root).contains("Apply to Living Room"))
+        click(r, "node-curve-2-pass-1"); assertTrue(texts(r.shell.root).contains("Harman · refine pass 1")); assertTrue(texts(r.shell.root).contains("Apply to Living Room"))
         click(r, "back")
         // seg buttons
         click(r, "node-curve-2")
@@ -282,8 +315,8 @@ class CurvesScreenTest {
         assertFalse(ShotKit.tagged(add.root, "add-curve-confirm").isEnabled)
         val names = tags(add.root) { it.startsWith("opt-") }
         assertEquals(BuiltInTargets.all(48_000.0).map { "opt-${it.name}" } + "opt-import", names.filter { it != "opt-Fake" })
-        clickIn(add, "opt-B&K 1974"); assertTrue(ShotKit.tagged(add.root, "add-curve-confirm").isEnabled)
-        clickIn(add, "add-curve-confirm"); assertEquals("add:B&K 1974:false", r3.log.last())
+        clickIn(add, "opt-B&K"); assertTrue(ShotKit.tagged(add.root, "add-curve-confirm").isEnabled)
+        clickIn(add, "add-curve-confirm"); assertEquals("add:B&K:false", r3.log.last())
         // import: the picker is called, the imported curve then comes back
         click(r3, "add-curve"); clickIn(r3.screen.lastSheet!!, "opt-import"); assertEquals("pick", r3.log.last())
         r3.screen.curveImported("My room curve", "20 -3\n20000 -6\n"); add = r3.screen.lastSheet!!

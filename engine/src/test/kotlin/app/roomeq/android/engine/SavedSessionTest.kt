@@ -12,6 +12,7 @@ import app.roomeq.android.core.fit.EqCurve
 import app.roomeq.android.core.fit.FitConfig
 import app.roomeq.android.core.fit.PeqFitter
 import app.roomeq.android.core.target.BuiltInTargets
+import app.roomeq.android.core.target.LegacyNames
 import app.roomeq.android.core.target.TargetLevel
 import app.roomeq.android.ma.DspEditor
 import app.roomeq.android.ma.DspService
@@ -728,5 +729,27 @@ class SavedSessionTest {
         assertTrue(Regex("Fc ([0-9.]+) Hz").findAll(Retune.show(back, back.fits[0]).apo).map { it.groupValues[1].toDouble() }.toList().let { ascending(it) && it.isNotEmpty() })
         val resaved = SessionFile.encode(back)
         assertEquals(SessionFile.encode(SessionFile.decode(resaved)), resaved)
+    }
+
+    @Test fun `a session saved with the built-in names that had a year loads and saves with the names without it`() {
+        val s = newSession(s = harman)
+        s.events += SessionEvent(1L, SavedSession.EVENT_APPLY, "fit-1", "applied Harman: 7 filters", null)
+        val now = SessionFile.encode(s)
+        assertFalse(now.contains("Harman 2013")); assertTrue(now.contains("\"Harman\""))
+        // what 0.3.5.4 wrote: the same file with the old names
+        val old = now.replace("\"Harman\"", "\"Harman 2013\"").replace("applied Harman:", "applied Harman 2013:")
+        assertTrue(old.contains("Harman 2013"))
+        val back = SessionFile.decode(old)
+        assertEquals("Harman", back.settings.target.name)
+        assertTrue(back.events.any { it.detail == "applied Harman: 7 filters" })
+        assertEquals(harman.target.db(1000.0), back.settings.target.db(1000.0), 1e-9)   // the same curve: the internal id did not change
+        assertFalse(SessionFile.encode(back).contains("Harman 2013"))
+        assertEquals("Harman", SessionFile.summary(old.replace("\"target\":\"Harman\"", "\"target\":\"Harman 2013\""))?.targetName)
+        // B&K as well
+        val bk = SessionFile.encode(newSession(s = flat.copy(target = BuiltInTargets.BK_1974))).replace("\"B&K\"", "\"B&K 1974\"")
+        assertEquals("B&K", SessionFile.decode(bk).settings.target.name)
+        assertEquals("Harman \u00B7 refine pass 1", LegacyNames.migrate("Harman 2013 \u00B7 refine pass 1"))
+        assertEquals(listOf("Flat", "Harman", "B&K", "Olive/Toole slope", "Room curve"), BuiltInTargets.NAMES)
+        assertTrue(BuiltInTargets.NAMES.none { n -> Regex("(19|20)\\d\\d").containsMatchIn(n) })
     }
 }

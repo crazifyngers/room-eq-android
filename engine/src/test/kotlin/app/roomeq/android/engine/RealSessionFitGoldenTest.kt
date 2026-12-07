@@ -50,13 +50,13 @@ class RealSessionFitGoldenTest {
     }
 
     /**
-     * v0.3.1 (part 3): the built-in "Harman 2013" became the consensus approximation (an intended change of results).
+     * v0.3.1 (part 3): the built-in "Harman" became the consensus approximation (an intended change of results).
      * These goldens pin the SPEED changes, so they fit with the curve they were written with: the pre-0.3.1 Harman, kept here only for that.
      */
     private val harmanBefore031 = object : app.roomeq.android.core.target.TargetCurve {
         private val ls = Band(app.roomeq.android.core.fit.BandType.LOW_SHELF, 105.0, 6.6, 0.7071)
         private val hs = Band(app.roomeq.android.core.fit.BandType.HIGH_SHELF, 2500.0, -2.4, 0.7071)
-        override val name = "Harman 2013"
+        override val name = "Harman"
         override val notes = "pre-0.3.1"
         private val sampleRate = 48_000.0
         override fun db(frequencyHz: Double) = app.roomeq.android.core.fit.Biquad.magnitudeDb(ls, kotlin.math.min(frequencyHz, sampleRate / 2 * 0.999), sampleRate) +
@@ -65,7 +65,7 @@ class RealSessionFitGoldenTest {
 
     private fun exampleRoom(name: String, newHarman: Boolean = false): String? {
         val s = Fixtures.session(name) ?: return null
-        val st = if (!newHarman && s.settings.target.name == "Harman 2013") s.settings.copy(target = harmanBefore031) else s.settings
+        val st = if (!newHarman && s.settings.target.name == "Harman") s.settings.copy(target = harmanBefore031) else s.settings
         val p = FitParams(st, s.positions.indices.toList())
         return outcome(SessionMath.fit(Retune.combine(s, p), st, s.micCal, FitControl(null)))
     }

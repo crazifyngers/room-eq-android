@@ -6,6 +6,7 @@ import app.roomeq.android.core.fit.FitControl
 import app.roomeq.android.core.fit.FitProgress
 import app.roomeq.android.core.target.BuiltInTargets
 import app.roomeq.android.core.target.CurveImporter
+import app.roomeq.android.core.target.LegacyNames
 import app.roomeq.android.core.target.TargetCurve
 import kotlinx.serialization.json.JsonObject
 
@@ -248,7 +249,7 @@ class SessionSummary(
 object TargetResolver {
     fun resolve(name: String, importText: String?, sampleRate: Double): TargetCurve =
         if (importText != null) CurveImporter.parse(importText, name).curve
-        else BuiltInTargets.all(sampleRate).firstOrNull { it.name == name } ?: throw IllegalArgumentException("unknown target curve \"$name\"")
+        else LegacyNames.migrate(name).let { n -> BuiltInTargets.all(sampleRate).firstOrNull { it.name == n } } ?: throw IllegalArgumentException("unknown target curve \"$name\"")
 }
 
 /** Redo a fit from a saved session: no capture, no speaker. */

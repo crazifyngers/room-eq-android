@@ -153,7 +153,7 @@ class Ui031Test {
         val fits = s.fits.size
         val a = saved(s, out)
         a.showScreen("curves"); a.curvesScreen.showAddCurve(); settle()
-        tapIn("opt-B&K 1974"); tapIn("add-curve-confirm"); settle()
+        tapIn("opt-B&K"); tapIn("add-curve-confirm"); settle()
         assertEquals("no fit was added", fits, a.sessionRecord!!.fits.size)
         val id = a.curvesScreen.openNodeId!!
         assertNull(a.sessionRecord!!.chosenFit(id))
@@ -171,7 +171,7 @@ class Ui031Test {
     @Test fun `max filters goes from 1 to 20 and stops there, and the form refuses 21`() {
         val (s, out) = Fake.savedSession()
         val a = saved(s, out)
-        a.showScreen("curves"); a.curvesScreen.showAddCurve(); settle(); tapIn("opt-B&K 1974"); tapIn("add-curve-confirm")
+        a.showScreen("curves"); a.curvesScreen.showAddCurve(); settle(); tapIn("opt-B&K"); tapIn("add-curve-confirm")
         repeat(15) { tap(a.shellView.root, "set-max-filters-plus") }
         assertEquals("20", (ShotKit.tagged(a.shellView.root, "set-max-filters-value") as TextView).text.toString())
         assertFalse("+ stops at 20", ShotKit.tagged(a.shellView.root, "set-max-filters-plus").isEnabled)

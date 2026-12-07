@@ -107,7 +107,7 @@ class V031ScreensTest {
             val dsp = Fake.dsp()
             AppState.prefs.edit().putString("last_player", "up_living").commit()
             AppState.fingerprints.put(OurFingerprint("up_living", 0, DspEditor.hashOf(dsp["filters"]!!.jsonArray[0].jsonObject)))
-            AppState.snapshots.push(app.roomeq.android.ma.DspSnapshot("up_living", "apply Harman 2013 (raw)", Fake031.at(9, 14), dsp))
+            AppState.snapshots.push(app.roomeq.android.ma.DspSnapshot("up_living", "apply Harman (raw)", Fake031.at(9, 14), dsp))
             AppState.maUrl = "https://music-assistant.local:8095"; AppState.stimulusBase = "https://music-assistant.local/room-eq/"
             h.showPlayers("2.10.15", "28", Fake031.players())
             h.describe(Fake031.players().first { it.playerId == "up_living" }, dsp)
@@ -151,7 +151,7 @@ class V031ScreensTest {
         val (s, out) = monoWorld()
         val a = saved(s, out)
         val applyAt = Fake031.at(19, 14, 3)
-        s.events += SessionEvent(applyAt, SavedSession.EVENT_APPLY, "fit-2", "applied Harman 2013: 7 filters", s.chosenFit("curve-2")?.option)
+        s.events += SessionEvent(applyAt, SavedSession.EVENT_APPLY, "fit-2", "applied Harman: 7 filters", s.chosenFit("curve-2")?.option)
         var mode = "applied"
         a.previewApplied = { id, key, want ->
             when {

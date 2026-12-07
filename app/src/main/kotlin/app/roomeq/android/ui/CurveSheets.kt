@@ -205,7 +205,8 @@ internal fun CurvesScreen.applySheet(nodeId: String): Sheet {
             }
         }
         if (changes.none { it.kind == ApplyChange.Kind.HIGH_PASS }) rows.row("High-pass", "Stays as it is", facts.highPass?.let { Fmt.glue(it) } ?: "none", chevron = false, enabled = false, tag = "apply-row-hp")
-        if (changes.none { it.kind == ApplyChange.Kind.OTHER_EQ }) facts.otherEq?.let { rows.row(it, "Stays as it is", facts.otherEqState, chevron = false, enabled = false, tag = "apply-row-oeq") }
+        if (facts.removes.isNotEmpty()) rows.row("Other EQ removed", facts.removes.joinToString("\n") { Fmt.glue(it) } + "\nThis app switched them off for the sweeps. Undo puts them back, switched off.", Fmt.count(facts.removes.size, "filter"), chevron = false, tag = "apply-row-removed")
+        if (changes.none { it.kind == ApplyChange.Kind.OTHER_EQ } && facts.removes.isEmpty()) facts.otherEq?.let { rows.row(it, "Stays as it is", facts.otherEqState, chevron = false, enabled = false, tag = "apply-row-oeq") }
         facts.limiterState?.let { rows.row("Safety limiter", "Stays as it is", it, chevron = false, enabled = false, tag = "apply-row-limiter") }
         // band by band
         if (want != null) {

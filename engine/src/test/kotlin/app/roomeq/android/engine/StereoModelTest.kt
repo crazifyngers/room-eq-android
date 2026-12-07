@@ -239,8 +239,8 @@ class StereoModelTest {
         val s = session().also { it.positions += spot("Spot 1", null) }
         val h = flat.copy(target = BuiltInTargets.harman2013(48_000.0))
         val c1 = s.addCurve(h.copy(maxBoostDb = 3.0), 1L); val c2 = s.addCurve(h.copy(maxBoostDb = 5.0), 2L)
-        assertEquals("Harman 2013 \u00B7 boost 3\u00A0dB", s.displayName(c1))
-        assertEquals("Harman 2013 \u00B7 boost 5\u00A0dB", s.displayName(c2))
+        assertEquals("Harman \u00B7 boost 3\u00A0dB", s.displayName(c1))
+        assertEquals("Harman \u00B7 boost 5\u00A0dB", s.displayName(c2))
         val c3 = s.addCurve(flat, 3L); val c4 = s.addCurve(flat, 4L)
         assertEquals("Flat", s.displayName(c3)); assertEquals("Flat \u00B7 2", s.displayName(c4))
         s.renameCurve(c4.id, "Late night")

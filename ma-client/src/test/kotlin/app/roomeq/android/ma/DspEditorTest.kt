@@ -113,7 +113,7 @@ class DspEditorTest {
         assertEquals(3, cfg["filters"]!!.jsonArray.size)
         assertEquals(true, cfg["filters"]!!.jsonArray[1].jsonObject["enabled"]!!.jsonPrimitive.booleanOrNull)
         assertEquals(others(e1.updated, 1), others(cfg, 1)) // HP x2, shelves, limiter intact
-        assertEquals("Living Room - Harman", DspEditor.presetName("Living Room", "Harman"))
+        assertEquals("Living Room - req - Harman", DspEditor.presetName("Living Room", "Harman"))
         assertNull(DspEditor().presetConfig("p", exampleRoom()))
     }
 }
@@ -158,7 +158,7 @@ class DspServiceTest {
         assertEquals(false, fake.dsp.getValue("up4e")["filters"]!!.jsonArray[1].jsonObject["enabled"]!!.jsonPrimitive.booleanOrNull)
         svc.applyCorrection("up4e", ours)
         val p1 = svc.savePreset("up4e", "Living Room", "Harman")!!
-        assertEquals("Living Room - Harman", p1.name)
+        assertEquals("Living Room - req - Harman", p1.name)
         val saved = fake.presets.getValue(p1.presetId!!)["config"]!!.jsonObject
         assertEquals(3, saved["filters"]!!.jsonArray.size)
         // same name again updates the same preset rather than adding a second

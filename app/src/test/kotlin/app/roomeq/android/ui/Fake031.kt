@@ -68,9 +68,9 @@ internal object Fake031 {
 
     /** The main screen's recent sessions: the newest one is on the speaker. */
     fun summaries(): List<SessionSummary> = listOf(
-        SessionSummary("a", at(9, 4), at(9, 30), "Living Room", "up_living", MeasureKind.RAW, SessionStatus.ENDED, 3, "Harman 2013", true, 2, "v0.3.1", curves = 2, appliedAtMs = at(9, 14)),
+        SessionSummary("a", at(9, 4), at(9, 30), "Living Room", "up_living", MeasureKind.RAW, SessionStatus.ENDED, 3, "Harman", true, 2, "v0.3.1", curves = 2, appliedAtMs = at(9, 14)),
         SessionSummary("b", at(19, 40, 4), at(19, 55, 4), "Living Room", "up_living", MeasureKind.RAW, SessionStatus.ENDED, 3, "Flat", true, 1, "v0.3.1", curves = 1, appliedAtMs = at(19, 50, 4)),
-        SessionSummary("c", at(16, 15, 1), at(16, 40, 1), "Speaker 2", "up_speaker2", MeasureKind.RAW, SessionStatus.ENDED, 3, "Harman 2013", false, 3, "v0.3.1", curves = 3),
+        SessionSummary("c", at(16, 15, 1), at(16, 40, 1), "Speaker 2", "up_speaker2", MeasureKind.RAW, SessionStatus.ENDED, 3, "Harman", false, 3, "v0.3.1", curves = 3),
         SessionSummary("d", at(18, 2, 1), at(18, 10, 1), "Speaker 3", "up_speaker3", MeasureKind.RAW, SessionStatus.IN_PROGRESS, 2, "Flat", false, 0, "v0.3.0"),
     )
 

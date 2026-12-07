@@ -55,9 +55,16 @@ data class RoomCurveParams(
 }
 
 /** The built-in targets. Each `notes` says where it comes from and what is assumed. */
+/** Built-in curve names carried a year up to 0.3.5.4; older saved sessions, labels and events still hold them. */
+object LegacyNames {
+    private val map = listOf("Harman 2013" to "Harman", "B&K 1974" to "B&K")
+    /** Every old built-in name in [text] replaced by the current one (whole text, so "Harman 2013 \u00B7 refine pass 1" works). */
+    fun migrate(text: String): String = map.fold(text) { t, (old, new) -> t.replace(old, new) }
+}
+
 object BuiltInTargets {
     /** The names of [all], for lists that need no curve (the curve itself depends on the session's sample rate). */
-    val NAMES: List<String> = listOf("Flat", "Harman 2013", "B&K 1974", "Olive/Toole slope", "Room curve")
+    val NAMES: List<String> = listOf("Flat", "Harman", "B&K", "Olive/Toole slope", "Room curve")
 
     val FLAT: TargetCurve = object : TargetCurve {
         override val name = "Flat"
@@ -73,13 +80,13 @@ object BuiltInTargets {
      * They are references only: no data of theirs is copied. Low shelf 100.5 Hz +6.47 dB Q 0.652, high shelf 5607 Hz -4.84 dB Q 0.336,
      * evaluated with the same RBJ shelves Music Assistant uses, at 48 kHz.
      *
-     * The name stays "Harman 2013": saved sessions store the target by name, so a saved Harman curve refitted with this version uses
+     * The name is "Harman" (older saves say "Harman 2013"; [LegacyNames] maps them): saved sessions store the target by name, so a saved Harman curve refitted with this version uses
      * this curve (its stored fit keeps the bands it was fitted with). Before 0.3.1 it was +6.6 dB @105 Hz and -2.4 dB @2.5 kHz, Q 0.7071.
      */
     fun harman2013(sampleRate: Double): TargetCurve = object : TargetCurve {
         private val ls = Band(BandType.LOW_SHELF, 100.5, 6.47, 0.652)
         private val hs = Band(BandType.HIGH_SHELF, 5607.0, -4.84, 0.336)
-        override val name = "Harman 2013"
+        override val name = "Harman"
         override val notes = "Harman in-room target, consensus approximation: our fit to the median of six free approximations " +
             "(the 2013 AES target itself is not published). Low shelf +6.47\u00A0dB @100.5\u00A0Hz Q\u00A00.652, high shelf -4.84\u00A0dB @5607\u00A0Hz Q\u00A00.336."
         override fun db(frequencyHz: Double) =
@@ -88,11 +95,11 @@ object BuiltInTargets {
     }
 
     /**
-     * B&K 1974 (Application Note 17-197, Fig. 5): our own digitisation of the graph (+-0.3 dB), 1/3-octave points,
+     * B&K (Application Note 17-197, Fig. 5): our own digitisation of the graph (+-0.3 dB), 1/3-octave points,
      * dB re 1 kHz (digitised from the published figure).
      */
     val BK_1974: TabulatedCurve = TabulatedCurve(
-        "B&K 1974",
+        "B&K",
         doubleArrayOf(
             20.0, 25.0, 31.5, 40.0, 50.0, 63.0, 80.0, 100.0, 125.0, 160.0, 200.0, 250.0, 315.0, 400.0, 500.0, 630.0,
             800.0, 1000.0, 1250.0, 1600.0, 2000.0, 2500.0, 3150.0, 4000.0, 5000.0, 6300.0, 8000.0, 10000.0, 12500.0,

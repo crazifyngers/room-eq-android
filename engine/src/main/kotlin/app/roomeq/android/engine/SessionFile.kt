@@ -11,6 +11,7 @@ import app.roomeq.android.core.analysis.SweepFlag
 import app.roomeq.android.core.fit.Band
 import app.roomeq.android.core.fit.LegacyRate
 import app.roomeq.android.core.fit.sortedByFrequency
+import app.roomeq.android.core.target.LegacyNames
 import app.roomeq.android.ma.HighPass
 import app.roomeq.android.ma.OtherEqMode
 import app.roomeq.android.ma.SwitchedOffFilter
@@ -405,10 +406,10 @@ object SessionFile {
         SessionSummary(
             o.str("id")!!, o.long("created_ms"), o.long("updated_ms"), o.str("speaker")!!, o.str("player_id")!!,
             MeasureKind.valueOf(o.str("kind")!!), SessionStatus.valueOf(o.str("status")!!),
-            sm["positions"]!!.jsonPrimitive.intOrNull ?: 0, sm.str("target") ?: "?", sm["applied"]!!.jsonPrimitive.booleanOrNull == true,
+            sm["positions"]!!.jsonPrimitive.intOrNull ?: 0, LegacyNames.migrate(sm.str("target") ?: "?"), sm["applied"]!!.jsonPrimitive.booleanOrNull == true,
             sm["fits"]!!.jsonPrimitive.intOrNull ?: 0, o.str("app") ?: "?",
             appliedOption = sm.str("applied_option")?.let { SessionMath.normaliseOption(it) },
-            appliedLabel = sm.str("applied_label"),
+            appliedLabel = sm.str("applied_label")?.let { LegacyNames.migrate(it) },
             curves = (sm["curves"] as? JsonPrimitive)?.intOrNull ?: (o["curves"] as? kotlinx.serialization.json.JsonArray)?.size,
             appliedAtMs = (sm["applied_at_ms"] as? JsonPrimitive)?.longOrNull,
         )
@@ -454,7 +455,7 @@ object SessionFile {
         return s
     }
 
-    private fun readEvent(it: JsonObject) = SessionEvent(it.long("at_ms"), it.str("type")!!, it.str("fit"), it.str("detail") ?: "", it.str("option")?.let { k -> SessionMath.normaliseOption(k) })
+    private fun readEvent(it: JsonObject) = SessionEvent(it.long("at_ms"), it.str("type")!!, it.str("fit"), LegacyNames.migrate(it.str("detail") ?: ""), it.str("option")?.let { k -> SessionMath.normaliseOption(k) })
 
     /** The compression sits on the session (root) in memory too; the first spot carries a copy of it for the per-spot quality warnings. */
     private fun withSessionCompression(s: SavedSession) {
@@ -482,7 +483,7 @@ object SessionFile {
             n["events"]!!.jsonArray.forEach { events += readEvent(it.jsonObject) }
         }
         for (cj in o["curves"]!!.jsonArray.map { it.jsonObject }) {
-            val c = Curve(cj.str("id")!!, cj.long("at_ms"), readSettings(cj["settings"]!!.jsonObject), cj.bool("legacy"), cj.str("name") ?: "")
+            val c = Curve(cj.str("id")!!, cj.long("at_ms"), readSettings(cj["settings"]!!.jsonObject), cj.bool("legacy"), LegacyNames.migrate(cj.str("name") ?: ""))
             cj.str("preset")?.let { c.preset = it }
             c.customName = cj.str("custom_name")
             s.curves += c; node(cj, c)

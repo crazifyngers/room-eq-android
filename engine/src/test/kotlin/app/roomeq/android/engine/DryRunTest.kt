@@ -148,7 +148,7 @@ class DryRunTest {
         assertEquals(firstFit.bands, stored)
         assertTrue(EqCurve.maxSummedDb(stored, 48_000.0) <= 0.0)
         val preset = dsp.savePreset(pid, "Living Room", settings.target.name)!!
-        assertEquals("Living Room - Flat", preset.name)
+        assertEquals("Living Room - req - Flat", preset.name)
         assertEquals(3, filters(preset.config).size)
         assertEquals(1, fake.presets.size)
     }

@@ -60,6 +60,8 @@ data class ApplyFacts(
     val otherEqState: String = "off",
     /** Safety limiter state ("kept"), null = no row. */
     val limiterState: String? = "kept",
+    /** v0.3.6: the other-EQ filters Apply deletes (the ones this app switched off for the sweeps, still off), one description each. */
+    val removes: List<String> = emptyList(),
 )
 
 /** v0.3.1: the refine's settings from its sheet: filters it may add, and which spots are measured again. */
@@ -487,13 +489,13 @@ class CurvesScreen(internal val a: Activity, internal val ui: Ui, internal val s
 
     private fun filterTable(o: FitOutcome) {
         val bands = o.bands.sortedBy { it.frequency }
-        val anyShelf = bands.any { it.type != BandType.PEAK }
         val card = ui.rowCard()
         val t = TableView(a, pal)
         t.tag = "filters"
-        val head = (if (anyShelf) listOf("Type") else emptyList()) + listOf("Hz", "Gain${Fmt.NB}dB", "Q")
-        t.set(head, bands.map { b -> (if (anyShelf) listOf(FitText.typeName(b.type)) else emptyList()) + listOf(Fmt.hzCell(b.frequency), Fmt.dbSigned(b.gain), Fmt.q(b.q)) },
-            numeric = (if (anyShelf) setOf(1, 2, 3) else setOf(0, 1, 2)), empty = "No filters: the measurement is already within the goal.")
+        // the Type column is always there, also when every filter is a peak
+        val head = listOf("Type", "Hz", "Gain${Fmt.NB}dB", "Q")
+        t.set(head, bands.map { b -> listOf(FitText.typeName(b.type), Fmt.hzCell(b.frequency), Fmt.dbSigned(b.gain), Fmt.q(b.q)) },
+            numeric = setOf(1, 2, 3), empty = "No filters: the measurement is already within the goal.")
         card.custom(t)
     }
 

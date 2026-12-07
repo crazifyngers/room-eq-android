@@ -136,6 +136,8 @@ data class DspEdit(
     val keptOther: List<String> = emptyList(),
     /** True when the app took over a high-pass of the user's in place (no filter inserted); [hpFingerprint] is its ownership. */
     val adopted: Boolean = false,
+    /** The other-EQ filters this edit deletes from [updated] (switched off by this app for the sweeps, still off). Empty when none. */
+    val removed: List<SwitchedOffFilter> = emptyList(),
 )
 
 /** What [DspEditor.withOtherEqBackOn] found. */
@@ -485,6 +487,31 @@ class DspEditor(private val store: FingerprintStore = InMemoryFingerprintStore()
         return OtherEqBackOn(edit, on, missing, already, (live["enabled"] as? JsonPrimitive)?.booleanOrNull != true)
     }
 
+    /**
+     * [live] without the filters of [wanted] that this app switched off for the sweeps: each is found like [withOtherEqBackOn] finds it (type + hash
+     * of the whole filter ignoring `enabled`, stored position first), and is deleted ONLY while it is still switched off here. One that is on
+     * (the user switched it back on), changed, or gone is left alone and not listed. Never the app's two filters. Nothing is written.
+     * Returns the config and the filters that were removed (positions are the old ones).
+     */
+    fun withoutFilters(playerId: String, live: JsonObject, wanted: List<SwitchedOffFilter>): Pair<JsonObject, List<SwitchedOffFilter>> {
+        if (wanted.isEmpty()) return live to emptyList()
+        resolvePending(playerId, live)
+        val fl = filters(live)
+        val oursAt = locateIn(playerId, fl); val hpAt = locateHpIn(playerId, fl)
+        val used = HashSet<Int>(); val gone = ArrayList<SwitchedOffFilter>()
+        fun matches(i: Int, w: SwitchedOffFilter): Boolean {
+            val o = fl.getOrNull(i) as? JsonObject ?: return false
+            return i != oursAt && i != hpAt && i !in used && !OtherEq.isEnabled(o) && OtherEq.typeOf(o) == w.type && OtherEq.hashOf(o) == w.hash
+        }
+        for (w in wanted) {
+            val i = if (matches(w.index, w)) w.index else fl.indices.firstOrNull { matches(it, w) } ?: continue
+            used += i; gone += w
+        }
+        if (used.isEmpty()) return live to emptyList()
+        val kept = fl.filterIndexed { i, _ -> i !in used }
+        return JsonObject(live.toMutableMap().apply { put("filters", JsonArray(kept)) }) to gone
+    }
+
     /** Our 10-band filter's index in [fl] by the stored fingerprint (index, then hash), without settling anything pending. */
     private fun locateIn(playerId: String, fl: List<JsonElement>): Int? {
         val fp = store.get(playerId) ?: return null
@@ -569,7 +596,8 @@ class DspEditor(private val store: FingerprintStore = InMemoryFingerprintStore()
     }
 
     companion object {
-        fun presetName(speaker: String, curve: String) = "$speaker - $curve"
+        /** The Music Assistant preset name: "<speaker> - req - <curve>" (the "req" marks a preset this app made). */
+        fun presetName(speaker: String, curve: String) = "$speaker - req - $curve"
 
         private fun JsonElement?.str() = (this as? JsonPrimitive)?.contentOrNull
         private fun isParametric(e: JsonElement) = (e as? JsonObject)?.get("type")?.str() == "parametric_eq"

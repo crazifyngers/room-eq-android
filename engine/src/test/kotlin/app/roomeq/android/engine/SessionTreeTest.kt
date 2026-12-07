@@ -86,7 +86,7 @@ class SessionTreeTest {
         val f1 = fit(s, flat, c1.id); val f2 = fit(s, harman, c2.id); val f3 = fit(s, harman, c2.id)
         assertEquals(listOf(f1.id), s.fitsOf(c1.id).map { it.id })
         assertEquals(listOf(f2.id, f3.id), s.fitsOf(c2.id).map { it.id })
-        assertEquals("Harman 2013", c2.targetName)
+        assertEquals("Harman", c2.targetName)
         // a fit made by a screen that knows nothing about curves goes to the curve of its target (here: c2 again, not a third one)
         val f4 = Retune.toStored("fit-4", 9L, FitParams(harman, listOf(0)), outcome).also { s.fits += it }
         s.syncTree()
@@ -300,7 +300,7 @@ class SessionTreeTest {
             assertTrue(s.positions.isNotEmpty())
             assertEquals(1, s.curves.size, n)
             val c = s.curves[0]
-            assertFalse(c.legacy); assertEquals("Harman 2013", c.targetName)
+            assertFalse(c.legacy); assertEquals("Harman", c.targetName)
             assertNotNull(s.compressionCheck, "$n: compression moves to the session")
             assertTrue(s.fits.all { it.nodeId == c.id })
             // apply history and chosen fit survive

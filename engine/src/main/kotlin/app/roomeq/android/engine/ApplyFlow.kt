@@ -6,11 +6,20 @@ import app.roomeq.android.ma.DspEditor
 import app.roomeq.android.ma.DspService
 import app.roomeq.android.ma.HighPass
 import app.roomeq.android.ma.MaConnection
+import app.roomeq.android.ma.MaDspPreset
+import app.roomeq.android.ma.SwitchedOffFilter
 import app.roomeq.android.ma.OtherEqMode
 import kotlinx.serialization.json.JsonObject
 
 /** What Apply stored on the speaker, as read back. [eq] holds both sides for an Individual curve ([stored] is then the left side's). */
-class ApplyReadback(val filterIndex: Int, val stored: List<Band>, val maxSummedDb: Double, val eq: AppEq = AppEq(stored), val rateHz: Double) {
+class ApplyReadback(val filterIndex: Int, val stored: List<Band>, val maxSummedDb: Double, val eq: AppEq = AppEq(stored), val rateHz: Double,
+    /** The other-EQ filters this Apply deleted (the ones the app had switched off for the sweeps). */
+    val removed: List<SwitchedOffFilter> = emptyList(),
+    /** The Music Assistant preset saved with this Apply (null: none asked for, or [presetError]). */
+    val preset: MaDspPreset? = null,
+    /** Why the preset could not be saved; the Apply itself landed. */
+    val presetError: String? = null,
+) {
     /** v0.3.1: the summed maximum of each side (bands + its gain); key null for mono. */
     val maxSummedBySide: Map<Side?, Double> get() = eq.summedMaxDb(rateHz)
 }
@@ -45,17 +54,21 @@ object ApplyFlow {
      * [conditions] the app's high-pass and the other-EQ mode are set in the same write (one undo entry). The read-back must hold the same bands
      * on each side and the same per-side gain. A stereo [eq] is checked ([check]) before anything is written; a mono one by the caller, as before.
      */
-    fun apply(conn: MaConnection, dsp: DspService, editor: DspEditor, playerId: String, speaker: String, eq: AppEq, label: String, rateHz: Double, conditions: ApplyConditions? = null): ApplyReadback {
+    fun apply(conn: MaConnection, dsp: DspService, editor: DspEditor, playerId: String, speaker: String, eq: AppEq, label: String, rateHz: Double, conditions: ApplyConditions? = null,
+        remove: List<SwitchedOffFilter> = emptyList(), presetCurve: String? = null): ApplyReadback {
         if (eq.stereo) check(eq, rateHz)?.let { throw IllegalStateException(it) }
         val ours = eq.toOurEq()
-        if (conditions == null) dsp.applyCorrection(playerId, ours, label)
-        else dsp.applyCorrectionWithConditions(playerId, ours, conditions.highPass, conditions.otherEq, label)
+        val w = if (conditions == null) dsp.applyCorrection(playerId, ours, label, remove)
+        else dsp.applyCorrectionWithConditions(playerId, ours, conditions.highPass, conditions.otherEq, label, remove)
         val live = conn.getDsp(playerId)
         val idx = editor.locate(playerId, live) ?: throw IllegalStateException("read-back: this app's filter not found")
         val stored = AppEq.fromFilter(editor.filters(live)[idx] as JsonObject)
             ?: throw IllegalStateException("read-back: this app's filter on $speaker now holds a band type this app does not know (edited in Music Assistant while writing?)")
         if (!appEqEquivalent(stored, eq)) throw IllegalStateException("read-back differs from what was written")
-        return ApplyReadback(idx, stored.bands, stored.summedMaxDb(rateHz).values.max(), stored, rateHz)
+        // v0.3.6: the whole chain, with this app's EQ on, is saved as the speaker's preset "<speaker> - req - <curve>" (the caller has asked before overwriting)
+        var preset: MaDspPreset? = null; var presetError: String? = null
+        if (presetCurve != null) try { preset = dsp.savePreset(playerId, speaker, presetCurve) } catch (e: Exception) { presetError = e.message ?: e.javaClass.simpleName }
+        return ApplyReadback(idx, stored.bands, stored.summedMaxDb(rateHz).values.max(), stored, rateHz, w.edit.removed, preset, presetError)
     }
 
     /** What is on the speaker after an apply that ended in an error. */

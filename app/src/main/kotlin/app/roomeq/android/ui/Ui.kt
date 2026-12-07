@@ -231,6 +231,15 @@ class Ui(private val a: Activity, private val log: EventLog = EventLog()) {
     }
 
     /**
+     * Ask before replacing something that exists: Cancel is the filled default button (the expected answer), Overwrite is a plain
+     * text button. Returns the dialog (screenshots and tests).
+     */
+    fun confirmOverwrite(title: String, msg: String, ok: String = "Overwrite", onOk: () -> Unit): AlertDialog? {
+        if (a.isFinishing || a.isDestroyed) return null
+        return dialog(title, listOf(textBlock(msg, pal.text)), ok, destructive = false, onOk = onOk, cancel = "Cancel", okPrimary = false)
+    }
+
+    /**
      * Confirm a destructive action (delete a saved session): the button is red, and "This cannot be undone." closes the text
      * (added when [msg] does not already say it). Cancel is the quiet button.
      */

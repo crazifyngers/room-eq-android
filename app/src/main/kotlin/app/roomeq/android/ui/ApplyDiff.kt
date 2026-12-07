@@ -23,7 +23,7 @@ object ApplyDiff {
     private fun same(a: Band, b: Band) = a.type == b.type && abs(a.frequency - b.frequency) <= 0.01 * b.frequency
     private fun equal(a: Band, b: Band) = same(a, b) && abs(a.gain - b.gain) < 0.05 && abs(a.q - b.q) < 0.05
 
-    fun band(b: Band): String = "${if (b.type == app.roomeq.android.core.fit.BandType.PEAK) "" else FitText.typeName(b.type) + " "}${Fmt.hzU(b.frequency)} ${Fmt.dbSignedU(b.gain)} Q${Fmt.NB}${Fmt.q(b.q)}"
+    fun band(b: Band): String = "${FitText.typeName(b.type)} ${Fmt.hzU(b.frequency)} ${Fmt.dbSignedU(b.gain)} Q${Fmt.NB}${Fmt.q(b.q)}"
 
     /** The lines of one side, low to high; unchanged bands are counted, not listed (their count is [sameCount]). */
     fun side(have: List<Band>, want: List<Band>, side: Side?): List<DiffLine> {
@@ -34,7 +34,7 @@ object ApplyDiff {
             if (k == null) { out += w.frequency to DiffLine('+', side, "+ added ${band(w)}"); continue }
             used += k
             val h = have[k]
-            if (!equal(h, w)) out += w.frequency to DiffLine('~', side, "~ ${Fmt.hzU(w.frequency)}: ${Fmt.dbSignedU(h.gain)} Q${Fmt.NB}${Fmt.q(h.q)} \u2192 ${Fmt.dbSignedU(w.gain)} Q${Fmt.NB}${Fmt.q(w.q)}")
+            if (!equal(h, w)) out += w.frequency to DiffLine('~', side, "~ ${FitText.typeName(w.type)} ${Fmt.hzU(w.frequency)}: ${Fmt.dbSignedU(h.gain)} Q${Fmt.NB}${Fmt.q(h.q)} \u2192 ${Fmt.dbSignedU(w.gain)} Q${Fmt.NB}${Fmt.q(w.q)}")
         }
         have.indices.filter { it !in used }.forEach { out += have[it].frequency to DiffLine('-', side, "\u2212 removed ${band(have[it])}") }
         return out.sortedBy { it.first }.map { it.second }
