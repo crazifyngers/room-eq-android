@@ -37,6 +37,11 @@
             android:configChanges="orientation|screenSize|keyboardHidden|screenLayout|uiMode"
             android:windowSoftInputMode="adjustResize" />
         <activity
+            android:name=".CompareActivity"
+            android:exported="false"
+            android:screenOrientation="portrait"
+            android:configChanges="orientation|screenSize|keyboardHidden|screenLayout|uiMode" />
+        <activity
             android:name=".SessionsActivity"
             android:exported="false"
             android:screenOrientation="portrait" />

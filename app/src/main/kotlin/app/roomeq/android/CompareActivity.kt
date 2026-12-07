@@ -1,0 +1,404 @@
+package app.roomeq.android
+
+import android.Manifest
+import android.app.Activity
+import android.app.AlertDialog
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.media.AudioDeviceInfo
+import android.media.AudioManager
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.view.WindowManager
+import app.roomeq.android.capture.AudioInputs
+import app.roomeq.android.capture.SessionAudioInput
+import app.roomeq.android.core.DisplayFmt
+import app.roomeq.android.core.analysis.MicCal
+import app.roomeq.android.core.loudness.AbxPlan
+import app.roomeq.android.engine.ComparisonController
+import app.roomeq.android.engine.ComparisonInterruptedException
+import app.roomeq.android.engine.ComparisonMode
+import app.roomeq.android.engine.ComparisonRunRecord
+import app.roomeq.android.engine.EventLog
+import app.roomeq.android.engine.LevelMatchCancelled
+import app.roomeq.android.engine.LevelMatchFlow
+import app.roomeq.android.engine.LevelMatchRequest
+import app.roomeq.android.engine.LevelMatchResult
+import app.roomeq.android.engine.LevelNoiseSpec
+import app.roomeq.android.engine.MaStimulusPlayer
+import app.roomeq.android.engine.SetSnapshot
+import app.roomeq.android.engine.SystemClock
+import app.roomeq.android.engine.VolumeReader
+import app.roomeq.android.ma.PresetSetEntry
+import app.roomeq.android.ui.AbState
+import app.roomeq.android.ui.BlindState
+import app.roomeq.android.ui.CompareDialogs
+import app.roomeq.android.ui.CompareScreens
+import app.roomeq.android.ui.CompareText
+import app.roomeq.android.ui.HubActions
+import app.roomeq.android.ui.HubState
+import app.roomeq.android.ui.HubStatus
+import app.roomeq.android.ui.MatchProgressState
+import app.roomeq.android.ui.MatchStartInfo
+import app.roomeq.android.ui.Tone
+import app.roomeq.android.ui.Ui
+import java.util.concurrent.Executor
+import java.util.concurrent.Executors
+
+/**
+ * v0.4 Compare screen of one speaker: the hub (level match, A/B, blind test), the level-match run with its dialogs, the sighted A/B screen
+ * and the blind ABX screen with its result. Opened from the session menu and the main screen; also by the session screen when a curve was
+ * applied or a preset deleted (extra [EXTRA_REMATCH]: the start dialog of the automatic re-match opens first; nothing plays without the user's "Start").
+ *
+ * Whatever the way out (back, home, destroy) a running comparison is ended: the speaker is put back and the level-match gain is off.
+ * The records go to [CompareBridge]; the session screen of the same speaker saves them in its session.
+ */
+class CompareActivity : Activity() {
+    private lateinit var ui: Ui
+    private lateinit var am: AudioManager
+    private lateinit var input: SessionAudioInput
+    private var playerId = ""
+    private var speaker = ""
+    /** The confirmed volume of the session (0-100), or what the speaker reports when the screen opened without one. */
+    private var volume: Double? = null
+    private var hpHz: Double? = null
+    private val log: EventLog get() = AppState.sessionLog ?: AppState.connLog
+
+    /** The worker: every call that talks to the speaker runs here, one at a time. Tests run it inline. */
+    internal var exec: Executor = Executors.newSingleThreadExecutor { r -> Thread(r, "compare-worker").apply { isDaemon = true } }
+    internal var runnerFactory: () -> ComparisonRunner = {
+        ControllerRunner(ComparisonController(AppState.dspService(), AppState.comparisonMarker, reconnect = { AppState.connected() },
+            progress = { msg -> log.add(msg) }, onFinished = { rec -> recordRun(rec) }))
+    }
+
+    private val tick = Handler(Looper.getMainLooper())
+    internal var screen = "hub"; private set
+    internal var hubState: HubState? = null; private set
+    internal var entries: List<PresetSetEntry> = emptyList(); private set
+    private var runner: ComparisonRunner? = null
+    private var mode = ComparisonMode.SIGHTED
+    private var nameA = ""; private var nameB = ""
+    private var pickA = 0; private var pickB = 1; private var trials = AbxPlan.DEFAULT_TRIALS
+    private var lastKey: Any? = null
+
+    // level match
+    private var flow: LevelMatchFlow? = null
+    private var matchStartedAt = 0L
+    private val matchRows = ArrayList<List<String>>()
+    private var matchLast: String? = null
+    private var matchPresets = 0
+    @Volatile private var matching = false
+    internal var dialog: AlertDialog? = null; private set
+    private val preview get() = intent.getBooleanExtra(HomeActivity.EXTRA_PREVIEW, false)
+
+    private val ticker = object : Runnable {
+        override fun run() {
+            when (screen) {
+                "ab", "blind" -> runner?.let { r -> val v = r.view(); val k = listOf(v.statusText, v.canPressA, v.canPressX, v.canAnswer, v.liveLabel, v.running, v.finished); if (k != lastKey) { lastKey = k; refreshRun() } }
+                "match" -> showMatch()
+            }
+            tick.postDelayed(this, 1000)
+        }
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        AppState.init(this)
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)   // the mic stops when the screen sleeps; a level match runs for minutes
+        playerId = intent.getStringExtra(EXTRA_PLAYER) ?: ""
+        speaker = intent.getStringExtra(EXTRA_NAME) ?: "Speaker 1"
+        volume = if (intent.hasExtra(EXTRA_VOLUME)) intent.getDoubleExtra(EXTRA_VOLUME, 0.0) else null
+        hpHz = if (intent.hasExtra(EXTRA_HP)) intent.getDoubleExtra(EXTRA_HP, 0.0) else null
+        am = getSystemService(AUDIO_SERVICE) as AudioManager
+        input = SessionAudioInput(this)
+        ui = Ui(this, AppState.connLog)
+        ui.show(); ui.status("")
+        tick.postDelayed(ticker, 1000)
+        if (!preview) openHub(rematch = intent.getBooleanExtra(EXTRA_REMATCH, false))
+    }
+
+    // ---------------------------------------------------------------- hub
+
+    private fun openHub(rematch: Boolean = false) {
+        ui.status("Reading the presets of $speaker\u2026")
+        exec.execute {
+            runCatching { AppState.safetyCheck(listOf(playerId)) }.onFailure { log.error("Level-match gain check", it) }
+            if (volume == null) volume = runCatching { AppState.connection.player(playerId).volumeLevel }.getOrNull()
+            ui.main.post { showSafetyNotice() }
+            loadHub { ui.status(""); if (rematch) hubState?.let { if (it.status == HubStatus.NEEDS_REMATCH) askMatch(auto = true, reason = it.reason) } }
+        }
+    }
+
+    /** Reads the set and its match status (on the worker), then shows the hub when it is the screen. */
+    private fun loadHub(then: (() -> Unit)? = null) {
+        exec.execute {
+            try {
+                val dsp = AppState.dspService()
+                val list = dsp.listPresetSet(speaker)
+                val status = AppState.presetWatcher.status(playerId, SetSnapshot.of(list))
+                val st = CompareText.hub(speaker, list, status, AppState.presetWatcher)
+                ui.main.post { entries = list; hubState = st; if (screen == "hub") showHub(); then?.invoke() }
+            } catch (e: Throwable) {
+                log.error("Reading the presets", e)
+                ui.main.post { ui.status("Could not read the presets of $speaker: ${e.message ?: e.javaClass.simpleName}", Tone.ERROR) }
+            }
+        }
+    }
+
+    /** Hub with a state given (screenshots and tests: nothing is read). */
+    internal fun previewHub(st: HubState, list: List<PresetSetEntry> = emptyList()) { hubState = st; entries = list; screen = "hub"; showHub() }
+
+    internal fun showHub() {
+        screen = "hub"; lastKey = null
+        val st = hubState ?: return
+        CompareScreens.hub(ui, st, HubActions(
+            onMatch = { askMatch(auto = false) },
+            onStartAb = { a, b -> beginComparison(a, b, ComparisonMode.SIGHTED, AbxPlan.DEFAULT_TRIALS) },
+            onStartBlind = { a, b, n -> beginComparison(a, b, ComparisonMode.BLIND_ABX, n) },
+            onClose = { finish() },
+        ), pickA, pickB.coerceAtMost((st.presets.size - 1).coerceAtLeast(0)), trials)
+    }
+
+    internal fun showSafetyNotice() {
+        val msg = SafetyNotice.take() ?: return
+        log.add(msg)
+        dialog = CompareDialogs.safety(ui, msg)
+    }
+
+    // ---------------------------------------------------------------- level match
+
+    private fun volumeText(): String = volume?.let { DisplayFmt.volume(Math.round(it).toString()) } ?: "the speaker's current volume"
+
+    /** The start dialog: what plays, that it is audible, and that Uncorrected is created when the set lacks it. [Start] is the filled button. */
+    internal fun askMatch(auto: Boolean, reason: String? = null, then: (() -> Unit)? = null) {
+        val st = hubState ?: run { loadHub { askMatch(auto, reason, then) }; return }
+        if (!st.canMatch) { ui.toast("A set needs at least two presets."); return }
+        val count = st.presets.size + if (st.willCreateUncorrected) 1 else 0
+        dialog = CompareDialogs.matchStart(ui, MatchStartInfo(speaker, count, volumeText(), st.willCreateUncorrected, auto, reason),
+            onStart = { startMatch(then) },
+            onLater = { if (auto) ui.status("Needs re-match: the new curve is not level-matched yet.", Tone.WARN) })
+    }
+
+    private fun micDevice(): AudioDeviceInfo? {
+        val list = AudioInputs.list(am)
+        return list.firstOrNull { AudioInputs.isUsb(it) } ?: list.firstOrNull()
+    }
+
+    private fun micCal(d: AudioDeviceInfo?): MicCal? {
+        val t = d?.let { getSharedPreferences("cal", MODE_PRIVATE).getString("text." + AudioInputs.key(it), null) } ?: return null
+        return runCatching { MicCal.parse(t) }.onFailure { log.error("Stored calibration file", it) }.getOrNull()
+    }
+
+    private fun startMatch(then: (() -> Unit)?) {
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 1)
+            ui.status("Allow the microphone, then press Match levels again.", Tone.WARN); return
+        }
+        val st = hubState ?: return
+        matchRows.clear(); matchLast = null; matchStartedAt = System.currentTimeMillis(); matchPresets = st.presets.size + if (st.willCreateUncorrected) 1 else 0
+        matching = true; screen = "match"; showMatch()
+        exec.execute {
+            try {
+                val dev = micDevice()
+                if (!input.isOpen && !input.open(dev)) throw IllegalStateException(input.error ?: "The microphone could not be opened.")
+                val dsp = AppState.dspService()
+                if (st.willCreateUncorrected) {
+                    log.add("Level match: creating the Uncorrected preset first")
+                    dsp.saveUncorrectedPreset(playerId, speaker)
+                }
+                val vol = volume ?: AppState.connection.player(playerId).volumeLevel ?: throw IllegalStateException("The speaker's volume is not reported by Music Assistant.")
+                val rate = AppState.lastStimulusRate
+                val cal = micCal(dev)
+                val (lo, hi) = LevelNoiseSpec.usableBand(rate, hpHz, cal?.maxHz)
+                val f = LevelMatchFlow(dsp, input, MaStimulusPlayer(AppState.connection, playerId), AppState.stimulusHost, SystemClock, VolumeReader.of(AppState.connection, playerId),
+                    AppState.comparisonMarker, progress = { msg -> log.add(msg); matchLine(msg) })
+                flow = f
+                val result = f.run(LevelMatchRequest(playerId, speaker, vol, rate, lo, hi, cal))
+                ui.main.post { matching = false; input.close(); showResult(result, f, then) }
+            } catch (e: LevelMatchCancelled) {
+                ui.main.post { matchEnded(true, "The level match was stopped. Nothing was saved and the speaker is back as it was.", then) }
+            } catch (e: Throwable) {
+                log.error("Level match", e)
+                ui.main.post { matchEnded(false, (e.message ?: e.javaClass.simpleName) + "\n\nNothing was saved.", then) }
+            }
+        }
+    }
+
+    private fun matchLine(msg: String) {
+        CompareText.progressRow(msg)?.let { row -> synchronized(matchRows) { matchRows.removeAll { it[0] == row[0] && it[1] == row[1] }; matchRows += row } }
+        matchLast = msg.removePrefix("Level match: ")
+        ui.main.post { if (screen == "match") showMatch() }
+    }
+
+    internal fun showMatch() {
+        val rows = synchronized(matchRows) { matchRows.toList() }
+        showMatchState(MatchProgressState(speaker, matchPresets, volumeText(), rows.takeLast(6), ((System.currentTimeMillis() - matchStartedAt) / 1000).toInt(), null))
+    }
+
+    internal fun showMatchState(p: MatchProgressState) { screen = "match"; CompareScreens.matchProgress(ui, p) { dialog = CompareDialogs.matchStop(ui) { flow?.cancel() } } }
+
+    private fun matchEnded(stopped: Boolean, message: String, then: (() -> Unit)?) {
+        matching = false; input.close(); screen = "hub"
+        loadHub()
+        dialog = CompareDialogs.matchEnded(ui, stopped, message, onTryAgain = { askMatch(auto = false, then = then) }, onClose = {})
+    }
+
+    private fun showResult(result: LevelMatchResult, f: LevelMatchFlow, then: (() -> Unit)?) {
+        screen = "hub"; loadHub()
+        dialog = CompareDialogs.matchResult(ui, CompareText.result(result),
+            onSave = { saveMatch(result, f, then) },
+            onDiscard = { CompareBridge.add(result.toRecord(saved = false)); ui.status("Discarded. The presets are unchanged.") })
+    }
+
+    private fun saveMatch(result: LevelMatchResult, f: LevelMatchFlow, then: (() -> Unit)?) {
+        ui.status("Saving the gains\u2026")
+        exec.execute {
+            try {
+                val saved = f.save(result, AppState.presetWatcher)
+                CompareBridge.add(result.toRecord(saved = true, savedAtMs = saved.atMs))
+                ui.main.post { ui.status("Saved the level-match gains of ${saved.presetNames.size} presets.", Tone.OK); loadHub(then) }
+            } catch (e: Throwable) {
+                log.error("Saving the level match", e)
+                ui.main.post { dialog = CompareDialogs.problem(ui, "The gains were not saved", e.message ?: e.javaClass.simpleName); loadHub() }
+            }
+        }
+    }
+
+    // ---------------------------------------------------------------- A/B and blind
+
+    /** Starts [mode] on presets [a] and [b] of the set. A set that needs a re-match is matched first (the user is asked, never skipped). */
+    internal fun beginComparison(a: Int, b: Int, mode: ComparisonMode, n: Int) {
+        pickA = a; pickB = b; trials = n
+        val st = hubState ?: return
+        if (entries.size < 2) { ui.toast("A set needs at least two presets."); return }
+        if (a == b) { ui.toast("Choose two different presets."); return }
+        if (st.status == HubStatus.NEEDS_REMATCH) { dialog = CompareDialogs.matchFirst(ui) { askMatch(auto = false) { beginComparison(a, b, mode, n) } }; return }
+        val ea = entries.getOrNull(a) ?: return; val eb = entries.getOrNull(b) ?: return
+        this.mode = mode; nameA = ea.curve; nameB = eb.curve
+        ui.status(if (mode == ComparisonMode.BLIND_ABX) "Starting the blind test\u2026" else "Starting the A/B comparison\u2026")
+        exec.execute {
+            val r = runnerFactory(); runner = r
+            try {
+                r.start(playerId, ea, eb, mode, n)
+                ui.main.post { ui.status(""); lastKey = null; refreshRun() }
+            } catch (e: Throwable) {
+                log.error("Comparison", e)
+                ui.main.post { runner = null; screen = "hub"; dialog = CompareDialogs.problem(ui, "The comparison did not start", e.message ?: e.javaClass.simpleName); showHub() }
+            }
+        }
+    }
+
+    internal fun injectRunner(r: ComparisonRunner, m: ComparisonMode, a: String, b: String) { runner = r; mode = m; nameA = a; nameB = b; refreshRun() }
+
+    /** Redraws the A/B or blind screen from the runner's view; ends the screen when the run is over. */
+    internal fun refreshRun() {
+        val r = runner ?: return
+        val v = r.view()
+        if (mode == ComparisonMode.BLIND_ABX) {
+            if (!v.running) {
+                val o = r.outcome()
+                if (o != null) showBlindResult(o) else { screen = "hub"; showHub() }
+                return
+            }
+            screen = "blind"
+            CompareScreens.blind(ui, BlindState(v.trial ?: 1, v.trials ?: trials, v.answered ?: 0, v.canPressA, v.canPressB, v.canPressX, v.canAnswer, v.statusText.startsWith("Switching")),
+                CompareScreens.BlindActions(onA = { press { it.pressA() } }, onB = { press { it.pressB() } }, onX = { press { it.pressX() } },
+                    onAnswer = { xIsA -> press { it.answer(xIsA) } }, onStop = { askStopBlind() }))
+        } else {
+            if (!v.running) { runner = null; screen = "hub"; loadHub(); showHub(); return }
+            screen = "ab"
+            CompareScreens.ab(ui, AbState(speaker, nameA, nameB, v.liveLabel, busy = !v.canPressA),
+                CompareScreens.AbActions(onA = { press { it.pressA() } }, onB = { press { it.pressB() } }, onStop = { stopAb() }))
+        }
+    }
+
+    /** One press (or answer) on the worker. A failed step already put the speaker back; say so. */
+    private fun press(step: (ComparisonRunner) -> Unit) {
+        val r = runner ?: return
+        val v = r.view()
+        if (!v.running) return
+        exec.execute {
+            try { step(r) } catch (e: Throwable) {
+                log.error("Comparison", e)
+                ui.main.post { dialog = CompareDialogs.problem(ui, "The comparison stopped", e.message ?: e.javaClass.simpleName) }
+            }
+            ui.main.post { lastKey = null; refreshRun() }
+        }
+    }
+
+    internal fun stopAb() {
+        val r = runner ?: return
+        exec.execute { runCatching { r.stop() }.onFailure { log.error("Stopping the comparison", it) }; ui.main.post { runner = null; screen = "hub"; loadHub(); showHub(); ui.status("The speaker is back as it was; the level-match gain is off.", Tone.OK) } }
+    }
+
+    internal fun askStopBlind() {
+        dialog = CompareDialogs.blindStop(ui, onStop = {
+            val r = runner ?: return@blindStop
+            exec.execute { runCatching { r.stop() }.onFailure { log.error("Stopping the blind test", it) }; ui.main.post { lastKey = null; refreshRun() } }
+        })
+    }
+
+    private fun showBlindResult(o: app.roomeq.android.engine.ComparisonOutcome) {
+        screen = "blindResult"
+        CompareScreens.blindResult(ui, CompareText.blindResult(o, nameA, nameB), CompareScreens.ResultActions(
+            onDone = { runner = null; screen = "hub"; loadHub(); showHub() },
+            onAgain = { runner = null; beginComparison(pickA, pickB, ComparisonMode.BLIND_ABX, trials) },
+        ))
+    }
+
+    internal fun previewBlindResult(r: app.roomeq.android.ui.BlindResultState) { screen = "blindResult"; CompareScreens.blindResult(ui, r, CompareScreens.ResultActions({}, {})) }
+    internal fun previewBlind(s: BlindState) { screen = "blind"; CompareScreens.blind(ui, s, CompareScreens.BlindActions({}, {}, {}, {}, { askStopBlind() })) }
+    internal fun previewAb(s: AbState) { screen = "ab"; CompareScreens.ab(ui, s, CompareScreens.AbActions({}, {}, {})) }
+    internal val uiView: Ui get() = ui
+
+    private fun recordRun(rec: ComparisonRunRecord) { CompareBridge.add(rec) }
+
+    // ---------------------------------------------------------------- leaving
+
+    @Deprecated("Activity back")
+    override fun onBackPressed() {
+        when (screen) {
+            "ab" -> stopAb()
+            "blind" -> askStopBlind()
+            "match" -> dialog = CompareDialogs.matchStop(ui) { flow?.cancel() }
+            "blindResult" -> { runner = null; screen = "hub"; loadHub(); showHub() }
+            else -> { @Suppress("DEPRECATION") super.onBackPressed() }
+        }
+    }
+
+    /** The screen went to the background (home, another app): a running comparison must not go on with the gain on. */
+    override fun onStop() {
+        endRunInBackground()
+        super.onStop()
+    }
+
+    private fun endRunInBackground() {
+        val r = runner ?: return
+        if (r.view().running) exec.execute { runCatching { r.close() }.onFailure { log.error("Ending the comparison", it) }; ui.main.post { if (!isDestroyed) refreshRun() } }
+    }
+
+    override fun onDestroy() {
+        tick.removeCallbacksAndMessages(null)
+        dialog?.dismiss()
+        runner?.let { r -> exec.execute { runCatching { r.close() }.onFailure { log.error("Ending the comparison", it) } } }
+        flow?.takeIf { matching }?.cancel()
+        input.close()
+        if (isFinishing) Thread { AppState.stimulusHost.stop("the compare screen was closed") }.start()
+        ui.shutdown()
+        super.onDestroy()
+    }
+
+    companion object {
+        const val EXTRA_PLAYER = "player_id"
+        const val EXTRA_NAME = "name"
+        const val EXTRA_VOLUME = "volume"
+        const val EXTRA_HP = "hp_hz"
+        const val EXTRA_REMATCH = "rematch"
+
+        fun intent(ctx: android.content.Context, playerId: String, speaker: String, volume: Double?, hpHz: Double?, rematch: Boolean = false): Intent =
+            Intent(ctx, CompareActivity::class.java).putExtra(EXTRA_PLAYER, playerId).putExtra(EXTRA_NAME, speaker).putExtra(EXTRA_REMATCH, rematch).also { i ->
+                volume?.let { i.putExtra(EXTRA_VOLUME, it) }; hpHz?.let { i.putExtra(EXTRA_HP, it) }
+            }
+    }
+}

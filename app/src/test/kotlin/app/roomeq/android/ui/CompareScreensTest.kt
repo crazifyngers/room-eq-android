@@ -1,0 +1,277 @@
+package app.roomeq.android.ui
+
+import android.app.Activity
+import android.app.AlertDialog
+import android.content.Intent
+import android.os.Looper
+import android.view.View
+import android.widget.Button
+import android.widget.TextView
+import app.roomeq.android.CompareActivity
+import app.roomeq.android.HomeActivity
+import app.roomeq.android.SafetyNotice
+import app.roomeq.android.core.loudness.LevelMatch
+import app.roomeq.android.engine.ComparisonMode
+import app.roomeq.android.engine.SafetyResult
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.Robolectric
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+import org.robolectric.shadows.ShadowDialog
+import java.util.concurrent.Executor
+
+/** v0.4 Compare screens: hub states, the level-match dialogs, the A/B and blind screens, the safety notice. */
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = [35])
+class CompareScreensTest {
+    private val fx = CompareFixtures
+    private fun settle() = shadowOf(Looper.getMainLooper()).idle()
+
+    @After fun clean() { SafetyNotice.take() }
+
+    private fun compare(): CompareActivity {
+        val i = Intent(RuntimeEnvironment.getApplication(), CompareActivity::class.java).putExtra(HomeActivity.EXTRA_PREVIEW, true)
+            .putExtra("player_id", "up_living").putExtra("name", "Living Room")
+        return Robolectric.buildActivity(CompareActivity::class.java, i).setup().get().also { it.exec = Executor { r -> r.run() } }
+    }
+
+    private fun texts(v: View): List<String> = ShotKit.findAll(v, { it is TextView }).map { (it as TextView).text.toString() }
+    private fun allText(v: View) = texts(v).joinToString("\n")
+    private fun buttons(v: View): List<Button> = ShotKit.findAll(v, { it is Button }).map { it as Button }
+    private fun button(v: View, text: String) = buttons(v).first { it.text.toString() == text }
+    private fun filled(b: Button) = b.background != null && b.typeface.isBold
+    private fun latest(): AlertDialog = ShadowDialog.getLatestDialog() as AlertDialog
+
+    // ---------------------------------------------------------------- hub
+
+    @Test fun `hub matched says when, lists the set with gains and units, and Match levels is not the filled button`() {
+        val a = compare(); a.previewHub(fx.matched(), fx.entries); settle()
+        val root = a.uiView.root; val t = allText(root)
+        assertTrue(t, "Matched at 3:41\u00A0PM" in t)
+        assertTrue(t, "Preset" in texts(root) && "Level-match gain" in texts(root))
+        assertTrue(t, "-3.1\u00A0dB" in t && "-1.8\u00A0dB" in t && "0.0\u00A0dB" in t)
+        assertTrue(t, "Uncorrected" in t && "B&K" in t && "Harman" in t)
+        assertTrue(t, listOf("1. Level match", "2. A/B", "3. Blind test").all { it in t })
+        assertTrue(button(root, "Match levels").isEnabled); assertFalse(filled(button(root, "Match levels")))
+        assertTrue(filled(button(root, "Start A/B")))
+        assertEquals("16\u00A0trials", (ShotKit.tagged(root, "trials-value") as TextView).text.toString())
+    }
+
+    @Test fun `hub needs re-match says so with the reason and offers the match as the filled button`() {
+        val a = compare(); a.previewHub(fx.needsRematch(), fx.entries); settle()
+        val root = a.uiView.root; val t = allText(root)
+        assertTrue(t, "Needs re-match" in t)
+        assertTrue(t, "a preset was added to the set (Harman)" in t)
+        assertTrue(filled(button(root, "Match levels")))
+        assertFalse(filled(button(root, "Start A/B")))
+    }
+
+    @Test fun `hub with fewer than two presets needs no match and cannot compare`() {
+        val a = compare(); a.previewHub(fx.tooSmall(), listOf(fx.entries[0])); settle()
+        val root = a.uiView.root; val t = allText(root)
+        assertTrue(t, "Only one preset: nothing to match" in t)
+        assertFalse(button(root, "Start A/B").isEnabled); assertFalse(button(root, "Start blind test").isEnabled)
+    }
+
+    @Test fun `starting A-B on a set that needs a re-match offers the match first instead of skipping it`() {
+        val a = compare(); val r = CompareFixtures.FakeRunner(fx.view(ComparisonMode.SIGHTED, live = "A")); a.runnerFactory = { r }
+        a.previewHub(fx.needsRematch(), fx.entries); settle()
+        button(a.uiView.root, "Start A/B").performClick(); settle()
+        val d = latest(); assertTrue(d.isShowing)
+        assertTrue(allText(d.window!!.decorView), "Match levels first?" in allText(d.window!!.decorView))
+        assertTrue(filled(d.getButton(AlertDialog.BUTTON_POSITIVE)))
+        assertFalse("nothing started", r.calls.contains("start"))
+    }
+
+    @Test fun `the trial stepper starts at 16 and stays between 8 and 32`() {
+        val a = compare(); a.previewHub(fx.matched(), fx.entries); settle()
+        val root = a.uiView.root; val value = ShotKit.tagged(root, "trials-value") as TextView
+        repeat(30) { ShotKit.tagged(root, "trials-plus").performClick() }
+        assertEquals("32\u00A0trials", value.text.toString())
+        repeat(40) { ShotKit.tagged(root, "trials-minus").performClick() }
+        assertEquals("8\u00A0trials", value.text.toString())
+    }
+
+    @Test fun `two different presets are needed`() {
+        val a = compare(); val r = CompareFixtures.FakeRunner(fx.view(ComparisonMode.SIGHTED, live = "A")); a.runnerFactory = { r }
+        a.previewHub(fx.matched(), fx.entries); settle()
+        val root = a.uiView.root
+        (ShotKit.tagged(root, "spin-ab-b") as android.widget.Spinner).setSelection(0)
+        button(root, "Start A/B").performClick(); settle()
+        assertFalse(r.calls.contains("start"))
+    }
+
+    // ---------------------------------------------------------------- level-match dialogs
+
+    private fun plainUi(): Pair<Activity, Ui> { val a = Robolectric.buildActivity(Activity::class.java).setup().get(); return a to Ui(a) }
+
+    @Test fun `the start dialog says what plays and Start is the filled button`() {
+        val (_, ui) = plainUi()
+        val d = CompareDialogs.matchStart(ui, MatchStartInfo("Living Room", 3, "35\u00A0%", createsUncorrected = true), {}, {})!!; settle()
+        val t = allText(d.window!!.decorView)
+        assertTrue(t, "pink noise" in t && "35\u00A0%" in t && "audible" in t && "no Uncorrected preset yet" in t)
+        assertEquals("Start", d.getButton(AlertDialog.BUTTON_POSITIVE).text.toString())
+        assertTrue(filled(d.getButton(AlertDialog.BUTTON_POSITIVE))); assertFalse(filled(d.getButton(AlertDialog.BUTTON_NEGATIVE)))
+    }
+
+    @Test fun `the automatic re-match asks first with Start filled and Later plain`() {
+        val (_, ui) = plainUi(); var later = 0
+        val d = CompareDialogs.matchStart(ui, MatchStartInfo("Living Room", 3, "35\u00A0%", false, auto = true, reason = "a preset was added to the set (Harman)"), {}, { later++ })!!; settle()
+        assertTrue(allText(d.window!!.decorView).contains("need to be matched again"))
+        assertTrue(filled(d.getButton(AlertDialog.BUTTON_POSITIVE))); assertFalse(filled(d.getButton(AlertDialog.BUTTON_NEGATIVE)))
+        assertEquals("Later", d.getButton(AlertDialog.BUTTON_NEGATIVE).text.toString())
+        d.getButton(AlertDialog.BUTTON_NEGATIVE).performClick(); settle()
+        assertEquals(1, later)
+    }
+
+    @Test fun `the result dialog shows the summary and the table, Save is filled and Discard is not`() {
+        val (_, ui) = plainUi(); var saved = 0; var discarded = 0
+        val d = CompareDialogs.matchResult(ui, resultInfo(), { saved++ }, { discarded++ })!!; settle()
+        val v = d.window!!.decorView; val t = allText(v)
+        assertTrue(t, "Finished" in t && "Uncorrected -3.1 dB, B&K -1.8 dB, Harman 0.0 dB (reference)".replace(" dB", "\u00A0dB") in t.replace(" dB", "\u00A0dB"))
+        assertTrue(t, listOf("Preset", "Level at 0 dB", "Gain", "Check").all { h -> texts(v).any { it.replace('\u00A0', ' ') == h } })
+        assertTrue(t, "Repeat differed by" in t && "may be less exact" in t)
+        assertTrue(filled(d.getButton(AlertDialog.BUTTON_POSITIVE))); assertFalse(filled(d.getButton(AlertDialog.BUTTON_NEGATIVE)))
+        assertEquals("Save", d.getButton(AlertDialog.BUTTON_POSITIVE).text.toString()); assertEquals("Discard", d.getButton(AlertDialog.BUTTON_NEGATIVE).text.toString())
+        d.getButton(AlertDialog.BUTTON_NEGATIVE).performClick(); settle()
+        assertEquals(0, saved); assertEquals(1, discarded)
+    }
+
+    @Test fun `a failed or stopped match says so in plain words and the repeat button is not filled`() {
+        val (_, ui) = plainUi()
+        val d = CompareDialogs.matchEnded(ui, stopped = false, message = "The volume of Living Room changed from 35 % to 40 %.", onTryAgain = {}, onClose = {})!!; settle()
+        val t = allText(d.window!!.decorView)
+        assertTrue(t, "Level match failed" in t && "changed from 35 % to 40 %" in t)
+        assertFalse(filled(d.getButton(AlertDialog.BUTTON_POSITIVE))); assertTrue(filled(d.getButton(AlertDialog.BUTTON_NEGATIVE)))
+        val s = CompareDialogs.matchEnded(ui, stopped = true, message = "The level match was stopped.", onTryAgain = {}, onClose = {})!!; settle()
+        assertTrue(allText(s.window!!.decorView).contains("Level match stopped"))
+    }
+
+    // ---------------------------------------------------------------- blind
+
+    @Test fun `the blind stop confirm has Keep going filled and Stop plain`() {
+        val (_, ui) = plainUi(); var stopped = 0; var kept = 0
+        val d = CompareDialogs.blindStop(ui, { stopped++ }, { kept++ })!!; settle()
+        val t = allText(d.window!!.decorView)
+        assertTrue(t, "Stop the test?" in t && "The answers so far are kept in the session." in t)
+        assertTrue(filled(d.getButton(AlertDialog.BUTTON_NEGATIVE))); assertEquals("Keep going", d.getButton(AlertDialog.BUTTON_NEGATIVE).text.toString())
+        assertFalse(filled(d.getButton(AlertDialog.BUTTON_POSITIVE))); assertEquals("Stop", d.getButton(AlertDialog.BUTTON_POSITIVE).text.toString())
+        d.getButton(AlertDialog.BUTTON_NEGATIVE).performClick(); settle()
+        assertEquals(0, stopped); assertEquals(1, kept)
+    }
+
+    @Test fun `the blind screen has no preset name and no gain anywhere while it runs`() {
+        val a = compare()
+        val r = CompareFixtures.FakeRunner(fx.view(ComparisonMode.BLIND_ABX, trial = 3, trials = 16, answered = 2, text = "Trial 3 of 16 (2 answered)"))
+        a.injectRunner(r, ComparisonMode.BLIND_ABX, "Uncorrected", "Harman"); settle()
+        val t = allText(a.window.decorView)
+        assertTrue(t, "Trial 3 of 16" in t)
+        for (secret in fx.curves + fx.fullNames + listOf("req", "dB", "gain", "Gain", "Now playing", "Live")) assertFalse("'$secret' on the blind screen:\n$t", t.contains(secret))
+        assertTrue(t, "Each switch restarts the song for a moment; this is how Music Assistant applies a sound change." in t)
+        for (b in listOf("A", "B", "X")) assertTrue(button(a.uiView.root, b).minimumHeight >= 48 * RuntimeEnvironment.getApplication().resources.displayMetrics.density.toInt())
+    }
+
+    @Test fun `X is A and X is B work only after X was played, and nothing says whether an answer was right`() {
+        val a = compare()
+        val r = CompareFixtures.FakeRunner(fx.view(ComparisonMode.BLIND_ABX, trial = 1, trials = 16, answered = 0, ans = false))
+        a.injectRunner(r, ComparisonMode.BLIND_ABX, "Uncorrected", "Harman"); settle()
+        assertFalse(button(a.uiView.root, "X is A").isEnabled); assertFalse(button(a.uiView.root, "X is B").isEnabled)
+        r.v = fx.view(ComparisonMode.BLIND_ABX, trial = 1, trials = 16, answered = 0, ans = true); a.refreshRun(); settle()
+        assertTrue(button(a.uiView.root, "X is A").isEnabled)
+        button(a.uiView.root, "X is A").performClick(); settle()
+        assertEquals(listOf("answer:true"), r.calls)
+        val t = allText(a.window.decorView)
+        assertFalse(t, t.contains("Correct") || t.contains("Wrong") || t.contains("Right?") || t.contains("score", ignoreCase = true))
+    }
+
+    @Test fun `the Stop button of the blind test asks first and keeps the run going on Keep going`() {
+        val a = compare()
+        val r = CompareFixtures.FakeRunner(fx.view(ComparisonMode.BLIND_ABX, trial = 4, trials = 16, answered = 3))
+        a.injectRunner(r, ComparisonMode.BLIND_ABX, "Uncorrected", "Harman"); settle()
+        button(a.uiView.root, "Stop the test").performClick(); settle()
+        val d = latest(); assertTrue(d.isShowing)
+        assertFalse(r.calls.contains("stop"))
+        d.getButton(AlertDialog.BUTTON_NEGATIVE).performClick(); settle()
+        assertFalse(r.calls.contains("stop"))
+    }
+
+    @Test fun `the blind result shows score, plain-words chance, the trial table, Done filled and Run again plain`() {
+        val a = compare()
+        a.previewBlindResult(CompareText.blindResult(fx.outcome(12, 16), "Uncorrected", "Harman")); settle()
+        val root = a.uiView.root; val t = allText(root)
+        assertTrue(t, "12 of 16 trials right" in t)
+        assertTrue(t, "about a 4% chance by luck, so the difference is probably audible" in t)
+        assertTrue(t, listOf("Trial", "X was", "Your answer", "Right?").all { it in texts(root) })
+        assertTrue(filled(button(root, "Done"))); assertFalse(filled(button(root, "Run again")))
+        val b = compare(); b.previewBlindResult(CompareText.blindResult(fx.outcome(9, 16), "Uncorrected", "Harman")); settle()
+        assertTrue(allText(b.uiView.root), "no better than guessing" in allText(b.uiView.root))
+    }
+
+    // ---------------------------------------------------------------- A/B: leaving always stops
+
+    @Test fun `the A-B screen shows the live preset and the notes, and back stops and restores`() {
+        val a = compare()
+        val r = CompareFixtures.FakeRunner(fx.view(ComparisonMode.SIGHTED, live = "B"))
+        a.injectRunner(r, ComparisonMode.SIGHTED, "Uncorrected", "Harman"); settle()
+        val t = allText(a.window.decorView)
+        assertTrue(t, "Now playing: Harman" in t)
+        assertTrue(t, "Each switch restarts the song for a moment; this is how Music Assistant applies a sound change." in t && "your own music" in t && "level-match gain is on" in t)
+        assertTrue(button(a.uiView.root, "Stop and restore").isEnabled)
+        @Suppress("DEPRECATION") a.onBackPressed(); settle()
+        assertEquals(1, r.calls.count { it == "stop" })
+    }
+
+    @Test fun `leaving the A-B screen through home or destroy ends the run`() {
+        val i = Intent(RuntimeEnvironment.getApplication(), CompareActivity::class.java).putExtra(HomeActivity.EXTRA_PREVIEW, true).putExtra("player_id", "up_living").putExtra("name", "Living Room")
+        val c = Robolectric.buildActivity(CompareActivity::class.java, i).setup(); val a = c.get(); a.exec = Executor { it.run() }
+        val r = CompareFixtures.FakeRunner(fx.view(ComparisonMode.SIGHTED, live = "A"))
+        a.injectRunner(r, ComparisonMode.SIGHTED, "Uncorrected", "Harman"); settle()
+        c.pause().stop(); settle()
+        assertTrue(r.calls.toString(), r.calls.contains("close"))
+        val c2 = Robolectric.buildActivity(CompareActivity::class.java, i).setup(); val a2 = c2.get(); a2.exec = Executor { it.run() }
+        val r2 = CompareFixtures.FakeRunner(fx.view(ComparisonMode.SIGHTED, live = "A"))
+        a2.injectRunner(r2, ComparisonMode.SIGHTED, "Uncorrected", "Harman"); settle()
+        c2.destroy(); settle()
+        assertTrue(r2.calls.toString(), r2.calls.contains("close"))
+    }
+
+    // ---------------------------------------------------------------- safety notice
+
+    @Test fun `the safety notice is shown once`() {
+        val i = Intent(RuntimeEnvironment.getApplication(), HomeActivity::class.java).putExtra(HomeActivity.EXTRA_PREVIEW, true)
+        val a = Robolectric.buildActivity(HomeActivity::class.java, i).setup().get(); settle()
+        assertNull(a.safetyDialog)
+        SafetyNotice.post(SafetyResult.LEFT_ON_MESSAGE)
+        a.showSafetyNotice(); settle()
+        val d = a.safetyDialog; assertNotNull(d); assertTrue(d!!.isShowing)
+        val t = allText(d.window!!.decorView)
+        assertTrue(t, "Level-match gain was left on after an interrupted comparison; switched it off" in t)
+        assertTrue(filled(d.getButton(AlertDialog.BUTTON_POSITIVE)))
+        d.dismiss()
+        a.showSafetyNotice(); settle()
+        assertTrue("not shown again", a.safetyDialog === d)
+        assertFalse(SafetyNotice.waiting)
+    }
+
+    // ---------------------------------------------------------------- fixtures
+
+    private fun resultInfo(): MatchResultInfo {
+        val gains = listOf(-3.1, -1.8, 0.0)
+        val summary = LevelMatch.summaryText(fx.curves, gains)
+        val rows = fx.curves.mapIndexed { i, c ->
+            MatchResultRow(c, app.roomeq.android.core.DisplayFmt.db(-20.0 - gains[i]), app.roomeq.android.core.DisplayFmt.db(gains[i]) + if (i == 2) " (reference)" else "", if (i == 1) "Repeat differed by ${app.roomeq.android.core.DisplayFmt.db(0.15)}" else "OK")
+        }
+        return MatchResultInfo(true, summary, "All presets are within 0.2\u00A0dB of each other.\nB&K: its two measurements differed by 0.2\u00A0dB; the result may be less exact.\nSave these gains into the presets? Nothing is written until you confirm.", rows, true)
+    }
+}

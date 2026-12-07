@@ -58,6 +58,7 @@ import app.roomeq.android.engine.SessionMath
 import app.roomeq.android.engine.SessionRecorder
 import app.roomeq.android.engine.SessionSettings
 import app.roomeq.android.engine.SessionStatus
+import app.roomeq.android.engine.SetSnapshot
 import app.roomeq.android.engine.SpotQuality
 import app.roomeq.android.engine.StaleGuard
 import app.roomeq.android.engine.StepChecklist
@@ -1621,10 +1622,17 @@ class SessionActivity : Activity() {
         val s = session ?: return
         val curve = s.curveOf(nodeId)?.let { s.displayName(it) } ?: return
         fun go() {
-            ui.run("Saving the preset", { AppState.dspService().savePreset(playerId, speaker, curve) }) { p ->
+            ui.run("Saving the preset", {
+                // v0.4: the set before and after, so a curve added to it (or one replaced) starts the automatic re-match
+                val dsp = AppState.dspService()
+                val before = SetSnapshot.of(dsp.listPresetSet(speaker))
+                val p = dsp.savePreset(playerId, speaker, curve)
+                Triple(p, before, SetSnapshot.of(dsp.listPresetSet(speaker)))
+            }) { (p, before, after) ->
                 ui.status(if (p == null) "This app has no EQ on $speaker yet: apply a fit first." else "Preset saved: \"${p.name}\" (id ${p.presetId}).", if (p == null) Tone.WARN else Tone.OK)
                 log.add("preset ${p?.name}")
                 if (p != null) recorder?.event(SavedSession.EVENT_PRESET, s.chosenFit(nodeId)?.id, "preset \"${p.name}\" (id ${p.presetId})")
+                if (p != null) setChanged(before, after)
             }
         }
         // the preset is read first: with a same-named one the user is asked (Cancel is the filled default)
@@ -1632,6 +1640,11 @@ class SessionActivity : Activity() {
             if (existing == null) ui.confirm("Save preset?", "Saves $speaker's whole current sound-processing chain (with this app's EQ on) as the Music Assistant preset \"${DspEditor.presetName(speaker, curve)}\".", "Save") { go() }
             else ui.confirmOverwrite("Overwrite the preset?", "A preset named ${existing.name} already exists on this speaker. Overwrite it?") { go() }
         }
+    }
+
+    /** v0.4: a curve was added to the speaker's set or a set preset was deleted: when the set's levels no longer match, the re-match is offered (its start dialog asks first: the noise is audible). */
+    internal fun setChanged(before: SetSnapshot, after: SetSnapshot) {
+        AppState.presetWatcher.onSetChanged(playerId, before, after) { openCompare(rematch = true) }
     }
 
     private fun undo() {
@@ -1913,9 +1926,24 @@ class SessionActivity : Activity() {
         }
         item("Export session", "Saves to Downloads/RoomEQ on this phone", "menu-export") { export() }
         item("Export to\u2026", "Choose another place", "menu-export-to") { exportTo() }
+        item("Compare presets", "Level-match the presets, compare them A/B or blind", "menu-compare") { openCompare() }
         item("Delete session", "Removes it from this phone. The speaker's EQ is not changed.", "menu-delete-session", ui.pal.danger) { deleteSession() }
         sh.secondary("Close").tag = "close"
         return sh.show()
+    }
+
+    /** v0.4: the Compare screen of this speaker (the mic is closed here first: the Compare screen opens its own). */
+    internal fun openCompare(rematch: Boolean = false, reason: String? = null) {
+        if (playerId.isEmpty()) { ui.toast("Open a speaker first."); return }
+        val hp = runCatching { highPassView.value() }.getOrNull()?.frequencyHz
+        input.close()
+        startActivity(CompareActivity.intent(this, playerId, speaker, volumeNow, hp, rematch))
+    }
+
+    override fun onResume() {
+        super.onResume()
+        // records the Compare screen made (level matches, A/B and blind runs) belong to this session
+        session?.let { s -> if (CompareBridge.drainInto(s)) { recorder?.save(log.lines); log.add("session: the Compare screen's records were added") } }
     }
 
     /** The header's ‹: back to the main screen (asks first when this app's EQ was switched off for the measurement and nothing was applied). */

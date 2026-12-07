@@ -223,6 +223,22 @@ class LevelMatchSetTest {
         assertEquals(snapshots.last(pid)?.label, "apply correction")
     }
 
+    @Test fun switchEventsNeverNameThePresetOrTheGain() {
+        val events = ArrayList<String>()
+        val s = svc(events); applied(s)
+        val a = s.savePreset(pid, "Living Room", "Harman")!!.let { s.saveMatchedGain(it, -2.0) }
+        val b = s.saveUncorrectedPreset(pid, "Living Room")
+        events.clear()
+        s.switchComparison(pid, a, true); s.switchComparison(pid, b, true); s.switchComparison(pid, b, false)
+        assertTrue(events.any { it.contains("comparison: switch") })
+        for (e in events) {
+            assertFalse(e.contains("Harman", ignoreCase = true), e)
+            assertFalse(e.contains("Uncorrected", ignoreCase = true), e)
+            assertFalse(e.contains("gain on", ignoreCase = true) || e.contains("gain off", ignoreCase = true), e)
+            assertFalse(e.contains("-2.0"), e)
+        }
+    }
+
     @Test fun anIdenticalConfigIsStillSavedAndReadBack() {
         val s = svc(); applied(s)
         val a = s.savePreset(pid, "Living Room", "Harman")!!

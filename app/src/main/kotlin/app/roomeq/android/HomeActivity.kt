@@ -72,7 +72,15 @@ class HomeActivity : Activity() {
         }
     }
 
-    override fun onResume() { super.onResume(); if (!preview) loadSessions() }
+    override fun onResume() { super.onResume(); if (!preview) loadSessions(); showSafetyNotice() }
+
+    /** The dialog of the level-match gain that was found on and switched off: shown once (the notice is taken). */
+    internal var safetyDialog: android.app.AlertDialog? = null; private set
+    internal fun showSafetyNotice() {
+        val msg = SafetyNotice.take() ?: return
+        AppState.connLog.add(msg)
+        safetyDialog = app.roomeq.android.ui.CompareDialogs.safety(ui, msg)
+    }
 
     private val connListener: (String) -> Unit = { ui.main.post { if (lastSheet?.isShowing == true && lastSheetKind == "details") detailsSheet() } }
 
@@ -110,6 +118,7 @@ class HomeActivity : Activity() {
             if (snap == null) "Nothing to undo" else "Restores the setup from before ${FitText.timeShort(snap.takenAtMillis)}: ${FitText.nbUnits(snap.label)}",
             enabled = snap != null, tag = "row-undo",
         ) { undo() }
+        tools.row("Compare presets", "Level-match, A/B and blind test", enabled = p != null, tag = "row-compare") { openCompare() }
         tools.row("Test sounds", "Check them on this phone", if (soundsResult != null) "\u2713 Checked" else null, valueTone = if (soundsResult != null) Tone.OK else Tone.NEUTRAL, tag = "row-sounds") { soundsSheet() }
         tools.row("Details", "Server, speaker type, connection events", tag = "row-details") { detailsSheet() }
         shell.footer()
@@ -330,9 +339,13 @@ class HomeActivity : Activity() {
         connecting = true; connectError = false; render()
         ui.run("Connecting to Music Assistant", {
             val info = AppState.connect()
-            info to AppState.connection.players().sortedBy { it.name.lowercase() }
+            val list = AppState.connection.players().sortedBy { it.name.lowercase() }
+            // v0.4: on every connect, a level-match gain a comparison left on is switched off (once, with a notice)
+            runCatching { AppState.safetyCheck(list.filter { it.available && !it.dspForcedOffByGroup }.map { it.playerId }) }.onFailure { AppState.connLog.error("Level-match gain check", it) }
+            info to list
         }, always = { connecting = false }, failed = { connectError = true; render() }, retry = { connect() }) { (info, list) ->
             showPlayers(info.serverVersion.toString(), info.schemaVersion.toString(), list)
+            showSafetyNotice()
         }
     }
 
@@ -356,6 +369,12 @@ class HomeActivity : Activity() {
         val p = selected() ?: run { ui.toast("Connect to Music Assistant and pick a speaker first."); speakerSheet(); return }
         if (p.dspForcedOffByGroup) { ui.toast("${p.name} is grouped: ungroup it in Music Assistant first."); return }
         startActivity(Intent(this, SessionActivity::class.java).putExtra("player_id", p.playerId).putExtra("name", p.name).putExtra("kind", "RAW"))
+    }
+
+    private fun openCompare() {
+        val p = selected() ?: return
+        if (p.dspForcedOffByGroup) { ui.toast("${p.name} is grouped: ungroup it in Music Assistant first."); return }
+        startActivity(CompareActivity.intent(this, p.playerId, p.name, null, null))
     }
 
     private fun openSaved(id: String) { startActivity(Intent(this, SessionActivity::class.java).putExtra("id", id)) }

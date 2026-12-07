@@ -35,6 +35,10 @@ object AppState {
         override fun put(playerId: String, layout: String) { require(app.roomeq.android.engine.SpeakerLayout.valid(layout)); prefs.edit().putString("speaker_layout.$playerId", layout).apply() }
     }
     lateinit var secure: SecureStore; private set
+    /** v0.4: the stored level match of each speaker's set and the "comparison running" marker (SharedPreferences, synchronous writes). */
+    lateinit var kv: app.roomeq.android.engine.KeyValuePort; private set
+    lateinit var presetWatcher: app.roomeq.android.engine.PresetSetWatcher; private set
+    lateinit var comparisonMarker: app.roomeq.android.engine.ComparisonMarker; private set
     lateinit var fingerprints: FingerprintStore; private set
     lateinit var snapshots: SnapshotStore; private set
     lateinit var editor: DspEditor; private set
@@ -79,6 +83,9 @@ object AppState {
         val appCtx = ctx.applicationContext
         prefs = appCtx.getSharedPreferences("roomeq", Context.MODE_PRIVATE)
         secure = SecureStore(appCtx)
+        kv = PrefsKeyValue(appCtx.getSharedPreferences("compare", Context.MODE_PRIVATE))
+        presetWatcher = app.roomeq.android.engine.PresetSetWatcher(kv)
+        comparisonMarker = app.roomeq.android.engine.ComparisonMarker(kv)
         fingerprints = PrefsFingerprintStore(appCtx.getSharedPreferences("fingerprints", Context.MODE_PRIVATE))
         snapshots = PrefsSnapshotStore(appCtx.getSharedPreferences("snapshots", Context.MODE_PRIVATE))
         editor = DspEditor(fingerprints)
@@ -136,6 +143,19 @@ object AppState {
     fun connected(): MaClient = connection.connected()
 
     fun dspService() = DspService(connection, editor, snapshots, onEvent = ::dspEvent)
+
+    /**
+     * v0.4 safety: for each of [playerIds] switches the app's level-match gain off when a comparison left it on (an interrupted run, a dead
+     * process) and no comparison runs now. Blocking (one read of each speaker's DSP). The finding goes to the event log and, once, to the
+     * screen ([SafetyNotice]). Called when the app connects to Music Assistant and when the Compare screen opens.
+     */
+    fun safetyCheck(playerIds: Collection<String>) {
+        val safety = app.roomeq.android.engine.LevelGainSafety(dspService(), connLog)
+        for (id in playerIds) {
+            val r = safety.check(id, kv)
+            if (r.switchedOff) r.message?.let { SafetyNotice.post(it) }
+        }
+    }
 
     /**
      * Stimuli: made by the phone at the speaker's rate (v0.3.1: the engine sets it from Music Assistant before the first sound, see

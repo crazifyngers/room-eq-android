@@ -304,19 +304,32 @@ class Ui(private val a: Activity, private val log: EventLog = EventLog()) {
         return d
     }
 
+    /**
+     * v0.4: a dialog of the app's look with views of the caller's. [ok] is the positive button, [cancel] the negative one (null: none).
+     * [okPrimary] true: [ok] is the filled button (the expected next step); false: [cancel] is (repeat and destructive actions never are the default).
+     * Not closed by a tap outside it. Returns null on a finished screen.
+     */
+    fun dialogOf(title: String, parts: List<View>, ok: String, onOk: () -> Unit, cancel: String? = "Cancel", okPrimary: Boolean = true, onCancel: () -> Unit = {}): AlertDialog? {
+        if (a.isFinishing || a.isDestroyed) return null
+        return dialog(title, parts, ok, destructive = false, onOk = onOk, cancel = cancel, okPrimary = okPrimary, onCancel = onCancel).also { it.setCanceledOnTouchOutside(false) }
+    }
+
+    /** A plain paragraph for [dialogOf]. */
+    fun dialogText(t: String, color: Int = pal.text, top: Int = 0): TextView = textBlock(t, color, top)
+
     private fun textBlock(t: String, color: Int, top: Int = 0) = TextView(a).apply { text = t; textSize = 14f; setTextColor(color); setPadding(0, a.dp(top), 0, 0) }
 
     /**
      * The one dialog look: surface [Pal.card] (#1e2226 in dark), title and body in [Pal.text] / [Pal.text2] (both at least 4.5:1
      * on it), Cancel as a quiet text button and the action as a filled button (accent, or red when [destructive]).
      */
-    private fun dialog(title: String, parts: List<View>, ok: String, destructive: Boolean, onOk: () -> Unit, cancel: String = "Cancel", okPrimary: Boolean = true): AlertDialog {
+    private fun dialog(title: String, parts: List<View>, ok: String, destructive: Boolean, onOk: () -> Unit, cancel: String? = "Cancel", okPrimary: Boolean = true, onCancel: () -> Unit = {}): AlertDialog {
         val v = LinearLayout(a).apply {
             orientation = LinearLayout.VERTICAL; setPadding(a.dp(24), a.dp(20), a.dp(24), a.dp(4))
             addView(TextView(a).apply { text = title; textSize = 20f; setTypeface(typeface, Typeface.BOLD); setTextColor(pal.text); setPadding(0, 0, 0, a.dp(12)) })
             parts.forEach { addView(it) }
         }
-        val d = AlertDialog.Builder(a).setView(v).setPositiveButton(ok) { _, _ -> onOk() }.setNegativeButton(cancel, null).create()
+        val d = AlertDialog.Builder(a).setView(v).setPositiveButton(ok) { _, _ -> onOk() }.apply { if (cancel != null) setNegativeButton(cancel) { _, _ -> onCancel() } }.create()
         d.window?.setBackgroundDrawable(rounded(pal.card, a.dpF(16), pal.stroke, a.dp(1)))   // before show: the surface never depends on the show listener having run
         d.setOnShowListener {
             d.window?.setBackgroundDrawable(rounded(pal.card, a.dpF(16), pal.stroke, a.dp(1)))

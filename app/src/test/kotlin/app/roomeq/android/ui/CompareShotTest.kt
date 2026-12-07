@@ -1,0 +1,140 @@
+package app.roomeq.android.ui
+
+import android.app.Activity
+import android.app.AlertDialog
+import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
+import android.os.Looper
+import android.view.View
+import android.view.View.MeasureSpec
+import app.roomeq.android.CompareActivity
+import app.roomeq.android.HomeActivity
+import app.roomeq.android.SafetyNotice
+import app.roomeq.android.core.DisplayFmt
+import app.roomeq.android.core.loudness.LevelMatch
+import app.roomeq.android.engine.ComparisonMode
+import app.roomeq.android.engine.SafetyResult
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.Robolectric
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+import java.io.File
+import java.util.concurrent.Executor
+
+/**
+ * v0.4 screenshots of every Compare screen, light and dark, at 412 x 915 dp (420 dpi): written to the release folder as
+ * <nn>-<name>-<light|dark>.png. Screens are as long as their content (nothing is cut off at the fold); dialogs are shown over the dimmed screen.
+ */
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = [35])
+class CompareShotTest {
+    private val fx = CompareFixtures
+    private val outDir = File(System.getProperty("compare.shots") ?: "/srv/hermes-agents/home-assistant/releases/room-eq/0.3.7rc1/screens").apply { mkdirs() }
+
+    @Test @Config(qualifiers = "w412dp-h915dp-notnight-420dpi") fun light() = all("light")
+    @Test @Config(qualifiers = "w412dp-h915dp-night-420dpi") fun dark() = all("dark")
+
+    private fun settle() = shadowOf(Looper.getMainLooper()).idle()
+    private val controllers = HashMap<Activity, org.robolectric.android.controller.ActivityController<*>>()
+
+    private fun compare(): CompareActivity {
+        val i = Intent(RuntimeEnvironment.getApplication(), CompareActivity::class.java).putExtra(HomeActivity.EXTRA_PREVIEW, true)
+            .putExtra("player_id", "up_living").putExtra("name", "Living Room")
+        val c = Robolectric.buildActivity(CompareActivity::class.java, i)
+        return c.setup().get().also { it.exec = Executor { r -> r.run() }; controllers[it] = c }
+    }
+    private fun done(a: Activity) { controllers.remove(a)?.let { it.pause().stop().destroy() }; settle() }
+
+    private fun all(tag: String) {
+        val a1 = compare(); a1.previewHub(fx.matched(), fx.entries); settle(); screen(a1, a1.uiView.root, 1, "compare-hub-matched", tag); done(a1)
+        val a2 = compare(); a2.previewHub(fx.needsRematch(), fx.entries); settle(); screen(a2, a2.uiView.root, 2, "compare-hub-needs-rematch", tag); done(a2)
+
+        val a3 = compare(); a3.previewHub(fx.needsRematch(), fx.entries); settle()
+        val d3 = CompareDialogs.matchStart(a3.uiView, MatchStartInfo("Living Room", 3, "35\u00A0%", createsUncorrected = true), {}, {})!!
+        dialog(a3, a3.uiView.root, d3, 3, "level-match-start", tag); done(a3)
+
+        val a4 = compare(); a4.showMatchState(MatchProgressState("Living Room", 3, "35\u00A0%", listOf(
+            listOf("Uncorrected", "at 0 dB (1 of 2)", "-23.4 dB"), listOf("Uncorrected", "at 0 dB (2 of 2)", "-23.5 dB"), listOf("B&K", "at 0 dB (1 of 2)", "-21.7 dB")), 74, null)); settle()
+        screen(a4, a4.uiView.root, 4, "level-match-progress", tag); done(a4)
+
+        val a5 = compare(); a5.previewHub(fx.needsRematch(), fx.entries); settle()
+        dialog(a5, a5.uiView.root, CompareDialogs.matchResult(a5.uiView, resultInfo(), {}, {})!!, 5, "level-match-result", tag); done(a5)
+
+        val a6 = compare(); a6.previewAb(AbState("Living Room", "Uncorrected", "Harman", "B", busy = false)); settle()
+        screen(a6, a6.uiView.root, 6, "ab", tag); done(a6)
+
+        val a7 = compare(); a7.previewBlind(BlindState(3, 16, 2, true, true, true, true, false)); settle()
+        screen(a7, a7.uiView.root, 7, "blind-running", tag); done(a7)
+
+        val a8 = compare(); a8.previewBlind(BlindState(3, 16, 2, true, true, true, true, false)); settle()
+        dialog(a8, a8.uiView.root, CompareDialogs.blindStop(a8.uiView, {})!!, 8, "blind-stop-confirm", tag); done(a8)
+
+        val a9 = compare(); a9.previewBlindResult(CompareText.blindResult(fx.outcome(12, 16), "Uncorrected", "Harman")); settle()
+        screen(a9, a9.uiView.root, 9, "blind-result-12-of-16", tag); done(a9)
+        val a10 = compare(); a10.previewBlindResult(CompareText.blindResult(fx.outcome(9, 16), "Uncorrected", "Harman")); settle()
+        screen(a10, a10.uiView.root, 10, "blind-result-9-of-16", tag); done(a10)
+
+        val i = Intent(RuntimeEnvironment.getApplication(), HomeActivity::class.java).putExtra(HomeActivity.EXTRA_PREVIEW, true)
+        val h = Robolectric.buildActivity(HomeActivity::class.java, i).setup().get(); settle()
+        SafetyNotice.post(SafetyResult.LEFT_ON_MESSAGE); h.showSafetyNotice(); settle()
+        dialog(h, h.shellView.root, h.safetyDialog!!, 11, "safety-banner", tag)
+    }
+
+    private fun resultInfo(): MatchResultInfo {
+        val gains = listOf(-3.1, -1.8, 0.0)
+        val rows = fx.curves.mapIndexed { i, c ->
+            MatchResultRow(c, DisplayFmt.db(-20.0 - gains[i]), DisplayFmt.db(gains[i]) + if (i == 2) " (reference)" else "", if (i == 1) "Repeat differed by ${DisplayFmt.db(0.15)}" else "OK")
+        }
+        return MatchResultInfo(true, LevelMatch.summaryText(fx.curves, gains),
+            "All presets are within 0.2\u00A0dB of each other.\nB&K: its two measurements differed by 0.2\u00A0dB; the result may be less exact.\nSave these gains into the presets? Nothing is written until you confirm.", rows, true)
+    }
+
+    // ---------------------------------------------------------------- drawing
+
+    private fun file(nn: Int, name: String, tag: String) = File(outDir, "%02d-%s-%s.png".format(nn, name, tag))
+
+    private fun layoutTall(a: Activity, root: View): Pair<Int, Int> {
+        val dm = a.resources.displayMetrics
+        root.measure(MeasureSpec.makeMeasureSpec(dm.widthPixels, MeasureSpec.EXACTLY), MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED))
+        val h = maxOf(dm.heightPixels, root.measuredHeight)
+        root.measure(MeasureSpec.makeMeasureSpec(dm.widthPixels, MeasureSpec.EXACTLY), MeasureSpec.makeMeasureSpec(h, MeasureSpec.EXACTLY))
+        root.layout(0, 0, root.measuredWidth, root.measuredHeight)
+        return root.measuredWidth to root.measuredHeight
+    }
+
+    private fun screen(a: Activity, root: View, nn: Int, name: String, tag: String) {
+        val (w, h) = layoutTall(a, root)
+        val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        Canvas(bmp).also { it.drawColor(Pal.of(a).bg); root.draw(it) }
+        save(bmp, file(nn, name, tag))
+    }
+
+    private fun dialog(a: Activity, root: View, d: AlertDialog, nn: Int, name: String, tag: String) {
+        val dm = a.resources.displayMetrics
+        root.measure(MeasureSpec.makeMeasureSpec(dm.widthPixels, MeasureSpec.EXACTLY), MeasureSpec.makeMeasureSpec(dm.heightPixels, MeasureSpec.EXACTLY))
+        root.layout(0, 0, dm.widthPixels, dm.heightPixels)
+        val bmp = Bitmap.createBitmap(dm.widthPixels, dm.heightPixels, Bitmap.Config.ARGB_8888)
+        val c = Canvas(bmp); c.drawColor(Pal.of(a).bg); root.draw(c); c.drawColor(Color.argb(150, 0, 0, 0))
+        settle()   // the show listener (button styling) runs on the looper
+        val dv = d.window!!.decorView
+        dv.measure(MeasureSpec.makeMeasureSpec((dm.widthPixels * 0.9).toInt(), MeasureSpec.EXACTLY), MeasureSpec.makeMeasureSpec(dm.heightPixels - 96, MeasureSpec.AT_MOST))
+        dv.layout(0, 0, dv.measuredWidth, dv.measuredHeight)
+        c.save(); c.translate(((dm.widthPixels - dv.measuredWidth) / 2).toFloat(), ((dm.heightPixels - dv.measuredHeight) / 2).toFloat()); dv.draw(c); c.restore()
+        save(bmp, file(nn, name, tag))
+        d.dismiss()
+    }
+
+    private fun save(bmp: Bitmap, f: File) {
+        f.outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        bmp.recycle()   // native memory: free it now
+        assertTrue(f.length() > 1000)
+    }
+}

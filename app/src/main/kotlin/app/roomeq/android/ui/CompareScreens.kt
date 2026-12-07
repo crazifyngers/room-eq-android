@@ -1,0 +1,224 @@
+package app.roomeq.android.ui
+
+import android.app.AlertDialog
+import android.graphics.Typeface
+import android.view.Gravity
+import android.view.View
+import android.view.ViewGroup
+import android.widget.Button
+import android.widget.LinearLayout
+import android.widget.ProgressBar
+import android.widget.ScrollView
+import android.widget.Spinner
+import android.widget.TextView
+import app.roomeq.android.core.loudness.AbxPlan
+
+/** What the Compare hub's buttons do. [aIdx] and [bIdx] index [HubState.presets]. */
+class HubActions(
+    val onMatch: () -> Unit,
+    val onStartAb: (aIdx: Int, bIdx: Int) -> Unit,
+    val onStartBlind: (aIdx: Int, bIdx: Int, trials: Int) -> Unit,
+    val onClose: () -> Unit,
+)
+
+/** The controls of the hub the caller may read (tests and the activity). */
+class HubViews(val abA: Spinner, val abB: Spinner, val blindA: Spinner, val blindB: Spinner, val trialsValue: TextView, val trials: () -> Int)
+
+/**
+ * v0.4 Compare screens: the hub (level match, A/B, blind test), the sighted A/B screen, the blind ABX screen with its result, and the
+ * level-match progress view. Pure views over the [Ui] column: state in, callbacks out.
+ */
+object CompareScreens {
+    private val NB = Fmt.NB
+
+    private fun big(ui: Ui, text: String, primary: Boolean, tag: String, enabled: Boolean = true, f: () -> Unit): Button =
+        ui.btn(text, primary, f).apply {
+            this.tag = tag; textSize = 20f; minHeight = ui.col.context.dp(72); minimumHeight = ui.col.context.dp(72); isEnabled = enabled
+        }
+
+    // ------------------------------------------------------------------ hub
+
+    fun hub(ui: Ui, st: HubState, a: HubActions, selA: Int = 0, selB: Int = 1, trials: Int = AbxPlan.DEFAULT_TRIALS): HubViews {
+        ui.reset()
+        ui.title("Compare presets", st.speaker)
+        val names = st.presets.map { it.curve }
+        val matched = st.status == HubStatus.MATCHED
+
+        // 1. level match
+        ui.section("1. Level match", "So that presets are judged by sound, not by loudness")
+        val (tone, mark) = when (st.status) { HubStatus.MATCHED -> Tone.OK to "\u2713 "; HubStatus.NEEDS_REMATCH -> Tone.WARN to "! "; HubStatus.TOO_SMALL -> Tone.NEUTRAL to "" }
+        ui.body(mark + st.statusText).apply {
+            tag = "hub-status"; textSize = 16f; setTypeface(typeface, Typeface.BOLD)
+            setTextColor(when (tone) { Tone.OK -> ui.pal.okFg; Tone.WARN -> ui.pal.warnFg; else -> ui.pal.text })
+        }
+        st.reason?.takeIf { st.status == HubStatus.NEEDS_REMATCH }?.let { ui.caption("Because $it.").tag = "hub-reason" }
+        ui.table().apply { tag = "hub-set" }.set(
+            listOf("Preset", "Level-match gain"),
+            st.presets.map { listOf(it.curve, it.gainText) }, numeric = setOf(1), empty = "No presets of this speaker yet.",
+        )
+        if (st.willCreateUncorrected && st.canMatch) ui.caption("The set has no Uncorrected preset yet; Match levels creates it first.").tag = "hub-uncorrected-note"
+        if (!st.canMatch) ui.caption("A set needs at least two presets. Apply a curve and save its preset first.").tag = "hub-small-note"
+        ui.btn("Match levels", primary = st.status == HubStatus.NEEDS_REMATCH && st.canMatch) { a.onMatch() }.apply { tag = "match-levels"; isEnabled = st.canMatch }
+
+        // 2. A/B
+        ui.section("2. A/B", "You see which preset plays")
+        ui.body("Pick two presets of the set and switch between them while your own music plays.")
+        val abA = ui.spinner("A", names, selA).apply { tag = "spin-ab-a"; contentDescription = "Preset A" }
+        val abB = ui.spinner("B", names, selB).apply { tag = "spin-ab-b"; contentDescription = "Preset B" }
+        ui.btn("Start A/B", primary = matched && st.canCompare) { a.onStartAb(abA.selectedItemPosition, abB.selectedItemPosition) }.apply { tag = "start-ab"; isEnabled = st.canCompare }
+        if (!matched && st.canCompare) ui.caption("Levels are matched first, so the comparison is fair.")
+
+        // 3. blind test
+        ui.section("3. Blind test", "ABX: you do not see which preset plays")
+        ui.body("X is one of the two presets, chosen at random. For each trial you say which one X is. The score is shown at the end.")
+        val bA = ui.spinner("A", names, selA).apply { tag = "spin-blind-a"; contentDescription = "Preset A" }
+        val bB = ui.spinner("B", names, selB).apply { tag = "spin-blind-b"; contentDescription = "Preset B" }
+        var n = trials.coerceIn(AbxPlan.MIN_TRIALS, AbxPlan.MAX_TRIALS)
+        val value = TextView(ui.col.context).apply { tag = "trials-value"; textSize = 16f; setTextColor(ui.pal.text); gravity = Gravity.CENTER; minWidth = ui.col.context.dp(96) }
+        fun showN() { value.text = "$n${NB}trials" }
+        fun stepBtn(label: String, tag: String, desc: String, delta: Int) = Button(ui.col.context).apply {
+            text = label; this.tag = tag; contentDescription = desc; Buttons.style(this, ui.pal, false); textSize = 20f
+            minWidth = context.dp(56); minimumWidth = context.dp(56)
+            setOnClickListener { n = (n + delta).coerceIn(AbxPlan.MIN_TRIALS, AbxPlan.MAX_TRIALS); showN() }
+        }
+        ui.cap("Number of trials (${AbxPlan.MIN_TRIALS} to ${AbxPlan.MAX_TRIALS})")
+        ui.add(LinearLayout(ui.col.context).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+            addView(stepBtn("\u2212", "trials-minus", "Fewer trials", -1)); addView(value); addView(stepBtn("+", "trials-plus", "More trials", 1))
+        }, top = 4)
+        showN()
+        ui.btn("Start blind test", primary = false) { a.onStartBlind(bA.selectedItemPosition, bB.selectedItemPosition, n) }.apply { tag = "start-blind"; isEnabled = st.canCompare }
+        ui.caption(CompareText.RESTART_NOTE)
+
+        ui.collapsible("Details")
+        ui.body(CompareText.LEVEL_NOTE)
+        ui.body(CompareText.RESTART_NOTE)
+        ui.within(ui.col) { ui.btn("Back to the speaker") { a.onClose() }.tag = "hub-close" }
+        return HubViews(abA, abB, bA, bB, value) { n }
+    }
+
+    // ------------------------------------------------------------------ sighted A/B
+
+    class AbActions(val onA: () -> Unit, val onB: () -> Unit, val onStop: () -> Unit)
+
+    fun ab(ui: Ui, s: AbState, a: AbActions) {
+        ui.reset()
+        ui.title("A/B comparison", s.speaker)
+        ui.status(if (s.busy) "Switching\u2026" else s.liveName?.let { "Now playing: $it" } ?: "Starting\u2026", if (s.busy) Tone.NEUTRAL else Tone.OK)
+        ui.section("Listen", "Press A or B to switch")
+        ui.body(CompareText.OWN_MUSIC_NOTE)
+        big(ui, "A: ${s.presetA}", s.live == "A", "ab-a", !s.busy) { a.onA() }
+        big(ui, "B: ${s.presetB}", s.live == "B", "ab-b", !s.busy) { a.onB() }
+        ui.caption(CompareText.RESTART_NOTE)
+        ui.section("When you are done")
+        ui.body("Stop and restore puts the speaker back as it was and switches the level-match gain off.")
+        ui.btn("Stop and restore") { a.onStop() }.tag = "ab-stop"
+    }
+
+    // ------------------------------------------------------------------ blind ABX
+
+    class BlindActions(val onA: () -> Unit, val onB: () -> Unit, val onX: () -> Unit, val onAnswer: (xIsA: Boolean) -> Unit, val onStop: () -> Unit)
+
+    fun blind(ui: Ui, s: BlindState, a: BlindActions) {
+        ui.reset()
+        ui.title("Blind test", "Which preset is X?")
+        ui.status(if (s.switching) "Switching\u2026" else "Trial ${s.trial} of ${s.trials}")
+        ui.section("Trial ${s.trial} of ${s.trials}", "${s.answered}${NB}of${NB}${s.trials}${NB}trials answered")
+        ui.body("Play A, B and X as often as you like. X is the same sound as A or as B. Then say which one X is. Nothing tells you whether you were right until the end.")
+        big(ui, "A", false, "blind-a", s.canPressA) { a.onA() }
+        big(ui, "B", false, "blind-b", s.canPressB) { a.onB() }
+        big(ui, "X", false, "blind-x", s.canPressX) { a.onX() }
+        ui.caption(CompareText.RESTART_NOTE)
+        ui.section("Your answer", "Press X at least once first")
+        ui.btn("X is A", primary = s.canAnswer) { a.onAnswer(true) }.apply { tag = "answer-a"; isEnabled = s.canAnswer; textSize = 18f }
+        ui.btn("X is B", primary = s.canAnswer) { a.onAnswer(false) }.apply { tag = "answer-b"; isEnabled = s.canAnswer; textSize = 18f }
+        ui.btn("Stop the test") { a.onStop() }.tag = "blind-stop"
+    }
+
+    class ResultActions(val onDone: () -> Unit, val onAgain: () -> Unit)
+
+    fun blindResult(ui: Ui, r: BlindResultState, a: ResultActions) {
+        ui.reset()
+        ui.title(if (r.stoppedEarly) "Blind test stopped" else "Blind test finished", "A is ${r.presetA}; B is ${r.presetB}")
+        ui.section("Score")
+        if (r.answered == 0) ui.body("No trial was answered, so there is no score.").tag = "blind-score"
+        else {
+            ui.body("${r.scoreText} trials right" + if (r.stoppedEarly) " (stopped after ${r.answered}${NB}of${NB}${r.planned}${NB}trials)" else "").apply { tag = "blind-score"; textSize = 20f; setTypeface(typeface, Typeface.BOLD) }
+            r.verdict?.let { ui.body(it).tag = "blind-verdict" }
+            ui.caption("The chance is the chance of scoring this well or better by guessing alone (one-sided).")
+        }
+        ui.section("Trial by trial")
+        ui.table().apply { tag = "blind-trials" }.set(listOf("Trial", "X was", "Your answer", "Right?"), r.rows, numeric = setOf(0), empty = "No trials answered.")
+        ui.section("Next")
+        ui.btn("Done", primary = true) { a.onDone() }.tag = "result-done"
+        ui.btn("Run again") { a.onAgain() }.tag = "result-again"
+    }
+
+    // ------------------------------------------------------------------ level match progress
+
+    fun matchProgress(ui: Ui, p: MatchProgressState, onStop: () -> Unit) {
+        ui.reset()
+        ui.title("Matching levels", p.speaker)
+        ui.status("Pink noise is playing at ${p.volumeText}. Keep the room quiet.", Tone.NEUTRAL)
+        ui.section("Progress", "${p.presetCount}${NB}presets, each measured more than once")
+        ui.add(ProgressBar(ui.col.context).apply { isIndeterminate = true; tag = "match-bar" })
+        ui.body("Time so far: ${p.elapsedSeconds}${NB}s").tag = "match-elapsed"
+        ui.table().apply { tag = "match-table" }.set(listOf("Preset", "Pass", "Last reading"), p.rows, empty = "The first measurement is running.")
+        p.lastLine?.let { ui.caption(it) }
+        ui.section("Stop")
+        ui.btn("Stop the level match") { onStop() }.tag = "match-stop"
+    }
+}
+
+/** The dialogs of the Compare screens, in the app's dialog look: the filled button is the expected next step; repeat and destructive actions never are. */
+object CompareDialogs {
+    /** "Match levels?": [Start] is filled, the other button ("Cancel", or "Later" for an automatic re-match) is plain. */
+    fun matchStart(ui: Ui, i: MatchStartInfo, onStart: () -> Unit, onLater: () -> Unit = {}): AlertDialog? =
+        ui.dialogOf(if (i.auto) "Match levels again?" else "Match levels?", listOf(scroll(ui, ui.dialogText(CompareText.startText(i)))), "Start", onStart, cancel = if (i.auto) "Later" else "Cancel", okPrimary = true, onCancel = onLater)
+
+    /** The finished match: [Save] is filled, Discard is plain. One confirmation for the whole set. */
+    fun matchResult(ui: Ui, r: MatchResultInfo, onSave: () -> Unit, onDiscard: () -> Unit): AlertDialog? {
+        val ctx = ui.col.context
+        val parts = ArrayList<View>()
+        val (bg, fg) = if (r.matched) ui.pal.okBg to ui.pal.okFg else ui.pal.warnBg to ui.pal.warnFg
+        parts += LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; tag = "result-banner"
+            setPadding(ctx.dp(12), ctx.dp(10), ctx.dp(12), ctx.dp(10)); background = rounded(bg, ctx.dpF(10), fg, ctx.dp(1))
+            addView(TextView(ctx).apply { text = if (r.matched) "\u2713" else "!"; textSize = 22f; setTypeface(typeface, Typeface.BOLD); setTextColor(fg); setPadding(0, 0, ctx.dp(12), 0) })
+            addView(TextView(ctx).apply { text = "Finished. ${r.summary}"; textSize = 15f; setTextColor(fg) }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        }
+        val table = TableView(ctx, ui.pal).apply {
+            tag = "result-table"
+            set(listOf("Preset", "Level at 0 dB", "Gain", "Check"), r.rows.map { listOf(it.curve, it.levelText, it.gainText, it.checkText) }, numeric = setOf(1, 2))
+        }
+        parts += LinearLayout(ctx).apply { setPadding(0, ctx.dp(12), 0, 0); addView(table, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)) }
+        if (r.details.isNotBlank()) parts += ui.dialogText(r.details, ui.pal.text, top = 12).apply { tag = "result-details" }
+        return ui.dialogOf("Level match finished", listOf(ScrollView(ctx).apply { addView(LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL; parts.forEach { addView(it) } }) }), "Save", onSave, cancel = "Discard", okPrimary = true, onCancel = onDiscard)
+    }
+
+    /** A level match that did not finish (failed or stopped): nothing was saved. The plain button repeats it; the filled one closes. */
+    fun matchEnded(ui: Ui, stopped: Boolean, message: String, onTryAgain: () -> Unit, onClose: () -> Unit): AlertDialog? =
+        ui.dialogOf(if (stopped) "Level match stopped" else "Level match failed", listOf(scroll(ui, ui.dialogText(message))), "Try again", onTryAgain, cancel = "Close", okPrimary = false, onCancel = onClose)
+
+    /** "Stop the level match?": Keep going is filled, Stop plain. */
+    fun matchStop(ui: Ui, onStop: () -> Unit): AlertDialog? =
+        ui.dialogOf("Stop the level match?", listOf(ui.dialogText("Nothing is saved and the speaker is put back as it was.")), "Stop", onStop, cancel = "Keep going", okPrimary = false)
+
+    /** "Stop the test?": Keep going is filled, Stop plain. */
+    fun blindStop(ui: Ui, onStop: () -> Unit, onKeep: () -> Unit = {}): AlertDialog? =
+        ui.dialogOf("Stop the test?", listOf(ui.dialogText("The answers so far are kept in the session.")), "Stop", onStop, cancel = "Keep going", okPrimary = false, onCancel = onKeep)
+
+    /** The level-match gain was found on and switched off: shown once. */
+    fun safety(ui: Ui, message: String, onOk: () -> Unit = {}): AlertDialog? =
+        ui.dialogOf(CompareText.SAFETY_TITLE, listOf(ui.dialogText("$message.").apply { tag = "safety-text" }, ui.dialogText("Your speaker's sound is as it was before the comparison.", ui.pal.text2, top = 8)), "OK", onOk, cancel = null, okPrimary = true)
+
+    /** An A/B or blind run could not start or was cut short. */
+    fun problem(ui: Ui, title: String, message: String): AlertDialog? =
+        ui.dialogOf(title, listOf(scroll(ui, ui.dialogText(message))), "OK", {}, cancel = null, okPrimary = true)
+
+    /** A match is due before the comparison can start: Match levels is filled. */
+    fun matchFirst(ui: Ui, onMatch: () -> Unit): AlertDialog? =
+        ui.dialogOf("Match levels first?", listOf(ui.dialogText("The set needs a level match before presets are compared, so that a louder preset does not win. Match the levels now, then the comparison starts.")), "Match levels", onMatch, cancel = "Cancel", okPrimary = true)
+
+    private fun scroll(ui: Ui, v: View): View = ScrollView(ui.col.context).apply { addView(v) }
+}

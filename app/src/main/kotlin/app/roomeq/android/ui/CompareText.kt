@@ -1,0 +1,159 @@
+package app.roomeq.android.ui
+
+import app.roomeq.android.core.DisplayFmt
+import app.roomeq.android.core.loudness.AbxTrialRecord
+import app.roomeq.android.engine.ComparisonOutcome
+import app.roomeq.android.engine.LevelMatchResult
+import app.roomeq.android.engine.MatchStatus
+import app.roomeq.android.engine.PresetSetWatcher
+import app.roomeq.android.ma.PresetSetEntry
+
+/** One preset of the set as the Compare hub lists it. */
+class HubPreset(val curve: String, val gainText: String)
+
+/** Where the level match of the set stands. */
+enum class HubStatus { MATCHED, NEEDS_REMATCH, TOO_SMALL }
+
+/** What the Compare hub shows. */
+class HubState(
+    val speaker: String,
+    val presets: List<HubPreset>,
+    val status: HubStatus,
+    /** "Matched at 3:41 PM" / "Needs re-match" / "Only one preset: nothing to match" (from [PresetSetWatcher.statusText]). */
+    val statusText: String,
+    /** Why a re-match is due (plain words), or null. */
+    val reason: String? = null,
+    /** "Match levels" may be pressed (the set has two presets, or gets two by creating Uncorrected). */
+    val canMatch: Boolean = true,
+    /** The set has no Uncorrected preset: the level match creates it first. */
+    val willCreateUncorrected: Boolean = false,
+) {
+    /** Two different presets exist to compare. */
+    val canCompare: Boolean get() = presets.size >= 2
+}
+
+/** The A/B screen's state. */
+class AbState(
+    val speaker: String,
+    val presetA: String,
+    val presetB: String,
+    /** "A" or "B": the preset that plays now; null before the first switch has finished. */
+    val live: String?,
+    val busy: Boolean,
+) {
+    val liveName: String? get() = when (live) { "A" -> presetA; "B" -> presetB; else -> null }
+}
+
+/** The blind screen's state: nothing that tells which preset is live (see [app.roomeq.android.engine.ComparisonView]). */
+class BlindState(
+    val trial: Int,
+    val trials: Int,
+    val answered: Int,
+    val canPressA: Boolean,
+    val canPressB: Boolean,
+    val canPressX: Boolean,
+    val canAnswer: Boolean,
+    val switching: Boolean,
+)
+
+/** The end of a blind run. */
+class BlindResultState(
+    val presetA: String,
+    val presetB: String,
+    val answered: Int,
+    val planned: Int,
+    val correct: Int,
+    val scoreText: String?,
+    val verdict: String?,
+    val rows: List<List<String>>,
+) {
+    val stoppedEarly: Boolean get() = answered < planned
+}
+
+/** The level-match progress view: the latest finished measurement. */
+class MatchProgressState(
+    val speaker: String,
+    val presetCount: Int,
+    val volumeText: String,
+    val rows: List<List<String>>,
+    val elapsedSeconds: Int,
+    val lastLine: String?,
+)
+
+/** What the start dialog says. */
+class MatchStartInfo(
+    val speaker: String,
+    val presetCount: Int,
+    val volumeText: String,
+    val createsUncorrected: Boolean,
+    /** A curve was added to the set or a preset deleted: the re-match is offered, not silent. */
+    val auto: Boolean = false,
+    val reason: String? = null,
+)
+
+/** One row of the result dialog's table. */
+class MatchResultRow(val curve: String, val levelText: String, val gainText: String, val checkText: String)
+
+/** What the finished level match shows. */
+class MatchResultInfo(
+    val matched: Boolean,
+    val summary: String,
+    val details: String,
+    val rows: List<MatchResultRow>,
+    val flagged: Boolean,
+)
+
+object CompareText {
+    const val RESTART_NOTE = "Each switch restarts the song for a moment; this is how Music Assistant applies a sound change."
+    const val OWN_MUSIC_NOTE = "Play your own music on the speaker in Music Assistant. The level-match gain is on while you compare, so A and B are equally loud."
+    const val LEVEL_NOTE = "Level matching plays pink noise through each preset, measures it with the microphone and stores a gain (0 dB or lower) in the preset, so the presets sound equally loud. The quietest preset is the reference (0 dB)."
+    const val SAFETY_TITLE = "Level-match gain switched off"
+
+    fun gain(db: Double): String = DisplayFmt.db(db)
+
+    fun hub(speaker: String, entries: List<PresetSetEntry>, status: MatchStatus, watcher: PresetSetWatcher): HubState {
+        val noUncorrected = entries.none { it.isUncorrected }
+        val effective = entries.size + if (noUncorrected) 1 else 0
+        val rows = entries.map { HubPreset(it.curve, gain(it.gainDb)) }
+        val (kind, reason) = when (status) {
+            is MatchStatus.NotNeeded -> HubStatus.TOO_SMALL to null
+            is MatchStatus.Matched -> HubStatus.MATCHED to null
+            is MatchStatus.NeedsRematch -> HubStatus.NEEDS_REMATCH to status.reason
+        }
+        return HubState(speaker, rows, kind, watcher.statusText(status), reason, canMatch = effective >= 2, willCreateUncorrected = noUncorrected)
+    }
+
+    /** The finished level match for its dialog: the summary line first ([LevelMatchResult.dialogText]), then the rest of that text. */
+    fun result(r: LevelMatchResult): MatchResultInfo {
+        val lines = r.dialogText().lines()
+        val rows = r.rows.map { row ->
+            MatchResultRow(row.curve, DisplayFmt.db(row.levelAt0Db), DisplayFmt.db(row.gainDb) + if (row.presetId == r.referencePresetId) " (reference)" else "",
+                if (row.repeatabilityFlagged) "Repeat differed by ${DisplayFmt.db(row.repeatabilityDb)}" else "OK")
+        }
+        return MatchResultInfo(r.matched, lines.first(), lines.drop(1).joinToString("\n"), rows, r.flagged.isNotEmpty())
+    }
+
+    fun startText(i: MatchStartInfo): String = buildString {
+        if (i.auto) append(i.reason?.let { "The set of ${i.speaker} changed (${it}), so the levels need to be matched again.\n\n" } ?: "The set of ${i.speaker} changed, so the levels need to be matched again.\n\n")
+        append("This plays pink noise on ${i.speaker} at the confirmed volume of ${i.volumeText}. It is audible, and every preset is measured with the phone's microphone: keep the room quiet and the phone at the listening spot.")
+        append("\n\nThe ${i.presetCount} presets of the set are played one after another, each more than once; this takes a few minutes.")
+        if (i.createsUncorrected) append("\n\nThe set has no Uncorrected preset yet: it is created first from the speaker's current setup (this app's correction left out).")
+        append("\n\nNothing is saved until you confirm the result. The speaker's setup is put back afterwards.")
+    }
+
+    /** The row of the progress table for one finished measurement line of the flow, e.g. "Level match: Harman at 0 dB (1 of 2): -23.1 dB (±0.05 dB, 12 s)". */
+    fun progressRow(line: String): List<String>? {
+        val m = PROGRESS.matchEntire(line.replace('\u00A0', ' ')) ?: return null
+        val (curve, pass, reading) = m.destructured
+        return listOf(curve, pass, reading)
+    }
+    private val PROGRESS = Regex("""Level match: (.+?) (at 0 dB \(\d of \d\)|with .+ on): (-?\d.*)""")
+
+    fun blindRows(log: List<AbxTrialRecord>): List<List<String>> = log.map { t ->
+        listOf(t.trial.toString(), if (t.xWasA) "A" else "B", if (t.answeredXIsA) "A" else "B", if (t.correct) "Yes" else "No")
+    }
+
+    fun blindResult(o: ComparisonOutcome, presetA: String, presetB: String): BlindResultState = BlindResultState(
+        presetA, presetB, o.record.trialsAnswered, o.record.trialsPlanned, o.record.correct, o.scoreText, o.verdict, blindRows(o.trialLog),
+    )
+}

@@ -330,7 +330,7 @@ class DspService(
     fun switchComparison(playerId: String, preset: MaDspPreset, gainOn: Boolean): JsonObject {
         conn.player(playerId).requireUngrouped()
         val live = conn.getDsp(playerId)
-        return writeGain(playerId, live, editor.withPresetGain(playerId, live, preset.config, gainOn), "comparison: ${preset.name}, gain ${if (gainOn) "on" else "off"}")
+        return writeGain(playerId, live, editor.withPresetGain(playerId, live, preset.config, gainOn), "comparison: switch")   // neutral on purpose: this label reaches the event log, which must not tell a blind listener which preset is live
     }
 
     /**
