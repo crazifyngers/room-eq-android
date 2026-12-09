@@ -42,6 +42,19 @@ class CompareShotTest {
     @Test @Config(qualifiers = "w412dp-h915dp-notnight-420dpi") fun light() = all("light")
     @Test @Config(qualifiers = "w412dp-h915dp-night-420dpi") fun dark() = all("dark")
 
+    @Test @Config(qualifiers = "w412dp-h915dp-notnight-420dpi") fun oneCurveLight() = oneCurve("light")
+    @Test @Config(qualifiers = "w412dp-h915dp-night-420dpi") fun oneCurveDark() = oneCurve("dark")
+
+    /** A session with exactly one applied curve: Uncorrected is listed with it, and the level-match summary has the two. */
+    private fun oneCurve(tag: String) {
+        val a1 = compare(); a1.previewHub(fx.oneCurveHub(), fx.oneCurve); settle(); screen(a1, a1.uiView.root, 12, "compare-one-curve", tag); done(a1)
+        val names = listOf("Uncorrected", "Harman"); val gains = listOf(-2.5, 0.0)
+        val rows = names.mapIndexed { i, c -> MatchResultRow(c, DisplayFmt.db(-20.0 - gains[i]), DisplayFmt.db(gains[i]) + if (i == 1) " (reference)" else "", "OK") }
+        val info = MatchResultInfo(true, LevelMatch.summaryText(names, gains), "All presets are within 0.2\u00A0dB of each other.\nSave these gains into the presets? Nothing is written until you confirm.", rows, false)
+        val a2 = compare(); a2.previewHub(fx.oneCurveHub(), fx.oneCurve); settle()
+        dialog(a2, a2.uiView.root, CompareDialogs.matchResult(a2.uiView, info, {}, {})!!, 13, "level-match-summary-one-curve", tag); done(a2)
+    }
+
     private fun settle() = shadowOf(Looper.getMainLooper()).idle()
     private val controllers = HashMap<Activity, org.robolectric.android.controller.ActivityController<*>>()
 

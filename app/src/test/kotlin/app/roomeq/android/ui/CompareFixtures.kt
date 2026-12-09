@@ -33,6 +33,12 @@ internal object CompareFixtures {
     fun matched() = CompareText.hub(SPEAKER, entries, MatchStatus.Matched(at341pm()), watcher)
     fun needsRematch() = CompareText.hub(SPEAKER, entries, MatchStatus.NeedsRematch("a preset was added to the set (Harman)"), watcher)
     fun tooSmall() = CompareText.hub(SPEAKER, listOf(entries[0]), MatchStatus.NotNeeded, watcher)
+    /** One applied curve, no Uncorrected saved yet: the hub lists Uncorrected first (pending) and the set is two. */
+    val oneCurve = listOf(entry("Harman", 0.0))
+    fun oneCurveHub() = CompareText.hub(SPEAKER, oneCurve, MatchStatus.NotNeeded, watcher)
+    /** The same with Uncorrected saved and the levels matched. */
+    val oneCurveSaved = listOf(entry("Uncorrected", -2.5), entry("Harman", 0.0))
+    fun oneCurveMatchedHub() = CompareText.hub(SPEAKER, oneCurveSaved, MatchStatus.Matched(at341pm()), watcher)
 
     fun view(mode: ComparisonMode, running: Boolean = true, finished: Boolean = false, trial: Int? = null, trials: Int? = null, answered: Int? = null,
              a: Boolean = true, b: Boolean = true, x: Boolean = true, ans: Boolean = false, live: String? = null, text: String = "") =

@@ -172,7 +172,7 @@ class LevelMatchFlow(
         cancelled = false
         val spec = LevelNoiseSpec(req.rate, req.loHz, req.hiHz)
         val entries = dsp.listPresetSet(req.speaker)
-        require(entries.size >= 2) { "The set of ${req.speaker} has ${entries.size} preset${if (entries.size == 1) "" else "s"}: there is nothing to match." }
+        require(entries.size >= 2) { "Apply a curve first to compare it with Uncorrected." }
         val snapshot = SetSnapshot.of(entries)
         val startedAt = now()
         val before: DspSnapshot = dsp.beginComparison(req.playerId)

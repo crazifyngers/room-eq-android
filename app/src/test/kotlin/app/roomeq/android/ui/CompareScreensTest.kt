@@ -77,10 +77,32 @@ class CompareScreensTest {
         assertFalse(filled(button(root, "Start A/B")))
     }
 
-    @Test fun `hub with fewer than two presets needs no match and cannot compare`() {
+    @Test fun `hub with one applied curve and no Uncorrected yet lists Uncorrected and can match and compare`() {
+        val a = compare(); a.previewHub(fx.oneCurveHub(), fx.oneCurve); settle()
+        val root = a.uiView.root; val t = allText(root)
+        assertTrue(t, "Uncorrected" in t && "Harman" in t && "Apply a curve first" !in t)
+        assertTrue(button(root, "Match levels").isEnabled)
+        assertTrue(button(root, "Start A/B").isEnabled); assertTrue(button(root, "Start blind test").isEnabled)
+        val names = (ShotKit.tagged(root, "spin-ab-a") as android.widget.Spinner).adapter.let { ad -> (0 until ad.count).map { ad.getItem(it).toString() } }
+        assertEquals(listOf("Uncorrected", "Harman"), names)
+        assertFalse(t, "only one curve" in t.lowercase())
+    }
+
+    @Test fun `hub with one applied curve and Uncorrected saved offers both in the pickers`() {
+        val a = compare(); a.previewHub(fx.oneCurveMatchedHub(), fx.oneCurveSaved); settle()
+        val root = a.uiView.root
+        for (tag in listOf("spin-ab-a", "spin-blind-b")) {
+            val ad = (ShotKit.tagged(root, tag) as android.widget.Spinner).adapter
+            assertEquals(listOf("Uncorrected", "Harman"), (0 until ad.count).map { ad.getItem(it).toString() })
+        }
+        assertTrue(button(root, "Start A/B").isEnabled)
+    }
+
+    @Test fun `hub with no applied curve says to apply one and never calls Uncorrected a curve`() {
         val a = compare(); a.previewHub(fx.tooSmall(), listOf(fx.entries[0])); settle()
         val root = a.uiView.root; val t = allText(root)
-        assertTrue(t, "Only one preset: nothing to match" in t)
+        assertTrue(t, "Apply a curve first to compare it with Uncorrected." in t)
+        assertFalse(button(root, "Match levels").isEnabled)
         assertFalse(button(root, "Start A/B").isEnabled); assertFalse(button(root, "Start blind test").isEnabled)
     }
 

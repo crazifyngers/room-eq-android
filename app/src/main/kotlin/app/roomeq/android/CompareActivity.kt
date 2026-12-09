@@ -173,7 +173,7 @@ class CompareActivity : Activity() {
     /** The start dialog: what plays, that it is audible, and that Uncorrected is created when the set lacks it. [Start] is the filled button. */
     internal fun askMatch(auto: Boolean, reason: String? = null, then: (() -> Unit)? = null) {
         val st = hubState ?: run { loadHub { askMatch(auto, reason, then) }; return }
-        if (!st.canMatch) { ui.toast("A set needs at least two presets."); return }
+        if (!st.canMatch) { ui.toast(CompareText.APPLY_FIRST); return }
         val count = st.presets.size + if (st.willCreateUncorrected) 1 else 0
         dialog = CompareDialogs.matchStart(ui, MatchStartInfo(speaker, count, volumeText(), st.willCreateUncorrected, auto, reason),
             onStart = { startMatch(then) },
@@ -271,9 +271,10 @@ class CompareActivity : Activity() {
     internal fun beginComparison(a: Int, b: Int, mode: ComparisonMode, n: Int) {
         pickA = a; pickB = b; trials = n
         val st = hubState ?: return
-        if (entries.size < 2) { ui.toast("A set needs at least two presets."); return }
+        if (!st.canCompare || !st.canMatch) { ui.toast(CompareText.APPLY_FIRST); return }
         if (a == b) { ui.toast("Choose two different presets."); return }
-        if (st.status == HubStatus.NEEDS_REMATCH) { dialog = CompareDialogs.matchFirst(ui) { askMatch(auto = false) { beginComparison(a, b, mode, n) } }; return }
+        // Uncorrected not saved yet (the hub lists it first anyway), or levels need a match: match first, which saves Uncorrected; then start
+        if (st.willCreateUncorrected || st.status == HubStatus.NEEDS_REMATCH) { dialog = CompareDialogs.matchFirst(ui) { askMatch(auto = false) { beginComparison(a, b, mode, n) } }; return }
         val ea = entries.getOrNull(a) ?: return; val eb = entries.getOrNull(b) ?: return
         this.mode = mode; nameA = ea.curve; nameB = eb.curve
         ui.status(if (mode == ComparisonMode.BLIND_ABX) "Starting the blind test\u2026" else "Starting the A/B comparison\u2026")

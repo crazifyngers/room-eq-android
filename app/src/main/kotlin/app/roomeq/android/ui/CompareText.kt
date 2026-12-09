@@ -6,6 +6,7 @@ import app.roomeq.android.engine.ComparisonOutcome
 import app.roomeq.android.engine.LevelMatchResult
 import app.roomeq.android.engine.MatchStatus
 import app.roomeq.android.engine.PresetSetWatcher
+import app.roomeq.android.ma.DspService
 import app.roomeq.android.ma.PresetSetEntry
 
 /** One preset of the set as the Compare hub lists it. */
@@ -19,7 +20,7 @@ class HubState(
     val speaker: String,
     val presets: List<HubPreset>,
     val status: HubStatus,
-    /** "Matched at 3:41 PM" / "Needs re-match" / "Only one preset: nothing to match" (from [PresetSetWatcher.statusText]). */
+    /** "Matched at 3:41 PM" / "Needs re-match" / "Apply a curve first to compare it with Uncorrected." (from [PresetSetWatcher.statusText]). */
     val statusText: String,
     /** Why a re-match is due (plain words), or null. */
     val reason: String? = null,
@@ -111,16 +112,31 @@ object CompareText {
 
     fun gain(db: Double): String = DisplayFmt.db(db)
 
+    /** Said when the set has no applied curve: Uncorrected is the reference, not a curve, so it never counts as one. */
+    const val APPLY_FIRST = "Apply a curve first to compare it with Uncorrected."
+    /** The Uncorrected row of a set that has none yet (the level match creates it). */
+    const val UNCORRECTED_PENDING = "not saved yet"
+
     fun hub(speaker: String, entries: List<PresetSetEntry>, status: MatchStatus, watcher: PresetSetWatcher): HubState {
         val noUncorrected = entries.none { it.isUncorrected }
-        val effective = entries.size + if (noUncorrected) 1 else 0
-        val rows = entries.map { HubPreset(it.curve, gain(it.gainDb)) }
-        val (kind, reason) = when (status) {
-            is MatchStatus.NotNeeded -> HubStatus.TOO_SMALL to null
-            is MatchStatus.Matched -> HubStatus.MATCHED to null
-            is MatchStatus.NeedsRematch -> HubStatus.NEEDS_REMATCH to status.reason
+        val curves = entries.count { !it.isUncorrected }
+        // the set is always Uncorrected + every applied curve: Uncorrected is listed (and chosen) even before it is saved
+        val members = entries.size + if (noUncorrected) 1 else 0
+        val rows = (if (noUncorrected) listOf(HubPreset(DspService.UNCORRECTED, UNCORRECTED_PENDING)) else emptyList()) + entries.map { HubPreset(it.curve, gain(it.gainDb)) }
+        val canMatch = members >= 2 && curves >= 1
+        val (kind, reason) = when {
+            !canMatch -> HubStatus.TOO_SMALL to null
+            status is MatchStatus.NotNeeded -> HubStatus.NEEDS_REMATCH to "Uncorrected is not saved yet"
+            status is MatchStatus.Matched -> HubStatus.MATCHED to null
+            status is MatchStatus.NeedsRematch -> HubStatus.NEEDS_REMATCH to status.reason
+            else -> HubStatus.TOO_SMALL to null
         }
-        return HubState(speaker, rows, kind, watcher.statusText(status), reason, canMatch = effective >= 2, willCreateUncorrected = noUncorrected)
+        val text = when {
+            !canMatch -> APPLY_FIRST
+            status is MatchStatus.NotNeeded -> "Needs a level match"
+            else -> watcher.statusText(status)
+        }
+        return HubState(speaker, rows, kind, text, reason, canMatch = canMatch, willCreateUncorrected = noUncorrected)
     }
 
     /** The finished level match for its dialog: the summary line first ([LevelMatchResult.dialogText]), then the rest of that text. */
