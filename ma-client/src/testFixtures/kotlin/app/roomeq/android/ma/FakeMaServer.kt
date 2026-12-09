@@ -76,6 +76,8 @@ class FakeMaServer(val adminToken: String = "admin-token", val readOnlyToken: St
     val presets = LinkedHashMap<String, JsonObject>()
     val received = CopyOnWriteArrayList<JsonObject>()
     val queues = LinkedHashMap<String, JsonObject>()
+    /** Items of a queue, as QueueItem dicts ([queueItem]); answers player_queues/items. A queue without items is empty. */
+    val queueItemLists = LinkedHashMap<String, List<JsonObject>>()
     /** config/players/get results by player id (build with [playerConfig]); a player without one gets `{"values": {}}` (rates not reported). */
     val playerConfigs = LinkedHashMap<String, JsonObject>()
 
@@ -334,6 +336,14 @@ class FakeMaServer(val adminToken: String = "admin-token", val readOnlyToken: St
                     ok(JsonNull)
                 }
                 "player_queues/stop", "player_queues/clear" -> { setPlaybackState(args.s("queue_id"), "idle"); ok(JsonNull) }
+                "player_queues/items" -> {
+                    val all = queueItemLists[args.s("queue_id")] ?: emptyList()
+                    val off = args["offset"]?.jsonPrimitive?.content?.toIntOrNull() ?: 0; val lim = args["limit"]?.jsonPrimitive?.content?.toIntOrNull() ?: 500
+                    ok(JsonArray(all.drop(off).take(lim)))
+                }
+                // MA 2.10.15 player_queues/resume: QueueEmpty when there are no items, else playing (from the parked item and position)
+                "player_queues/resume" -> if (queueItemLists[args.s("queue_id")].isNullOrEmpty()) err(0, "Resume queue requested but queue is empty") else { setPlaybackState(args.s("queue_id"), "playing"); ok(JsonNull) }
+                "player_queues/pause" -> { setPlaybackState(args.s("queue_id"), "paused"); ok(JsonNull) }
                 "player_queues/get" -> ok(queueProvider?.let { it(args.s("queue_id")) } ?: queues[args.s("queue_id")] ?: JsonNull)
                 "config/players/get" -> ok(playerConfigs[args.s("player_id")] ?: buildJsonObject { put("player_id", args.s("player_id")); put("values", JsonObject(emptyMap())) })
                 "config/players/dsp/get" -> ok(dsp[args.s("player_id")] ?: Json.parseToJsonElement("""{"enabled":false,"filters":[],"input_gain":0.0,"output_gain":0.0,"preset_id":null}"""))
@@ -389,6 +399,12 @@ class FakeMaServer(val adminToken: String = "admin-token", val readOnlyToken: St
             return Json.parseToJsonElement(
                 """{"player_id":"$id","provider":"universal_player","type":"player","name":"$name","available":$available,"playback_state":"$state","synced_to":${if (syncedTo == null) "null" else "\"$syncedTo\""},"group_members":[${members.joinToString(",") { "\"$it\"" }}],"supported_features":[${features.joinToString(",") { "\"$it\"" }}],"volume_control":"vc_$id","active_source":"$id"$extra}""",
             ).jsonObject
+        }
+
+        /** A QueueItem dict as MA sends it: the item name and its media item's artists. */
+        fun queueItem(queueId: String, title: String, artist: String?, index: Int = 0): JsonObject = buildJsonObject {
+            put("queue_id", queueId); put("queue_item_id", "qi$index"); put("name", title); put("index", index)
+            if (artist != null) put("media_item", buildJsonObject { put("name", title); put("artists", JsonArray(listOf(buildJsonObject { put("name", artist) }))) })
         }
 
         fun obj(s: String) = Json.parseToJsonElement(s).jsonObject

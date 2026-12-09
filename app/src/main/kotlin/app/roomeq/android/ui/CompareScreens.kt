@@ -12,6 +12,8 @@ import android.widget.ScrollView
 import android.widget.Spinner
 import android.widget.TextView
 import app.roomeq.android.core.loudness.AbxPlan
+import app.roomeq.android.engine.ComparisonMusicText
+import app.roomeq.android.engine.MusicKind
 
 /** What the Compare hub's buttons do. [aIdx] and [bIdx] index [HubState.presets]. */
 class HubActions(
@@ -99,16 +101,43 @@ object CompareScreens {
 
     // ------------------------------------------------------------------ sighted A/B
 
-    class AbActions(val onA: () -> Unit, val onB: () -> Unit, val onStop: () -> Unit)
+    class AbActions(val onA: () -> Unit, val onB: () -> Unit, val onStop: () -> Unit, val onPlay: () -> Unit = {})
+
+    /** The speaker's own queue: what plays, or what is queued with a Play button (nothing plays before the tap). */
+    private fun musicPanel(ui: Ui, m: MusicPanel?, onPlay: () -> Unit) {
+        m ?: return
+        when (m.kind) {
+            MusicKind.PLAYING -> { ui.section("Music", "Your own queue on ${m.speaker}"); ui.body("Playing: ${m.nowText ?: "your music"}") }
+            MusicKind.QUEUED -> {
+                ui.section("Music", "Paused: nothing plays until you press Play")
+                ui.body("Queued on ${m.speaker}: ${m.nowText ?: "your music"}")
+                ui.btn("Play", primary = true) { onPlay() }.apply { tag = "music-play"; textSize = 18f }
+            }
+            MusicKind.EMPTY -> { ui.section("Music", "Nothing is queued"); ui.body(ComparisonMusicText.startSomeMusic(m.speaker)) }
+        }
+    }
+
+    /** The queue is empty: say so in plain words, no Play button, and nothing was changed on the speaker. */
+    fun noMusic(ui: Ui, title: String, speaker: String, onCheckAgain: () -> Unit, onBack: () -> Unit) {
+        ui.reset()
+        ui.title(title, speaker)
+        ui.status(ComparisonMusicText.startSomeMusic(speaker), Tone.WARN)
+        ui.section("Music", "Nothing is queued")
+        ui.body(ComparisonMusicText.startSomeMusic(speaker) + ". Nothing was changed on the speaker.")
+        ui.btn("Check again", primary = true) { onCheckAgain() }.tag = "music-recheck"
+        ui.btn("Back") { onBack() }.tag = "music-back"
+    }
 
     fun ab(ui: Ui, s: AbState, a: AbActions) {
         ui.reset()
         ui.title("A/B comparison", s.speaker)
-        ui.status(if (s.busy) "Switching\u2026" else s.liveName?.let { "Now playing: $it" } ?: "Starting\u2026", if (s.busy) Tone.NEUTRAL else Tone.OK)
-        ui.section("Listen", "Press A or B to switch")
+        val waiting = s.music?.canPlay == true
+        ui.status(if (waiting) "Press Play to start your music" else if (s.busy) "Switching\u2026" else s.liveName?.let { "Now playing: $it" } ?: "Starting\u2026", if (s.busy || waiting) Tone.NEUTRAL else Tone.OK)
         ui.body(CompareText.OWN_MUSIC_NOTE)
-        big(ui, "A: ${s.presetA}", s.live == "A", "ab-a", !s.busy) { a.onA() }
-        big(ui, "B: ${s.presetB}", s.live == "B", "ab-b", !s.busy) { a.onB() }
+        musicPanel(ui, s.music, a.onPlay)
+        ui.section("Listen", "Press A or B to switch")
+        big(ui, "A: ${s.presetA}", s.live == "A", "ab-a", !s.busy && !waiting) { a.onA() }
+        big(ui, "B: ${s.presetB}", s.live == "B", "ab-b", !s.busy && !waiting) { a.onB() }
         ui.caption(CompareText.RESTART_NOTE)
         ui.section("When you are done")
         ui.body("Stop and restore puts the speaker back as it was and switches the level-match gain off.")
@@ -117,12 +146,13 @@ object CompareScreens {
 
     // ------------------------------------------------------------------ blind ABX
 
-    class BlindActions(val onA: () -> Unit, val onB: () -> Unit, val onX: () -> Unit, val onAnswer: (xIsA: Boolean) -> Unit, val onStop: () -> Unit)
+    class BlindActions(val onA: () -> Unit, val onB: () -> Unit, val onX: () -> Unit, val onAnswer: (xIsA: Boolean) -> Unit, val onStop: () -> Unit, val onPlay: () -> Unit = {})
 
     fun blind(ui: Ui, s: BlindState, a: BlindActions) {
         ui.reset()
         ui.title("Blind test", "Which preset is X?")
-        ui.status(if (s.switching) "Switching\u2026" else "Trial ${s.trial} of ${s.trials}")
+        ui.status(if (s.music?.canPlay == true) "Press Play to start your music" else if (s.switching) "Switching\u2026" else "Trial ${s.trial} of ${s.trials}")
+        musicPanel(ui, s.music, a.onPlay)
         ui.section("Trial ${s.trial} of ${s.trials}", "${s.answered}${NB}of${NB}${s.trials}${NB}trials answered")
         ui.body("Play A, B and X as often as you like. X is the same sound as A or as B. Then say which one X is. Nothing tells you whether you were right until the end.")
         big(ui, "A", false, "blind-a", s.canPressA) { a.onA() }

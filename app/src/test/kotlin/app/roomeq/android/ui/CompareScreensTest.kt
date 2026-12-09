@@ -12,6 +12,10 @@ import app.roomeq.android.HomeActivity
 import app.roomeq.android.SafetyNotice
 import app.roomeq.android.core.loudness.LevelMatch
 import app.roomeq.android.engine.ComparisonMode
+import app.roomeq.android.engine.ComparisonMusicText
+import app.roomeq.android.engine.MusicKind
+import app.roomeq.android.engine.MusicState
+import app.roomeq.android.engine.NoMusicException
 import app.roomeq.android.engine.SafetyResult
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -266,6 +270,57 @@ class CompareScreensTest {
         a2.injectRunner(r2, ComparisonMode.SIGHTED, "Uncorrected", "Harman"); settle()
         c2.destroy(); settle()
         assertTrue(r2.calls.toString(), r2.calls.contains("close"))
+    }
+
+    // ---------------------------------------------------------------- A/B and blind use the speaker's own music
+
+    private val song = MusicState(MusicKind.PLAYING, "Song One", "The Band", 5)
+
+    @Test fun `A-B with music playing names it, has no Play button and says no test sound is played`() {
+        val a = compare()
+        val r = CompareFixtures.FakeRunner(fx.view(ComparisonMode.SIGHTED, live = "A", music = song))
+        a.injectRunner(r, ComparisonMode.SIGHTED, "Uncorrected", "Harman"); settle()
+        val t = allText(a.uiView.root)
+        assertTrue(t, "Playing: Song One \u2013 The Band" in t && "No test sound is played" in t)
+        assertTrue(buttons(a.uiView.root).none { it.text.toString() == "Play" })
+        assertTrue(button(a.uiView.root, "A: Uncorrected").isEnabled)
+    }
+
+    @Test fun `A-B with a paused queue shows what is queued, switching waits, and Play resumes it`() {
+        val a = compare()
+        val r = CompareFixtures.FakeRunner(fx.view(ComparisonMode.SIGHTED, a = false, b = false, live = "A", music = MusicState(MusicKind.QUEUED, "Song One", "The Band", 5), canPlay = true))
+        a.injectRunner(r, ComparisonMode.SIGHTED, "Uncorrected", "Harman"); settle()
+        val root = a.uiView.root; val t = allText(root)
+        assertTrue(t, "Queued on Living Room: Song One \u2013 The Band" in t && "nothing plays until you press play" in t.lowercase())
+        assertFalse(button(root, "A: Uncorrected").isEnabled); assertFalse(button(root, "B: Harman").isEnabled)
+        assertEquals("nothing played yet", emptyList<String>(), r.calls.filter { it == "play" })
+        button(root, "Play").performClick(); settle()
+        assertEquals(1, r.calls.count { it == "play" })
+    }
+
+    @Test fun `blind test with a paused queue also waits for Play`() {
+        val a = compare()
+        val r = CompareFixtures.FakeRunner(fx.view(ComparisonMode.BLIND_ABX, trial = 1, trials = 16, answered = 0, a = false, b = false, x = false, music = MusicState(MusicKind.QUEUED, "Song One", null, 5), canPlay = true))
+        a.injectRunner(r, ComparisonMode.BLIND_ABX, "Uncorrected", "Harman"); settle()
+        val root = a.uiView.root; val t = allText(root)
+        assertTrue(t, "Queued on Living Room: Song One" in t)
+        assertFalse(ShotKit.tagged(root, "blind-a")!!.isEnabled)
+        button(root, "Play").performClick(); settle()
+        assertEquals(1, r.calls.count { it == "play" })
+    }
+
+    @Test fun `an empty queue shows the message with no Play button and starts nothing`() {
+        val a = compare(); a.previewHub(fx.matched(), fx.entries); settle()
+        val r = CompareFixtures.FakeRunner(fx.view(ComparisonMode.SIGHTED), startFails = NoMusicException(ComparisonMusicText.startSomeMusic("Living Room")))
+        a.runnerFactory = { r }
+        a.beginComparison(0, 2, ComparisonMode.SIGHTED, 16); settle()
+        val root = a.uiView.root; val t = allText(root)
+        assertTrue(t, "Start some music on Living Room in Music Assistant, then come back" in t)
+        assertTrue(buttons(root).none { it.text.toString() == "Play" })
+        assertTrue(buttons(root).any { it.text.toString() == "Check again" })
+        assertEquals(listOf("start"), r.calls)
+        button(root, "Back").performClick(); settle()
+        assertTrue(allText(a.uiView.root), "Compare presets" in allText(a.uiView.root))
     }
 
     // ---------------------------------------------------------------- safety notice

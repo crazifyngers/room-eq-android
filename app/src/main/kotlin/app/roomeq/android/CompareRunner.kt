@@ -20,6 +20,10 @@ interface ComparisonRunner {
     /** Ends the run now: the speaker is put back, the gain is off, the record is made. */
     fun stop(): ComparisonOutcome?
     fun view(): ComparisonView
+    /** The Play button: resumes the speaker's own queue (audible: only on the user's tap). */
+    fun playMusic() {}
+    /** Reads the speaker's queue again (the view's music follows). */
+    fun refreshMusic() {}
     fun outcome(): ComparisonOutcome?
     /** Same as [stop] (the screen was left). */
     fun close()
@@ -33,6 +37,8 @@ class ControllerRunner(private val c: ComparisonController) : ComparisonRunner {
     override fun answer(xIsA: Boolean) = c.answer(xIsA)
     override fun stop(): ComparisonOutcome? = c.stop()
     override fun view(): ComparisonView = c.view()
+    override fun playMusic() = c.playMusic()
+    override fun refreshMusic() { c.refreshMusic() }
     override fun outcome(): ComparisonOutcome? = c.outcome()
     override fun close() = c.close()
 }

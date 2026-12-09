@@ -36,7 +36,14 @@ class ComparisonView(
     val liveLabel: String?,
     /** "Trial 3 of 16 (2 answered)" / "Switching ...": plain words, nothing that tells which preset plays. */
     val statusText: String,
+    /** The speaker's queue as last read (null when the controller has no music port). Never says which preset plays. */
+    val music: MusicState? = null,
+    /** The Play button works: the queue is paused (or idle) with items, and nothing plays before it is tapped. */
+    val canPlay: Boolean = false,
 )
+
+/** A switch was pressed while the speaker's queue is not playing (the user paused it in Music Assistant); the run goes on. */
+class MusicNotPlayingException(message: String) : IllegalStateException(message)
 
 /** The end of a run: for the result screen. Blind runs reveal everything here and only here. */
 class ComparisonOutcome(
@@ -62,6 +69,15 @@ class ComparisonOutcome(
  * the next trial and shows only how many trials are answered; the score, the p-value, the verdict and the log (with X) appear at the end
  * ([outcome]). Feedback after each answer would let the listener learn which sound is which and bias the later trials.
  *
+ * Music. A/B and ABX never play a test sound (pink noise belongs to the level match only): they listen to the speaker's own queue through
+ * [music]. [start] reads it first and refuses an empty queue ([NoMusicException]) before anything is written. A queue that is playing keeps
+ * playing and each switch acts on it. A queue that is paused (or idle with items) stays silent until [playMusic] (the Play button) resumes it,
+ * and the presses are refused until it plays. At the end a queue that was NOT playing at the start is paused again if it plays then (before the
+ * DSP is put back, so nothing restarts); a queue that was playing is left playing. Music Assistant 2.10.15 restarts a playing queue on every
+ * DSP save through `_resume_queue_after_dsp_change` -> `player_queues.resume(queue_id, False)`, which, because the queue is PLAYING, takes
+ * `queue.corrected_elapsed_time` as the resume position and plays the same item from there (whole seconds): the same track at about the same
+ * position, after the restart gap. The app does not seek.
+ *
  * Safety. [start] reads the speaker's DSP ([DspService.beginComparison]), writes the "comparison running" marker BEFORE the first switch, and
  * [stop]/[close] (also after an exception, a lost connection or when the user leaves) put the config from before back with the gain OFF
  * ([DspService.endComparison]) and clear the marker AFTER that. A failed switch is never repeated; the speaker is put back (reconnecting if needed)
@@ -78,6 +94,8 @@ class ComparisonController(
     private val progress: (String) -> Unit = {},
     /** Called once when a run ends (finished, stopped or interrupted) with the record for the session. */
     private val onFinished: (ComparisonRunRecord) -> Unit = {},
+    /** The speaker's own Music Assistant queue; null in tests that need no music. */
+    private val music: MusicPort? = null,
 ) : AutoCloseable {
     private enum class Phase { IDLE, RUNNING, ENDED }
 
@@ -101,6 +119,8 @@ class ComparisonController(
     @Volatile private var xHeardShown = false
     @Volatile private var outcome: ComparisonOutcome? = null
     private var restoreFailed = false
+    private var musicAtStart: MusicState? = null
+    @Volatile private var musicNow: MusicState? = null
 
     val isRunning: Boolean get() = phase == Phase.RUNNING
 
@@ -121,6 +141,11 @@ class ComparisonController(
             Random(seed).let { r -> hiddenXIsA = BooleanArray(trials) { r.nextBoolean() } }
             shownTrials = trials; shownTrial = 1; shownAnswered = 0; xHeardShown = false
         } else { abx = null; hiddenXIsA = BooleanArray(0); shownTrials = 0 }
+        music?.let { m ->
+            val s = m.read(playerId)
+            if (s.kind == MusicKind.EMPTY) throw NoMusicException(ComparisonMusicText.startSomeMusic(presetA.name.substringBefore(" - req - ")))
+            musicAtStart = s; musicNow = s
+        }
         before = dsp.beginComparison(playerId)
         startedAt = now()
         marker.begin(playerId, startedAt)
@@ -129,13 +154,38 @@ class ComparisonController(
         guarded { switchTo(a); live = "A" }
     }
 
-    @Synchronized fun pressA() { requireRunning(); guarded { switchTo(a); onPress("A") } }
-    @Synchronized fun pressB() { requireRunning(); guarded { switchTo(b); onPress("B") } }
+    @Synchronized fun pressA() { requireRunning(); requireListening(); guarded { switchTo(a); onPress("A") } }
+    @Synchronized fun pressB() { requireRunning(); requireListening(); guarded { switchTo(b); onPress("B") } }
+
+    /** Reads the queue again (the screen calls it about once a second while it waits for Play, and after every press). */
+    @Synchronized fun refreshMusic(): MusicState? {
+        val m = music ?: return null
+        if (phase == Phase.RUNNING) runCatching { m.read(playerId) }.onSuccess { musicNow = it }
+        return musicNow
+    }
+
+    /** The Play button: resumes the speaker's queue (audible, so only on this tap). A failure leaves the run as it is. */
+    @Synchronized fun playMusic() {
+        requireRunning()
+        val m = music ?: throw IllegalStateException("No music queue to play.")
+        val s = refreshMusic()
+        if (s?.kind == MusicKind.PLAYING) return
+        if (s?.kind == MusicKind.EMPTY) throw NoMusicException(ComparisonMusicText.startSomeMusic(a.name.substringBefore(" - req - ")))
+        m.resume(playerId)
+        refreshMusic()
+        progress("Comparison: the queue was resumed")
+    }
+
+    private fun requireListening() {
+        if (music == null) return
+        if (refreshMusic()?.kind != MusicKind.PLAYING) throw MusicNotPlayingException("The music is not playing. Press Play to resume the queue, then switch.")
+    }
 
     /** Blind only: plays X (A or B, hidden). */
     @Synchronized fun pressX() {
         requireRunning()
         check(mode == ComparisonMode.BLIND_ABX) { "X exists only in a blind test." }
+        requireListening()
         val s = abx!!
         guarded {
             switchTo(if (hiddenXIsA[s.currentTrial - 1]) a else b)
@@ -168,7 +218,8 @@ class ComparisonController(
     fun view(): ComparisonView {
         val running = phase == Phase.RUNNING
         val blind = mode == ComparisonMode.BLIND_ABX
-        val free = running && !busy
+        val listening = music == null || musicNow?.kind == MusicKind.PLAYING
+        val free = running && !busy && listening
         return ComparisonView(
             mode, running, phase == Phase.ENDED, if (blind && running) shownTrial else null, if (blind) shownTrials else null, if (blind) shownAnswered else null,
             canPressA = free, canPressB = free, canPressX = free && blind, canAnswer = free && blind && xHeardShown,
@@ -177,9 +228,12 @@ class ComparisonController(
                 phase == Phase.IDLE -> "Not started"
                 phase == Phase.ENDED -> if (restoreFailed) "Ended; the speaker could not be put back" else "Finished"
                 busy -> "Switching..."
+                running && !listening -> "Press Play to start the music"
                 blind -> "Trial $shownTrial of $shownTrials ($shownAnswered answered)"
                 else -> "A/B: press A or B"
             },
+            music = musicNow,
+            canPlay = running && !busy && musicNow?.kind == MusicKind.QUEUED,
         )
     }
 
@@ -221,6 +275,7 @@ class ComparisonController(
     private fun finish(completed: Boolean) {
         if (phase != Phase.RUNNING) return
         phase = Phase.ENDED
+        pauseIfWeStartedIt()
         val restored = restore()
         restoreFailed = !restored
         if (restored) marker.end(playerId)
@@ -236,6 +291,18 @@ class ComparisonController(
         outcome = ComparisonOutcome(rec, if (blind && answered > 0) s!!.scoreText else null, rec.pValue, rec.verdict, s?.log ?: emptyList())
         progress("Comparison ended" + if (restored) "" else " (the speaker could not be put back)")
         onFinished(rec)
+    }
+
+    /**
+     * Leaves the music as the user had it: a queue that was paused (or idle) at the start and plays now is paused again BEFORE the DSP is put
+     * back (a DSP save restarts only a playing stream). A queue that was playing is not touched. A failed pause is logged and the DSP is restored anyway.
+     */
+    private fun pauseIfWeStartedIt() {
+        val m = music ?: return
+        if (musicAtStart?.kind != MusicKind.QUEUED) return
+        try {
+            if (m.read(playerId).kind == MusicKind.PLAYING) { m.pause(playerId); progress("Comparison: the queue was paused again, as it was") }
+        } catch (e: Exception) { progress("Comparison: pausing the queue failed (${e.javaClass.simpleName}: ${e.message})") }
     }
 
     /** Puts the config from before back (gain off). Idempotent; after a lost connection it reconnects first and tries again, up to three times. */

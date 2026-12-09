@@ -247,6 +247,21 @@ class MaClient(
     fun queue(queueId: String): JsonObject? =
         command("player_queues/get", args("queue_id" to queueId), readTimeoutMs) as? JsonObject
 
+    /** player_queues/items {queue_id, limit, offset} (server 2.10.15 player_queues/controller.py:288-293, scope queues.read): QueueItem dicts (name, media_item.artists). */
+    fun queueItems(queueId: String, limit: Int = 1, offset: Int = 0): List<JsonObject> =
+        (command("player_queues/items", buildJsonObject { put("queue_id", queueId); put("limit", limit); put("offset", offset) }, readTimeoutMs) as? JsonArray)
+            ?.mapNotNull { it as? JsonObject } ?: emptyList()
+
+    /**
+     * player_queues/resume {queue_id, fade_in} (player_queues/controller.py:894-957, scope queues.control): plays the queue from where it is parked
+     * (the item and position it paused at, `resume_pos`); a queue that is already playing is restarted at its current position. Raises QueueEmpty when
+     * the queue has no items. One call; the caller never repeats it blindly.
+     */
+    fun resumeQueue(queueId: String) { command("player_queues/resume", buildJsonObject { put("queue_id", queueId); put("fade_in", false) }, readTimeoutMs) }
+
+    /** player_queues/pause {queue_id} (player_queues/controller.py:716-): pauses and keeps the position (`resume_pos`). */
+    fun pauseQueue(queueId: String) { command("player_queues/pause", args("queue_id" to queueId), readTimeoutMs) }
+
     /**
      * config/players/get {player_id} -> PlayerConfig (server 2.10.15 controllers/config/players.py:205-206, scope config.players.read).
      * Read-only. `values` maps each config key to its ConfigEntry (`value`, `default_value`, `options`); see [PlayerRates.fromConfig].

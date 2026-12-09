@@ -9,6 +9,7 @@ import app.roomeq.android.engine.ComparisonRunRecord
 import app.roomeq.android.engine.ComparisonView
 import app.roomeq.android.engine.InMemoryKeyValue
 import app.roomeq.android.engine.MatchStatus
+import app.roomeq.android.engine.MusicState
 import app.roomeq.android.engine.PresetSetWatcher
 import app.roomeq.android.ma.MaDspPreset
 import app.roomeq.android.ma.PresetSetEntry
@@ -41,8 +42,9 @@ internal object CompareFixtures {
     fun oneCurveMatchedHub() = CompareText.hub(SPEAKER, oneCurveSaved, MatchStatus.Matched(at341pm()), watcher)
 
     fun view(mode: ComparisonMode, running: Boolean = true, finished: Boolean = false, trial: Int? = null, trials: Int? = null, answered: Int? = null,
-             a: Boolean = true, b: Boolean = true, x: Boolean = true, ans: Boolean = false, live: String? = null, text: String = "") =
-        ComparisonView(mode, running, finished, trial, trials, answered, a, b, x, ans, live, text)
+             a: Boolean = true, b: Boolean = true, x: Boolean = true, ans: Boolean = false, live: String? = null, text: String = "",
+             music: MusicState? = null, canPlay: Boolean = false) =
+        ComparisonView(mode, running, finished, trial, trials, answered, a, b, x, ans, live, text, music, canPlay)
 
     /** [correct] of [n] trials right, the wrong ones spread over the run (7 and 16 share no factor, so exactly n - correct fall below the cut). */
     fun trialLog(n: Int, correct: Int): List<AbxTrialRecord> = (1..n).map { t ->
@@ -59,9 +61,10 @@ internal object CompareFixtures {
     }
 
     /** A runner that only records what the screen asked of it. */
-    class FakeRunner(var v: ComparisonView, var out: ComparisonOutcome? = null) : ComparisonRunner {
+    class FakeRunner(var v: ComparisonView, var out: ComparisonOutcome? = null, var startFails: Throwable? = null) : ComparisonRunner {
         val calls = ArrayList<String>()
-        override fun start(playerId: String, presetA: PresetSetEntry, presetB: PresetSetEntry, mode: ComparisonMode, trials: Int) { calls += "start" }
+        override fun start(playerId: String, presetA: PresetSetEntry, presetB: PresetSetEntry, mode: ComparisonMode, trials: Int) { calls += "start"; startFails?.let { throw it } }
+        override fun playMusic() { calls += "play" }
         override fun pressA() { calls += "A" }
         override fun pressB() { calls += "B" }
         override fun pressX() { calls += "X" }

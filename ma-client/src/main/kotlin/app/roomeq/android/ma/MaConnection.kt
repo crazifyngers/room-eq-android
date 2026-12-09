@@ -164,6 +164,10 @@ class MaConnection private constructor(
     fun getDsp(playerId: String): JsonObject = idempotent("config/players/dsp/get") { it.getDsp(playerId) }
     fun playerConfig(playerId: String): JsonObject = idempotent("config/players/get") { it.playerConfig(playerId) }
     fun getPresets(): List<MaDspPreset> = idempotent("config/dsp_presets/get") { it.getPresets() }
+    fun queueItems(queueId: String, limit: Int = 1, offset: Int = 0): List<JsonObject> = idempotent("player_queues/items") { it.queueItems(queueId, limit, offset) }
+    fun pauseQueue(queueId: String) = idempotent("player_queues/pause") { it.pauseQueue(queueId) }
+    /** One call, never retried after a connection error (the caller reads the player back). */
+    fun resumeQueue(queueId: String) = connected().resumeQueue(queueId)
     fun stop(queueId: String) = idempotent("player_queues/stop") { it.stop(queueId) }
     fun clearQueue(queueId: String) = idempotent("player_queues/clear") { it.clearQueue(queueId) }
 

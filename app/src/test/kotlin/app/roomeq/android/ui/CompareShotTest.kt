@@ -15,6 +15,10 @@ import app.roomeq.android.SafetyNotice
 import app.roomeq.android.core.DisplayFmt
 import app.roomeq.android.core.loudness.LevelMatch
 import app.roomeq.android.engine.ComparisonMode
+import app.roomeq.android.engine.ComparisonMusicText
+import app.roomeq.android.engine.MusicKind
+import app.roomeq.android.engine.MusicState
+import app.roomeq.android.engine.NoMusicException
 import app.roomeq.android.engine.SafetyResult
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -44,6 +48,21 @@ class CompareShotTest {
 
     @Test @Config(qualifiers = "w412dp-h915dp-notnight-420dpi") fun oneCurveLight() = oneCurve("light")
     @Test @Config(qualifiers = "w412dp-h915dp-night-420dpi") fun oneCurveDark() = oneCurve("dark")
+
+    @Test @Config(qualifiers = "w412dp-h915dp-notnight-420dpi") fun musicLight() = music("light")
+    @Test @Config(qualifiers = "w412dp-h915dp-night-420dpi") fun musicDark() = music("dark")
+
+    /** A/B on the speaker's own music: playing, paused with a queue, and an empty queue. */
+    private fun music(tag: String) {
+        val a1 = compare(); a1.injectRunner(CompareFixtures.FakeRunner(fx.view(ComparisonMode.SIGHTED, live = "B", music = MusicState(MusicKind.PLAYING, "Song One", "The Band", 5))), ComparisonMode.SIGHTED, "Uncorrected", "Harman"); settle()
+        screen(a1, a1.uiView.root, 14, "ab-music-playing", tag); done(a1)
+        val a2 = compare(); a2.injectRunner(CompareFixtures.FakeRunner(fx.view(ComparisonMode.SIGHTED, a = false, b = false, live = "A", music = MusicState(MusicKind.QUEUED, "Song One", "The Band", 5), canPlay = true)), ComparisonMode.SIGHTED, "Uncorrected", "Harman"); settle()
+        screen(a2, a2.uiView.root, 15, "ab-music-paused-queue", tag); done(a2)
+        val a3 = compare(); a3.previewHub(fx.matched(), fx.entries); settle()
+        a3.runnerFactory = { CompareFixtures.FakeRunner(fx.view(ComparisonMode.SIGHTED), startFails = NoMusicException(ComparisonMusicText.startSomeMusic("Living Room"))) }
+        a3.beginComparison(0, 2, ComparisonMode.SIGHTED, 16); settle()
+        screen(a3, a3.uiView.root, 16, "ab-music-empty-queue", tag); done(a3)
+    }
 
     /** A session with exactly one applied curve: Uncorrected is listed with it, and the level-match summary has the two. */
     private fun oneCurve(tag: String) {

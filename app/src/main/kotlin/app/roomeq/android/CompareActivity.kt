@@ -19,6 +19,7 @@ import app.roomeq.android.core.loudness.AbxPlan
 import app.roomeq.android.engine.ComparisonController
 import app.roomeq.android.engine.ComparisonInterruptedException
 import app.roomeq.android.engine.ComparisonMode
+import app.roomeq.android.engine.ComparisonView
 import app.roomeq.android.engine.ComparisonRunRecord
 import app.roomeq.android.engine.EventLog
 import app.roomeq.android.engine.LevelMatchCancelled
@@ -26,7 +27,11 @@ import app.roomeq.android.engine.LevelMatchFlow
 import app.roomeq.android.engine.LevelMatchRequest
 import app.roomeq.android.engine.LevelMatchResult
 import app.roomeq.android.engine.LevelNoiseSpec
+import app.roomeq.android.engine.MaMusicPort
 import app.roomeq.android.engine.MaStimulusPlayer
+import app.roomeq.android.engine.NoMusicException
+import app.roomeq.android.engine.MusicKind
+import app.roomeq.android.engine.MusicNotPlayingException
 import app.roomeq.android.engine.SetSnapshot
 import app.roomeq.android.engine.SystemClock
 import app.roomeq.android.engine.VolumeReader
@@ -37,6 +42,7 @@ import app.roomeq.android.ui.CompareDialogs
 import app.roomeq.android.ui.CompareScreens
 import app.roomeq.android.ui.CompareText
 import app.roomeq.android.ui.HubActions
+import app.roomeq.android.ui.MusicPanel
 import app.roomeq.android.ui.HubState
 import app.roomeq.android.ui.HubStatus
 import app.roomeq.android.ui.MatchProgressState
@@ -69,7 +75,8 @@ class CompareActivity : Activity() {
     internal var exec: Executor = Executors.newSingleThreadExecutor { r -> Thread(r, "compare-worker").apply { isDaemon = true } }
     internal var runnerFactory: () -> ComparisonRunner = {
         ControllerRunner(ComparisonController(AppState.dspService(), AppState.comparisonMarker, reconnect = { AppState.connected() },
-            progress = { msg -> log.add(msg) }, onFinished = { rec -> recordRun(rec) }))
+            progress = { msg -> log.add(msg) }, onFinished = { rec -> recordRun(rec) },
+            music = MaMusicPort(AppState.connection)))
     }
 
     private val tick = Handler(Looper.getMainLooper())
@@ -95,7 +102,13 @@ class CompareActivity : Activity() {
     private val ticker = object : Runnable {
         override fun run() {
             when (screen) {
-                "ab", "blind" -> runner?.let { r -> val v = r.view(); val k = listOf(v.statusText, v.canPressA, v.canPressX, v.canAnswer, v.liveLabel, v.running, v.finished); if (k != lastKey) { lastKey = k; refreshRun() } }
+                "ab", "blind" -> runner?.let { r ->
+                    val v = r.view()
+                    // the queue is read again about once a second (the user may pause or start music in Music Assistant meanwhile)
+                    if (v.running && v.music != null && !v.statusText.startsWith("Switching")) exec.execute { runCatching { r.refreshMusic() } }
+                    val k = listOf(v.statusText, v.canPressA, v.canPressX, v.canAnswer, v.liveLabel, v.running, v.finished, v.music?.kind, v.music?.title, v.canPlay)
+                    if (k != lastKey) { lastKey = k; refreshRun() }
+                }
                 "match" -> showMatch()
             }
             tick.postDelayed(this, 1000)
@@ -283,12 +296,23 @@ class CompareActivity : Activity() {
             try {
                 r.start(playerId, ea, eb, mode, n)
                 ui.main.post { ui.status(""); lastKey = null; refreshRun() }
+            } catch (e: NoMusicException) {
+                ui.main.post { runner = null; showNoMusic(a, b, mode, n) }
             } catch (e: Throwable) {
                 log.error("Comparison", e)
                 ui.main.post { runner = null; screen = "hub"; dialog = CompareDialogs.problem(ui, "The comparison did not start", e.message ?: e.javaClass.simpleName); showHub() }
             }
         }
     }
+
+    /** The speaker's queue is empty: nothing was changed on the speaker; say what to do, no Play button. */
+    internal fun showNoMusic(a: Int, b: Int, mode: ComparisonMode, n: Int) {
+        screen = "noMusic"; ui.status("")
+        CompareScreens.noMusic(ui, if (mode == ComparisonMode.BLIND_ABX) "Blind test" else "A/B comparison", speaker,
+            onCheckAgain = { beginComparison(a, b, mode, n) }, onBack = { screen = "hub"; showHub() })
+    }
+
+    private fun panel(v: ComparisonView): MusicPanel? = v.music?.let { MusicPanel(it.kind, speaker, it.label) }
 
     internal fun injectRunner(r: ComparisonRunner, m: ComparisonMode, a: String, b: String) { runner = r; mode = m; nameA = a; nameB = b; refreshRun() }
 
@@ -303,14 +327,14 @@ class CompareActivity : Activity() {
                 return
             }
             screen = "blind"
-            CompareScreens.blind(ui, BlindState(v.trial ?: 1, v.trials ?: trials, v.answered ?: 0, v.canPressA, v.canPressB, v.canPressX, v.canAnswer, v.statusText.startsWith("Switching")),
+            CompareScreens.blind(ui, BlindState(v.trial ?: 1, v.trials ?: trials, v.answered ?: 0, v.canPressA, v.canPressB, v.canPressX, v.canAnswer, v.statusText.startsWith("Switching"), panel(v)),
                 CompareScreens.BlindActions(onA = { press { it.pressA() } }, onB = { press { it.pressB() } }, onX = { press { it.pressX() } },
-                    onAnswer = { xIsA -> press { it.answer(xIsA) } }, onStop = { askStopBlind() }))
+                    onAnswer = { xIsA -> press { it.answer(xIsA) } }, onStop = { askStopBlind() }, onPlay = { press { it.playMusic() } }))
         } else {
             if (!v.running) { runner = null; screen = "hub"; loadHub(); showHub(); return }
             screen = "ab"
-            CompareScreens.ab(ui, AbState(speaker, nameA, nameB, v.liveLabel, busy = !v.canPressA),
-                CompareScreens.AbActions(onA = { press { it.pressA() } }, onB = { press { it.pressB() } }, onStop = { stopAb() }))
+            CompareScreens.ab(ui, AbState(speaker, nameA, nameB, v.liveLabel, busy = v.statusText.startsWith("Switching"), music = panel(v)),
+                CompareScreens.AbActions(onA = { press { it.pressA() } }, onB = { press { it.pressB() } }, onStop = { stopAb() }, onPlay = { press { it.playMusic() } }))
         }
     }
 
@@ -320,7 +344,9 @@ class CompareActivity : Activity() {
         val v = r.view()
         if (!v.running) return
         exec.execute {
-            try { step(r) } catch (e: Throwable) {
+            try { step(r) } catch (e: MusicNotPlayingException) {
+                ui.main.post { dialog = CompareDialogs.problem(ui, "The music is not playing", e.message ?: "Press Play to resume the queue.") }
+            } catch (e: Throwable) {
                 log.error("Comparison", e)
                 ui.main.post { dialog = CompareDialogs.problem(ui, "The comparison stopped", e.message ?: e.javaClass.simpleName) }
             }
@@ -350,6 +376,8 @@ class CompareActivity : Activity() {
 
     internal fun previewBlindResult(r: app.roomeq.android.ui.BlindResultState) { screen = "blindResult"; CompareScreens.blindResult(ui, r, CompareScreens.ResultActions({}, {})) }
     internal fun previewBlind(s: BlindState) { screen = "blind"; CompareScreens.blind(ui, s, CompareScreens.BlindActions({}, {}, {}, {}, { askStopBlind() })) }
+    internal fun previewNoMusic() { showNoMusicPreview() }
+    private fun showNoMusicPreview() { screen = "noMusic"; CompareScreens.noMusic(ui, "A/B comparison", speaker, {}, {}) }
     internal fun previewAb(s: AbState) { screen = "ab"; CompareScreens.ab(ui, s, CompareScreens.AbActions({}, {}, {})) }
     internal val uiView: Ui get() = ui
 
@@ -361,6 +389,7 @@ class CompareActivity : Activity() {
     override fun onBackPressed() {
         when (screen) {
             "ab" -> stopAb()
+            "noMusic" -> { screen = "hub"; showHub() }
             "blind" -> askStopBlind()
             "match" -> dialog = CompareDialogs.matchStop(ui) { flow?.cancel() }
             "blindResult" -> { runner = null; screen = "hub"; loadHub(); showHub() }

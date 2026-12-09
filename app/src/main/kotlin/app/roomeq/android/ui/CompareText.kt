@@ -33,6 +33,12 @@ class HubState(
     val canCompare: Boolean get() = presets.size >= 2
 }
 
+/** What the speaker's own queue is doing, for the A/B and blind screens (never says which preset plays). */
+class MusicPanel(val kind: app.roomeq.android.engine.MusicKind, val speaker: String, val nowText: String?) {
+    /** Play button shown: the queue is paused (or idle) with items. */
+    val canPlay: Boolean get() = kind == app.roomeq.android.engine.MusicKind.QUEUED
+}
+
 /** The A/B screen's state. */
 class AbState(
     val speaker: String,
@@ -41,6 +47,7 @@ class AbState(
     /** "A" or "B": the preset that plays now; null before the first switch has finished. */
     val live: String?,
     val busy: Boolean,
+    val music: MusicPanel? = null,
 ) {
     val liveName: String? get() = when (live) { "A" -> presetA; "B" -> presetB; else -> null }
 }
@@ -55,6 +62,7 @@ class BlindState(
     val canPressX: Boolean,
     val canAnswer: Boolean,
     val switching: Boolean,
+    val music: MusicPanel? = null,
 )
 
 /** The end of a blind run. */
@@ -106,7 +114,7 @@ class MatchResultInfo(
 
 object CompareText {
     const val RESTART_NOTE = "Each switch restarts the song for a moment; this is how Music Assistant applies a sound change."
-    const val OWN_MUSIC_NOTE = "Play your own music on the speaker in Music Assistant. The level-match gain is on while you compare, so A and B are equally loud."
+    const val OWN_MUSIC_NOTE = "This listens to your own music: whatever is playing on the speaker in Music Assistant, or its queue when paused. No test sound is played. The level-match gain is on while you compare, so A and B are equally loud."
     const val LEVEL_NOTE = "Level matching plays pink noise through each preset, measures it with the microphone and stores a gain (0 dB or lower) in the preset, so the presets sound equally loud. The quietest preset is the reference (0 dB)."
     const val SAFETY_TITLE = "Level-match gain switched off"
 
