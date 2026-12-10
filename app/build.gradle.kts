@@ -11,8 +11,8 @@ android {
         applicationId = "app.roomeq.android"
         minSdk = 26
         targetSdk = 35
-        versionCode = 35
-        versionName = "0.3.7rc4"
+        versionCode = 36
+        versionName = "0.3.7rc5"
     }
 
     // Release signing: set ROOMEQ_KEYSTORE (path), ROOMEQ_KEYSTORE_PASS_FILE (a file holding the password) and optionally
