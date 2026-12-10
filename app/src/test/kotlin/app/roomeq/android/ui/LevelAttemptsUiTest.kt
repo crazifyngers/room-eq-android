@@ -116,7 +116,6 @@ class LevelAttemptsUiTest {
         assertTrue(t.toString(), "[USB] UMM-6 (USB_DEVICE, id 12)" in t && "Built-in mic (BUILTIN_MIC, id 3)" in t)   // the mic check's own names stay as the second line
         val cal = row(root, "cal-status") as TextView
         assertTrue(cal.text.toString(), cal.text.startsWith("\u2713 Calibration file loaded"))
-        assertTrue("no warning for the session mic with a calibration", ShotKit.findAll(root, { it.tag == "mic-warning-0" }).isEmpty())
         assertEquals(setOf(Tone.OK, Tone.WARN, Tone.ERROR), mics.map { it.cal.tone }.toSet())
     }
 
@@ -126,50 +125,44 @@ class LevelAttemptsUiTest {
         assertEquals(0, MicPickerText.defaultIndex(mics.filter { !it.id.usb }, null))
     }
 
-    @Test fun `the phone microphone shows a plain warning and needs a confirmation whose filled default is the session mic`() {
+    @Test fun `any measuring input is used at once, with no session-mic warning or confirmation`() {
         val a = compare(); settle()
-        val picked = ArrayList<Pair<InputDeviceId, Boolean>>()
+        val picked = ArrayList<InputDeviceId>()
         val p = MicPicker(a.uiView, a)
-        p.show(mics, umm6.key, onUse = { m, isSession -> picked += m.id to isSession }); settle()
+        p.show(mics, umm6.key, onUse = { m -> picked += m.id }); settle()
         val root = p.sheet!!.root
-        // choose the phone microphone: an amber calibration line and the "not the session mic" warning
         (row(root, "mic-0")).performClick(); settle()
-        val w0 = (row(root, "mic-warning-0") as TextView).text.toString();         assertTrue(w0, w0.contains("not the microphone the session was measured with (UMM-6 (USB))"))
-        assertTrue("the calibration state is said once, by the coloured line", ShotKit.findAll(root, { it.tag == "mic-warning-1" }).isEmpty())
+        assertTrue("no session-mic warning", ShotKit.findAll(root, { (it.tag as? String)?.startsWith("mic-warning") == true }).isEmpty())
+        assertFalse(texts(root).toString(), texts(root).any { it.contains("not the microphone the session was measured with") })
         assertTrue((row(root, "cal-status") as TextView).text.startsWith("No calibration file"))
-        // Use this microphone: nothing runs yet, the confirmation comes first
         val use = ShotKit.findAll(root, { it is Button && (it as Button).text.toString() == MicPickerText.USE }).first() as Button
         use.performClick(); settle()
-        assertTrue("nothing was chosen before the confirmation", picked.isEmpty())
-        val d = p.confirm!!
-        assertEquals("Use the session mic", d.getButton(AlertDialog.BUTTON_POSITIVE).text.toString())
-        assertTrue("the safe answer is the filled default", filled(d.getButton(AlertDialog.BUTTON_POSITIVE)))
-        assertEquals("Use Phone microphone", d.getButton(AlertDialog.BUTTON_NEGATIVE).text.toString()); assertFalse(filled(d.getButton(AlertDialog.BUTTON_NEGATIVE)))
-        d.getButton(AlertDialog.BUTTON_POSITIVE).performClick(); settle()
-        assertEquals(listOf(umm6 to true), picked)
+        assertEquals(listOf(phone), picked)
         assertFalse("the picker closed by itself", p.sheet?.isShowing == true)
+        assertTrue(texts(root).toString(), texts(root).any { it == MicPickerText.NOTE })
     }
 
-    @Test fun `going on with the phone microphone after the confirmation uses it and says it is not the session mic`() {
+    @Test fun `the picker offers inputs that hear the room and leaves out the phone's own output and voice links`() {
+        val submix = PickerMic(InputDeviceId(33, "Pixel", "REMOTE_SUBMIX", false), "Pixel (REMOTE_SUBMIX, id 33)", mics[0].cal)
+        val sco = PickerMic(InputDeviceId(40, "Buds", "BLUETOOTH_SCO", false), "Buds (BLUETOOTH_SCO, id 40)", mics[0].cal)
+        val tel = PickerMic(InputDeviceId(41, "Modem", "TELEPHONY", false), "Modem (TELEPHONY, id 41)", mics[0].cal)
+        assertEquals(mics, MicPickerText.offered(mics + submix + sco + tel))
         val a = compare(); settle()
-        val picked = ArrayList<Pair<InputDeviceId, Boolean>>()
         val p = MicPicker(a.uiView, a)
-        p.show(mics, umm6.key, onUse = { m, isSession -> picked += m.id to isSession }); settle()
-        (row(p.sheet!!.root, "mic-0")).performClick(); settle()
-        (ShotKit.findAll(p.sheet!!.root, { it is Button && (it as Button).text.toString() == MicPickerText.USE }).first() as Button).performClick(); settle()
-        p.confirm!!.getButton(AlertDialog.BUTTON_NEGATIVE).performClick(); settle()
-        assertEquals(listOf(phone to false), picked)
+        p.show(listOf(submix) + mics, umm6.key, onUse = { }); settle()
+        assertFalse(texts(p.sheet!!.root).toString(), texts(p.sheet!!.root).any { it.contains("REMOTE_SUBMIX") })
+        assertEquals("the session mic is still preselected", 2, p.selected)
     }
 
-    @Test fun `the session mic needs no confirmation and Cancel picks nothing`() {
+    @Test fun `the session mic is used at once and Cancel picks nothing`() {
         val a = compare(); settle()
         val picked = ArrayList<InputDeviceId>(); var cancelled = 0
         val p = MicPicker(a.uiView, a)
-        p.show(mics, umm6.key, onUse = { m, _ -> picked += m.id }, onCancel = { cancelled++ }); settle()
+        p.show(mics, umm6.key, onUse = { m -> picked += m.id }, onCancel = { cancelled++ }); settle()
         (ShotKit.findAll(p.sheet!!.root, { it is Button && (it as Button).text.toString() == MicPickerText.USE }).first() as Button).performClick(); settle()
-        assertEquals(listOf(umm6), picked); assertNull(p.confirm)
+        assertEquals(listOf(umm6), picked)
         val q = MicPicker(a.uiView, a)
-        q.show(mics, umm6.key, onUse = { m, _ -> picked += m.id }, onCancel = { cancelled++ }); settle()
+        q.show(mics, umm6.key, onUse = { m -> picked += m.id }, onCancel = { cancelled++ }); settle()
         (ShotKit.findAll(q.sheet!!.root, { it is Button && (it as Button).text.toString() == "Cancel" }).first() as Button).performClick(); settle()
         assertEquals(1, cancelled); assertEquals(1, picked.size)
     }

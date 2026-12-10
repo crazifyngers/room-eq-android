@@ -13,7 +13,7 @@ import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.doubleOrNull
 
-/** The level match cannot use the microphone it was given (not the session's USB mic, or not connected). Nothing was changed or played. */
+/** The level match cannot use the microphone it was given (not the input the phone records from, or not connected). Nothing was changed or played. */
 open class LevelMatchMicException(message: String) : IllegalStateException(message)
 
 /** A preset was asked for but Music Assistant does not report it as the live chain, so it is not measured. */
@@ -86,20 +86,10 @@ object LevelGuards {
     fun liveIs(live: JsonObject, preset: JsonObject, gainDb: Double?): Boolean {
         if (live.bool("enabled") != true) return false
         if (!JsonCanon.compatible(withoutGain(live), withoutGain(preset))) return false
-        val g = filters(live).firstOrNull { it.str("type") == "gain" }
+        // the level-match gain sits in the slot before the limiter (LevelGain.slot); a user's own gain filter elsewhere is not it
+        val fl = filters(live)
+        val g = app.roomeq.android.ma.LevelGain.indexIn(fl)?.let { fl[it] } ?: fl.firstOrNull { it.str("type") == "gain" }
         return if (gainDb == null) g == null || g.bool("enabled") != true
         else g != null && g.bool("enabled") == true && kotlin.math.abs((g.dbl("gain") ?: Double.NaN) - gainDb) < 0.05
-    }
-
-    /** The USB input to measure with: the one the session picked ([sessionKey]), else the only USB input. Throws [LevelMatchMicException] with a plain message. */
-    fun chooseMic(devices: List<InputDeviceId>, sessionKey: String?): InputDeviceId {
-        val usb = devices.filter { it.usb }
-        if (sessionKey != null) {
-            val d = devices.firstOrNull { it.key == sessionKey }
-            if (d == null) throw LevelMatchMicException("The microphone this session measures with (${sessionKey.substringBefore('|')}) is not connected. Plug it in, then run the level match again. The phone's own microphone is never used for a level match.")
-            if (!d.usb) throw LevelMatchMicException("The session's microphone is ${d.text}, which is not a USB microphone. The level match needs the USB measurement microphone. Plug it in, pick it in the session, then run the level match again.")
-            return d
-        }
-        return usb.firstOrNull() ?: throw LevelMatchMicException("No USB measurement microphone is connected. Plug it in, then run the level match again. The phone's own microphone is never used for a level match.")
     }
 }

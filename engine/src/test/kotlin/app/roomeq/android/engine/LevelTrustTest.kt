@@ -6,7 +6,7 @@ import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 
-/** The guards of the level match: the session's USB mic, a confirmed preset, the predicted level change and the signal check. */
+/** The guards of the level match: the picked mic is the routed input, a confirmed preset, the predicted level change and the signal check. */
 class LevelTrustTest {
     private val fix = LevelMatchFixture()
     private lateinit var room: LevelRoom
@@ -21,7 +21,7 @@ class LevelTrustTest {
 
     // ---- the mic
 
-    @Test fun `the level match records from the session's USB mic and logs its name and id`() {
+    @Test fun `the level match records from the picked mic and logs its name and id`() {
         val r = flow().run(req())
         assertEquals("USB Mic (USB_DEVICE, id 12)", r.inputDevice)
         assertTrue(log.any { it.contains("input USB Mic (USB_DEVICE, id 12)") && it.contains("calibration umm6.txt") }, log.toString())
@@ -29,22 +29,33 @@ class LevelTrustTest {
         assertTrue(r.toRecord().inputDevice.contains("id 12")); assertEquals("umm6.txt", r.toRecord().micCalName)
     }
 
-    @Test fun `the phone's own microphone is refused before anything is changed or played`() {
+    @Test fun `a routed input that is not the picked mic is refused before anything is changed or played`() {
         room.routedInput = LevelRoom.BUILTIN_MIC
         val saves0 = fix.fake.dspSaveCount(fix.pid)
         val ex = assertThrows(LevelMatchMicException::class.java) { flow().run(req()) }
-        assertTrue(ex.message!!.contains("not the USB measurement microphone"), ex.message)
+        assertTrue(ex.message!!.contains("not from the microphone you picked (USB Mic (USB_DEVICE, id 12))"), ex.message)
         assertEquals(0, room.plays); assertEquals(saves0, fix.fake.dspSaveCount(fix.pid))
     }
 
-    @Test fun `a different USB input than the session's, an unknown input and no session mic are all refused`() {
+    @Test fun `another USB id than the picked one, an unknown input and no picked mic are all refused`() {
         room.routedInput = LevelRoom.USB_MIC.copy(id = 99)
-        assertTrue(assertThrows(LevelMatchMicException::class.java) { flow().run(req()) }.message!!.contains("not from the session's microphone"))
+        assertTrue(assertThrows(LevelMatchMicException::class.java) { flow().run(req()) }.message!!.contains("not from the microphone you picked"))
         room.routedInput = null
         assertTrue(assertThrows(LevelMatchMicException::class.java) { flow().run(req()) }.message!!.contains("did not say which input"))
         room.routedInput = LevelRoom.USB_MIC
-        assertTrue(assertThrows(LevelMatchMicException::class.java) { flow().run(req(mic = null)) }.message!!.contains("No USB measurement microphone is selected"))
+        assertTrue(assertThrows(LevelMatchMicException::class.java) { flow().run(req(mic = null)) }.message!!.contains("No microphone was picked"))
         assertEquals(0, room.plays)
+    }
+
+    @Test fun `any picked mic is used, the phone's own or another USB mic than the session's, with no session rule`() {
+        room.routedInput = LevelRoom.BUILTIN_MIC
+        val a = flow().run(req(mic = LevelRoom.BUILTIN_MIC))
+        assertEquals("Phone microphone", a.inputShort); assertEquals("Built-in mic (BUILTIN_MIC, id 3)", a.inputDevice)
+        val other = InputDeviceId(44, "Other USB Mic", "USB_DEVICE", true)
+        room.routedInput = other
+        val b = flow().run(req(mic = other))
+        assertEquals("Other USB Mic (USB)", b.inputShort)
+        assertFalse(b.toRecord().requestedMic.contains("session"), b.toRecord().requestedMic)
     }
 
     @Test fun `a mic pulled out between two measurements stops the run`() {
@@ -52,15 +63,6 @@ class LevelTrustTest {
         assertThrows(LevelMatchMicException::class.java) { flow().run(req()) }
         assertEquals(2, room.plays)
         assertTrue(fix.liveEquals(fix.before))
-    }
-
-    @Test fun `the mic choice takes the session's input, else the only USB input, and never the built-in one`() {
-        val usb = LevelRoom.USB_MIC; val bi = LevelRoom.BUILTIN_MIC
-        assertEquals(usb, LevelGuards.chooseMic(listOf(bi, usb), usb.key))
-        assertEquals(usb, LevelGuards.chooseMic(listOf(bi, usb), null))
-        assertTrue(assertThrows(LevelMatchMicException::class.java) { LevelGuards.chooseMic(listOf(bi), null) }.message!!.contains("No USB measurement microphone is connected"))
-        assertTrue(assertThrows(LevelMatchMicException::class.java) { LevelGuards.chooseMic(listOf(bi), usb.key) }.message!!.contains("is not connected"))
-        assertTrue(assertThrows(LevelMatchMicException::class.java) { LevelGuards.chooseMic(listOf(bi, usb), bi.key) }.message!!.contains("not a USB microphone"))
     }
 
     // ---- the preset on the speaker

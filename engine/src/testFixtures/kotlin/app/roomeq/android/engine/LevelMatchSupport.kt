@@ -28,7 +28,8 @@ class LevelMatchFixture(val setPreamps: Map<String, Double> = mapOf("Uncorrected
     val speaker = "Living Room"
     val fake = FakeMaServer()
     lateinit var conn: MaConnection
-    val editor = DspEditor(InMemoryFingerprintStore())
+    val store = InMemoryFingerprintStore()
+    val editor = DspEditor(store)
     val events = ArrayList<String>()
     lateinit var dsp: DspService
     val before: JsonObject
@@ -82,7 +83,10 @@ class LevelMatchFixture(val setPreamps: Map<String, Double> = mapOf("Uncorrected
 
 /**
  * A simulated room, microphone, clock and player in one: when the "player" is told to play, the level at the mic is the base level plus what the
- * speaker's LIVE chain does at that moment (the preamp of its enabled parametric_eq plus its enabled level-match gain, times [gainEffect]).
+ * speaker's LIVE chain does at that moment. That is how Music Assistant 2.10.15 treats a stream: every stream start reads the player's DSP config
+ * afresh (controllers/streams/audio.py get_player_output_plan, called per stream at streams/controller.py:988) and applies only enabled filters
+ * when DSP is on (audio.py:1149-1153); a dsp/save while nothing plays only stores it (players/controller.py:2581-2597 restarts PLAYING streams only),
+ * so the next play_media uses it (the preamp of its enabled parametric_eq plus its enabled level-match gain, times [gainEffect]).
  * White noise (seeded) at that level, a short silence first (the speaker's start delay), room noise otherwise. Sleeping advances the virtual time.
  */
 class LevelRoom(

@@ -70,16 +70,51 @@ class CompareShotTest {
         dialog(a1, a1.uiView.root, CompareDialogs.matchEnded(a1.uiView, false, "The microphone stopped delivering audio.\n\nNothing was saved.", {}, {}, onExport = {})!!, 22, "level-match-failed-export-details", tag); done(a1)
         // the microphone step: the session's microphone is preselected
         val a2 = compare(); a2.previewHub(fx.matched(), fx.entries); settle()
-        val p2 = MicPicker(a2.uiView, a2); p2.show(mics, umm6.key, { _, _ -> }); settle()
+        val p2 = MicPicker(a2.uiView, a2); p2.show(mics, umm6.key, { _ -> }); settle()
         sheet(a2, a2.uiView.root, p2.sheet!!, 23, "level-match-mic-picker-session-mic", tag); done(a2)
-        // the phone microphone chosen: calibration and not-the-session warnings
+        // the phone microphone chosen: only its calibration state, no session-mic warning (any mic may level-match)
         val a3 = compare(); a3.previewHub(fx.matched(), fx.entries); settle()
-        val p3 = MicPicker(a3.uiView, a3); p3.show(mics, umm6.key, { _, _ -> }); settle()
+        val p3 = MicPicker(a3.uiView, a3); p3.show(mics, umm6.key, { _ -> }); settle()
         ShotKit.tagged(p3.sheet!!.root, "mic-0")!!.performClick(); settle()
-        sheet(a3, a3.uiView.root, p3.sheet!!, 24, "level-match-mic-picker-phone-mic-warnings", tag)
-        // the confirmation: Use the session mic is the filled default
-        (ShotKit.findAll(p3.sheet!!.root, { it is android.widget.Button && (it as android.widget.Button).text.toString() == MicPickerText.USE }).first() as android.widget.Button).performClick(); settle()
-        dialog(a3, a3.uiView.root, p3.confirm!!, 25, "level-match-mic-confirm", tag); done(a3)
+        sheet(a3, a3.uiView.root, p3.sheet!!, 24, "level-match-mic-picker-phone-mic", tag); done(a3)
+    }
+
+    @Test @Config(qualifiers = "w412dp-h915dp-notnight-420dpi") fun fakeRoomLight() = fakeRoom("light")
+    @Test @Config(qualifiers = "w412dp-h915dp-night-420dpi") fun fakeRoomDark() = fakeRoom("dark")
+
+    /**
+     * The summary of a real level-match run against the fake Music Assistant and simulated room, on the set the rc4 run had (Uncorrected saved
+     * as a copy of Harman), after the app saved Uncorrected again: the levels differ as the filters predict. Also the hub that offers the repair.
+     */
+    private fun fakeRoom(tag: String) {
+        val fix = app.roomeq.android.engine.LevelMatchFixture(setPreamps = mapOf("Harman" to -3.5, "B&K" to -3.3))
+        fix.up()
+        val result = try {
+            val h = fix.fake.presets.values.first { it["name"].toString().contains("Harman") }["config"] as kotlinx.serialization.json.JsonObject
+            val fl = (h["filters"] as kotlinx.serialization.json.JsonArray).toMutableList()
+            fl.add(fl.size - 1, kotlinx.serialization.json.Json.parseToJsonElement("""{"enabled":false,"type":"gain","gain":0.0}"""))
+            val bad = kotlinx.serialization.json.JsonObject(h.toMutableMap().apply { put("filters", kotlinx.serialization.json.JsonArray(fl)) })
+            fix.fake.presets["rc4u"] = kotlinx.serialization.json.Json.parseToJsonElement("""{"name":"${fix.speaker} - req - Uncorrected","preset_id":"rc4u","config":$bad}""") as kotlinx.serialization.json.JsonObject
+            fix.fake.dsp[fix.pid] = h
+            val problem = fix.dsp.setProblem(fix.pid, fix.set())!!
+            val hub = HubState(fix.speaker, fix.set().map { HubPreset(it.curve, CompareText.gain(it.gainDb)) }, HubStatus.NEEDS_REMATCH, "Needs a level match", problem.short, repairsUncorrected = problem.text)
+            val a0 = compare(); a0.previewHub(hub, fix.set()); settle()
+            org.junit.Assert.assertEquals("Because the preset Uncorrected holds the correction of Harman.", (ShotKit.tagged(a0.uiView.root, "hub-reason") as android.widget.TextView).text.toString())
+            org.junit.Assert.assertEquals(CompareText.REPAIR_NOTE, (ShotKit.tagged(a0.uiView.root, "hub-uncorrected-repair") as android.widget.TextView).text.toString())
+            screen(a0, a0.uiView.root, 26, "compare-hub-uncorrected-repair", tag); done(a0)
+            fix.dsp.saveUncorrectedPreset(fix.pid, fix.speaker)
+            val room = app.roomeq.android.engine.LevelRoom(fix)
+            app.roomeq.android.engine.LevelMatchFlow(fix.dsp, room, room, { "https://192.0.2.7:1/s/t/${it.fileName()}?v=abc" }, room,
+                { app.roomeq.android.engine.VolumeReading(50.0, false) }, app.roomeq.android.engine.ComparisonMarker(app.roomeq.android.engine.InMemoryKeyValue()))
+                .run(app.roomeq.android.engine.LevelMatchRequest(fix.pid, fix.speaker, 50.0, rate = 48_000, loHz = 40.0, hiHz = 16_000.0,
+                    mic = app.roomeq.android.engine.InputDeviceId(12, "UMM-6", "USB_DEVICE", true), micCalName = "umm6-cal.txt", spl = app.roomeq.android.core.analysis.SplScale.estimate(-10.0)))
+        } finally { fix.down() }
+        val info = CompareText.result(result)
+        org.junit.Assert.assertEquals("UMM-6 (USB)", info.inputText)
+        val a1 = compare(); a1.previewHub(fx.matched(), fx.entries); settle()
+        val d = CompareDialogs.matchResult(a1.uiView, info, {}, {})!!; settle()
+        org.junit.Assert.assertEquals("Measured with: UMM-6 (USB)", (ShotKit.tagged(d.window!!.decorView, "result-input") as android.widget.TextView).text.toString())
+        dialog(a1, a1.uiView.root, d, 27, "level-match-summary-fake-room-fixed", tag); done(a1)
     }
 
     private fun sheet(a: Activity, root: View, sh: Sheet, nn: Int, name: String, tag: String) {

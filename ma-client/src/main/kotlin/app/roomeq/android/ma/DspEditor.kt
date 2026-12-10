@@ -610,12 +610,41 @@ class DspEditor(private val store: FingerprintStore = InMemoryFingerprintStore()
      * The config of the preset "<Speaker> - req - Uncorrected": the live chain WITHOUT the app's correction filter (the speaker's other
      * filters and the app's high-pass stay as they are), the level-match gain switched off at [gainDb] before the limiter, DSP on.
      */
-    fun uncorrectedConfig(playerId: String, live: JsonObject, gainDb: Double = 0.0): JsonObject {
+    fun uncorrectedConfig(playerId: String, live: JsonObject, gainDb: Double = 0.0, corrections: Set<String> = emptySet()): JsonObject {
         val idx = locate(playerId, live)
-        val fl = filters(live).filterIndexed { i, _ -> i != idx }
+        // the located filter, and every parametric EQ that is a correction of the set or one this app committed for the speaker: the record of
+        // which filter is ours points at ONE curve, while the live chain can hold another curve of the set (switched in by a comparison or by
+        // Music Assistant). Keeping that one made Uncorrected a copy of the curve.
+        val known = committedHashes(playerId)
+        val fl = filters(live).filterIndexed { i, e -> i != idx && !isCorrection(e, corrections, known) }
         return withGainOff(playerId, JsonObject(live.toMutableMap().apply {
             put("filters", JsonArray(fl)); put("enabled", JsonPrimitive(true)); put("preset_id", kotlinx.serialization.json.JsonNull)
         }), gainDb)
+    }
+
+    /**
+     * Uncorrected made from a curve preset of the set ([preset], a config this app saved: its level-match gain is the gain filter in the slot):
+     * every correction filter ([corrections], or one this app committed for [playerId]) and the slot's gain left out, a switched-off gain at
+     * [gainDb] put back in the slot, DSP on. Used when the live chain is that curve preset.
+     */
+    fun uncorrectedFromPreset(playerId: String, preset: JsonObject, corrections: Set<String>, gainDb: Double = 0.0): JsonObject {
+        val known = committedHashes(playerId)
+        val all = filters(preset)
+        val slotGain = LevelGain.indexIn(all)
+        val fl = all.filterIndexed { i, e -> i != slotGain && !isCorrection(e, corrections, known) }
+        val cfg = JsonObject(preset.toMutableMap().apply {
+            put("filters", JsonArray(fl)); put("enabled", JsonPrimitive(true)); put("preset_id", kotlinx.serialization.json.JsonNull)
+        })
+        return LevelGain.place(cfg, enabled = false, gainDb = gainDb, replaceSlot = false).first
+    }
+
+    /** Every hash of this app's correction filter committed for [playerId] (newest last), the current one included. */
+    fun committedHashes(playerId: String): List<String> = store.history(playerId)
+
+    private fun isCorrection(e: JsonElement, corrections: Set<String>, known: Collection<String>): Boolean {
+        val f = e as? JsonObject ?: return false
+        if (!isParametric(f)) return false
+        return hashOf(f) in corrections || matchesAny(f, known)
     }
 
     /** [config] with the app's gain filter (the one this app recorded, else the one in the slot) removed and a switched-off one at [gainDb] put in the slot. */
@@ -747,6 +776,10 @@ class DspEditor(private val store: FingerprintStore = InMemoryFingerprintStore()
         private fun hpHashMatches(filter: JsonObject, hash: String) = hpHashOf(filter) == hash
 
         private fun hashMatches(filter: JsonObject, hash: String) = hashOf(filter) == hash || inOrderHashOf(filter) == hash || legacyHashOf(filter) == hash
+
+        /** True when [filter] is a parametric EQ whose hash (current, in-order or v0.2.0 form) is one of [hashes]. */
+        fun matchesAny(filter: JsonObject, hashes: Collection<String>): Boolean =
+            hashes.isNotEmpty() && isParametric(filter) && hashes.any { hashMatches(filter, it) }
 
         /**
          * SHA-256 over preamp + band values in order. The `enabled` flag of the filter itself is not part of it. Every number

@@ -34,7 +34,6 @@ import app.roomeq.android.engine.LevelMatchOutcome
 import app.roomeq.android.engine.LevelMatchRecord
 import app.roomeq.android.engine.SessionExport
 import app.roomeq.android.engine.addAttempt
-import app.roomeq.android.ui.MicCalState
 import app.roomeq.android.ui.MicPicker
 import app.roomeq.android.ui.MicPickerText
 import app.roomeq.android.ui.PickerMic
@@ -171,7 +170,7 @@ class CompareActivity : Activity() {
                 val dsp = AppState.dspService()
                 val list = dsp.listPresetSet(speaker)
                 val status = AppState.presetWatcher.status(playerId, SetSnapshot.of(list))
-                val st = CompareText.hub(speaker, list, status, AppState.presetWatcher)
+                val st = CompareText.hub(speaker, list, status, AppState.presetWatcher, dsp.setProblem(playerId, list))
                 ui.main.post { entries = list; hubState = st; if (screen == "hub") showHub(); then?.invoke() }
             } catch (e: Throwable) {
                 log.error("Reading the presets", e)
@@ -209,23 +208,23 @@ class CompareActivity : Activity() {
         val st = hubState ?: run { loadHub { askMatch(auto, reason, then) }; return }
         if (!st.canMatch) { ui.toast(CompareText.APPLY_FIRST); return }
         val count = st.presets.size + if (st.willCreateUncorrected) 1 else 0
-        dialog = CompareDialogs.matchStart(ui, MatchStartInfo(speaker, count, volumeText(), st.willCreateUncorrected, auto, reason),
+        dialog = CompareDialogs.matchStart(ui, MatchStartInfo(speaker, count, volumeText(), st.willCreateUncorrected, auto, reason, st.repairsUncorrected),
             onStart = { chooseMic(then) },
             onLater = { if (auto) ui.status("Needs re-match: the new curve is not level-matched yet.", Tone.WARN) })
     }
 
     /** The inputs offered on the microphone step: the same list and names as the mic check, each with its calibration state. Tests replace it. */
-    internal var micChoices: () -> List<PickerMic> = {
+    internal var micChoices: () -> List<PickerMic> = {   // all inputs; the picker offers those that hear the room (MicPickerText.offered)
         val prefs = getSharedPreferences("cal", MODE_PRIVATE)
         AudioInputs.list(am).map { d ->
             PickerMic(SessionAudioInput.idOf(d), AudioInputs.label(d), MicPickerText.calState(prefs.getString("text." + AudioInputs.key(d), null), prefs.getString("name." + AudioInputs.key(d), null)))
         }
     }
 
-    /** The microphone step: nothing plays before the user has chosen. The session's microphone is preselected; another one needs a confirmation. */
+    /** The microphone step: nothing plays before the user has chosen. The session's microphone is preselected when connected; any measuring input may be used. */
     internal fun chooseMic(then: (() -> Unit)?) {
         val picker = MicPicker(ui, this).also { micPicker = it }
-        picker.show(micChoices(), micKey, onUse = { mic, isSession -> startMatch(then, mic.id, isSession, mic.cal) }, onCancel = { micPicker = null })
+        picker.show(micChoices(), micKey, onUse = { mic -> startMatch(then, mic.id) }, onCancel = { micPicker = null })
     }
 
     private fun micDevice(mic: InputDeviceId): AudioDeviceInfo =
@@ -247,7 +246,7 @@ class CompareActivity : Activity() {
         LevelMatchRecord.stopped(playerId, speaker, startedAt, System.currentTimeMillis(), LevelMatchOutcome.of(e), (e.message ?: e.javaClass.simpleName).trim(), volume,
             requestedMic = mic?.text ?: "none", inputDevice = mic?.text ?: "", micCalName = null)
 
-    private fun startMatch(then: (() -> Unit)?, mic: InputDeviceId, isSessionMic: Boolean, micCalState: MicCalState) {
+    private fun startMatch(then: (() -> Unit)?, mic: InputDeviceId) {
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 1)
             ui.status("Allow the microphone, then press Match levels again.", Tone.WARN); return
@@ -255,7 +254,6 @@ class CompareActivity : Activity() {
         val st = hubState ?: return
         matchRows.clear(); matchLast = null; matchStartedAt = System.currentTimeMillis(); matchPresets = st.presets.size + if (st.willCreateUncorrected) 1 else 0
         matching = true; screen = "match"; matchMic = mic; watchMic(mic); showMatch()
-        val sessionMic = micChoices().firstOrNull { it.id.key == micKey }?.id
         var f: LevelMatchFlow? = null
         exec.execute {
             try {
@@ -265,6 +263,9 @@ class CompareActivity : Activity() {
                 val dsp = AppState.dspService()
                 if (st.willCreateUncorrected) {
                     log.add("Level match: creating the Uncorrected preset first")
+                    dsp.saveUncorrectedPreset(playerId, speaker)
+                } else if (st.repairsUncorrected != null) {
+                    log.add("Level match: saving the Uncorrected preset again first: ${st.repairsUncorrected}")
                     dsp.saveUncorrectedPreset(playerId, speaker)
                 }
                 val vol = volume ?: AppState.connection.player(playerId).volumeLevel ?: throw IllegalStateException("The speaker's volume is not reported by Music Assistant.")
@@ -276,7 +277,7 @@ class CompareActivity : Activity() {
                 val fl = LevelMatchFlow(dsp, input, MaStimulusPlayer(AppState.connection, playerId), AppState.stimulusHost, SystemClock, VolumeReader.of(AppState.connection, playerId),
                     AppState.comparisonMarker, progress = { msg -> log.add(msg); matchLine(msg) })
                 f = fl; flow = fl
-                val result = fl.run(LevelMatchRequest(playerId, speaker, vol, rate, lo, hi, cal, mic, sessionMic, allowNonUsb = !mic.usb, micCalName = calName, spl = spl))
+                val result = fl.run(LevelMatchRequest(playerId, speaker, vol, rate, lo, hi, cal, mic, micCalName = calName, spl = spl))
                 // stored at once as "finished": a record exists even if the app is closed before the user decides
                 storeAttempt(result.toRecord())
                 ui.main.post { matchStopped(); showResult(result, fl, then) }

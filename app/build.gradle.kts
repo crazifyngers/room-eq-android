@@ -75,4 +75,6 @@ dependencies {
     testImplementation("junit:junit:4.13.2")
     testRuntimeOnly("org.junit.vintage:junit-vintage-engine")
     testImplementation("org.robolectric:robolectric:4.18.1")
+    // the level-match summary screenshots come from a real run of the flow against the fake Music Assistant and simulated room
+    testImplementation(testFixtures(project(":engine")))
 }

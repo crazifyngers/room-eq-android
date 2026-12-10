@@ -21,8 +21,8 @@ class LevelAttemptsTest {
     @AfterEach fun down() = fix.down()
 
     private fun flow() = LevelMatchFlow(fix.dsp, room, room, { "https://192.0.2.7:1/s/t/${it.fileName()}?v=abc" }, room, { VolumeReading(50.0, false) }, ComparisonMarker(InMemoryKeyValue()), progress = { log += it })
-    private fun req(mic: InputDeviceId? = LevelRoom.USB_MIC, session: InputDeviceId? = null, nonUsb: Boolean = false) =
-        LevelMatchRequest(fix.pid, fix.speaker, 50.0, rate = 48_000, loHz = 40.0, hiHz = 16_000.0, mic = mic, sessionMic = session, allowNonUsb = nonUsb, micCalName = "umm6.txt", spl = SplScale.estimate(-10.0))
+    private fun req(mic: InputDeviceId? = LevelRoom.USB_MIC) =
+        LevelMatchRequest(fix.pid, fix.speaker, 50.0, rate = 48_000, loHz = 40.0, hiHz = 16_000.0, mic = mic, micCalName = "umm6.txt", spl = SplScale.estimate(-10.0))
 
     private fun session() = SavedSession("id1", 1, 2, "test", 40, fix.pid, fix.speaker, "50", MeasureKind.RAW, SessionStatus.IN_PROGRESS, SessionSettings(fix.pid, fix.speaker, BuiltInTargets.FLAT))
     private val ctx = SessionExport.Context("v-test", "Test phone", "USB mic", null, "Music Assistant", "u1", "u2")
@@ -35,7 +35,7 @@ class LevelAttemptsTest {
         assertThrows(LevelMatchMicException::class.java) { f.run(req()) }
         val a = f.attempt!!
         assertEquals(LevelMatchOutcome.REFUSED, a.outcome)
-        assertTrue(a.reason.contains("not the USB measurement microphone"), a.reason)
+        assertTrue(a.reason.contains("not from the microphone you picked"), a.reason)
         assertEquals("Built-in mic (BUILTIN_MIC, id 3)", a.inputDevice)
         assertEquals("USB Mic (USB_DEVICE, id 12)", a.requestedMic)
         assertEquals("umm6.txt", a.micCalName); assertEquals(50.0, a.volume)
@@ -105,12 +105,11 @@ class LevelAttemptsTest {
 
     // ---- the chosen microphone
 
-    @Test fun `the phone's own microphone runs only when the user confirmed it, and the record says it replaced the session's mic`() {
+    @Test fun `the phone's own microphone runs when the user picked it, and the record names that mic only`() {
         room.routedInput = LevelRoom.BUILTIN_MIC
-        val f = flow()
-        assertThrows(LevelMatchMicException::class.java) { f.run(req(mic = LevelRoom.BUILTIN_MIC, session = LevelRoom.USB_MIC)) }
-        val r = flow().also { fl -> val res = fl.run(req(mic = LevelRoom.BUILTIN_MIC, session = LevelRoom.USB_MIC, nonUsb = true)); assertEquals("Phone microphone", res.inputShort) }
-        assertTrue(r.attempt!!.requestedMic.contains("session was measured with USB Mic (USB_DEVICE, id 12)"), r.attempt!!.requestedMic)
+        val r = flow().also { fl -> val res = fl.run(req(mic = LevelRoom.BUILTIN_MIC)); assertEquals("Phone microphone", res.inputShort) }
+        assertEquals("Built-in mic (BUILTIN_MIC, id 3)", r.attempt!!.requestedMic)
+        assertTrue(r.attempt!!.presets.all { it.inputDevice == "Built-in mic (BUILTIN_MIC, id 3)" }, r.attempt!!.presets.joinToString { it.inputDevice })
         assertEquals("Phone microphone", LevelRoom.BUILTIN_MIC.shortName); assertEquals("USB Mic (USB)", LevelRoom.USB_MIC.shortName)
     }
 

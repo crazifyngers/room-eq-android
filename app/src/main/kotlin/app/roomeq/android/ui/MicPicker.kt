@@ -1,7 +1,6 @@
 package app.roomeq.android.ui
 
 import android.app.Activity
-import android.app.AlertDialog
 import app.roomeq.android.core.analysis.MicCal
 import app.roomeq.android.engine.CalNames
 import app.roomeq.android.engine.InputDeviceId
@@ -18,8 +17,16 @@ class PickerMic(val id: InputDeviceId, val listLabel: String, val cal: MicCalSta
 object MicPickerText {
     const val TITLE = "Microphone for the level match"
     const val USE = "Use this microphone"
-    const val CONFIRM_TITLE = "Use a different microphone?"
-    const val USE_SESSION = "Use the session mic"
+    const val NOTE = "Pick the input the level match listens with. Every preset is measured with this one microphone in one run, so it need not be the microphone the session was measured with."
+
+    /**
+     * Input types that hear the room: the phone's microphones, USB and wired inputs. Not offered: REMOTE_SUBMIX (the phone's own audio output,
+     * not a microphone), TELEPHONY, FM_TUNER, BUS, HDMI and Bluetooth SCO (8 or 16 kHz voice link).
+     */
+    val MEASURING_TYPES = setOf("BUILTIN_MIC", "USB_DEVICE", "USB_HEADSET", "USB_ACCESSORY", "WIRED_HEADSET", "LINE_ANALOG", "LINE_DIGITAL")
+
+    /** The inputs the picker offers: those of [MEASURING_TYPES], in the order given. */
+    fun offered(mics: List<PickerMic>): List<PickerMic> = mics.filter { it.id.type in MEASURING_TYPES }
 
     /** Green with a check mark when a valid file is stored, red with the reason when it cannot be read, amber when there is none (the same three states as Setup). */
     fun calState(storedText: String?, storedName: String?): MicCalState {
@@ -37,36 +44,23 @@ object MicPickerText {
     }
 
     fun isSession(m: PickerMic, sessionKey: String?) = m.id.key == sessionKey
-
-    /** The plain warning for an input that is not the session's mic; its calibration state is the coloured line above it (amber or red when there is no usable file). */
-    fun warnings(m: PickerMic, sessionKey: String?, sessionName: String?): List<String> = buildList {
-        if (!isSession(m, sessionKey)) add(
-            if (sessionName != null) "This is not the microphone the session was measured with ($sessionName). Levels from another microphone are not comparable with the session's sweeps."
-            else "This is not the microphone the session was measured with. Levels from another microphone are not comparable with the session's sweeps.",
-        )
-    }
-
-    fun confirmText(chosen: PickerMic, sessionName: String?, sessionAvailable: Boolean) = buildString {
-        append("The session was measured with ${sessionName ?: "another microphone"}. You picked ${chosen.id.shortName}.")
-        append(" Level-matching with a different microphone gives levels that cannot be compared with the session.")
-        append(if (sessionAvailable) "\n\nUse the session mic, or go on with ${chosen.id.shortName}?" else "\n\nThe session's microphone is not connected right now. Plug it in, or go on with ${chosen.id.shortName}.")
-    }
 }
 
 /**
- * The microphone step of the level match: the same list and names as the mic check, the session's microphone preselected, the calibration state of
- * the chosen input as one coloured line and a plain warning when it is not the session's. A different microphone needs a confirmation whose filled
- * button is "Use the session mic". The sheet closes by itself when done.
+ * The microphone step of the level match: the inputs that hear the room ([MicPickerText.offered]), with the mic check's names, the session's
+ * microphone preselected when it is connected (else the first USB input), and the calibration state of the chosen input as one coloured line.
+ * Any input may be used: a level match measures every preset with the one microphone picked here, so it need not be the session's. The sheet
+ * closes by itself when done.
  */
 class MicPicker(private val ui: Ui, private val act: Activity) {
     var sheet: Sheet? = null; private set
-    var confirm: AlertDialog? = null; private set
     var selected = 0; private set
     private lateinit var mics: List<PickerMic>
     private var sessionKey: String? = null
     private var done = false
 
-    fun show(list: List<PickerMic>, sessionKey: String?, onUse: (PickerMic, isSessionMic: Boolean) -> Unit, onCancel: () -> Unit = {}) {
+    fun show(all: List<PickerMic>, sessionKey: String?, onUse: (PickerMic) -> Unit, onCancel: () -> Unit = {}) {
+        val list = MicPickerText.offered(all)
         mics = list; this.sessionKey = sessionKey
         selected = MicPickerText.defaultIndex(list, sessionKey)
         val sh = ui.sheet().title(MicPickerText.TITLE)
@@ -74,7 +68,7 @@ class MicPicker(private val ui: Ui, private val act: Activity) {
         done = false
         fun draw() {
             sh.body.removeAllViews()
-            sh.note("Pick the input the level match listens with. The session's own microphone is chosen for you.", top = 0)
+            sh.note(MicPickerText.NOTE, top = 0)
             if (mics.isEmpty()) sh.note("No audio input found. Plug in the USB mic.")
             mics.forEachIndexed { i, m ->
                 val mark = if (MicPickerText.isSession(m, sessionKey)) " \u00B7 session mic" else ""
@@ -82,34 +76,15 @@ class MicPicker(private val ui: Ui, private val act: Activity) {
             }
             val m = mics.getOrNull(selected) ?: return
             sh.add(Callouts.callout(act, ui.pal, m.cal.tone, m.cal.line, plain = true).apply { tag = "cal-status" }, top = 10)
-            MicPickerText.warnings(m, sessionKey, mics.firstOrNull { MicPickerText.isSession(it, sessionKey) }?.id?.shortName).forEachIndexed { n, w ->
-                sh.add(Callouts.callout(act, ui.pal, Tone.WARN, w, plain = true).apply { tag = "mic-warning-$n" }, top = 8)
-            }
         }
         draw()
         sh.primary(MicPickerText.USE, enabled = list.isNotEmpty()) {
             val m = mics.getOrNull(selected) ?: return@primary
-            if (MicPickerText.isSession(m, sessionKey)) { done = true; sh.dismiss(); onUse(m, true) }
-            else askConfirm(sh, m) { mic, isSession -> onUse(mic, isSession) }
+            done = true; sh.dismiss(); onUse(m)
         }
         sh.secondary("Cancel") { done = true; sh.dismiss(); onCancel() }
         sh.onDismiss = { if (!done) onCancel(); sheet = null }
         sheet = sh
         sh.show()
-    }
-
-    /** "Use a different microphone?": the filled button is the safe answer. */
-    private fun askConfirm(sh: Sheet, chosen: PickerMic, go: (PickerMic, Boolean) -> Unit) {
-        val session = mics.firstOrNull { MicPickerText.isSession(it, sessionKey) }
-        val text = MicPickerText.confirmText(chosen, session?.id?.shortName, session != null)
-        val body = listOf(ui.dialogText(text))
-        confirm = if (session != null) ui.dialogOf(
-            MicPickerText.CONFIRM_TITLE, body, ok = MicPickerText.USE_SESSION,
-            onOk = { selected = mics.indexOf(session); done = true; sh.dismiss(); go(session, true) },
-            cancel = "Use ${chosen.id.shortName}", okPrimary = true, onCancel = { done = true; sh.dismiss(); go(chosen, false) },
-        ) else ui.dialogOf(
-            MicPickerText.CONFIRM_TITLE, body, ok = "Back", onOk = {},
-            cancel = "Use ${chosen.id.shortName}", okPrimary = true, onCancel = { done = true; sh.dismiss(); go(chosen, false) },
-        )
     }
 }

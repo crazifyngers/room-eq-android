@@ -8,6 +8,7 @@ import app.roomeq.android.engine.MatchStatus
 import app.roomeq.android.engine.PresetSetWatcher
 import app.roomeq.android.ma.DspService
 import app.roomeq.android.ma.PresetSetEntry
+import app.roomeq.android.ma.SetProblem
 
 /** One preset of the set as the Compare hub lists it. */
 class HubPreset(val curve: String, val gainText: String)
@@ -28,6 +29,10 @@ class HubState(
     val canMatch: Boolean = true,
     /** The set has no Uncorrected preset: the level match creates it first. */
     val willCreateUncorrected: Boolean = false,
+    /** The saved Uncorrected holds a curve's correction (plain words why): the level match saves it again first. */
+    val repairsUncorrected: String? = null,
+    /** Two curves hold the same filters (plain words): the level match refuses until that is fixed. */
+    val setProblem: String? = null,
 ) {
     /** Two different presets exist to compare. */
     val canCompare: Boolean get() = presets.size >= 2
@@ -98,6 +103,8 @@ class MatchStartInfo(
     /** A curve was added to the set or a preset deleted: the re-match is offered, not silent. */
     val auto: Boolean = false,
     val reason: String? = null,
+    /** The saved Uncorrected holds a curve's correction: it is saved again first (why, plain words). */
+    val repairsUncorrected: String? = null,
 )
 
 /** One row of the result dialog's table. */
@@ -133,16 +140,22 @@ object CompareText {
     const val APPLY_FIRST = "Apply a curve first to compare it with Uncorrected."
     /** The Uncorrected row of a set that has none yet (the level match creates it). */
     const val UNCORRECTED_PENDING = "not saved yet"
+    /** Under "Because <curves> hold the same filters." on the hub. */
+    const val SAME_FILTERS_ADVICE = "Apply the curve again or delete one of the two presets, then match levels."
+    /** Under "Because the preset Uncorrected holds the correction of <curve>." on the hub. */
+    const val REPAIR_NOTE = "Match levels saves Uncorrected again first, with the correction left out."
 
-    fun hub(speaker: String, entries: List<PresetSetEntry>, status: MatchStatus, watcher: PresetSetWatcher): HubState {
+    fun hub(speaker: String, entries: List<PresetSetEntry>, status: MatchStatus, watcher: PresetSetWatcher, problem: SetProblem? = null): HubState {
         val noUncorrected = entries.none { it.isUncorrected }
         val curves = entries.count { !it.isUncorrected }
         // the set is always Uncorrected + every applied curve: Uncorrected is listed (and chosen) even before it is saved
         val members = entries.size + if (noUncorrected) 1 else 0
         val rows = (if (noUncorrected) listOf(HubPreset(DspService.UNCORRECTED, UNCORRECTED_PENDING)) else emptyList()) + entries.map { HubPreset(it.curve, gain(it.gainDb)) }
         val canMatch = members >= 2 && curves >= 1
+        val repair = problem?.takeIf { it.uncorrectedHoldsCorrection }?.text
         val (kind, reason) = when {
             !canMatch -> HubStatus.TOO_SMALL to null
+            problem != null -> HubStatus.NEEDS_REMATCH to problem.short
             status is MatchStatus.NotNeeded -> HubStatus.NEEDS_REMATCH to "Uncorrected is not saved yet"
             status is MatchStatus.Matched -> HubStatus.MATCHED to null
             status is MatchStatus.NeedsRematch -> HubStatus.NEEDS_REMATCH to status.reason
@@ -150,10 +163,12 @@ object CompareText {
         }
         val text = when {
             !canMatch -> APPLY_FIRST
+            problem != null -> "Needs a level match"
             status is MatchStatus.NotNeeded -> "Needs a level match"
             else -> watcher.statusText(status)
         }
-        return HubState(speaker, rows, kind, text, reason, canMatch = canMatch, willCreateUncorrected = noUncorrected)
+        return HubState(speaker, rows, kind, text, reason, canMatch = canMatch, willCreateUncorrected = noUncorrected,
+            repairsUncorrected = repair, setProblem = problem?.takeIf { !it.uncorrectedHoldsCorrection }?.let { SAME_FILTERS_ADVICE })
     }
 
     /** The finished level match for its dialog: the summary line first ([LevelMatchResult.dialogText]), then the rest of that text. */
@@ -179,9 +194,10 @@ object CompareText {
 
     fun startText(i: MatchStartInfo): String = buildString {
         if (i.auto) append(i.reason?.let { "The set of ${i.speaker} changed (${it}), so the levels need to be matched again.\n\n" } ?: "The set of ${i.speaker} changed, so the levels need to be matched again.\n\n")
-        append("This plays pink noise on ${i.speaker} at the confirmed volume of ${i.volumeText}. It is audible, and every preset is measured with the phone's microphone: keep the room quiet and the phone at the listening spot.")
+        append("This plays pink noise on ${i.speaker} at the confirmed volume of ${i.volumeText}. It is audible, and every preset is measured with the microphone you pick next: keep the room quiet and the microphone at the listening spot.")
         append("\n\nThe ${i.presetCount} presets of the set are played one after another, each more than once; this takes a few minutes.")
         if (i.createsUncorrected) append("\n\nThe set has no Uncorrected preset yet: it is created first from the speaker's current setup (this app's correction left out).")
+        i.repairsUncorrected?.let { append("\n\n$it It is saved again first, with the correction left out.") }
         append("\n\nNothing is saved until you confirm the result. The speaker's setup is put back afterwards.")
     }
 

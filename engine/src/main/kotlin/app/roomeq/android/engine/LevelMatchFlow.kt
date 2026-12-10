@@ -39,6 +39,9 @@ class LevelMatchCancelled : Exception("The level match was stopped. Nothing was 
 /** The chosen microphone went away during the level match (unplugged, or the phone moved the recording to another input). Nothing was saved. */
 class LevelMatchMicLostException(message: String) : LevelMatchMicException(message)
 
+/** Two presets of the set hold the same chain (for example an Uncorrected that holds a curve's correction): nothing is played. */
+class LevelMatchSetException(message: String) : IllegalStateException(message)
+
 /** The presets of the set changed between the measurement and the save: the gains no longer belong to them. */
 class LevelMatchStaleException(message: String) : IllegalStateException(message)
 
@@ -54,14 +57,11 @@ class LevelMatchRequest(
     val hiHz: Double = LevelNoiseSpec.DEFAULT_HIGH_HZ,
     val micCal: MicCal? = null,
     /**
-     * The USB measurement microphone the session uses. The run refuses unless the phone reports that it records from exactly this input
-     * ([AudioInput.device]); null refuses too: the level match never falls back to the phone's own microphone.
+     * The microphone the user picked for this run (any input; it need not be the session's: every preset is measured with this one mic in
+     * one run, so the levels are compared with each other only). The run refuses unless the phone reports that it records from exactly this
+     * input ([AudioInput.device]), and stops when it goes away or the phone re-routes; null refuses.
      */
     val mic: InputDeviceId? = null,
-    /** The microphone the session was measured with; recorded when [mic] is another input the user chose. */
-    val sessionMic: InputDeviceId? = null,
-    /** True once the user confirmed a microphone that is not a USB input (the phone's own); otherwise only a USB input is accepted. */
-    val allowNonUsb: Boolean = false,
     /** Name of the calibration file applied through [micCal], for the log and the record; null when none. */
     val micCalName: String? = null,
     /** dB SPL scale of the session's microphone (estimate or SPL-meter calibrated); null shows dBFS only. */
@@ -233,11 +233,7 @@ class LevelMatchFlow(
     }
     private var track: Track? = null
 
-    private fun requestedMicText(req: LevelMatchRequest): String {
-        val want = req.mic ?: return "none selected"
-        val sess = req.sessionMic
-        return want.text + if (sess != null && sess.id != want.id) " (session was measured with ${sess.text})" else ""
-    }
+    private fun requestedMicText(req: LevelMatchRequest): String = req.mic?.text ?: "none selected"
 
     private fun failedRecord(t: Track, e: Throwable): LevelMatchRecord {
         val req = t.req
@@ -272,9 +268,9 @@ class LevelMatchFlow(
         val signal0: Double get() = 10.0 * Math.log10((Math.pow(10.0, sig1 / 10.0) + Math.pow(10.0, sig2 / 10.0)) / 2.0)
     }
 
-    /** The input the phone records from, checked against the session's USB microphone; throws [LevelMatchMicException]. Returns its text. */
+    /** The input the phone records from, checked against the microphone the user picked; throws [LevelMatchMicException]. Returns its text. */
     private fun checkMic(req: LevelMatchRequest, midRun: Boolean = false): String {
-        val want = req.mic ?: throw LevelMatchMicException("No USB measurement microphone is selected. Plug it in, pick it in the session, then run the level match again. The phone's own microphone is never used for a level match.")
+        val want = req.mic ?: throw LevelMatchMicException("No microphone was picked for the level match. Pick one, then run the level match again. Nothing was played.")
         if (midRun) {
             val now = input.device
             if (now == null || now.id != want.id) throw LevelMatchMicLostException(
@@ -283,8 +279,7 @@ class LevelMatchFlow(
             return now.text
         }
         val dev = input.device ?: throw LevelMatchMicException("The phone did not say which input it records from, so the level match cannot tell that it hears ${want.text}. Nothing was played.")
-        if (!dev.usb && !req.allowNonUsb) throw LevelMatchMicException("The phone is recording from ${dev.text}, not the USB measurement microphone ${want.text}. Plug the microphone in and run the level match again. Nothing was played.")
-        if (dev.id != want.id) throw LevelMatchMicException("The phone is recording from ${dev.text}, not from the session's microphone ${want.text}. Nothing was played.")
+        if (dev.id != want.id) throw LevelMatchMicException("The phone is recording from ${dev.text}, not from the microphone you picked (${want.text}). Nothing was played.")
         return dev.text
     }
 
@@ -307,6 +302,8 @@ class LevelMatchFlow(
         val entries = dsp.listPresetSet(req.speaker)
         require(entries.size >= 2) { "Apply a curve first to compare it with Uncorrected." }
         t.entries = entries
+        // presets that hold the same chain measure the same level: refuse before any change or sound (an Uncorrected holding a curve's correction)
+        dsp.setProblem(req.playerId, entries)?.let { throw LevelMatchSetException("${it.text} Nothing was played or saved.") }
         val snapshot = SetSnapshot.of(entries)
         val inputText = checkMic(req)   // before any DSP change or sound
         t.inputText = inputText
@@ -373,6 +370,8 @@ class LevelMatchFlow(
             LevelPrediction.disagreeing(trustRows.map { it.predictedDb }, trustRows.map { it.measuredDb }).forEach { i ->
                 notes += "${trustRows[i].curve}: the level changed by ${DisplayFmt.dbSigned(trustRows[i].measuredDb)} against ${trustRef.entry.curve}, the filters predict ${DisplayFmt.dbSigned(trustRows[i].predictedDb)} for a flat speaker. A speaker that is not flat can explain some of it; a big gap can also mean the microphone is not where the speaker is heard."
             }
+            val predictedSpread = trustRows.maxOf { it.predictedDb } - trustRows.minOf { it.predictedDb }
+            if (predictedSpread < SMALL_PREDICTED_SPREAD_DB) notes += "The filters of these presets change the level of the test noise by at most ${DisplayFmt.db(predictedSpread)} against each other, so nearly equal levels are expected."
             rows.filter { it.halfWidthDb > 0.1 + 1e-9 }.takeIf { it.isNotEmpty() }?.let { notes += "The longest recording allowed (${MAX_SECONDS.toInt()}\u00A0s) was not enough for ±0.1\u00A0dB on: ${it.joinToString { r -> r.curve }}." }
             val result = LevelMatchResult(
                 req.playerId, req.speaker, rows, reference.entry.curve, reference.entry.presetId, req.volume, startedAt, now(),
@@ -543,5 +542,7 @@ class LevelMatchFlow(
         const val SETTLE_AFTER_SWITCH_MS = 500L
         /** Two measurements of one preset at 0 dB that differ by more than this are flagged. */
         const val REPEAT_LIMIT_DB = 0.1
+        /** Below this predicted spread (dB) between presets, the summary says that nearly equal levels are expected. */
+        const val SMALL_PREDICTED_SPREAD_DB = 0.5
     }
 }

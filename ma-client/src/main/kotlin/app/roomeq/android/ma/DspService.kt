@@ -274,8 +274,24 @@ class DspService(
         val live = conn.getDsp(playerId)
         val name = DspEditor.presetName(speaker, UNCORRECTED)
         val existing = conn.getPresets().firstOrNull { it.name == name }
-        return savePresetChecked(name, editor.uncorrectedConfig(playerId, live, storedGainDb(existing)), existing)
+        val curves = listPresetSet(speaker).filterNot { it.isUncorrected }.map { SetMember(it.curve, it.preset.config) }
+        val known = editor.committedHashes(playerId)
+        val corrections = PresetSetCheck.correctionHashes(curves, known)
+        // the live chain IS a curve preset of the set (a comparison or Music Assistant left it there): start from that preset, whose gain
+        // filter in the slot is this app's, so it is not kept as a second gain filter next to the new one
+        val asCurve = curves.firstOrNull { PresetSetCheck.sameChain(live, it.config) }
+        val cfg = if (asCurve != null) editor.uncorrectedFromPreset(playerId, asCurve.config, corrections, storedGainDb(existing))
+            else editor.uncorrectedConfig(playerId, live, storedGainDb(existing), corrections)
+        PresetSetCheck.problem(curves + SetMember(UNCORRECTED, cfg), known)?.let { p ->
+            throw MaException("Uncorrected cannot be made from the current setup of $speaker: the app cannot tell which filter is the correction of " +
+                "${p.curves.joinToString(" and ")}. Apply a curve with this app once, then run the level match again. Nothing was saved.")
+        }
+        return savePresetChecked(name, cfg, existing)
     }
+
+    /** Why the set of [entries] cannot be level-matched as it is ([PresetSetCheck.problem]), or null. Read-only. */
+    fun setProblem(playerId: String, entries: List<PresetSetEntry>): SetProblem? =
+        PresetSetCheck.problem(entries.map { SetMember(it.curve, it.preset.config) }, editor.committedHashes(playerId))
 
     /**
      * Store the matched gain [gainDb] (0 dB or lower) in [preset], still switched off. Only that filter of the stored config changes (the

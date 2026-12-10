@@ -78,7 +78,7 @@ object LevelMatchOutcome {
         is LevelMatchCancelled -> CANCELLED
         is LevelMatchMicLostException -> ERROR
         is LevelMatchMicException, is PresetNotConfirmedException, is LevelMatchUntrustworthyException, is LevelMatchVolumeMovedException,
-        is NoSignalException, is LevelMatchStaleException, is IllegalArgumentException -> REFUSED
+        is NoSignalException, is LevelMatchStaleException, is LevelMatchSetException, is IllegalArgumentException -> REFUSED
         else -> ERROR
     }
 

@@ -5,6 +5,7 @@ import org.gradle.api.tasks.testing.logging.TestExceptionFormat
 plugins {
     kotlin("jvm")
     application
+    `java-test-fixtures`
 }
 
 kotlin {
@@ -15,6 +16,8 @@ dependencies {
     api(project(":core"))
     api(project(":ma-client"))
 
+    // LevelMatchFixture and LevelRoom (a fake Music Assistant with a simulated room) live in testFixtures so the app's tests can run them too
+    testFixturesApi(testFixtures(project(":ma-client")))
     testImplementation(testFixtures(project(":ma-client")))
     testImplementation(platform("org.junit:junit-bom:5.14.5"))
     testImplementation("org.junit.jupiter:junit-jupiter")

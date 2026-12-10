@@ -59,6 +59,8 @@ object CompareScreens {
             st.presets.map { listOf(it.curve, it.gainText) }, numeric = setOf(1), empty = "No presets of this speaker yet.",
         )
         if (st.willCreateUncorrected && st.canMatch) ui.caption("Uncorrected is not saved on this speaker yet; Match levels saves it as part of the set.").tag = "hub-uncorrected-note"
+        st.repairsUncorrected?.let { ui.caption(CompareText.REPAIR_NOTE).tag = "hub-uncorrected-repair" }
+        st.setProblem?.let { ui.caption(it).tag = "hub-set-problem" }
         if (!st.canMatch) ui.caption(CompareText.APPLY_FIRST).tag = "hub-small-note"
         ui.btn("Match levels", primary = st.status == HubStatus.NEEDS_REMATCH && st.canMatch) { a.onMatch() }.apply { tag = "match-levels"; isEnabled = st.canMatch }
 

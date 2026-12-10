@@ -1,0 +1,478 @@
+[
+ {
+  "name": "Test Speaker - req - B&K",
+  "preset_id": "rc4p0",
+  "config": {
+   "enabled": true,
+   "filters": [
+    {
+     "enabled": true,
+     "type": "high_low_pass",
+     "mode": "high_pass",
+     "frequency": 30.0,
+     "slope": 24
+    },
+    {
+     "enabled": true,
+     "preamp": 0.0,
+     "per_channel_preamp": {},
+     "type": "parametric_eq",
+     "bands": [
+      {
+       "frequency": 43.1,
+       "q": 10.0,
+       "gain": -4.03,
+       "type": "peak",
+       "enabled": true,
+       "channel": "ALL"
+      },
+      {
+       "frequency": 62.0,
+       "q": 2.879,
+       "gain": -7.98,
+       "type": "peak",
+       "enabled": true,
+       "channel": "ALL"
+      },
+      {
+       "frequency": 78.1,
+       "q": 10.0,
+       "gain": 4.9,
+       "type": "peak",
+       "enabled": true,
+       "channel": "ALL"
+      },
+      {
+       "frequency": 81.2,
+       "q": 10.0,
+       "gain": -3.9,
+       "type": "peak",
+       "enabled": true,
+       "channel": "ALL"
+      },
+      {
+       "frequency": 96.0,
+       "q": 7.546,
+       "gain": -6.96,
+       "type": "peak",
+       "enabled": true,
+       "channel": "ALL"
+      },
+      {
+       "frequency": 147.5,
+       "q": 10.0,
+       "gain": 4.75,
+       "type": "peak",
+       "enabled": true,
+       "channel": "ALL"
+      },
+      {
+       "frequency": 149.1,
+       "q": 0.679,
+       "gain": -4.39,
+       "type": "low_shelf",
+       "enabled": true,
+       "channel": "ALL"
+      },
+      {
+       "frequency": 181.5,
+       "q": 2.391,
+       "gain": -8.37,
+       "type": "peak",
+       "enabled": true,
+       "channel": "ALL"
+      },
+      {
+       "frequency": 271.4,
+       "q": 2.979,
+       "gain": 2.29,
+       "type": "peak",
+       "enabled": true,
+       "channel": "ALL"
+      },
+      {
+       "frequency": 507.4,
+       "q": 7.508,
+       "gain": -4.17,
+       "type": "peak",
+       "enabled": true,
+       "channel": "ALL"
+      },
+      {
+       "frequency": 605.0,
+       "q": 2.564,
+       "gain": 4.06,
+       "type": "peak",
+       "enabled": true,
+       "channel": "ALL"
+      },
+      {
+       "frequency": 782.6,
+       "q": 2.611,
+       "gain": -9.37,
+       "type": "peak",
+       "enabled": true,
+       "channel": "ALL"
+      },
+      {
+       "frequency": 1559.5,
+       "q": 3.627,
+       "gain": -3.67,
+       "type": "peak",
+       "enabled": true,
+       "channel": "ALL"
+      },
+      {
+       "frequency": 2557.1,
+       "q": 3.593,
+       "gain": 2.4,
+       "type": "peak",
+       "enabled": true,
+       "channel": "ALL"
+      },
+      {
+       "frequency": 8119.5,
+       "q": 0.4,
+       "gain": -5.38,
+       "type": "peak",
+       "enabled": true,
+       "channel": "ALL"
+      }
+     ]
+    },
+    {
+     "enabled": false,
+     "type": "gain",
+     "gain": 0.0
+    },
+    {
+     "enabled": true,
+     "type": "safety_limiter",
+     "ceiling": -1.0
+    }
+   ],
+   "input_gain": 0.0,
+   "output_gain": 0.0,
+   "preset_id": null
+  }
+ },
+ {
+  "name": "Test Speaker - req - Harman",
+  "preset_id": "rc4p1",
+  "config": {
+   "enabled": true,
+   "filters": [
+    {
+     "enabled": true,
+     "type": "high_low_pass",
+     "mode": "high_pass",
+     "frequency": 30.0,
+     "slope": 24
+    },
+    {
+     "enabled": true,
+     "preamp": 0.0,
+     "per_channel_preamp": {},
+     "type": "parametric_eq",
+     "bands": [
+      {
+       "frequency": 43.2,
+       "q": 9.993,
+       "gain": -3.99,
+       "type": "peak",
+       "enabled": true,
+       "channel": "ALL"
+      },
+      {
+       "frequency": 59.7,
+       "q": 5.562,
+       "gain": -4.18,
+       "type": "peak",
+       "enabled": true,
+       "channel": "ALL"
+      },
+      {
+       "frequency": 71.0,
+       "q": 1.707,
+       "gain": -6.2,
+       "type": "peak",
+       "enabled": true,
+       "channel": "ALL"
+      },
+      {
+       "frequency": 76.8,
+       "q": 10.0,
+       "gain": 4.75,
+       "type": "peak",
+       "enabled": true,
+       "channel": "ALL"
+      },
+      {
+       "frequency": 96.5,
+       "q": 6.587,
+       "gain": -6.36,
+       "type": "peak",
+       "enabled": true,
+       "channel": "ALL"
+      },
+      {
+       "frequency": 147.8,
+       "q": 10.0,
+       "gain": 4.81,
+       "type": "peak",
+       "enabled": true,
+       "channel": "ALL"
+      },
+      {
+       "frequency": 179.1,
+       "q": 1.932,
+       "gain": -10.08,
+       "type": "peak",
+       "enabled": true,
+       "channel": "ALL"
+      },
+      {
+       "frequency": 283.1,
+       "q": 3.317,
+       "gain": 3.32,
+       "type": "peak",
+       "enabled": true,
+       "channel": "ALL"
+      },
+      {
+       "frequency": 322.2,
+       "q": 8.634,
+       "gain": -1.9,
+       "type": "peak",
+       "enabled": true,
+       "channel": "ALL"
+      },
+      {
+       "frequency": 505.6,
+       "q": 7.516,
+       "gain": -3.54,
+       "type": "peak",
+       "enabled": true,
+       "channel": "ALL"
+      },
+      {
+       "frequency": 608.8,
+       "q": 4.229,
+       "gain": 4.8,
+       "type": "peak",
+       "enabled": true,
+       "channel": "ALL"
+      },
+      {
+       "frequency": 776.5,
+       "q": 2.176,
+       "gain": -8.78,
+       "type": "peak",
+       "enabled": true,
+       "channel": "ALL"
+      },
+      {
+       "frequency": 1568.2,
+       "q": 4.014,
+       "gain": -3.48,
+       "type": "peak",
+       "enabled": true,
+       "channel": "ALL"
+      },
+      {
+       "frequency": 2555.6,
+       "q": 4.433,
+       "gain": 2.48,
+       "type": "peak",
+       "enabled": true,
+       "channel": "ALL"
+      },
+      {
+       "frequency": 8137.0,
+       "q": 0.4,
+       "gain": -5.51,
+       "type": "peak",
+       "enabled": true,
+       "channel": "ALL"
+      }
+     ]
+    },
+    {
+     "enabled": false,
+     "type": "gain",
+     "gain": 0.0
+    },
+    {
+     "enabled": true,
+     "type": "safety_limiter",
+     "ceiling": -1.0
+    }
+   ],
+   "input_gain": 0.0,
+   "output_gain": 0.0,
+   "preset_id": null
+  }
+ },
+ {
+  "name": "Test Speaker - req - Uncorrected",
+  "preset_id": "rc4p2",
+  "config": {
+   "enabled": true,
+   "filters": [
+    {
+     "enabled": true,
+     "type": "high_low_pass",
+     "mode": "high_pass",
+     "frequency": 30.0,
+     "slope": 24
+    },
+    {
+     "enabled": true,
+     "preamp": 0.0,
+     "per_channel_preamp": {},
+     "type": "parametric_eq",
+     "bands": [
+      {
+       "frequency": 43.2,
+       "q": 9.993,
+       "gain": -3.99,
+       "type": "peak",
+       "enabled": true,
+       "channel": "ALL"
+      },
+      {
+       "frequency": 59.7,
+       "q": 5.562,
+       "gain": -4.18,
+       "type": "peak",
+       "enabled": true,
+       "channel": "ALL"
+      },
+      {
+       "frequency": 71.0,
+       "q": 1.707,
+       "gain": -6.2,
+       "type": "peak",
+       "enabled": true,
+       "channel": "ALL"
+      },
+      {
+       "frequency": 76.8,
+       "q": 10.0,
+       "gain": 4.75,
+       "type": "peak",
+       "enabled": true,
+       "channel": "ALL"
+      },
+      {
+       "frequency": 96.5,
+       "q": 6.587,
+       "gain": -6.36,
+       "type": "peak",
+       "enabled": true,
+       "channel": "ALL"
+      },
+      {
+       "frequency": 147.8,
+       "q": 10.0,
+       "gain": 4.81,
+       "type": "peak",
+       "enabled": true,
+       "channel": "ALL"
+      },
+      {
+       "frequency": 179.1,
+       "q": 1.932,
+       "gain": -10.08,
+       "type": "peak",
+       "enabled": true,
+       "channel": "ALL"
+      },
+      {
+       "frequency": 283.1,
+       "q": 3.317,
+       "gain": 3.32,
+       "type": "peak",
+       "enabled": true,
+       "channel": "ALL"
+      },
+      {
+       "frequency": 322.2,
+       "q": 8.634,
+       "gain": -1.9,
+       "type": "peak",
+       "enabled": true,
+       "channel": "ALL"
+      },
+      {
+       "frequency": 505.6,
+       "q": 7.516,
+       "gain": -3.54,
+       "type": "peak",
+       "enabled": true,
+       "channel": "ALL"
+      },
+      {
+       "frequency": 608.8,
+       "q": 4.229,
+       "gain": 4.8,
+       "type": "peak",
+       "enabled": true,
+       "channel": "ALL"
+      },
+      {
+       "frequency": 776.5,
+       "q": 2.176,
+       "gain": -8.78,
+       "type": "peak",
+       "enabled": true,
+       "channel": "ALL"
+      },
+      {
+       "frequency": 1568.2,
+       "q": 4.014,
+       "gain": -3.48,
+       "type": "peak",
+       "enabled": true,
+       "channel": "ALL"
+      },
+      {
+       "frequency": 2555.6,
+       "q": 4.433,
+       "gain": 2.48,
+       "type": "peak",
+       "enabled": true,
+       "channel": "ALL"
+      },
+      {
+       "frequency": 8137.0,
+       "q": 0.4,
+       "gain": -5.51,
+       "type": "peak",
+       "enabled": true,
+       "channel": "ALL"
+      }
+     ]
+    },
+    {
+     "enabled": false,
+     "type": "gain",
+     "gain": 0.0
+    },
+    {
+     "enabled": false,
+     "type": "gain",
+     "gain": 0.0
+    },
+    {
+     "enabled": true,
+     "type": "safety_limiter",
+     "ceiling": -1.0
+    }
+   ],
+   "input_gain": 0.0,
+   "output_gain": 0.0,
+   "preset_id": null
+  }
+ }
+]
