@@ -20,7 +20,7 @@ class LevelMatchEngineTest {
     private fun flow(noise: LevelNoiseSource = LevelNoiseSource { "https://192.0.2.7:1/s/t/${it.fileName()}?v=abc" }) =
         LevelMatchFlow(fix.dsp, room, room, noise, room, VolumeReader { volumeReader.read() }, ComparisonMarker(kv), progress = { log += it })
 
-    private fun req(volume: Double = 50.0) = LevelMatchRequest(fix.pid, fix.speaker, volume, rate = 48_000, loHz = 40.0, hiHz = 16_000.0)
+    private fun req(volume: Double = 50.0) = LevelMatchRequest(fix.pid, fix.speaker, volume, rate = 48_000, loHz = 40.0, hiHz = 16_000.0, mic = LevelRoom.USB_MIC)
 
     private fun row(r: LevelMatchResult, curve: String) = r.rows.first { it.curve == curve }
 

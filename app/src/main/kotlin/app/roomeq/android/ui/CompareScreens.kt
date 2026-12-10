@@ -222,8 +222,35 @@ object CompareDialogs {
             set(listOf("Preset", "Level at 0 dB", "Gain", "Check"), r.rows.map { listOf(it.curve, it.levelText, it.gainText, it.checkText) }, numeric = setOf(1, 2))
         }
         parts += LinearLayout(ctx).apply { setPadding(0, ctx.dp(12), 0, 0); addView(table, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)) }
+        if (r.changes.isNotEmpty()) {
+            parts += ui.dialogText(r.changesTitle, ui.pal.text2, top = 12).apply { tag = "result-changes-title" }
+            parts += LinearLayout(ctx).apply { setPadding(0, ctx.dp(4), 0, 0); addView(TableView(ctx, ui.pal).apply {
+                tag = "result-changes"
+                set(listOf("Preset", "Measured", "Predicted", "Level"), r.changes, numeric = setOf(1, 2, 3))
+            }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)) }
+        }
+        if (r.inputText.isNotBlank()) parts += ui.dialogText("Recorded with: ${r.inputText}", ui.pal.text2, top = 8).apply { tag = "result-input" }
         if (r.details.isNotBlank()) parts += ui.dialogText(r.details, ui.pal.text, top = 12).apply { tag = "result-details" }
         return ui.dialogOf("Level match finished", listOf(ScrollView(ctx).apply { addView(LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL; parts.forEach { addView(it) } }) }), "Save", onSave, cancel = "Discard", okPrimary = true, onCancel = onDiscard)
+    }
+
+    /** The level match refused its own result: predicted against measured level changes. Nothing was saved; "Try again" is plain, Close is filled. */
+    fun matchRefused(ui: Ui, r: RefusalInfo, onTryAgain: () -> Unit, onClose: () -> Unit): AlertDialog? {
+        val ctx = ui.col.context
+        val parts = ArrayList<View>()
+        parts += LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; tag = "refusal-banner"
+            setPadding(ctx.dp(12), ctx.dp(10), ctx.dp(12), ctx.dp(10)); background = rounded(ui.pal.errBg, ctx.dpF(10), ui.pal.errFg, ctx.dp(1))
+            addView(TextView(ctx).apply { text = "!"; textSize = 22f; setTypeface(typeface, Typeface.BOLD); setTextColor(ui.pal.errFg); setPadding(0, 0, ctx.dp(12), 0) })
+            addView(TextView(ctx).apply { text = "Not trustworthy: ${r.title}"; textSize = 15f; setTextColor(ui.pal.errFg) }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        }
+        parts += ui.dialogText(r.rowsTitle, ui.pal.text2, top = 12).apply { tag = "refusal-table-title" }
+        parts += LinearLayout(ctx).apply { setPadding(0, ctx.dp(4), 0, 0); addView(TableView(ctx, ui.pal).apply {
+            tag = "refusal-table"
+            set(listOf("Preset", "Predicted", "Measured"), r.rows, numeric = setOf(1, 2))
+        }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)) }
+        parts += ui.dialogText(r.message, ui.pal.text, top = 12).apply { tag = "refusal-text" }
+        return ui.dialogOf("Level match stopped", listOf(ScrollView(ctx).apply { addView(LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL; parts.forEach { addView(it) } }) }), "Close", onClose, cancel = "Try again", okPrimary = true, onCancel = onTryAgain)
     }
 
     /** A level match that did not finish (failed or stopped): nothing was saved. The plain button repeats it; the filled one closes. */

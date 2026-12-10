@@ -52,6 +52,27 @@ class CompareShotTest {
     @Test @Config(qualifiers = "w412dp-h915dp-notnight-420dpi") fun musicLight() = music("light")
     @Test @Config(qualifiers = "w412dp-h915dp-night-420dpi") fun musicDark() = music("dark")
 
+    @Test @Config(qualifiers = "w412dp-h915dp-notnight-420dpi") fun trustLight() = trust("light")
+    @Test @Config(qualifiers = "w412dp-h915dp-night-420dpi") fun trustDark() = trust("dark")
+
+    /** The "levels did not change" refusal, and a correct summary with the measured and predicted columns. */
+    private fun trust(tag: String) {
+        val names = listOf("Uncorrected", "B&K", "Harman"); val gains = listOf(-3.1, -1.8, 0.0)
+        val rows = names.mapIndexed { i, c -> MatchResultRow(c, DisplayFmt.db(-24.0 - gains[i]), DisplayFmt.db(gains[i]) + if (i == 2) " (reference)" else "", "OK") }
+        val changes = listOf(listOf("Uncorrected", DisplayFmt.dbSigned(0.0), DisplayFmt.dbSigned(0.0), "\u2248\u00A071\u00A0dB\u00A0SPL"),
+            listOf("B&K", DisplayFmt.dbSigned(-1.3), DisplayFmt.dbSigned(-1.6), "\u2248\u00A070\u00A0dB\u00A0SPL"), listOf("Harman", DisplayFmt.dbSigned(-3.0), DisplayFmt.dbSigned(-2.7), "\u2248\u00A068\u00A0dB\u00A0SPL"))
+        val info = MatchResultInfo(true, LevelMatch.summaryText(names, gains), "All presets are within 0.2\u00A0dB of each other.\nSave these gains into the presets? Nothing is written until you confirm.", rows, false,
+            changes, "Change against Uncorrected", "UMM-6 (USB_DEVICE, id 12)")
+        val a1 = compare(); a1.previewHub(fx.matched(), fx.entries); settle()
+        dialog(a1, a1.uiView.root, CompareDialogs.matchResult(a1.uiView, info, {}, {})!!, 20, "level-match-summary-measured-predicted", tag); done(a1)
+        val ref = RefusalInfo(app.roomeq.android.engine.LevelMatchUntrustworthyException.TITLE,
+            CompareText.refusal(app.roomeq.android.engine.LevelMatchUntrustworthyException("Uncorrected", listOf())).message,
+            listOf(listOf("Uncorrected", DisplayFmt.dbSigned(0.0), DisplayFmt.dbSigned(0.0)), listOf("B&K", DisplayFmt.dbSigned(-1.6), DisplayFmt.dbSigned(0.1)), listOf("Harman", DisplayFmt.dbSigned(-2.7), DisplayFmt.dbSigned(-0.1))),
+            "Change against Uncorrected")
+        val a2 = compare(); a2.previewHub(fx.matched(), fx.entries); settle()
+        dialog(a2, a2.uiView.root, CompareDialogs.matchRefused(a2.uiView, ref, {}, {})!!, 21, "level-match-refused-levels-did-not-change", tag); done(a2)
+    }
+
     /** A/B on the speaker's own music: playing, paused with a queue, and an empty queue. */
     private fun music(tag: String) {
         val a1 = compare(); a1.injectRunner(CompareFixtures.FakeRunner(fx.view(ComparisonMode.SIGHTED, live = "B", music = MusicState(MusicKind.PLAYING, "Song One", "The Band", 5))), ComparisonMode.SIGHTED, "Uncorrected", "Harman"); settle()

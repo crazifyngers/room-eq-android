@@ -15,7 +15,7 @@ class OneCurveSetTest {
     @AfterEach fun down() = fix.down()
 
     private fun flow() = LevelMatchFlow(fix.dsp, room, room, { "https://192.0.2.7:1/s/t/${it.fileName()}?v=abc" }, room, VolumeReader { VolumeReading(50.0, false) }, ComparisonMarker(kv))
-    private fun req() = LevelMatchRequest(fix.pid, fix.speaker, 50.0, rate = 48_000, loHz = 40.0, hiHz = 16_000.0)
+    private fun req() = LevelMatchRequest(fix.pid, fix.speaker, 50.0, rate = 48_000, loHz = 40.0, hiHz = 16_000.0, mic = LevelRoom.USB_MIC)
 
     @Test fun `one applied curve plus Uncorrected is a set of two that level matches with the quietest at 0 dB`() {
         assertEquals(listOf("Harman"), fix.set().map { it.curve })           // before: the curve alone

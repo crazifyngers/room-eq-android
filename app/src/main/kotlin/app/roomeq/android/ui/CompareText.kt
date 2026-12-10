@@ -110,7 +110,16 @@ class MatchResultInfo(
     val details: String,
     val rows: List<MatchResultRow>,
     val flagged: Boolean,
+    /** Measured against predicted level change per preset (Preset, Measured, Predicted, Level in dB SPL), for the second table. */
+    val changes: List<List<String>> = emptyList(),
+    /** Heading of that table, e.g. "Change against Uncorrected". */
+    val changesTitle: String = "",
+    /** The microphone input the levels were recorded from, e.g. "UMM-6 (USB_DEVICE, id 12)". */
+    val inputText: String = "",
 )
+
+/** The "levels did not change" refusal: what the filters predict against what the microphone measured. */
+class RefusalInfo(val title: String, val message: String, val rows: List<List<String>>, val rowsTitle: String)
 
 object CompareText {
     const val RESTART_NOTE = "Each switch restarts the song for a moment; this is how Music Assistant applies a sound change."
@@ -154,8 +163,19 @@ object CompareText {
             MatchResultRow(row.curve, DisplayFmt.db(row.levelAt0Db), DisplayFmt.db(row.gainDb) + if (row.presetId == r.referencePresetId) " (reference)" else "",
                 if (row.repeatabilityFlagged) "Repeat differed by ${DisplayFmt.db(row.repeatabilityDb)}" else "OK")
         }
-        return MatchResultInfo(r.matched, lines.first(), lines.drop(1).joinToString("\n"), rows, r.flagged.isNotEmpty())
+        val changes = r.rows.map { row ->
+            listOf(row.curve, DisplayFmt.dbSigned(row.measuredChangeDb), DisplayFmt.dbSigned(row.predictedChangeDb),
+                row.splDb?.takeIf { it.isFinite() }?.let { "\u2248\u00A0${Math.round(it)}\u00A0dB\u00A0SPL" } ?: DisplayFmt.dbfs(row.signalDbfs))
+        }
+        return MatchResultInfo(r.matched, lines.first(), lines.drop(1).joinToString("\n"), rows, r.flagged.isNotEmpty(), changes, "Change against ${r.trustReferenceName}", r.inputDevice)
     }
+
+    fun refusal(e: app.roomeq.android.engine.LevelMatchUntrustworthyException): RefusalInfo = RefusalInfo(
+        app.roomeq.android.engine.LevelMatchUntrustworthyException.TITLE,
+        "Levels did not change between presets, so the measurement is not trustworthy. Nothing was saved.\n\nThe filters of these presets should change the level of the test noise by the amounts in the table, but the microphone measured almost no difference. Check that the USB measurement microphone faces the speaker, that nothing else is playing, and that the speaker really plays the test noise through its sound settings. Then run the level match again.",
+        e.rows.map { listOf(it.curve, DisplayFmt.dbSigned(it.predictedDb), DisplayFmt.dbSigned(it.measuredDb)) },
+        "Change against ${e.referenceCurve}",
+    )
 
     fun startText(i: MatchStartInfo): String = buildString {
         if (i.auto) append(i.reason?.let { "The set of ${i.speaker} changed (${it}), so the levels need to be matched again.\n\n" } ?: "The set of ${i.speaker} changed, so the levels need to be matched again.\n\n")

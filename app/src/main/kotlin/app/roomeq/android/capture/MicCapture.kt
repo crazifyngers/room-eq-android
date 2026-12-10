@@ -96,7 +96,8 @@ class MicCapture(private val ctx: Context, private val sink: (FloatArray, Int) -
                     .setBufferSizeInBytes(bytes)
                     .build()
                 if (r.state != AudioRecord.STATE_INITIALIZED) { log.append("$tag: not initialized\n"); r.release(); continue }
-                if (device != null && !r.setPreferredDevice(device)) log.append("$tag: setPreferredDevice refused\n")
+                requestedDevice = device; preferredAccepted = device != null && r.setPreferredDevice(device)
+                if (device != null && !preferredAccepted) log.append("$tag: setPreferredDevice refused\n")
                 r.startRecording()
                 if (r.recordingState != AudioRecord.RECORDSTATE_RECORDING) {
                     log.append("$tag: did not start\n"); r.release(); continue
@@ -216,4 +217,11 @@ class MicCapture(private val ctx: Context, private val sink: (FloatArray, Int) -
     }
 
     val isRunning get() = running
+
+    /** The input the system routes this recording from right now (null: not recording, or the phone does not say). */
+    val routedDevice: AudioDeviceInfo? get() = record?.routedDevice
+
+    /** The input that was asked for, and whether the system accepted it as the preferred one. */
+    @Volatile var requestedDevice: AudioDeviceInfo? = null; private set
+    @Volatile var preferredAccepted: Boolean = false; private set
 }

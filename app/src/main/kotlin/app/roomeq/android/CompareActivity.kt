@@ -23,7 +23,10 @@ import app.roomeq.android.engine.ComparisonView
 import app.roomeq.android.engine.ComparisonRunRecord
 import app.roomeq.android.engine.EventLog
 import app.roomeq.android.engine.LevelMatchCancelled
+import app.roomeq.android.engine.LevelGuards
 import app.roomeq.android.engine.LevelMatchFlow
+import app.roomeq.android.engine.LevelMatchUntrustworthyException
+import app.roomeq.android.core.analysis.SplScale
 import app.roomeq.android.engine.LevelMatchRequest
 import app.roomeq.android.engine.LevelMatchResult
 import app.roomeq.android.engine.LevelNoiseSpec
@@ -91,6 +94,7 @@ class CompareActivity : Activity() {
 
     // level match
     private var flow: LevelMatchFlow? = null
+    private var micKey: String? = null
     private var matchStartedAt = 0L
     private val matchRows = ArrayList<List<String>>()
     private var matchLast: String? = null
@@ -123,6 +127,7 @@ class CompareActivity : Activity() {
         speaker = intent.getStringExtra(EXTRA_NAME) ?: "Speaker 1"
         volume = if (intent.hasExtra(EXTRA_VOLUME)) intent.getDoubleExtra(EXTRA_VOLUME, 0.0) else null
         hpHz = if (intent.hasExtra(EXTRA_HP)) intent.getDoubleExtra(EXTRA_HP, 0.0) else null
+        micKey = intent.getStringExtra(EXTRA_MIC)
         am = getSystemService(AUDIO_SERVICE) as AudioManager
         input = SessionAudioInput(this)
         ui = Ui(this, AppState.connLog)
@@ -193,9 +198,14 @@ class CompareActivity : Activity() {
             onLater = { if (auto) ui.status("Needs re-match: the new curve is not level-matched yet.", Tone.WARN) })
     }
 
-    private fun micDevice(): AudioDeviceInfo? {
+    /**
+     * The USB microphone the session measures with ([micKey], passed by the session screen): never the phone's own microphone.
+     * Throws [LevelMatchMicException] with a plain message when it is not connected.
+     */
+    private fun micDevice(): AudioDeviceInfo {
         val list = AudioInputs.list(am)
-        return list.firstOrNull { AudioInputs.isUsb(it) } ?: list.firstOrNull()
+        val chosen = LevelGuards.chooseMic(list.map { SessionAudioInput.idOf(it) }, micKey)
+        return list.first { it.id == chosen.id }
     }
 
     private fun micCal(d: AudioDeviceInfo?): MicCal? {
@@ -214,7 +224,8 @@ class CompareActivity : Activity() {
         exec.execute {
             try {
                 val dev = micDevice()
-                if (!input.isOpen && !input.open(dev)) throw IllegalStateException(input.error ?: "The microphone could not be opened.")
+                input.close()   // always open the chosen input afresh: an open one may be another input
+                if (!input.open(dev)) throw IllegalStateException(input.error ?: "The microphone could not be opened.")
                 val dsp = AppState.dspService()
                 if (st.willCreateUncorrected) {
                     log.add("Level match: creating the Uncorrected preset first")
@@ -224,11 +235,16 @@ class CompareActivity : Activity() {
                 val rate = AppState.lastStimulusRate
                 val cal = micCal(dev)
                 val (lo, hi) = LevelNoiseSpec.usableBand(rate, hpHz, cal?.maxHz)
+                val calName = getSharedPreferences("cal", MODE_PRIVATE).getString("name." + AudioInputs.key(dev), null)
+                val spl = SplScale.choose(cal?.sensFactorDb, MeterCalActivity.micIdOf(cal, dev)?.let { AppState.splCalibrations.get(it) })
                 val f = LevelMatchFlow(dsp, input, MaStimulusPlayer(AppState.connection, playerId), AppState.stimulusHost, SystemClock, VolumeReader.of(AppState.connection, playerId),
                     AppState.comparisonMarker, progress = { msg -> log.add(msg); matchLine(msg) })
                 flow = f
-                val result = f.run(LevelMatchRequest(playerId, speaker, vol, rate, lo, hi, cal))
+                val result = f.run(LevelMatchRequest(playerId, speaker, vol, rate, lo, hi, cal, SessionAudioInput.idOf(dev), calName, spl))
                 ui.main.post { matching = false; input.close(); showResult(result, f, then) }
+            } catch (e: LevelMatchUntrustworthyException) {
+                log.error("Level match", e)
+                ui.main.post { matching = false; input.close(); screen = "hub"; loadHub(); dialog = CompareDialogs.matchRefused(ui, CompareText.refusal(e), onTryAgain = { askMatch(auto = false, then = then) }, onClose = {}) }
             } catch (e: LevelMatchCancelled) {
                 ui.main.post { matchEnded(true, "The level match was stopped. Nothing was saved and the speaker is back as it was.", then) }
             } catch (e: Throwable) {
@@ -425,9 +441,12 @@ class CompareActivity : Activity() {
         const val EXTRA_VOLUME = "volume"
         const val EXTRA_HP = "hp_hz"
         const val EXTRA_REMATCH = "rematch"
+        /** The key ("name|type") of the USB microphone the session uses; the level match records from this input only. */
+        const val EXTRA_MIC = "mic_key"
 
-        fun intent(ctx: android.content.Context, playerId: String, speaker: String, volume: Double?, hpHz: Double?, rematch: Boolean = false): Intent =
+        fun intent(ctx: android.content.Context, playerId: String, speaker: String, volume: Double?, hpHz: Double?, rematch: Boolean = false, micKey: String? = null): Intent =
             Intent(ctx, CompareActivity::class.java).putExtra(EXTRA_PLAYER, playerId).putExtra(EXTRA_NAME, speaker).putExtra(EXTRA_REMATCH, rematch).also { i ->
+                micKey?.let { i.putExtra(EXTRA_MIC, it) }
                 volume?.let { i.putExtra(EXTRA_VOLUME, it) }; hpHz?.let { i.putExtra(EXTRA_HP, it) }
             }
     }

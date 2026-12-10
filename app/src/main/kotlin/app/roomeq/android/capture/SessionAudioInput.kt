@@ -3,6 +3,7 @@ package app.roomeq.android.capture
 import android.content.Context
 import android.media.AudioDeviceInfo
 import app.roomeq.android.engine.AudioInput
+import app.roomeq.android.engine.InputDeviceId
 
 /**
  * Keeps one AudioRecord open for the whole session (fixed source, rate and gain between positions, as averaging needs),
@@ -29,7 +30,20 @@ class SessionAudioInput(ctx: Context) : AudioInput {
     override fun stop() { sink = null }
 
     // v0.3.1: the capture-gap check and the session log's "perf:" line
+    companion object {
+        fun idOf(d: AudioDeviceInfo) = InputDeviceId(d.id, d.productName.toString(), AudioInputs.typeName(d), AudioInputs.isUsb(d))
+    }
+
     override fun blockTimeNanos(): Long = capture.lastReadNanos
+    /**
+     * The input the audio is routed from. The system's own routing answer wins; when it gives none, the requested input counts only if the
+     * system accepted it as the preferred one. Anything else is null (the level match then refuses).
+     */
+    override val device: InputDeviceId? get() {
+        val d = capture.routedDevice ?: capture.requestedDevice?.takeIf { capture.preferredAccepted } ?: return null
+        return idOf(d)
+    }
+
     override val readErrors: Int get() = capture.readErrors
     override val captureThreadText: String? get() = capture.threadText
 }

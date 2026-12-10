@@ -38,6 +38,18 @@ data class LevelMatchPresetRecord(
     val halfWidthDb: Double,
     /** Verification measurements made of this preset. */
     val verifyMeasurements: Int,
+    /** RMS level (dBFS, unweighted) the microphone recorded of the noise at 0 dB gain. NaN in a record made before 0.3.7rc4. */
+    val signalDbfs: Double = Double.NaN,
+    /** [signalDbfs] as dB SPL (an estimate unless the microphone was calibrated with an SPL meter); null when there was no SPL scale. */
+    val splDb: Double? = null,
+    /** Predicted level change against the reference curve (dB), worked out from the preset's filters. */
+    val predictedChangeDb: Double = Double.NaN,
+    /** Measured level change against the reference curve (dB). */
+    val measuredChangeDb: Double = Double.NaN,
+    /** The preset Music Assistant reported as live (read back) before this preset was measured. */
+    val confirmedPreset: String = "",
+    /** Smallest margin (dB) of the noise over the room noise. */
+    val minSnrDb: Double = Double.NaN,
 )
 
 data class LevelMatchRecord(
@@ -65,6 +77,12 @@ data class LevelMatchRecord(
     val saved: Boolean = false,
     val savedAtMs: Long? = null,
     val notes: List<String> = emptyList(),
+    /** The input the measurements were recorded from (name, type, Android id). Empty in a record made before 0.3.7rc4. */
+    val inputDevice: String = "",
+    /** The calibration file applied to the levels; null when none. */
+    val micCalName: String? = null,
+    /** The curve the predicted and measured changes of the presets are against. */
+    val trustReference: String = "",
 )
 
 data class ComparisonRunRecord(
@@ -115,6 +133,12 @@ object ComparisonJson {
             put("level_at_0db", p.levelAt0Db); put("gain_db", p.gainDb); put("verify_level", p.verifyLevelDb)
             put("repeatability_db", p.repeatabilityDb); put("repeatability_flagged", p.repeatabilityFlagged)
             put("half_width_db", p.halfWidthDb); put("verify_measurements", p.verifyMeasurements)
+            if (p.signalDbfs.isFinite()) put("signal_dbfs", p.signalDbfs)
+            p.splDb?.takeIf { it.isFinite() }?.let { put("spl_db_estimate", it) }
+            if (p.minSnrDb.isFinite()) put("min_snr_db", p.minSnrDb)
+            if (p.predictedChangeDb.isFinite()) put("predicted_change_db", p.predictedChangeDb)
+            if (p.measuredChangeDb.isFinite()) put("measured_change_db", p.measuredChangeDb)
+            if (p.confirmedPreset.isNotEmpty()) put("confirmed_by_read_back", p.confirmedPreset)
         }) } })
         put("adjustment_passes", r.adjustmentPasses); put("verification_passes", r.verificationPasses)
         put("matched", r.matched); put("final_spread_db", r.finalSpreadDb)
@@ -122,6 +146,9 @@ object ComparisonJson {
         r.noiseFile?.let { put("noise_file", it) }; r.noiseSha256?.let { put("noise_sha256", it) }
         put("summary", r.summary); put("saved", r.saved); r.savedAtMs?.let { put("saved_ms", it) }
         if (r.notes.isNotEmpty()) put("notes", JsonArray(r.notes.map { JsonPrimitive(it) }))
+        if (r.inputDevice.isNotEmpty()) put("input_device", r.inputDevice)
+        r.micCalName?.let { put("mic_cal", it) }
+        if (r.trustReference.isNotEmpty()) put("change_reference", r.trustReference)
     }
 
     fun run(r: ComparisonRunRecord): JsonObject = buildJsonObject {
@@ -155,12 +182,15 @@ object ComparisonJson {
             (o["presets"] as JsonArray).map { pe -> val p = pe as JsonObject
                 LevelMatchPresetRecord(p.str("preset_id")!!, p.str("name") ?: "", p.dbl("level_at_0db") ?: Double.NaN, p.dbl("gain_db") ?: 0.0,
                     p.dbl("verify_level") ?: Double.NaN, p.dbl("repeatability_db") ?: Double.NaN, p.bool("repeatability_flagged") == true,
-                    p.dbl("half_width_db") ?: Double.NaN, p.int("verify_measurements") ?: 0)
+                    p.dbl("half_width_db") ?: Double.NaN, p.int("verify_measurements") ?: 0,
+                    p.dbl("signal_dbfs") ?: Double.NaN, p.dbl("spl_db_estimate"), p.dbl("predicted_change_db") ?: Double.NaN, p.dbl("measured_change_db") ?: Double.NaN,
+                    p.str("confirmed_by_read_back") ?: "", p.dbl("min_snr_db") ?: Double.NaN)
             },
             o.int("adjustment_passes") ?: 0, o.int("verification_passes") ?: 0, o.bool("matched") == true, o.dbl("final_spread_db") ?: Double.NaN,
             (band?.getOrNull(0) as? JsonPrimitive)?.doubleOrNull ?: 0.0, (band?.getOrNull(1) as? JsonPrimitive)?.doubleOrNull ?: 0.0, o.int("rate_hz") ?: 0,
             o.str("noise_file"), o.str("noise_sha256"), o.str("summary") ?: "", o.bool("saved") == true, o.lng("saved_ms"),
             (o["notes"] as? JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull } ?: emptyList(),
+            o.str("input_device") ?: "", o.str("mic_cal"), o.str("change_reference") ?: "",
         )
     }
 

@@ -95,8 +95,17 @@ class LevelRoom(
     /** Extra level per play (dB), by play number from 1: for repeatability and drift tests. */
     var drift: (Int) -> Double = { 0.0 },
     seed: Long = 5,
+    /** The input this fake records from (what the phone would report as the routed device). */
+    var routedInput: InputDeviceId? = USB_MIC,
+    /** Extra dB at the mic over the DSP chain, per preset-independent room response (0 = off): see [chainShift]. */
+    var flatChain: Boolean = false,
 ) : AudioInput, Clock, StimulusPlayer {
     override val sampleRate get() = rate
+    override val device: InputDeviceId? get() = routedInput
+    companion object {
+        val USB_MIC = InputDeviceId(12, "USB Mic", "USB_DEVICE", true)
+        val BUILTIN_MIC = InputDeviceId(3, "Built-in mic", "BUILTIN_MIC", false)
+    }
     private var now = 0L
     private var sink: ((FloatArray, Int) -> Unit)? = null
     private val rnd = Random(seed)
@@ -116,6 +125,7 @@ class LevelRoom(
     override fun nowMs() = now
 
     private fun chainShift(): Double {
+        if (flatChain) return 0.0   // a speaker or a microphone that does not hear the DSP: every preset sounds the same
         val cfg = fix.fake.dsp.getValue(fix.pid)
         if (cfg["enabled"]?.jsonPrimitive?.booleanOrNull != true) return 0.0
         var s = 0.0

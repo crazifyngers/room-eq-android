@@ -22,6 +22,19 @@ interface AudioInput {
 
     /** v0.3.1: the capture thread's scheduling, for the session log ("mic-capture: audio priority, nice -19 (was 0)"); null if unknown. */
     val captureThreadText: String? get() = null
+
+    /**
+     * The input the phone is recording from right now (the device the audio is routed from), or null when the phone does not say.
+     * The level match refuses to run unless this is the session's USB measurement microphone.
+     */
+    val device: InputDeviceId? get() = null
+}
+
+/** One audio input as the phone names it: [id] is the Android device id, [type] its type name ("USB_DEVICE", "BUILTIN_MIC", ...). */
+data class InputDeviceId(val id: Int, val name: String, val type: String, val usb: Boolean) {
+    /** The same key the stored microphone calibration uses ("name|type"). */
+    val key: String get() = "$name|$type"
+    val text: String get() = "$name ($type, id $id)"
 }
 
 /** Time source. Tests drive a simulated room through [sleep]; the app uses [SystemClock]. */

@@ -1986,7 +1986,7 @@ class SessionActivity : Activity() {
         if (playerId.isEmpty()) { ui.toast("Open a speaker first."); return }
         val hp = runCatching { highPassView.value() }.getOrNull()?.frequencyHz
         input.close()
-        startActivity(CompareActivity.intent(this, playerId, speaker, volumeNow, hp, rematch))
+        startActivity(CompareActivity.intent(this, playerId, speaker, volumeNow, hp, rematch, device()?.let { AudioInputs.key(it) }))
     }
 
     override fun onResume() {
