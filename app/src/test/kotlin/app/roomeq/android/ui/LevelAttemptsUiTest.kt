@@ -1,0 +1,192 @@
+package app.roomeq.android.ui
+
+import android.app.AlertDialog
+import android.content.Intent
+import android.os.Looper
+import android.view.View
+import android.widget.Button
+import android.widget.TextView
+import app.roomeq.android.CompareActivity
+import app.roomeq.android.CompareBridge
+import app.roomeq.android.HomeActivity
+import app.roomeq.android.engine.InputDeviceId
+import app.roomeq.android.engine.LevelMatchOutcome
+import app.roomeq.android.engine.LevelMatchRecord
+import app.roomeq.android.engine.LEVEL_MATCH_ATTEMPTS_KEPT
+import app.roomeq.android.engine.SavedSession
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.Robolectric
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+import java.util.concurrent.Executor
+
+/** The dialogs of a refused or failed level match (Export details) and the microphone step before a level match. */
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = [35])
+class LevelAttemptsUiTest {
+    private fun settle() = shadowOf(Looper.getMainLooper()).idle()
+    @After fun clean() { CompareBridge.clear() }
+
+    private val umm6 = InputDeviceId(12, "UMM-6", "USB_DEVICE", true)
+    private val phone = InputDeviceId(3, "Built-in mic", "BUILTIN_MIC", false)
+    private val other = InputDeviceId(15, "Studio USB", "USB_DEVICE", true)
+    private val green = MicCalState(Tone.OK, "\u2713 Calibration file loaded: umm6.txt (20\u00A0Hz\u201320\u00A0kHz). The levels are corrected for this mic.")
+    private val amber = MicCalState(Tone.WARN, "No calibration file for this input: the levels are relative to the mic.")
+    private val red = MicCalState(Tone.ERROR, "The stored calibration file cannot be used: bad line. Load the mic's file again.")
+    private val mics = listOf(
+        PickerMic(phone, "${phone.name} (BUILTIN_MIC, id 3)", amber),
+        PickerMic(other, "[USB] ${other.name} (USB_DEVICE, id 15)", red),
+        PickerMic(umm6, "[USB] ${umm6.name} (USB_DEVICE, id 12)", green),
+    )
+
+    private fun compare(extra: Intent.() -> Unit = {}): CompareActivity {
+        val i = Intent(RuntimeEnvironment.getApplication(), CompareActivity::class.java).putExtra(HomeActivity.EXTRA_PREVIEW, true)
+            .putExtra("player_id", "up_living").putExtra("name", "Living Room").apply(extra)
+        return Robolectric.buildActivity(CompareActivity::class.java, i).setup().get().also { it.exec = Executor { r -> r.run() } }
+    }
+
+    private fun texts(v: View): List<String> = ShotKit.findAll(v, { it is TextView }).map { (it as TextView).text.toString() }
+    private fun filled(b: Button) = b.background != null && b.typeface.isBold
+    private fun row(v: View, tag: String) = ShotKit.tagged(v, tag)!!
+
+    // ---------------------------------------------------------------- the dialog buttons
+
+    private val refusal = RefusalInfo("Levels did not change between presets", "Levels did not change between presets, so the measurement is not trustworthy.",
+        listOf(listOf("Harman", "-2.5\u00A0dB", "+0.0\u00A0dB")), "Change against Uncorrected")
+
+    @Test fun `a refused level match offers Export details, which is not the filled button, and Close is`() {
+        val a = compare(); settle()
+        var exported = 0; var closed = 0; var again = 0
+        val d = CompareDialogs.matchRefused(a.uiView, refusal, { again++ }, { closed++ }, onExport = { exported++ })!!; settle()
+        val export = d.getButton(AlertDialog.BUTTON_NEUTRAL)
+        assertEquals("Export details", export.text.toString())
+        assertFalse("Export details is not filled", filled(export))
+        assertTrue("Close is the filled default", filled(d.getButton(AlertDialog.BUTTON_POSITIVE)))
+        assertEquals("Close", d.getButton(AlertDialog.BUTTON_POSITIVE).text.toString())
+        assertFalse(filled(d.getButton(AlertDialog.BUTTON_NEGATIVE))); assertEquals("Try again", d.getButton(AlertDialog.BUTTON_NEGATIVE).text.toString())
+        export.performClick(); settle()
+        assertEquals(1, exported); assertEquals(0, closed); assertEquals(0, again)
+    }
+
+    @Test fun `a failed level match offers Export details and Close is the filled default, and a stopped one has no export button`() {
+        val a = compare(); settle()
+        var exported = 0
+        val failed = CompareDialogs.matchEnded(a.uiView, stopped = false, message = "The microphone stopped delivering audio.\n\nNothing was saved.", onTryAgain = {}, onClose = {}, onExport = { exported++ })!!; settle()
+        val export = failed.getButton(AlertDialog.BUTTON_NEUTRAL)
+        assertEquals("Export details", export.text.toString()); assertFalse(filled(export))
+        assertEquals("Close", failed.getButton(AlertDialog.BUTTON_NEGATIVE).text.toString()); assertTrue(filled(failed.getButton(AlertDialog.BUTTON_NEGATIVE)))
+        assertFalse(filled(failed.getButton(AlertDialog.BUTTON_POSITIVE)))   // Try again is plain
+        export.performClick(); settle(); assertEquals(1, exported)
+        failed.dismiss()
+        val stopped = CompareDialogs.matchEnded(a.uiView, stopped = true, message = "Stopped.", onTryAgain = {}, onClose = {})!!; settle()
+        assertEquals(View.GONE, stopped.getButton(AlertDialog.BUTTON_NEUTRAL).visibility)
+    }
+
+    @Test fun `the summary names the microphone the levels were measured with`() {
+        val a = compare(); settle()
+        val info = MatchResultInfo(true, "Uncorrected -2.5 dB, Harman 0.0 dB (reference)", "All presets are within 0.2\u00A0dB of each other.", emptyList(), false, inputText = "UMM-6 (USB)")
+        CompareDialogs.matchResult(a.uiView, info, {}, {})!!; settle()
+        val d = org.robolectric.shadows.ShadowDialog.getLatestDialog() as AlertDialog
+        val line = (ShotKit.tagged(d.window!!.decorView, "result-input") as TextView).text.toString()
+        assertEquals("Measured with: UMM-6 (USB)", line)
+    }
+
+    // ---------------------------------------------------------------- the microphone step
+
+    @Test fun `the picker starts on the session mic, lists every input clearly and shows its calibration state`() {
+        val a = compare { putExtra(CompareActivity.EXTRA_MIC, umm6.key) }; settle()
+        a.micChoices = { mics }
+        a.chooseMic(null); settle()
+        val p = a.micPicker!!
+        assertEquals("the session's mic is preselected, not the first row", 2, p.selected)
+        val root = p.sheet!!.root
+        val t = texts(root)
+        assertTrue(t.toString(), "Phone microphone" in t && "Studio USB (USB)" in t && "UMM-6 (USB) \u00B7 session mic" in t)
+        assertTrue(t.toString(), "[USB] UMM-6 (USB_DEVICE, id 12)" in t && "Built-in mic (BUILTIN_MIC, id 3)" in t)   // the mic check's own names stay as the second line
+        val cal = row(root, "cal-status") as TextView
+        assertTrue(cal.text.toString(), cal.text.startsWith("\u2713 Calibration file loaded"))
+        assertTrue("no warning for the session mic with a calibration", ShotKit.findAll(root, { it.tag == "mic-warning-0" }).isEmpty())
+        assertEquals(setOf(Tone.OK, Tone.WARN, Tone.ERROR), mics.map { it.cal.tone }.toSet())
+    }
+
+    @Test fun `without the session mic in the list the picker takes the first USB input`() {
+        assertEquals(1, MicPickerText.defaultIndex(mics.filter { it.id != umm6 }, "Gone|USB_DEVICE"))
+        assertEquals(2, MicPickerText.defaultIndex(mics, umm6.key))
+        assertEquals(0, MicPickerText.defaultIndex(mics.filter { !it.id.usb }, null))
+    }
+
+    @Test fun `the phone microphone shows a plain warning and needs a confirmation whose filled default is the session mic`() {
+        val a = compare(); settle()
+        val picked = ArrayList<Pair<InputDeviceId, Boolean>>()
+        val p = MicPicker(a.uiView, a)
+        p.show(mics, umm6.key, onUse = { m, isSession -> picked += m.id to isSession }); settle()
+        val root = p.sheet!!.root
+        // choose the phone microphone: an amber calibration line and the "not the session mic" warning
+        (row(root, "mic-0")).performClick(); settle()
+        val w0 = (row(root, "mic-warning-0") as TextView).text.toString();         assertTrue(w0, w0.contains("not the microphone the session was measured with (UMM-6 (USB))"))
+        assertTrue("the calibration state is said once, by the coloured line", ShotKit.findAll(root, { it.tag == "mic-warning-1" }).isEmpty())
+        assertTrue((row(root, "cal-status") as TextView).text.startsWith("No calibration file"))
+        // Use this microphone: nothing runs yet, the confirmation comes first
+        val use = ShotKit.findAll(root, { it is Button && (it as Button).text.toString() == MicPickerText.USE }).first() as Button
+        use.performClick(); settle()
+        assertTrue("nothing was chosen before the confirmation", picked.isEmpty())
+        val d = p.confirm!!
+        assertEquals("Use the session mic", d.getButton(AlertDialog.BUTTON_POSITIVE).text.toString())
+        assertTrue("the safe answer is the filled default", filled(d.getButton(AlertDialog.BUTTON_POSITIVE)))
+        assertEquals("Use Phone microphone", d.getButton(AlertDialog.BUTTON_NEGATIVE).text.toString()); assertFalse(filled(d.getButton(AlertDialog.BUTTON_NEGATIVE)))
+        d.getButton(AlertDialog.BUTTON_POSITIVE).performClick(); settle()
+        assertEquals(listOf(umm6 to true), picked)
+        assertFalse("the picker closed by itself", p.sheet?.isShowing == true)
+    }
+
+    @Test fun `going on with the phone microphone after the confirmation uses it and says it is not the session mic`() {
+        val a = compare(); settle()
+        val picked = ArrayList<Pair<InputDeviceId, Boolean>>()
+        val p = MicPicker(a.uiView, a)
+        p.show(mics, umm6.key, onUse = { m, isSession -> picked += m.id to isSession }); settle()
+        (row(p.sheet!!.root, "mic-0")).performClick(); settle()
+        (ShotKit.findAll(p.sheet!!.root, { it is Button && (it as Button).text.toString() == MicPickerText.USE }).first() as Button).performClick(); settle()
+        p.confirm!!.getButton(AlertDialog.BUTTON_NEGATIVE).performClick(); settle()
+        assertEquals(listOf(phone to false), picked)
+    }
+
+    @Test fun `the session mic needs no confirmation and Cancel picks nothing`() {
+        val a = compare(); settle()
+        val picked = ArrayList<InputDeviceId>(); var cancelled = 0
+        val p = MicPicker(a.uiView, a)
+        p.show(mics, umm6.key, onUse = { m, _ -> picked += m.id }, onCancel = { cancelled++ }); settle()
+        (ShotKit.findAll(p.sheet!!.root, { it is Button && (it as Button).text.toString() == MicPickerText.USE }).first() as Button).performClick(); settle()
+        assertEquals(listOf(umm6), picked); assertNull(p.confirm)
+        val q = MicPicker(a.uiView, a)
+        q.show(mics, umm6.key, onUse = { m, _ -> picked += m.id }, onCancel = { cancelled++ }); settle()
+        (ShotKit.findAll(q.sheet!!.root, { it is Button && (it as Button).text.toString() == "Cancel" }).first() as Button).performClick(); settle()
+        assertEquals(1, cancelled); assertEquals(1, picked.size)
+    }
+
+    // ---------------------------------------------------------------- the bridge keeps the newest ten
+
+    private fun rec(i: Int) = LevelMatchRecord.stopped("pid", "Living Room", 1_000L * i, 1_000L * i + 5, LevelMatchOutcome.REFUSED, "reason $i", 50.0)
+
+    @Test fun `the Compare screen's bridge holds the newest ten attempts and hands them to the session`() {
+        for (i in 1..12) CompareBridge.add(rec(i))
+        assertEquals(LEVEL_MATCH_ATTEMPTS_KEPT, CompareBridge.pendingFor("pid").size)
+        assertEquals(3_000L, CompareBridge.pendingFor("pid").first().startedAtMs)
+        CompareBridge.add(rec(12).copy(outcome = LevelMatchOutcome.SAVED))   // the same attempt decided later replaces it
+        assertEquals(10, CompareBridge.pendingFor("pid").size); assertEquals(LevelMatchOutcome.SAVED, CompareBridge.pendingFor("pid").last().outcome)
+        val s = SavedSession("id1", 1, 2, "t", 40, "pid", "Living Room", "50", app.roomeq.android.engine.MeasureKind.RAW, app.roomeq.android.engine.SessionStatus.IN_PROGRESS,
+            app.roomeq.android.engine.SessionSettings("pid", "Living Room", app.roomeq.android.core.target.BuiltInTargets.FLAT))
+        assertTrue(CompareBridge.drainInto(s)); assertEquals(10, s.levelMatches.size); assertTrue(CompareBridge.pendingFor("pid").isEmpty())
+        assertNotNull(s.levelMatches.last())
+    }
+}

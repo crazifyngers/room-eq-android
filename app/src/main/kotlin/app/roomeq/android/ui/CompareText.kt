@@ -167,7 +167,7 @@ object CompareText {
             listOf(row.curve, DisplayFmt.dbSigned(row.measuredChangeDb), DisplayFmt.dbSigned(row.predictedChangeDb),
                 row.splDb?.takeIf { it.isFinite() }?.let { "\u2248\u00A0${Math.round(it)}\u00A0dB\u00A0SPL" } ?: DisplayFmt.dbfs(row.signalDbfs))
         }
-        return MatchResultInfo(r.matched, lines.first(), lines.drop(1).joinToString("\n"), rows, r.flagged.isNotEmpty(), changes, "Change against ${r.trustReferenceName}", r.inputDevice)
+        return MatchResultInfo(r.matched, lines.first(), lines.drop(1).joinToString("\n"), rows, r.flagged.isNotEmpty(), changes, "Change against ${r.trustReferenceName}", r.inputShort.ifEmpty { r.inputDevice })
     }
 
     fun refusal(e: app.roomeq.android.engine.LevelMatchUntrustworthyException): RefusalInfo = RefusalInfo(

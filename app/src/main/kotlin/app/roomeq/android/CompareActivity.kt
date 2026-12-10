@@ -27,6 +27,18 @@ import app.roomeq.android.engine.LevelGuards
 import app.roomeq.android.engine.LevelMatchFlow
 import app.roomeq.android.engine.LevelMatchUntrustworthyException
 import app.roomeq.android.core.analysis.SplScale
+import app.roomeq.android.engine.InputDeviceId
+import app.roomeq.android.engine.ExportNaming
+import app.roomeq.android.engine.LevelMatchMicException
+import app.roomeq.android.engine.LevelMatchOutcome
+import app.roomeq.android.engine.LevelMatchRecord
+import app.roomeq.android.engine.SessionExport
+import app.roomeq.android.engine.addAttempt
+import app.roomeq.android.ui.MicCalState
+import app.roomeq.android.ui.MicPicker
+import app.roomeq.android.ui.MicPickerText
+import app.roomeq.android.ui.PickerMic
+import android.os.Build
 import app.roomeq.android.engine.LevelMatchRequest
 import app.roomeq.android.engine.LevelMatchResult
 import app.roomeq.android.engine.LevelNoiseSpec
@@ -93,7 +105,7 @@ class CompareActivity : Activity() {
     private var lastKey: Any? = null
 
     // level match
-    private var flow: LevelMatchFlow? = null
+    internal var flow: LevelMatchFlow? = null
     private var micKey: String? = null
     private var matchStartedAt = 0L
     private val matchRows = ArrayList<List<String>>()
@@ -101,6 +113,10 @@ class CompareActivity : Activity() {
     private var matchPresets = 0
     @Volatile private var matching = false
     internal var dialog: AlertDialog? = null; private set
+    /** The microphone the level match was started with (cleared when it ends), for the removal check. */
+    private var matchMic: InputDeviceId? = null
+    private var deviceCallback: android.media.AudioDeviceCallback? = null
+    internal var micPicker: MicPicker? = null; private set
     private val preview get() = intent.getBooleanExtra(HomeActivity.EXTRA_PREVIEW, false)
 
     private val ticker = object : Runnable {
@@ -194,36 +210,56 @@ class CompareActivity : Activity() {
         if (!st.canMatch) { ui.toast(CompareText.APPLY_FIRST); return }
         val count = st.presets.size + if (st.willCreateUncorrected) 1 else 0
         dialog = CompareDialogs.matchStart(ui, MatchStartInfo(speaker, count, volumeText(), st.willCreateUncorrected, auto, reason),
-            onStart = { startMatch(then) },
+            onStart = { chooseMic(then) },
             onLater = { if (auto) ui.status("Needs re-match: the new curve is not level-matched yet.", Tone.WARN) })
     }
 
-    /**
-     * The USB microphone the session measures with ([micKey], passed by the session screen): never the phone's own microphone.
-     * Throws [LevelMatchMicException] with a plain message when it is not connected.
-     */
-    private fun micDevice(): AudioDeviceInfo {
-        val list = AudioInputs.list(am)
-        val chosen = LevelGuards.chooseMic(list.map { SessionAudioInput.idOf(it) }, micKey)
-        return list.first { it.id == chosen.id }
+    /** The inputs offered on the microphone step: the same list and names as the mic check, each with its calibration state. Tests replace it. */
+    internal var micChoices: () -> List<PickerMic> = {
+        val prefs = getSharedPreferences("cal", MODE_PRIVATE)
+        AudioInputs.list(am).map { d ->
+            PickerMic(SessionAudioInput.idOf(d), AudioInputs.label(d), MicPickerText.calState(prefs.getString("text." + AudioInputs.key(d), null), prefs.getString("name." + AudioInputs.key(d), null)))
+        }
     }
+
+    /** The microphone step: nothing plays before the user has chosen. The session's microphone is preselected; another one needs a confirmation. */
+    internal fun chooseMic(then: (() -> Unit)?) {
+        val picker = MicPicker(ui, this).also { micPicker = it }
+        picker.show(micChoices(), micKey, onUse = { mic, isSession -> startMatch(then, mic.id, isSession, mic.cal) }, onCancel = { micPicker = null })
+    }
+
+    private fun micDevice(mic: InputDeviceId): AudioDeviceInfo =
+        AudioInputs.list(am).firstOrNull { it.id == mic.id } ?: throw LevelMatchMicException("The microphone ${mic.shortName} is not connected any more. Plug it in and run the level match again. Nothing was played.")
 
     private fun micCal(d: AudioDeviceInfo?): MicCal? {
         val t = d?.let { getSharedPreferences("cal", MODE_PRIVATE).getString("text." + AudioInputs.key(it), null) } ?: return null
         return runCatching { MicCal.parse(t) }.onFailure { log.error("Stored calibration file", it) }.getOrNull()
     }
 
-    private fun startMatch(then: (() -> Unit)?) {
+    /** Stores an attempt in the bridge (the session takes it when one is open) and says it in the session log; [flow] has already logged a failure itself. */
+    private fun storeAttempt(rec: LevelMatchRecord, logIt: Boolean = true) {
+        CompareBridge.add(rec)
+        if (logIt) log.add(rec.logLine())
+    }
+
+    /** The record for an attempt that stopped before [LevelMatchFlow] made one (no microphone, the microphone would not open, ...). */
+    private fun earlyAttempt(startedAt: Long, e: Throwable, mic: InputDeviceId?): LevelMatchRecord =
+        LevelMatchRecord.stopped(playerId, speaker, startedAt, System.currentTimeMillis(), LevelMatchOutcome.of(e), (e.message ?: e.javaClass.simpleName).trim(), volume,
+            requestedMic = mic?.text ?: "none", inputDevice = mic?.text ?: "", micCalName = null)
+
+    private fun startMatch(then: (() -> Unit)?, mic: InputDeviceId, isSessionMic: Boolean, micCalState: MicCalState) {
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 1)
             ui.status("Allow the microphone, then press Match levels again.", Tone.WARN); return
         }
         val st = hubState ?: return
         matchRows.clear(); matchLast = null; matchStartedAt = System.currentTimeMillis(); matchPresets = st.presets.size + if (st.willCreateUncorrected) 1 else 0
-        matching = true; screen = "match"; showMatch()
+        matching = true; screen = "match"; matchMic = mic; watchMic(mic); showMatch()
+        val sessionMic = micChoices().firstOrNull { it.id.key == micKey }?.id
+        var f: LevelMatchFlow? = null
         exec.execute {
             try {
-                val dev = micDevice()
+                val dev = micDevice(mic)
                 input.close()   // always open the chosen input afresh: an open one may be another input
                 if (!input.open(dev)) throw IllegalStateException(input.error ?: "The microphone could not be opened.")
                 val dsp = AppState.dspService()
@@ -237,21 +273,61 @@ class CompareActivity : Activity() {
                 val (lo, hi) = LevelNoiseSpec.usableBand(rate, hpHz, cal?.maxHz)
                 val calName = getSharedPreferences("cal", MODE_PRIVATE).getString("name." + AudioInputs.key(dev), null)
                 val spl = SplScale.choose(cal?.sensFactorDb, MeterCalActivity.micIdOf(cal, dev)?.let { AppState.splCalibrations.get(it) })
-                val f = LevelMatchFlow(dsp, input, MaStimulusPlayer(AppState.connection, playerId), AppState.stimulusHost, SystemClock, VolumeReader.of(AppState.connection, playerId),
+                val fl = LevelMatchFlow(dsp, input, MaStimulusPlayer(AppState.connection, playerId), AppState.stimulusHost, SystemClock, VolumeReader.of(AppState.connection, playerId),
                     AppState.comparisonMarker, progress = { msg -> log.add(msg); matchLine(msg) })
-                flow = f
-                val result = f.run(LevelMatchRequest(playerId, speaker, vol, rate, lo, hi, cal, SessionAudioInput.idOf(dev), calName, spl))
-                ui.main.post { matching = false; input.close(); showResult(result, f, then) }
-            } catch (e: LevelMatchUntrustworthyException) {
-                log.error("Level match", e)
-                ui.main.post { matching = false; input.close(); screen = "hub"; loadHub(); dialog = CompareDialogs.matchRefused(ui, CompareText.refusal(e), onTryAgain = { askMatch(auto = false, then = then) }, onClose = {}) }
-            } catch (e: LevelMatchCancelled) {
-                ui.main.post { matchEnded(true, "The level match was stopped. Nothing was saved and the speaker is back as it was.", then) }
+                f = fl; flow = fl
+                val result = fl.run(LevelMatchRequest(playerId, speaker, vol, rate, lo, hi, cal, mic, sessionMic, allowNonUsb = !mic.usb, micCalName = calName, spl = spl))
+                // stored at once as "finished": a record exists even if the app is closed before the user decides
+                storeAttempt(result.toRecord())
+                ui.main.post { matchStopped(); showResult(result, fl, then) }
             } catch (e: Throwable) {
-                log.error("Level match", e)
-                ui.main.post { matchEnded(false, (e.message ?: e.javaClass.simpleName) + "\n\nNothing was saved.", then) }
+                if (e !is LevelMatchCancelled) log.error("Level match", e)
+                // the flow made its record (and logged it) when it had started; otherwise make one here
+                val rec = f?.attempt ?: earlyAttempt(matchStartedAt, e, mic)
+                storeAttempt(rec, logIt = f?.attempt == null)
+                ui.main.post {
+                    matchStopped(); screen = "hub"; loadHub()
+                    when (e) {
+                        is LevelMatchUntrustworthyException -> dialog = CompareDialogs.matchRefused(ui, CompareText.refusal(e), onTryAgain = { askMatch(auto = false, then = then) }, onClose = {}, onExport = { exportAttempt(rec) })
+                        is LevelMatchCancelled -> matchEnded(true, "The level match was stopped. Nothing was saved and the speaker is back as it was.", then, rec)
+                        else -> matchEnded(false, (e.message ?: e.javaClass.simpleName) + "\n\nNothing was saved.", then, rec)
+                    }
+                }
             }
         }
+    }
+
+    private fun matchStopped() { matching = false; input.close(); matchMic = null; unwatchMic() }
+
+    /** A phone input went away while the level match runs: when it is the chosen microphone the match stops, with a reason, and the attempt is recorded. */
+    internal fun micRemoved(id: Int) {
+        val m = matchMic ?: return
+        if (!matching || m.id != id) return
+        flow?.micLost("The microphone ${m.shortName} was disconnected during the level match. The level match was stopped and nothing was saved.")
+    }
+
+    private fun watchMic(mic: InputDeviceId) {
+        unwatchMic()
+        val cb = object : android.media.AudioDeviceCallback() {
+            override fun onAudioDevicesRemoved(removed: Array<out AudioDeviceInfo>) { removed.forEach { micRemoved(it.id) } }
+        }
+        deviceCallback = cb
+        runCatching { am.registerAudioDeviceCallback(cb, tick) }.onFailure { log.error("Watching the microphone", it) }
+    }
+
+    private fun unwatchMic() { deviceCallback?.let { cb -> runCatching { am.unregisterAudioDeviceCallback(cb) } }; deviceCallback = null }
+
+    /** "Export details": writes the attempt, with the other waiting attempts and the session log, to Downloads/RoomEQ and copies the text. Works with no session. */
+    internal fun exportAttempt(rec: LevelMatchRecord) {
+        val all = ArrayList<LevelMatchRecord>().also { l -> CompareBridge.pendingFor(playerId).forEach { l.addAttempt(it) }; l.addAttempt(rec) }
+        val txt = SessionExport.levelMatchAttempts(
+            BuildConfigCompat.version(this), "${Build.MANUFACTURER} ${Build.MODEL}, Android ${Build.VERSION.RELEASE} (SDK ${Build.VERSION.SDK_INT})", speaker, all, log.lines.takeLast(400),
+            AppState.connection.serverInfo?.let { "Music Assistant ${it.serverVersion} schema ${it.schemaVersion}" } ?: "")
+        val name = ExportNaming.fileName("$speaker level match", System.currentTimeMillis())
+        val saved = runCatching { ExportSaver.saveToDownloads(this, name, txt) }.onFailure { log.error("Saving the level-match details", it) }.getOrNull()
+        ui.copy("Level-match details", txt)
+        if (saved != null) { log.add("level-match details saved: ${saved.path}"); ui.status("Level-match details saved to ${saved.path} and copied (${txt.length} characters).", Tone.OK) }
+        else ui.status("Level-match details copied (${txt.length} characters). They could NOT be saved to Downloads.", Tone.WARN)
     }
 
     private fun matchLine(msg: String) {
@@ -267,17 +343,17 @@ class CompareActivity : Activity() {
 
     internal fun showMatchState(p: MatchProgressState) { screen = "match"; CompareScreens.matchProgress(ui, p) { dialog = CompareDialogs.matchStop(ui) { flow?.cancel() } } }
 
-    private fun matchEnded(stopped: Boolean, message: String, then: (() -> Unit)?) {
-        matching = false; input.close(); screen = "hub"
+    private fun matchEnded(stopped: Boolean, message: String, then: (() -> Unit)?, rec: LevelMatchRecord? = null) {
+        matchStopped(); screen = "hub"
         loadHub()
-        dialog = CompareDialogs.matchEnded(ui, stopped, message, onTryAgain = { askMatch(auto = false, then = then) }, onClose = {})
+        dialog = CompareDialogs.matchEnded(ui, stopped, message, onTryAgain = { askMatch(auto = false, then = then) }, onClose = {}, onExport = if (!stopped && rec != null) ({ exportAttempt(rec) }) else null)
     }
 
     private fun showResult(result: LevelMatchResult, f: LevelMatchFlow, then: (() -> Unit)?) {
         screen = "hub"; loadHub()
         dialog = CompareDialogs.matchResult(ui, CompareText.result(result),
             onSave = { saveMatch(result, f, then) },
-            onDiscard = { CompareBridge.add(result.toRecord(saved = false)); ui.status("Discarded. The presets are unchanged.") })
+            onDiscard = { storeAttempt(result.toRecord(outcome = LevelMatchOutcome.DISCARDED)); ui.status("Discarded. The presets are unchanged.") })
     }
 
     private fun saveMatch(result: LevelMatchResult, f: LevelMatchFlow, then: (() -> Unit)?) {
@@ -285,7 +361,7 @@ class CompareActivity : Activity() {
         exec.execute {
             try {
                 val saved = f.save(result, AppState.presetWatcher)
-                CompareBridge.add(result.toRecord(saved = true, savedAtMs = saved.atMs))
+                storeAttempt(result.toRecord(saved = true, savedAtMs = saved.atMs))
                 ui.main.post { ui.status("Saved the level-match gains of ${saved.presetNames.size} presets.", Tone.OK); loadHub(then) }
             } catch (e: Throwable) {
                 log.error("Saving the level match", e)
@@ -429,6 +505,7 @@ class CompareActivity : Activity() {
         dialog?.dismiss()
         runner?.let { r -> exec.execute { runCatching { r.close() }.onFailure { log.error("Ending the comparison", it) } } }
         flow?.takeIf { matching }?.cancel()
+        unwatchMic()
         input.close()
         if (isFinishing) Thread { AppState.stimulusHost.stop("the compare screen was closed") }.start()
         ui.shutdown()

@@ -55,6 +55,46 @@ class CompareShotTest {
     @Test @Config(qualifiers = "w412dp-h915dp-notnight-420dpi") fun trustLight() = trust("light")
     @Test @Config(qualifiers = "w412dp-h915dp-night-420dpi") fun trustDark() = trust("dark")
 
+    @Test @Config(qualifiers = "w412dp-h915dp-notnight-420dpi") fun attemptsLight() = attempts("light")
+    @Test @Config(qualifiers = "w412dp-h915dp-night-420dpi") fun attemptsDark() = attempts("dark")
+
+    private fun attempts(tag: String) {
+        val umm6 = app.roomeq.android.engine.InputDeviceId(12, "UMM-6", "USB_DEVICE", true)
+        val phone = app.roomeq.android.engine.InputDeviceId(3, "Built-in mic", "BUILTIN_MIC", false)
+        val mics = listOf(
+            PickerMic(phone, "Built-in mic (BUILTIN_MIC, id 3)", MicCalState(Tone.WARN, "No calibration file for this input: the levels are relative to the mic. Load the mic's file in the session's Microphone sheet for real levels.")),
+            PickerMic(umm6, "[USB] UMM-6 (USB_DEVICE, id 12)", MicCalState(Tone.OK, "\u2713 Calibration file loaded: umm6-cal.txt (20\u00A0Hz\u201320\u00A0kHz). The levels are corrected for this mic.")),
+        )
+        // the failed level match, with Export details
+        val a1 = compare(); a1.previewHub(fx.matched(), fx.entries); settle()
+        dialog(a1, a1.uiView.root, CompareDialogs.matchEnded(a1.uiView, false, "The microphone stopped delivering audio.\n\nNothing was saved.", {}, {}, onExport = {})!!, 22, "level-match-failed-export-details", tag); done(a1)
+        // the microphone step: the session's microphone is preselected
+        val a2 = compare(); a2.previewHub(fx.matched(), fx.entries); settle()
+        val p2 = MicPicker(a2.uiView, a2); p2.show(mics, umm6.key, { _, _ -> }); settle()
+        sheet(a2, a2.uiView.root, p2.sheet!!, 23, "level-match-mic-picker-session-mic", tag); done(a2)
+        // the phone microphone chosen: calibration and not-the-session warnings
+        val a3 = compare(); a3.previewHub(fx.matched(), fx.entries); settle()
+        val p3 = MicPicker(a3.uiView, a3); p3.show(mics, umm6.key, { _, _ -> }); settle()
+        ShotKit.tagged(p3.sheet!!.root, "mic-0")!!.performClick(); settle()
+        sheet(a3, a3.uiView.root, p3.sheet!!, 24, "level-match-mic-picker-phone-mic-warnings", tag)
+        // the confirmation: Use the session mic is the filled default
+        (ShotKit.findAll(p3.sheet!!.root, { it is android.widget.Button && (it as android.widget.Button).text.toString() == MicPickerText.USE }).first() as android.widget.Button).performClick(); settle()
+        dialog(a3, a3.uiView.root, p3.confirm!!, 25, "level-match-mic-confirm", tag); done(a3)
+    }
+
+    private fun sheet(a: Activity, root: View, sh: Sheet, nn: Int, name: String, tag: String) {
+        val dm = a.resources.displayMetrics
+        root.measure(MeasureSpec.makeMeasureSpec(dm.widthPixels, MeasureSpec.EXACTLY), MeasureSpec.makeMeasureSpec(dm.heightPixels, MeasureSpec.EXACTLY))
+        root.layout(0, 0, dm.widthPixels, dm.heightPixels)
+        val bmp = Bitmap.createBitmap(dm.widthPixels, dm.heightPixels, Bitmap.Config.ARGB_8888)
+        val c = Canvas(bmp); c.drawColor(Pal.of(a).bg); root.draw(c); c.drawColor(Color.argb(115, 0, 0, 0))
+        val sr = sh.root
+        sr.measure(MeasureSpec.makeMeasureSpec(dm.widthPixels, MeasureSpec.EXACTLY), MeasureSpec.makeMeasureSpec(dm.heightPixels - 96, MeasureSpec.AT_MOST))
+        sr.layout(0, 0, sr.measuredWidth, sr.measuredHeight)
+        c.save(); c.translate(0f, (dm.heightPixels - sr.measuredHeight).toFloat()); sr.draw(c); c.restore()
+        save(bmp, file(nn, name, tag))
+    }
+
     /** The "levels did not change" refusal, and a correct summary with the measured and predicted columns. */
     private fun trust(tag: String) {
         val names = listOf("Uncorrected", "B&K", "Harman"); val gains = listOf(-3.1, -1.8, 0.0)
@@ -62,7 +102,7 @@ class CompareShotTest {
         val changes = listOf(listOf("Uncorrected", DisplayFmt.dbSigned(0.0), DisplayFmt.dbSigned(0.0), "\u2248\u00A071\u00A0dB\u00A0SPL"),
             listOf("B&K", DisplayFmt.dbSigned(-1.3), DisplayFmt.dbSigned(-1.6), "\u2248\u00A070\u00A0dB\u00A0SPL"), listOf("Harman", DisplayFmt.dbSigned(-3.0), DisplayFmt.dbSigned(-2.7), "\u2248\u00A068\u00A0dB\u00A0SPL"))
         val info = MatchResultInfo(true, LevelMatch.summaryText(names, gains), "All presets are within 0.2\u00A0dB of each other.\nSave these gains into the presets? Nothing is written until you confirm.", rows, false,
-            changes, "Change against Uncorrected", "UMM-6 (USB_DEVICE, id 12)")
+            changes, "Change against Uncorrected", "UMM-6 (USB)")
         val a1 = compare(); a1.previewHub(fx.matched(), fx.entries); settle()
         dialog(a1, a1.uiView.root, CompareDialogs.matchResult(a1.uiView, info, {}, {})!!, 20, "level-match-summary-measured-predicted", tag); done(a1)
         val ref = RefusalInfo(app.roomeq.android.engine.LevelMatchUntrustworthyException.TITLE,
@@ -70,7 +110,7 @@ class CompareShotTest {
             listOf(listOf("Uncorrected", DisplayFmt.dbSigned(0.0), DisplayFmt.dbSigned(0.0)), listOf("B&K", DisplayFmt.dbSigned(-1.6), DisplayFmt.dbSigned(0.1)), listOf("Harman", DisplayFmt.dbSigned(-2.7), DisplayFmt.dbSigned(-0.1))),
             "Change against Uncorrected")
         val a2 = compare(); a2.previewHub(fx.matched(), fx.entries); settle()
-        dialog(a2, a2.uiView.root, CompareDialogs.matchRefused(a2.uiView, ref, {}, {})!!, 21, "level-match-refused-levels-did-not-change", tag); done(a2)
+        dialog(a2, a2.uiView.root, CompareDialogs.matchRefused(a2.uiView, ref, {}, {}, onExport = {})!!, 21, "level-match-refused-levels-did-not-change", tag); done(a2)
     }
 
     /** A/B on the speaker's own music: playing, paused with a queue, and an empty queue. */

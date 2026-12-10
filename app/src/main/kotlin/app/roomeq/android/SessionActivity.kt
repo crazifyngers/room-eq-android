@@ -1362,6 +1362,7 @@ class SessionActivity : Activity() {
             ss.captureInfo = input.info?.let { "${it.routed}; ${Fmt.hzU(it.deliveredRate.toDouble())} ${it.encoding}; source ${it.requestedSource}; ${it.deviceFormat}; effects ${it.effects}" } ?: "not opened"
             ss.maServer = AppState.connection.serverInfo?.let { "Music Assistant ${it.serverVersion} schema ${it.schemaVersion}" } ?: "?"
             ss.stimuliSha256 = AppState.stimulusHashes()
+            CompareBridge.pendingFor(playerId).also { waiting -> if (CompareBridge.drainInto(ss)) waiting.forEach { log.add(it.logLine()) } }   // attempts made before the first spot belong to this session
             SessionRecorder(AppState.sessionStore, ss, onError = { e -> log.error("Saving the session on the phone", e) }, logSource = { log.lines }).also { recorder = it }
         }
         rec.update {
@@ -1992,7 +1993,13 @@ class SessionActivity : Activity() {
     override fun onResume() {
         super.onResume()
         // records the Compare screen made (level matches, A/B and blind runs) belong to this session
-        session?.let { s -> if (CompareBridge.drainInto(s)) { recorder?.save(log.lines); log.add("session: the Compare screen's records were added") } }
+        session?.let { s ->
+            val waiting = CompareBridge.pendingFor(s.playerId)
+            if (CompareBridge.drainInto(s)) {
+                waiting.forEach { log.add(it.logLine()) }   // each attempt in the session log, in plain words
+                recorder?.save(log.lines); log.add("session: the Compare screen's records were added")
+            }
+        }
     }
 
     /** The header's ‹: back to the main screen (asks first when this app's EQ was switched off for the measurement and nothing was applied). */
@@ -2038,7 +2045,8 @@ class SessionActivity : Activity() {
         val key = node?.chosenOption ?: f0?.option ?: ""
         val shown = f0?.let { outcomes[it.id] }?.let { o -> o.choice(key) ?: o }
         val sideFits = f0?.right?.let { r -> runCatching { mapOf(Side.L to (shown ?: Retune.show(session!!, f0)), Side.R to Retune.show(session!!, r.optionFit(key))) }.getOrNull() }
-        return SessionExport.build(ctx, s, level, prep, positions, shown, events, session, sideFits)
+        // level-match attempts of the Compare screen that no session holds yet are exported too: a failed attempt is never "nothing to export"
+        return SessionExport.build(ctx, s, level, prep, positions, shown, events, session, sideFits, pendingLevelMatches = CompareBridge.pendingFor(playerId))
     }
 
     /** "Export session": saves the file to the phone's Downloads folder (Download/RoomEQ/) and copies the text; the message says where it went. */

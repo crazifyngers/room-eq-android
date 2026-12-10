@@ -229,13 +229,13 @@ object CompareDialogs {
                 set(listOf("Preset", "Measured", "Predicted", "Level"), r.changes, numeric = setOf(1, 2, 3))
             }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)) }
         }
-        if (r.inputText.isNotBlank()) parts += ui.dialogText("Recorded with: ${r.inputText}", ui.pal.text2, top = 8).apply { tag = "result-input" }
+        if (r.inputText.isNotBlank()) parts += ui.dialogText("Measured with: ${r.inputText}", ui.pal.text2, top = 8).apply { tag = "result-input" }
         if (r.details.isNotBlank()) parts += ui.dialogText(r.details, ui.pal.text, top = 12).apply { tag = "result-details" }
         return ui.dialogOf("Level match finished", listOf(ScrollView(ctx).apply { addView(LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL; parts.forEach { addView(it) } }) }), "Save", onSave, cancel = "Discard", okPrimary = true, onCancel = onDiscard)
     }
 
     /** The level match refused its own result: predicted against measured level changes. Nothing was saved; "Try again" is plain, Close is filled. */
-    fun matchRefused(ui: Ui, r: RefusalInfo, onTryAgain: () -> Unit, onClose: () -> Unit): AlertDialog? {
+    fun matchRefused(ui: Ui, r: RefusalInfo, onTryAgain: () -> Unit, onClose: () -> Unit, onExport: (() -> Unit)? = null): AlertDialog? {
         val ctx = ui.col.context
         val parts = ArrayList<View>()
         parts += LinearLayout(ctx).apply {
@@ -250,12 +250,17 @@ object CompareDialogs {
             set(listOf("Preset", "Predicted", "Measured"), r.rows, numeric = setOf(1, 2))
         }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)) }
         parts += ui.dialogText(r.message, ui.pal.text, top = 12).apply { tag = "refusal-text" }
-        return ui.dialogOf("Level match stopped", listOf(ScrollView(ctx).apply { addView(LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL; parts.forEach { addView(it) } }) }), "Close", onClose, cancel = "Try again", okPrimary = true, onCancel = onTryAgain)
+        return ui.dialogOf("Level match stopped", listOf(ScrollView(ctx).apply { addView(LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL; parts.forEach { addView(it) } }) }), "Close", onClose, cancel = "Try again", okPrimary = true, onCancel = onTryAgain,
+            neutral = if (onExport != null) EXPORT_DETAILS else null, onNeutral = { onExport?.invoke() })
     }
 
+    /** The label of the extra button on a refused or failed level match: it writes the attempt's details to a file. Never the filled button. */
+    const val EXPORT_DETAILS = "Export details"
+
     /** A level match that did not finish (failed or stopped): nothing was saved. The plain button repeats it; the filled one closes. */
-    fun matchEnded(ui: Ui, stopped: Boolean, message: String, onTryAgain: () -> Unit, onClose: () -> Unit): AlertDialog? =
-        ui.dialogOf(if (stopped) "Level match stopped" else "Level match failed", listOf(scroll(ui, ui.dialogText(message))), "Try again", onTryAgain, cancel = "Close", okPrimary = false, onCancel = onClose)
+    fun matchEnded(ui: Ui, stopped: Boolean, message: String, onTryAgain: () -> Unit, onClose: () -> Unit, onExport: (() -> Unit)? = null): AlertDialog? =
+        ui.dialogOf(if (stopped) "Level match stopped" else "Level match failed", listOf(scroll(ui, ui.dialogText(message))), "Try again", onTryAgain, cancel = "Close", okPrimary = false, onCancel = onClose,
+            neutral = if (onExport != null) EXPORT_DETAILS else null, onNeutral = { onExport?.invoke() })
 
     /** "Stop the level match?": Keep going is filled, Stop plain. */
     fun matchStop(ui: Ui, onStop: () -> Unit): AlertDialog? =

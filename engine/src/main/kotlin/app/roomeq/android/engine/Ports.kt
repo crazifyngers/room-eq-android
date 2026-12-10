@@ -35,6 +35,12 @@ data class InputDeviceId(val id: Int, val name: String, val type: String, val us
     /** The same key the stored microphone calibration uses ("name|type"). */
     val key: String get() = "$name|$type"
     val text: String get() = "$name ($type, id $id)"
+    /** How the user sees it: "UMM-6 (USB)", "Phone microphone", otherwise "name (type)". */
+    val shortName: String get() = when {
+        type == "BUILTIN_MIC" -> "Phone microphone"
+        usb -> "$name (USB)"
+        else -> "$name ($type)"
+    }
 }
 
 /** Time source. Tests drive a simulated room through [sleep]; the app uses [SystemClock]. */

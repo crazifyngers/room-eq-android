@@ -309,9 +309,10 @@ class Ui(private val a: Activity, private val log: EventLog = EventLog()) {
      * [okPrimary] true: [ok] is the filled button (the expected next step); false: [cancel] is (repeat and destructive actions never are the default).
      * Not closed by a tap outside it. Returns null on a finished screen.
      */
-    fun dialogOf(title: String, parts: List<View>, ok: String, onOk: () -> Unit, cancel: String? = "Cancel", okPrimary: Boolean = true, onCancel: () -> Unit = {}): AlertDialog? {
+    fun dialogOf(title: String, parts: List<View>, ok: String, onOk: () -> Unit, cancel: String? = "Cancel", okPrimary: Boolean = true, onCancel: () -> Unit = {},
+                 neutral: String? = null, onNeutral: () -> Unit = {}): AlertDialog? {
         if (a.isFinishing || a.isDestroyed) return null
-        return dialog(title, parts, ok, destructive = false, onOk = onOk, cancel = cancel, okPrimary = okPrimary, onCancel = onCancel).also { it.setCanceledOnTouchOutside(false) }
+        return dialog(title, parts, ok, destructive = false, onOk = onOk, cancel = cancel, okPrimary = okPrimary, onCancel = onCancel, neutral = neutral, onNeutral = onNeutral).also { it.setCanceledOnTouchOutside(false) }
     }
 
     /** A plain paragraph for [dialogOf]. */
@@ -323,13 +324,14 @@ class Ui(private val a: Activity, private val log: EventLog = EventLog()) {
      * The one dialog look: surface [Pal.card] (#1e2226 in dark), title and body in [Pal.text] / [Pal.text2] (both at least 4.5:1
      * on it), Cancel as a quiet text button and the action as a filled button (accent, or red when [destructive]).
      */
-    private fun dialog(title: String, parts: List<View>, ok: String, destructive: Boolean, onOk: () -> Unit, cancel: String? = "Cancel", okPrimary: Boolean = true, onCancel: () -> Unit = {}): AlertDialog {
+    private fun dialog(title: String, parts: List<View>, ok: String, destructive: Boolean, onOk: () -> Unit, cancel: String? = "Cancel", okPrimary: Boolean = true, onCancel: () -> Unit = {},
+                       neutral: String? = null, onNeutral: () -> Unit = {}): AlertDialog {
         val v = LinearLayout(a).apply {
             orientation = LinearLayout.VERTICAL; setPadding(a.dp(24), a.dp(20), a.dp(24), a.dp(4))
             addView(TextView(a).apply { text = title; textSize = 20f; setTypeface(typeface, Typeface.BOLD); setTextColor(pal.text); setPadding(0, 0, 0, a.dp(12)) })
             parts.forEach { addView(it) }
         }
-        val d = AlertDialog.Builder(a).setView(v).setPositiveButton(ok) { _, _ -> onOk() }.apply { if (cancel != null) setNegativeButton(cancel) { _, _ -> onCancel() } }.create()
+        val d = AlertDialog.Builder(a).setView(v).setPositiveButton(ok) { _, _ -> onOk() }.apply { if (cancel != null) setNegativeButton(cancel) { _, _ -> onCancel() }; if (neutral != null) setNeutralButton(neutral) { _, _ -> onNeutral() } }.create()
         d.window?.setBackgroundDrawable(rounded(pal.card, a.dpF(16), pal.stroke, a.dp(1)))   // before show: the surface never depends on the show listener having run
         d.setOnShowListener {
             d.window?.setBackgroundDrawable(rounded(pal.card, a.dpF(16), pal.stroke, a.dp(1)))
@@ -344,6 +346,7 @@ class Ui(private val a: Activity, private val log: EventLog = EventLog()) {
                 setPadding(a.dp(20), a.dp(8), a.dp(20), a.dp(8))
             }
             // the filled button is the likely next step: the action by default, the other button when [okPrimary] is false
+            quiet(d.getButton(AlertDialog.BUTTON_NEUTRAL))   // an extra action (e.g. Export details) is never the filled one
             if (okPrimary) { quiet(d.getButton(AlertDialog.BUTTON_NEGATIVE)); filled(d.getButton(AlertDialog.BUTTON_POSITIVE)) }
             else { filled(d.getButton(AlertDialog.BUTTON_NEGATIVE)); quiet(d.getButton(AlertDialog.BUTTON_POSITIVE)) }
         }

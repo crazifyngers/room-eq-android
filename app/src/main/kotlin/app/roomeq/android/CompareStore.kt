@@ -3,6 +3,7 @@ package app.roomeq.android
 import android.content.SharedPreferences
 import app.roomeq.android.engine.ComparisonRunRecord
 import app.roomeq.android.engine.KeyValuePort
+import app.roomeq.android.engine.LEVEL_MATCH_ATTEMPTS_KEPT
 import app.roomeq.android.engine.LevelMatchRecord
 import app.roomeq.android.engine.SavedSession
 import java.util.concurrent.CopyOnWriteArrayList
@@ -27,7 +28,17 @@ object CompareBridge {
     private val levelMatches = CopyOnWriteArrayList<LevelMatchRecord>()
     private val comparisons = CopyOnWriteArrayList<ComparisonRunRecord>()
 
-    fun add(r: LevelMatchRecord) { levelMatches += r }
+    /** Adds an attempt; the same attempt again (it began at the same moment, e.g. finished and then saved) replaces the earlier record. Newest ten per speaker. */
+    @Synchronized fun add(r: LevelMatchRecord) {
+        val same = levelMatches.filter { it.playerId == r.playerId && it.startedAtMs == r.startedAtMs }
+        levelMatches.removeAll(same.toSet())
+        levelMatches += r
+        val mine = levelMatches.filter { it.playerId == r.playerId }.sortedBy { it.startedAtMs }
+        mine.dropLast(LEVEL_MATCH_ATTEMPTS_KEPT).forEach { levelMatches.remove(it) }
+    }
+
+    /** The attempts of [playerId] no session holds yet, oldest first (for an export made before a session exists). */
+    fun pendingFor(playerId: String): List<LevelMatchRecord> = levelMatches.filter { it.playerId == playerId }.sortedBy { it.startedAtMs }
     fun add(r: ComparisonRunRecord) { comparisons += r }
     val pending: Int get() = levelMatches.size + comparisons.size
 
@@ -36,7 +47,7 @@ object CompareBridge {
         val lm = levelMatches.filter { it.playerId == s.playerId }
         val cmp = comparisons.filter { it.playerId == s.playerId }
         if (lm.isEmpty() && cmp.isEmpty()) return false
-        s.levelMatches.addAll(lm); s.comparisons.addAll(cmp)
+        lm.forEach { s.addLevelMatch(it) }; s.comparisons.addAll(cmp)
         levelMatches.removeAll(lm.toSet()); comparisons.removeAll(cmp.toSet())
         return true
     }

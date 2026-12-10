@@ -14,7 +14,7 @@ import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.doubleOrNull
 
 /** The level match cannot use the microphone it was given (not the session's USB mic, or not connected). Nothing was changed or played. */
-class LevelMatchMicException(message: String) : IllegalStateException(message)
+open class LevelMatchMicException(message: String) : IllegalStateException(message)
 
 /** A preset was asked for but Music Assistant does not report it as the live chain, so it is not measured. */
 class PresetNotConfirmedException(message: String) : IllegalStateException(message)

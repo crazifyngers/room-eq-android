@@ -175,6 +175,9 @@ class SavedSession(
     /** v0.4: the level matches of this session's preset set, oldest first (see [ComparisonRecords.kt]). Empty in older files. */
     val levelMatches: MutableList<LevelMatchRecord> = mutableListOf()
 
+    /** v0.3.7rc4: adds a level-match attempt (saved or not); an attempt with the same start time is replaced and only the newest [LEVEL_MATCH_ATTEMPTS_KEPT] are kept. */
+    fun addLevelMatch(r: LevelMatchRecord) = levelMatches.addAttempt(r)
+
     /** v0.4: the sighted A/B and blind ABX runs of this session, oldest first. Empty in older files. */
     val comparisons: MutableList<ComparisonRunRecord> = mutableListOf()
 

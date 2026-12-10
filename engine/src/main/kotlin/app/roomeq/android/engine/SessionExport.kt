@@ -67,6 +67,8 @@ object SessionExport {
         fit: FitOutcome?, events: List<String>, session: SavedSession? = null,
         /** v0.3.1 Individual: the open curve's left and right fits (each written like [fit] under result.sides). */
         sideFits: Map<Side, FitOutcome>? = null,
+        /** v0.3.7rc4: level-match attempts made on the Compare screen that no session holds yet (none was open, or it was not drained); exported with the session's own. */
+        pendingLevelMatches: List<LevelMatchRecord> = emptyList(),
     ): String {
         val o = buildJsonObject {
             put("format", "room-eq-session-1")
@@ -170,7 +172,9 @@ object SessionExport {
             }
             session?.let { put("tree", tree(it)) }
             // v0.4 (additive): the level matches and the A/B / blind ABX runs of the session (a blind run only once it is finished)
-            session?.takeIf { it.levelMatches.isNotEmpty() || it.comparisons.isNotEmpty() }?.let { put("comparison", comparisonJson(it)) }
+            // an attempt is exported even when no spot, fit or saved level match exists
+            val attempts = attemptsOf(session, pendingLevelMatches)
+            if (attempts.isNotEmpty() || session?.comparisons?.isNotEmpty() == true) put("comparison", comparisonJson(attempts, session?.comparisons.orEmpty()))
             if (fit != null) putJsonObject("result") {
                 result(this, fit)
                 if (sideFits != null) putJsonObject("sides") { for ((side, f) in sideFits) putJsonObject(side.key) { result(this, f) } }
@@ -184,10 +188,34 @@ object SessionExport {
     }
 
     /** v0.4: the `comparison` section: the file's records plus the plain-words lines of each level match and run. */
-    fun comparisonJson(s: SavedSession): JsonObject = SessionFile.noNonFinite(buildJsonObject {
-        put("level_matches", buildJsonArray { s.levelMatches.forEach { add(ComparisonJson.levelMatch(it)) } })
-        put("runs", buildJsonArray { s.comparisons.forEach { add(ComparisonJson.run(it)) } })
+    fun comparisonJson(s: SavedSession): JsonObject = comparisonJson(s.levelMatches, s.comparisons)
+
+    /** The newest [LEVEL_MATCH_ATTEMPTS_KEPT] level-match attempts of [session] and [pending] (one per start time), oldest first. */
+    fun attemptsOf(session: SavedSession?, pending: List<LevelMatchRecord>): List<LevelMatchRecord> {
+        val all = ArrayList<LevelMatchRecord>()
+        session?.levelMatches?.forEach { all.addAttempt(it) }
+        pending.forEach { all.addAttempt(it) }
+        return all
+    }
+
+    fun comparisonJson(levelMatches: List<LevelMatchRecord>, runs: List<ComparisonRunRecord>): JsonObject = SessionFile.noNonFinite(buildJsonObject {
+        put("level_matches", buildJsonArray { levelMatches.forEach { add(ComparisonJson.levelMatch(it)) } })
+        put("level_match_lines", buildJsonArray { levelMatches.forEach { add(JsonPrimitive(it.logLine())) } })
+        put("runs", buildJsonArray { runs.forEach { add(ComparisonJson.run(it)) } })
     }) as JsonObject
+
+    /**
+     * An export of the level-match attempts alone, for the dialog of an attempt that failed: works with no session, no spot and no fit. Same
+     * `comparison` section as a session export, plus the lines of [events].
+     */
+    fun levelMatchAttempts(appVersion: String, phone: String, speaker: String, attempts: List<LevelMatchRecord>, events: List<String>, maServer: String = ""): String =
+        SessionFile.noNonFinite(buildJsonObject {
+            put("format", "room-eq-level-match-attempts-1")
+            put("app", appVersion); put("phone", phone); put("speaker", speaker)
+            if (maServer.isNotEmpty()) put("ma_server", maServer)
+            put("comparison", comparisonJson(attempts.takeLast(LEVEL_MATCH_ATTEMPTS_KEPT), emptyList()))
+            put("events", strs(events))
+        }).toString()
 
     private val SERVING_LINE = Regex("""\bTest sounds[: ]""")
 
