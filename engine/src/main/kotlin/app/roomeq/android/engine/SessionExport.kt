@@ -184,7 +184,13 @@ object SessionExport {
             put("measurement_record", measurementRecord(ctx, session, events))
             put("events", strs(events))
         }
-        return o.toString()
+        // addresses, the MA host and the test-sound token never leave the phone in a shared export
+        val red = ExportRedactor(ctx.connectionEvents + events + listOfNotNull(ctx.lastError, ctx.stimulusSweepUrl, ctx.stimulusPinkUrl, ctx.stimulusSweepM6Url.ifEmpty { null }))
+        val fullKeys = setOf("connection", "serving_log", "measurement_record", "events", "last_error")
+        val stim = o["stimuli"] as? JsonObject
+        val safe = red.json(o, fullKeys, skipKeys = setOf("phone", "ma_server", "app", "stimuli"))
+        val safeStim = stim?.let { st -> JsonObject(st.mapValues { (k, v) -> if (k in setOf("sweep", "pink", "sweep_m6db") && v is JsonPrimitive && v.isString) JsonPrimitive(red.text(v.content)) else v }) }
+        return JsonObject(safe + listOfNotNull(safeStim?.let { "stimuli" to it })).toString()
     }
 
     /** v0.4: the `comparison` section: the file's records plus the plain-words lines of each level match and run. */
