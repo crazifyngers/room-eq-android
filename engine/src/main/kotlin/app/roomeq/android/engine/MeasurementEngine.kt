@@ -165,7 +165,16 @@ class MeasurementEngine(
         playerFor ?: { MaStimulusPlayer(client, it) }, progress,
     )
 
-    @Volatile private var cancelled = false
+    /**
+     * Stop is per operation: each operation (preflight, prepare, level check) starts a new [CancelToken] and its code, and the analysis jobs it
+     * submits, check that one. A Stop for an operation still winding down is not cleared by the next operation starting, and the next one
+     * does not inherit it.
+     */
+    class CancelToken { @Volatile var cancelled = false }
+    @Volatile private var current = CancelToken()
+    private val opToken = ThreadLocal<CancelToken>()
+    private fun token(): CancelToken = opToken.get() ?: current
+    private fun beginOp() { val t = CancelToken(); current = t; opToken.set(t) }
 
     /** What Music Assistant reported about the stream of the first test sound of this session (null until checked). Goes into the export. */
     @Volatile var streamCheck: StreamCheckResult? = null
@@ -306,8 +315,8 @@ class MeasurementEngine(
         return r
     }
 
-    fun cancel() { cancelled = true }
-    private fun checkCancel() { if (cancelled) throw MeasurementCancelled() }
+    fun cancel() { current.cancelled = true }
+    private fun checkCancel() { if (token().cancelled) throw MeasurementCancelled() }
 
     // ---------------------------------------------------------------- preflight (before the confirmation dialog)
 
@@ -318,7 +327,7 @@ class MeasurementEngine(
      * @throws PreflightBlockedException (or MaGroupedPlayerException) when a test sound could not be heard.
      */
     fun preflight(playerId: String): PreflightResult {
-        cancelled = false   // a Stop pressed during an earlier measurement must not abort the next one
+        beginOp()   // a Stop pressed during an earlier measurement must not abort the next one
         progress("Checking the connection to Music Assistant")
         conn.connected()
         progress("Reading the speaker")
@@ -451,7 +460,7 @@ class MeasurementEngine(
         playerId: String, kind: MeasureKind, settleMs: Long = 2_000, highPass: HighPass? = null, chainConfirmed: Boolean = false,
         otherEq: OtherEqMode = OtherEqMode.OFF, adoptHighPass: Boolean = false, recordedOtherEq: OtherEqState? = null,
     ): PrepareResult {
-        cancelled = false
+        beginOp()
         sessionKind = kind
         sessionHighPass = null
         progress("Reading the speaker")
@@ -607,7 +616,7 @@ class MeasurementEngine(
 
     /** Records [seconds] of room noise with nothing playing. */
     fun levelCheck(seconds: Double = 3.0): LevelCheck {
-        cancelled = false
+        beginOp()
         analysisStimulus()
         val buf = CaptureBuffer()
         input.start(buf::append)
@@ -814,7 +823,7 @@ class MeasurementEngine(
         val prefix = if (spotName.isEmpty()) "" else "$spotName: "
         if (announce) progress("${prefix}analyzing sweep $label")
         beforeAnalysis(label)
-        if (cancelled) throw MeasurementCancelled()
+        checkCancel()
         val t0 = System.nanoTime()
         // v0.2.7: cut the sweep's stretch out at the reference (same t=0 for every sweep) and undo the clock offset; else as before
         // v0.3.1: everything at the capture rate (the sweep built at that rate when the speaker plays another, see StimulusSpec.analysisSweep)
@@ -963,6 +972,7 @@ class MeasurementEngine(
         /** v0.3.1 Individual: the side this spot block measures (its test sounds play only that side); null = mono / both sides. */
         side: Side? = null,
     ): PositionResult {
+        opToken.set(current)   // a spot block belongs to the operation that is current when it starts
         // v0.3.1: the progress lines say the side ("Spot 2 · Left: sweep 2 of 3"); the position keeps the spot's own name and its side
         val name = if (side == null) name0 else "$name0 \u00B7 ${side.word}"
         val urls = stimuli.urls(side?.layout ?: StimulusLayout.MONO)
@@ -979,7 +989,8 @@ class MeasurementEngine(
             if (compressionCheck && !check) progress("$name: ${CompressionResult.SKIPPED_TEXT}")
             if (check) progress("$name: hold the mic still for the next 3 sweeps (about ${holdSeconds()}\u00A0s)")
             fun submit(s: Step, raw: RawCapture): Job {
-                val task = Callable { analyse(s.label, raw, cal, spotName = name) }
+                val tok = token()
+                val task = Callable { opToken.set(tok); analyse(s.label, raw, cal, spotName = name) }
                 if (worker != null) return Job(s, worker.submit(task))
                 // no worker: analyse right here, and keep the outcome like a worker would
                 val f = CompletableFuture<SweepCapture>()

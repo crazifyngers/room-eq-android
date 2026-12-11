@@ -154,6 +154,25 @@ class PipelineTest {
         assertTrue(fake.commandsReceived("player_queues/clear").isNotEmpty())
     }
 
+    @Test fun `a Stop for a winding-down operation survives the next operation starting, and does not cancel that one`() {
+        var next: Throwable? = null
+        val r = rig()
+        r.engine.beforeAnalysis = { label ->
+            if (label == "1") {                                       // in the analysis of the first sweep of spot block A:
+                r.engine.cancel()                                     // Stop for A ...
+                val b = Thread { try { r.engine.preflight(pid) } catch (e: Throwable) { next = e } }   // ... then operation B starts before A has looked
+                b.start(); b.join()
+            }
+        }
+        assertThrows(MeasurementCancelled::class.java) { r.engine.measureSpot(pid, "Spot 1", true, 3, null, 1000) }
+        assertNull(next, "the next operation must not be cancelled: $next")
+        assertTrue(waitNoWorkers(r.engine))
+        // and the next spot block (part of B) runs to the end
+        r.engine.beforeAnalysis = {}
+        val p = r.engine.measureSpot(pid, "Spot 2", false, 1, null, 1000)
+        assertEquals(1, p.sweeps.size)
+    }
+
     @Test fun `a spot stopped after the compression check keeps its result in the event log`() {
         lateinit var rg: Rig
         lateinit var events: List<String>

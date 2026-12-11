@@ -2,11 +2,14 @@ package app.roomeq.android.engine
 
 import app.roomeq.android.core.fit.Band
 import app.roomeq.android.core.fit.EqCurve
+import app.roomeq.android.ma.ApplyPlan
 import app.roomeq.android.ma.DspEditor
 import app.roomeq.android.ma.DspService
 import app.roomeq.android.ma.HighPass
 import app.roomeq.android.ma.MaConnection
 import app.roomeq.android.ma.MaDspPreset
+import app.roomeq.android.ma.NativeRate
+import app.roomeq.android.ma.PlayerRates
 import app.roomeq.android.ma.SwitchedOffFilter
 import app.roomeq.android.ma.OtherEqMode
 import kotlinx.serialization.json.JsonObject
@@ -19,10 +22,17 @@ class ApplyReadback(val filterIndex: Int, val stored: List<Band>, val maxSummedD
     val preset: MaDspPreset? = null,
     /** Why the preset could not be saved; the Apply itself landed. */
     val presetError: String? = null,
+    /** Set when the speaker's current output rates differ from the session's EQ rate: what was checked (for the event log). */
+    val ratesNote: String? = null,
+    /** True when Music Assistant's DSP was off for the speaker and this Apply turned it on. */
+    val dspTurnedOn: Boolean = false,
 ) {
     /** v0.3.1: the summed maximum of each side (bands + its gain); key null for mono. */
     val maxSummedBySide: Map<Side?, Double> get() = eq.summedMaxDb(rateHz)
 }
+
+/** An Apply refused before anything was written (the speaker is untouched). */
+class ApplyRefused(message: String) : IllegalStateException(message)
 
 /** v0.3.1: the session's conditions an Apply also sets (when the applied state says they differ): the app's high-pass and the other-EQ mode. */
 class ApplyConditions(val highPass: HighPass?, val otherEq: OtherEqMode)
@@ -31,19 +41,48 @@ class ApplyConditions(val highPass: HighPass?, val otherEq: OtherEqMode)
 object ApplyFlow {
     /** Refusals before anything is written. */
     fun check(bands: List<Band>, summedEqMaxDb: Double, rateHz: Double): String? = when {
-        summedEqMaxDb > 0.0 || EqCurve.maxSummedDb(bands, rateHz) > 0.0 -> "The total boost of this fit is above 0\u00A0dB, so it could clip. Nothing was applied. Fit again."
+        // a NaN is a refusal too: only a number at or below 0 dB passes
+        !(summedEqMaxDb <= 0.0) || !(EqCurve.maxSummedDb(bands, rateHz) <= 0.0) -> "The total boost of this fit is above 0\u00A0dB, so it could clip. Nothing was applied. Fit again."
         bands.isEmpty() -> "No filters to apply; nothing was changed on the speaker."
         else -> null
+    }
+
+    /**
+     * The sample rates Music Assistant may stream to this player now: what it lists as supported plus the rate it would pick for a stream at
+     * [eqRateHz] ([NativeRate.outputRate]), read from the player's current config. Empty when it reports nothing or cannot be read.
+     */
+    fun speakerRates(conn: MaConnection, playerId: String, eqRateHz: Double): List<Int> {
+        val reported = try { PlayerRates.fromConfig(conn.playerConfig(playerId)) } catch (e: Exception) { return emptyList() }
+        val all = (reported.rates.orEmpty() + listOfNotNull(NativeRate.outputRate(eqRateHz.toInt(), reported))).distinct().sorted()
+        return all
+    }
+
+    /**
+     * Checks [eq] at every rate in [rates] (the speaker's, read at Apply) besides [eqRateHz] (checked by [check]): Music Assistant computes the
+     * biquads at the rate it streams, so the combined boost must stay at or below 0 dB at each. Null when all pass or [rates] is empty.
+     */
+    fun checkRates(eq: AppEq, eqRateHz: Double, rates: List<Int>): String? {
+        for (r in rates.distinct().sorted()) {
+            if (r.toDouble() == eqRateHz) continue
+            val bad = if (!eq.stereo) !(EqCurve.maxSummedDb(eq.bands, r.toDouble()) <= 0.0)
+            else eq.summedMaxDb(r.toDouble()).values.any { !(it <= 0.0) }
+            if (bad) return "At the speaker's ${r}\u00A0Hz output rate this fit's total boost is above 0\u00A0dB, so it could clip. Nothing was applied. Fit again."
+        }
+        return null
     }
 
     /** v0.3.1: [check] for each side of [eq]: its bands plus its gain must stay at or below 0 dB on the fine grid (EqCurve.maxSummedDb). */
     fun check(eq: AppEq, rateHz: Double): String? {
         if (!eq.stereo) return check(eq.bands, EqCurve.maxSummedDb(eq.bands, rateHz), rateHz)
         if (eq.bands.isEmpty() && eq.right!!.isEmpty()) return "No filters to apply; nothing was changed on the speaker."
-        if (eq.gainDb.values.any { it > 0.0 }) return "A side's gain is above 0\u00A0dB. Nothing was applied."
-        for ((side, max) in eq.summedMaxDb(rateHz)) if (max > 0.0) return "The total boost of the ${side!!.word.lowercase()} side is above 0\u00A0dB, so it could clip. Nothing was applied. Fit again."
+        if (eq.gainDb.values.any { !(it <= 0.0) }) return "A side's gain is above 0\u00A0dB. Nothing was applied."
+        for ((side, max) in eq.summedMaxDb(rateHz)) if (!(max <= 0.0)) return "The total boost of the ${side!!.word.lowercase()} side is above 0\u00A0dB, so it could clip. Nothing was applied. Fit again."
         return null
     }
+
+    /** Read-only look before [apply]: whether the speaker's DSP is off (Apply turns it on) and which other filters then start running. */
+    fun planDsp(dsp: DspService, playerId: String, eq: AppEq, conditions: ApplyConditions? = null, remove: List<SwitchedOffFilter> = emptyList()): ApplyPlan =
+        dsp.planApply(playerId, eq.toOurEq(), conditions?.let { it.highPass to it.otherEq }, remove)
 
     /** Writes only this app's filter (ownership fingerprint, undo entry), reads the chain back and checks the bands. */
     fun apply(conn: MaConnection, dsp: DspService, editor: DspEditor, playerId: String, speaker: String, bands: List<Band>, label: String, rateHz: Double): ApplyReadback =
@@ -55,8 +94,14 @@ object ApplyFlow {
      * on each side and the same per-side gain. A stereo [eq] is checked ([check]) before anything is written; a mono one by the caller, as before.
      */
     fun apply(conn: MaConnection, dsp: DspService, editor: DspEditor, playerId: String, speaker: String, eq: AppEq, label: String, rateHz: Double, conditions: ApplyConditions? = null,
-        remove: List<SwitchedOffFilter> = emptyList(), presetCurve: String? = null): ApplyReadback {
-        if (eq.stereo) check(eq, rateHz)?.let { throw IllegalStateException(it) }
+        remove: List<SwitchedOffFilter> = emptyList(), presetCurve: String? = null,
+        speakerRates: () -> List<Int> = { speakerRates(conn, playerId, rateHz) }): ApplyReadback {
+        if (eq.stereo) check(eq, rateHz)?.let { throw ApplyRefused(it) }
+        // the speaker's rate is read again now, not taken from the session: MA may stream it at another rate than the one measured at
+        val rates = speakerRates()
+        checkRates(eq, rateHz, rates)?.let { throw ApplyRefused(it) }
+        val ratesNote = if (rates.isNotEmpty() && rates.any { it.toDouble() != rateHz })
+            "the speaker's rates now are ${rates.joinToString(", ") { "${it}\u00A0Hz" }}, the session's EQ rate is ${rateHz.toInt()}\u00A0Hz; the fit stays within 0\u00A0dB at each" else null
         val ours = eq.toOurEq()
         val w = if (conditions == null) dsp.applyCorrection(playerId, ours, label, remove)
         else dsp.applyCorrectionWithConditions(playerId, ours, conditions.highPass, conditions.otherEq, label, remove)
@@ -68,7 +113,7 @@ object ApplyFlow {
         // v0.3.6: the whole chain, with this app's EQ on, is saved as the speaker's preset "<speaker> - req - <curve>" (the caller has asked before overwriting)
         var preset: MaDspPreset? = null; var presetError: String? = null
         if (presetCurve != null) try { preset = dsp.savePreset(playerId, speaker, presetCurve) } catch (e: Exception) { presetError = e.message ?: e.javaClass.simpleName }
-        return ApplyReadback(idx, stored.bands, stored.summedMaxDb(rateHz).values.max(), stored, rateHz, w.edit.removed, preset, presetError)
+        return ApplyReadback(idx, stored.bands, stored.summedMaxDb(rateHz).values.max(), stored, rateHz, w.edit.removed, preset, presetError, ratesNote, w.edit.dspWasDisabled)
     }
 
     /** What is on the speaker after an apply that ended in an error. */

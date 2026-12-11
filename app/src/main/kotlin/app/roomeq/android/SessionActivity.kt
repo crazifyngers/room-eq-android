@@ -1640,17 +1640,32 @@ class SessionActivity : Activity() {
         val curveName = s.curveOf(f.nodeId)?.let { s.displayName(it) } ?: sf.params.settings.target.name
         // v0.3.1: the exact bands of the chosen choice (both sides for an Individual curve)
         val eq = if (f.right != null) f.eqFor(sf.option.ifEmpty { f.option }) else AppEq(sf.bands)
+        // Apply turns the speaker's DSP on when it is off; that also starts every other filter in the chain, so the user is asked first
+        ui.run("Checking $speaker's DSP", { ApplyFlow.planDsp(AppState.dspService(), playerId, eq, conditions, remainingOff()) }, retry = { writeApply(f, sf, staleNote, conditions) }) { plan ->
+            if (plan.othersSwitchedOn.isEmpty()) { writeApplyNow(f, sf, staleNote, conditions, eq, curveName); return@run }
+            ui.confirmOverwrite("Turn on Music Assistant's DSP?",
+                "Music Assistant's DSP is off for this speaker. Applying turns it on, which also turns on: ${plan.othersSwitchedOn.joinToString("; ")}.",
+                ok = "Apply and turn them on", cancel = "Cancel") {
+                recorder?.event(SavedSession.EVENT_APPLY, f.id, "DSP was off; chose: apply and turn on ${plan.othersSwitchedOn.joinToString("; ")}")
+                writeApplyNow(f, sf, staleNote, conditions, eq, curveName)
+            }
+        }
+    }
+
+    private fun writeApplyNow(f: StoredFit, sf: StoredFit, staleNote: String?, conditions: app.roomeq.android.engine.ApplyConditions?, eq: AppEq, curveName: String) {
+        val s = session ?: return
         ui.run("Applying to $speaker", {
             staleNote?.let { recorder?.event(SavedSession.EVENT_STALE, f.id, it) }
             ApplyFlow.apply(AppState.connection, AppState.dspService(), AppState.editor, playerId, speaker, eq, "apply $curveName (${if (fromSaved) "saved session" else sf.kind.name.lowercase()})", f.params.settings.eqRateHz, conditions,
                 remove = remainingOff(), presetCurve = curveName)
-        }, failed = { e -> if (e !is MeasurementCancelled) settleAfterFailedApply(eq) }) { rb ->
+        }, failed = { e -> if (e !is MeasurementCancelled && e !is app.roomeq.android.engine.ApplyRefused) settleAfterFailedApply(eq) }) { rb ->
             applied = true
+            rb.ratesNote?.let { log.add("Apply: $it"); recorder?.event(SavedSession.EVENT_APPLY, f.id, it) }
             val optKey = SessionMath.appliedOption(sf.kind, sf.option)
             val detail = SessionMath.appliedDetail(SessionMath.appliedLabel(sf.kind, optionName(sf)), rb.stored.size, rb.filterIndex + 1, rb.maxSummedDb, s.isReapply(f.id, optKey))
             log.add(detail)
             recorder?.event(SavedSession.EVENT_APPLY, f.id, detail, optKey)
-            val extra = (if (rb.removed.isNotEmpty()) " Removed ${Fmt.count(rb.removed.size, "other EQ filter")} this app had switched off." else "") +
+            val extra = (if (rb.dspTurnedOn) " Music Assistant's DSP was off and is now on." else "") + (if (rb.removed.isNotEmpty()) " Removed ${Fmt.count(rb.removed.size, "other EQ filter")} this app had switched off." else "") +
                 (rb.preset?.let { " Preset \"${it.name}\" saved." } ?: rb.presetError?.let { " The preset was NOT saved: $it" } ?: "")
             rb.preset?.let { p -> recorder?.event(SavedSession.EVENT_PRESET, f.id, "preset \"${p.name}\" (id ${p.presetId})") }
             ui.status("Applied to $speaker and read back: ${Fmt.count(rb.stored.size, "band")} in filter ${rb.filterIndex + 1} of the chain, highest combined boost ${Fmt.dbSignedU(rb.maxSummedDb)}.$extra", if (rb.presetError != null) Tone.WARN else Tone.OK)
@@ -1699,20 +1714,31 @@ class SessionActivity : Activity() {
 
     private fun undo() {
         val snap = AppState.snapshots.last(playerId) ?: run { ui.toast("Nothing to undo."); return }
-        ui.confirm("Undo?", "Restore $speaker's DSP setup from before \"${snap.label}\" (saved ${FitText.dateTime(snap.takenAtMillis)}).", "Undo") {
-            ui.run("Undoing", { AppState.dspService().undo(playerId) }, retry = { undo() }) { restored ->
-                if (restored == null) {
+        ui.confirm("Undo?", "Restore $speaker's DSP setup from before \"${snap.label}\" (saved ${FitText.dateTime(snap.takenAtMillis)}).", "Undo") { runUndo(snap, force = false) }
+    }
+
+    private fun runUndo(snap: app.roomeq.android.ma.DspSnapshot, force: Boolean) {
+        ui.run("Undoing", { AppState.dspService().undoChecked(playerId, force) }, retry = { runUndo(snap, force) }) { res ->
+            when (res) {
+                is app.roomeq.android.ma.UndoResult.LiveChanged -> {
+                    log.add("undo ${snap.label}: not done, the speaker's DSP changed after the apply (${res.description})")
+                    ui.confirmOverwrite("Undo?", "The speaker's DSP changed after this app applied its EQ. Undo will replace those later changes with the settings from before Apply.",
+                        ok = "Undo anyway", cancel = "Keep current settings") { runUndo(snap, force = true) }
+                }
+                is app.roomeq.android.ma.UndoResult.NothingToUndo -> {
                     ui.status("Nothing was restored: no undo entry was left for $speaker.", Tone.WARN)
                     log.add("undo ${snap.label}: no undo entry was left")
-                } else {
+                    render()
+                }
+                is app.roomeq.android.ma.UndoResult.Restored -> {
                     ui.status("Restored the setup from before \"${snap.label}\".", Tone.OK)
-                    log.add("undo ${snap.label}")
+                    log.add("undo ${snap.label}" + if (force) " (after later changes in Music Assistant, confirmed)" else "")
                     recorder?.event(SavedSession.EVENT_UNDO, null, "undo of \"${snap.label}\"")
                     if (snap.label.startsWith("apply")) applied = false
                     readLiveDsp(force = true)
                     if (snap.label.startsWith("disable ours")) prep = prep?.let { PrepareResult(it.kind, false, it.reenabledOurs, it.dspDuring, it.stoppedPlayback) }
+                    render()
                 }
-                render()
             }
         }
     }
