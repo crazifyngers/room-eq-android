@@ -142,20 +142,36 @@ class HomeActivity : Activity() {
         // v0.3.5.2: after running out of memory the app wrote a heap dump; it goes to Downloads compressed (often 20-60 MB)
         val dump = HeapEvidence.dumpFile(this)
         if (dump.isFile) {
-            card.finding(Tone.NEUTRAL, "Heap dump", "A snapshot of the app's memory from the crash (${dump.length() / 1_048_576}\u00A0MB before compression). Save it to Downloads to send it with the report.", tag = "heap-dump")
+            card.finding(Tone.NEUTRAL, "Heap dump", "A snapshot of the app's memory from the crash (${dump.length() / 1_048_576}\u00A0MB before compression). Save it to Downloads to attach to a bug report. The saved copy has the Music Assistant token and network addresses removed unless you choose to keep them.", tag = "heap-dump")
             val row2 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(dp(14), 0, dp(14), dp(12)) }
-            row2.addView(b("Save heap dump", "heap-dump-save") {
-                Toast.makeText(this, "Saving the heap dump…", Toast.LENGTH_SHORT).show()
-                Thread {
-                    val r = runCatching { HeapEvidence.saveDump(this) }
-                    runOnUiThread {
-                        Toast.makeText(this, r.fold({ "Saved to $it" }, { "Could not save the heap dump: ${it.message}" }), Toast.LENGTH_LONG).show()
-                        render()
-                    }
-                }.start()
-            }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            row2.addView(b("Save heap dump", "heap-dump-save") { askSaveDump() }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
             card.custom(row2)
         }
+    }
+
+    internal var heapDialog: android.app.AlertDialog? = null; private set
+
+    /** Save is the default action and cleans the dump; keeping the token and addresses is an explicit tick. */
+    private fun askSaveDump() {
+        val include = CheckBox(this).apply {
+            text = "Include the Music Assistant token and network addresses (debugging your own setup only; never post publicly)"
+            isChecked = false; tag = "heap-dump-include"; textSize = 14f; setTextColor(ui.pal.text); minHeight = dp(48)
+        }
+        heapDialog = ui.dialogOf("Save the heap dump", listOf(
+            ui.dialogText("The heap dump is cleaned of the Music Assistant token and network addresses by default, so it is safer to attach to a bug report.", ui.pal.text2),
+            include),
+            ok = "Save", onOk = { saveDump(include.isChecked) }, cancel = "Cancel")
+    }
+
+    private fun saveDump(includeSensitive: Boolean) {
+        Toast.makeText(this, "Saving the heap dump…", Toast.LENGTH_SHORT).show()
+        Thread {
+            val r = runCatching { HeapEvidence.saveDump(this, includeSensitive) }
+            runOnUiThread {
+                Toast.makeText(this, r.fold({ "Saved to $it" }, { "Could not save the heap dump: ${it.message}" }), Toast.LENGTH_LONG).show()
+                render()
+            }
+        }.start()
     }
 
     // ------------------------------------------------------------------------------------------------ sheets

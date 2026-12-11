@@ -10,6 +10,7 @@ import app.roomeq.android.core.analysis.Fft
 import app.roomeq.android.engine.CrashStore
 import app.roomeq.android.engine.EventLog
 import app.roomeq.android.engine.HeapReport
+import app.roomeq.android.engine.HeapScrubber
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -69,14 +70,37 @@ object HeapEvidence {
     /** Removes the heap dump and the high-heap report (when the crash report is dismissed). */
     fun clear(ctx: Context) { runCatching { dumpFile(ctx).delete() }; runCatching { highFile(ctx).delete() } }
 
+    /** What a dump must not carry: the Music Assistant token and address. Built at save time; null-safe, tolerates a garbage URL. */
+    internal fun secretsToScrub(): List<String> {
+        val out = ArrayList<String>()
+        runCatching { AppState.secure.token() }.getOrNull()?.let { out += it }
+        val url = runCatching { AppState.maUrl }.getOrNull()?.trim().orEmpty()
+        if (url.isNotEmpty()) {
+            out += url
+            runCatching {
+                val u = java.net.URI(if (url.contains("://")) url else "ws://$url")
+                u.host?.let { h -> out += h; if (u.port > 0) out += "$h:${u.port}" }
+            }
+        }
+        return out
+    }
+
     /**
      * Copies the heap dump, gzip-compressed, to Download/RoomEQ/ (Android 10+: MediaStore, no permission; older: the app's own Download
-     * folder), then deletes it from the app's storage. Blocking: call off the UI thread. Returns where it went.
+     * folder), then deletes it from the app's storage. Unless [includeSensitive], the copy is scrubbed on the way ([HeapScrubber]): the
+     * Music Assistant token and address and network addresses are overwritten. Blocking: call off the UI thread. Returns where it went.
      */
-    fun saveDump(ctx: Context): String {
+    fun saveDump(ctx: Context, includeSensitive: Boolean = false): String {
         val src = dumpFile(ctx)
         require(src.isFile) { "no heap dump" }
-        val name = "room-eq-heap-" + SimpleDateFormat("yyyyMMdd-HHmm", Locale.US).format(Date(src.lastModified())) + ".hprof.gz"
+        val name = "room-eq-heap-" + SimpleDateFormat("yyyyMMdd-HHmm", Locale.US).format(Date(src.lastModified())) +
+            (if (includeSensitive) "-FULL" else "-scrubbed") + ".hprof.gz"
+        val secrets = if (includeSensitive) emptyList() else secretsToScrub()
+        fun copy(dest: java.io.OutputStream) {
+            GZIPOutputStream(dest, 64 * 1024).use { z ->
+                src.inputStream().buffered(64 * 1024).use { i -> if (includeSensitive) i.copyTo(z, 64 * 1024) else HeapScrubber(secrets).scrub(i, z) }
+            }
+        }
         val where: String
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             val r = ctx.contentResolver
@@ -88,14 +112,14 @@ object HeapEvidence {
             }
             val uri = r.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, v) ?: throw java.io.IOException("Downloads would not take the file")
             try {
-                (r.openOutputStream(uri) ?: throw java.io.IOException("could not open the new file in Downloads")).use { o -> GZIPOutputStream(o, 64 * 1024).use { z -> src.inputStream().use { it.copyTo(z, 64 * 1024) } } }
+                copy(r.openOutputStream(uri) ?: throw java.io.IOException("could not open the new file in Downloads"))
                 r.update(uri, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null)
             } catch (e: Exception) { runCatching { r.delete(uri, null, null) }; throw e }
             where = app.roomeq.android.engine.ExportNaming.RELATIVE_DIR.trimEnd('/') + "/" + name
         } else {
             val base = ctx.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS) ?: File(ctx.filesDir, "Download")
             val f = ExportSaver.uniqueFile(File(base, "RoomEQ").apply { mkdirs() }, name)
-            GZIPOutputStream(f.outputStream(), 64 * 1024).use { z -> src.inputStream().use { it.copyTo(z, 64 * 1024) } }
+            try { copy(f.outputStream()) } catch (e: Exception) { runCatching { f.delete() }; throw e }
             where = "Android/data/${ctx.packageName}/files/Download/RoomEQ/${f.name}"
         }
         src.delete()

@@ -56,10 +56,13 @@ import java.util.concurrent.atomic.AtomicLong
  */
 class MaClient(
     url: String,
-    private val token: String,
+    token: String,
     private val http: OkHttpClient = defaultHttp(),
     private val timeoutMs: Long = 30_000,
 ) : AutoCloseable {
+
+    /** Dropped once the server accepted it: it is sent once per client, and a reconnect builds a new client with a fresh token. */
+    private var token: String? = token
 
     val wsUrl: String = normaliseUrl(url)
 
@@ -139,7 +142,8 @@ class MaClient(
         }
         serverInfo = info
         val auth = try {
-            command("auth", buildJsonObject { put("token", token) })
+            val t = token ?: throw IllegalStateException("this client already authenticated; open a new one")
+            command("auth", buildJsonObject { put("token", t) })
         } catch (e: MaException) {
             close()
             throw e
@@ -150,6 +154,7 @@ class MaClient(
             throw MaAuthException("Server did not confirm authentication", null)
         }
         authenticated = true
+        token = null
         return info
     }
 
