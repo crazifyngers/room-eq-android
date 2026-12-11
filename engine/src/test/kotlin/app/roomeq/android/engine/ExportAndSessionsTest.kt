@@ -164,10 +164,11 @@ class ExportAndSessionsTest {
         // stream check, serving lines (server address, requests served and refused), measurement log
         assertTrue(savedExport["stream_text"]!!.jsonPrimitive.content.startsWith("Stream check: OK"))
         val serving = savedExport["serving_log"]!!.jsonArray.map { it.jsonPrimitive.content }
-        assertEquals(2, serving.size); assertTrue(serving[0].contains("192.0.2.10")); assertTrue(serving[1].contains("22 requests served, 1 connections refused"))
+        assertEquals(2, serving.size); assertTrue(serving[0].contains("<phone>") && !serving[0].contains("192.0.2.10")); assertTrue(serving[1].contains("22 requests served, 1 connections refused"))
         val ev = savedExport["events"]!!.jsonArray.map { it.jsonPrimitive.content }
-        assertEquals(measurementLog, ev.take(measurementLog.size)); assertTrue(ev.contains(REOPENED_MARKER))
-        assertEquals(liveExport["events"]!!.jsonArray.map { it.jsonPrimitive.content }, measurementLog)
+        val shown = measurementLog.map { it.replace("192.0.2.10", "<phone>") }   // the export never carries the address
+        assertEquals(shown, ev.take(measurementLog.size)); assertTrue(ev.contains(REOPENED_MARKER))
+        assertEquals(liveExport["events"]!!.jsonArray.map { it.jsonPrimitive.content }, shown)
         // the 0.3.1 fields survive the round trip: rates, channel mode, timings, capture gaps, analysis time
         assertEquals("48000", savedExport["sample_rate"]!!.jsonObject["play_hz"]?.jsonPrimitive?.content ?: savedExport["sample_rate"]!!.jsonObject.entries.firstOrNull { it.key.contains("play") }?.value?.jsonPrimitive?.content)
         val p0 = savedExport["positions"]!!.jsonArray[0].jsonObject

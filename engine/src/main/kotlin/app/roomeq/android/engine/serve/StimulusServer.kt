@@ -15,7 +15,6 @@ import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 import javax.net.ssl.SSLContext
-import javax.net.ssl.SSLServerSocket
 import javax.net.ssl.SSLSocket
 
 /**
@@ -36,6 +35,12 @@ class StimulusServer(
     private val allowPeer: (InetAddress) -> Boolean = PrivateNet::isRfc1918,
     private val maxConnections: Int = 8,
     private val readTimeoutMs: Int = 20_000,
+    /** Overall time allowed for the TLS handshake plus the request headers (a socket timeout alone cannot stop a client that trickles bytes). */
+    private val headerDeadlineMs: Long = 10_000,
+    /** How long a kept-alive connection may sit idle between two requests. */
+    private val keepAliveIdleMs: Int = 5_000,
+    /** Open connections allowed from one peer address. */
+    private val maxPerAddress: Int = 4,
     private val now: () -> Long = System::currentTimeMillis,
     /** Called with every file answer (not HEAD, not errors): how fast it was delivered. */
     private val onServed: (ServeStat) -> Unit = {},
@@ -45,12 +50,14 @@ class StimulusServer(
     /** Unguessable path part of this instance. */
     val token: String = ByteArray(16).also { SecureRandom().nextBytes(it) }.joinToString("") { "%02x".format(it) }
 
-    @Volatile private var server: SSLServerSocket? = null
+    @Volatile private var server: java.net.ServerSocket? = null
     @Volatile private var running = false
     private var acceptor: Thread? = null
     private var pool: ExecutorService? = null
     private val open = ConcurrentHashMap.newKeySet<Socket>()
     private val servingThread = ThreadLocal<String>()
+    private var enabledProtocols: Array<String> = emptyArray()
+    private var watchdog: java.util.concurrent.ScheduledExecutorService? = null
     /** The last [MAX_STATS] file answers, oldest first. */
     val stats = java.util.concurrent.CopyOnWriteArrayList<ServeStat>()
 
@@ -69,17 +76,18 @@ class StimulusServer(
 
     @Synchronized fun start() {
         check(!running) { "already started" }
-        val ss = sslContext.serverSocketFactory.createServerSocket(0, 16, bind) as SSLServerSocket
-        val protos = ss.supportedProtocols.filter { it == "TLSv1.3" || it == "TLSv1.2" }
+        // a plain listener whose connections are wrapped in TLS one by one: closing the plain socket always interrupts a stuck handshake
+        val protos = sslContext.supportedSSLParameters.protocols.filter { it == "TLSv1.3" || it == "TLSv1.2" }
         require(protos.isNotEmpty()) { "TLS 1.2 or 1.3 is not available" }
-        ss.enabledProtocols = protos.toTypedArray()
-        ss.needClientAuth = false
+        enabledProtocols = protos.toTypedArray()
+        val ss = java.net.ServerSocket(0, 16, bind)
         server = ss
         running = true
         lastActivity.set(now())
         // the threads that deliver the test sound have a real-time deadline: they raise their own priority once they run (Scheduling)
         val tf = java.util.concurrent.ThreadFactory { r -> Thread({ servingThread.set(Scheduling.raiseServing()); r.run() }, "roomeq-serve").apply { isDaemon = true } }
         pool = Executors.newCachedThreadPool(tf)
+        watchdog = Executors.newSingleThreadScheduledExecutor { r -> Thread(r, "roomeq-serve-watchdog").apply { isDaemon = true } }
         acceptor = Thread({ Scheduling.raiseServing(); acceptLoop(ss) }, "roomeq-accept").apply { isDaemon = true; start() }
         log("Test sounds: serving over https on ${bind.hostAddress}:${ss.localPort} (private network only), ${files.size} files")
     }
@@ -91,6 +99,7 @@ class StimulusServer(
         open.toList().forEach { runCatching { it.close() } }
         open.clear()
         pool?.shutdownNow()
+        watchdog?.shutdownNow()
         runCatching { acceptor?.join(2_000) }
         log("Test sounds: server stopped (${requestsServed.get()} requests served, ${refusedConnections.get()} connections refused)")
     }
@@ -100,7 +109,7 @@ class StimulusServer(
         if (n <= 40) log(msg) else if (n == 41) log("Test sounds: further server events are not logged one by one")
     }
 
-    private fun acceptLoop(ss: SSLServerSocket) {
+    private fun acceptLoop(ss: java.net.ServerSocket) {
         while (running) {
             val s = try { ss.accept() } catch (e: IOException) { if (running) logLimited("Test sounds: accept failed: ${e.javaClass.simpleName}"); return }
             val peer = s.inetAddress
@@ -112,6 +121,11 @@ class StimulusServer(
             }
             if (open.size >= maxConnections) {
                 logLimited("Test sounds: refused a connection from ${peer.hostAddress} (too many open connections)")
+                runCatching { s.close() }
+                continue
+            }
+            if (open.count { it.inetAddress == peer } >= maxPerAddress) {
+                logLimited("Test sounds: refused a connection from ${peer.hostAddress} (too many open connections from this address)")
                 runCatching { s.close() }
                 continue
             }
@@ -128,12 +142,19 @@ class StimulusServer(
     private fun handle(s: Socket) {
         try {
             s.soTimeout = readTimeoutMs
-            (s as SSLSocket).startHandshake()
-            val input = BufferedInputStream(s.getInputStream(), 8192)
-            val out = s.getOutputStream()
+            val ssl = sslContext.socketFactory.createSocket(s, java.io.ByteArrayInputStream(ByteArray(0)), false) as SSLSocket
+            ssl.useClientMode = false; ssl.needClientAuth = false; ssl.enabledProtocols = enabledProtocols
+            // the first deadline covers the handshake and the first request's headers
+            val first = deadline(s)
+            try { ssl.startHandshake() } catch (e: IOException) { first.cancel(false); throw e }
+            first.cancel(false)
+            val input = BufferedInputStream(ssl.getInputStream(), 8192)
+            val out = ssl.getOutputStream()
             var served = 0
             while (running && served < 200) {
-                val req = try { readRequest(input) } catch (e: BadRequest) { respond(out, e.status, e.text, closeAfter = true); return } ?: return
+                val dl = deadline(s)
+                if (served > 0) s.soTimeout = keepAliveIdleMs
+                val req = try { readRequest(input, onFirstByte = { s.soTimeout = readTimeoutMs }) } catch (e: BadRequest) { respond(out, e.status, e.text, closeAfter = true); return } finally { dl.cancel(false) } ?: return
                 served++
                 lastActivity.set(now())
                 val keep = respondTo(req, out, s.inetAddress)
@@ -149,16 +170,22 @@ class StimulusServer(
         }
     }
 
+    /** Closes [s] after [headerDeadlineMs] unless the returned future is cancelled first. */
+    private fun deadline(s: Socket): java.util.concurrent.Future<*> =
+        try { watchdog!!.schedule({ runCatching { s.close() } }, headerDeadlineMs, java.util.concurrent.TimeUnit.MILLISECONDS) }
+        catch (e: java.util.concurrent.RejectedExecutionException) { runCatching { s.close() }; java.util.concurrent.CompletableFuture<Unit>() }
+
     private class BadRequest(val status: Int, val text: String) : Exception()
 
     /** null on a clean end of the connection before any byte of a request. */
-    private fun readRequest(input: BufferedInputStream): Request? {
+    private fun readRequest(input: BufferedInputStream, onFirstByte: () -> Unit = {}): Request? {
         var total = 0
         fun line(): String? {
             val sb = StringBuilder()
             while (true) {
                 val c = input.read()
                 if (c < 0) return if (sb.isEmpty()) null else throw BadRequest(400, "Bad Request")
+                if (total == 0) onFirstByte()
                 total++
                 if (total > MAX_HEADER_BYTES) throw BadRequest(431, "Request Header Fields Too Large")
                 if (c == '\n'.code) return sb.toString().removeSuffix("\r")

@@ -30,8 +30,9 @@ class StimulusServerTest {
     }
     @AfterEach fun tearDown() { server?.stop() }
 
-    private fun start(allow: (InetAddress) -> Boolean = PrivateNet::isRfc1918, max: Int = 8): StimulusServer =
-        StimulusServer(addr, TestTls.identity().sslContext(), mapOf("a.wav" to data, "b.wav" to ByteArray(10)), { log += it }, allow, maxConnections = max, readTimeoutMs = 3_000)
+    private fun start(allow: (InetAddress) -> Boolean = PrivateNet::isRfc1918, max: Int = 8, deadlineMs: Long = 10_000, idleMs: Int = 5_000, perAddress: Int = 4): StimulusServer =
+        StimulusServer(addr, TestTls.identity().sslContext(), mapOf("a.wav" to data, "b.wav" to ByteArray(10)), { log += it }, allow, maxConnections = max, readTimeoutMs = 3_000,
+            headerDeadlineMs = deadlineMs, keepAliveIdleMs = idleMs, maxPerAddress = perAddress)
             .also { it.start(); server = it }
 
     private class Resp(val status: Int, val headers: Map<String, String>, val body: ByteArray)
@@ -171,6 +172,66 @@ class StimulusServerTest {
         assertTrue(got.startsWith("HTTP/1.1 431") || got.startsWith("HTTP/1.1 400"), got.take(40))
         ssl.close()
         val junk = Socket(addr, s.port); junk.getOutputStream().write(ByteArray(300) { 7 }); junk.close()
+        assertEquals(200, request(s, path(s)).status)
+    }
+
+    /** True when the server closes [raw] within [withinMs] (a read returns end-of-stream or an error, not a timeout). */
+    private fun closedWithin(raw: Socket, withinMs: Int): Boolean {
+        raw.soTimeout = withinMs
+        return try { raw.getInputStream().read() < 0 } catch (e: java.net.SocketTimeoutException) { false } catch (e: IOException) { true }
+    }
+
+    @Test
+    fun `a client that connects and sends nothing is closed by the deadline`() {
+        val s = start(deadlineMs = 500)
+        val raw = Socket(addr, s.port)
+        val t0 = System.currentTimeMillis()
+        assertTrue(closedWithin(raw, 2_500), "still open")
+        assertTrue(System.currentTimeMillis() - t0 < 2_500)
+        raw.close()
+        assertEquals(200, request(s, path(s)).status)
+    }
+
+    @Test
+    fun `a client that trickles header bytes is closed by the deadline although every read succeeds`() {
+        val s = start(deadlineMs = 800)
+        val raw = Socket(addr, s.port).apply { soTimeout = 3_000 }
+        val ssl = TestTls.trustAll().socketFactory.createSocket(raw, addr.hostAddress, s.port, true) as SSLSocket
+        val t0 = System.currentTimeMillis()
+        var closed = false
+        try {
+            ssl.outputStream.write("GET /x HTTP/1.1\r\n".toByteArray()); ssl.outputStream.flush()
+            while (System.currentTimeMillis() - t0 < 4_000) { ssl.outputStream.write('X'.code); ssl.outputStream.flush(); Thread.sleep(100) }
+        } catch (e: IOException) { closed = true }
+        assertTrue(closed, "the server never cut the trickling client")
+        assertTrue(System.currentTimeMillis() - t0 < 3_000)
+        runCatching { ssl.close() }
+    }
+
+    @Test
+    fun `an idle kept-alive connection is closed after the idle time`() {
+        val s = start(idleMs = 300)
+        val raw = Socket(addr, s.port).apply { soTimeout = 5_000 }
+        val ssl = TestTls.trustAll().socketFactory.createSocket(raw, addr.hostAddress, s.port, true) as SSLSocket
+        ssl.outputStream.write("HEAD ${path(s, "b.wav")} HTTP/1.1\r\nHost: x\r\n\r\n".toByteArray()); ssl.outputStream.flush()
+        val b = ByteArray(2048); assertTrue(ssl.inputStream.read(b) > 0)
+        val t0 = System.currentTimeMillis()
+        val r = try { ssl.inputStream.read() } catch (e: IOException) { -1 }
+        assertEquals(-1, r)
+        assertTrue(System.currentTimeMillis() - t0 < 3_000, "idle connection stayed open")
+        ssl.close()
+    }
+
+    @Test
+    fun `the fifth connection from one address is refused while the first four are served`() {
+        val s = start(perAddress = 4)
+        val held = (1..4).map { Socket(addr, s.port) }
+        Thread.sleep(300)
+        val fifth = Socket(addr, s.port)
+        assertTrue(closedWithin(fifth, 2_000), "fifth connection was not closed")
+        assertTrue(log.any { it.contains("too many open connections from this address") }, log.toString())
+        held.forEach { it.close() }
+        Thread.sleep(300)
         assertEquals(200, request(s, path(s)).status)
     }
 }

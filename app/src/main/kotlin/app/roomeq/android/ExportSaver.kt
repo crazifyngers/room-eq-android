@@ -24,7 +24,7 @@ object ExportSaver {
     /** [sdk] and [publicDownloadsDir] are parameters for the tests; the app uses the defaults. */
     fun saveToDownloads(ctx: Context, name: String, text: String, sdk: Int = Build.VERSION.SDK_INT): SavedExport {
         val bytes = text.toByteArray(Charsets.UTF_8)
-        if (sdk >= Build.VERSION_CODES.Q) return viaMediaStore(ctx, name, bytes)
+        if (sdk >= Build.VERSION_CODES.Q && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) return viaMediaStore(ctx, name, bytes)
         val base = ctx.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS) ?: File(ctx.filesDir, "Download")
         val dir = File(base, "RoomEQ").apply { mkdirs() }
         val f = uniqueFile(dir, name)
@@ -32,6 +32,7 @@ object ExportSaver {
         return SavedExport(f.name, "Android/data/${ctx.packageName}/files/Download/RoomEQ", Uri.fromFile(f).toString())
     }
 
+    @android.annotation.TargetApi(Build.VERSION_CODES.Q)
     private fun viaMediaStore(ctx: Context, name: String, bytes: ByteArray): SavedExport {
         val r = ctx.contentResolver
         val v = ContentValues().apply {
