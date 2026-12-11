@@ -166,6 +166,9 @@ class FitResult(
  * filters smaller than half the flatness target; round to export precision; verify the rule on a
  * 1/96-octave grid and, if needed, scale boosts down until it holds. A set that breaks the rule is never returned.
  */
+/** The fitter also checks the summed EQ on a grid this many times denser than [FitConfig.verifyPointsPerOctave], so a peak between grid points cannot exceed 0 dB. */
+internal const val DENSE_CHECK_FACTOR = 4
+
 class PeqFitter(
     private val config: FitConfig,
     private val smoother: ResponseSmoother = ResponseSmoother.NONE,
@@ -881,9 +884,9 @@ class PeqFitter(
             val toHighEdge = h == p.hi
             val toLowEdge = l == p.lo
             val s = when {
-                allowShelf && ri > 0 && octaves > 1.0 && toHighEdge && !toLowEdge ->
+                allowShelf && config.allowHighShelf && ri > 0 && octaves > 1.0 && toHighEdge && !toLowEdge ->
                     Slot(BandType.HIGH_SHELF, p.gridHz[l], config.shelfMaxQ, gain, fLo, fHi)
-                allowShelf && ri > 0 && octaves > 1.0 && toLowEdge && !toHighEdge ->
+                allowShelf && config.allowLowShelf && ri > 0 && octaves > 1.0 && toLowEdge && !toHighEdge ->
                     Slot(BandType.LOW_SHELF, p.gridHz[h], config.shelfMaxQ, gain, fLo, fHi)
                 else -> {
                     val bw = 2.0.pow(octaves)
@@ -930,7 +933,9 @@ class PeqFitter(
         val notes = notesIn.toMutableList()
         val fs = config.sampleRate
         fun bandsAt(scale: Double) = slots.map { quantise(it, scale) }
-        fun ok(b: List<Band>) = EqCurve.maxSummedDb(b, fs, config.verifyPointsPerOctave) <= 0.0 && boostStackDb(b) <= config.maxBoostDb + 0.01
+        // The regular check grid plus a denser one: the summed EQ is at or below 0 dB on both (the denser grid holds every regular point).
+        fun worst(b: List<Band>) = EqCurve.maxSummedDb(b, fs, config.verifyPointsPerOctave * DENSE_CHECK_FACTOR)
+        fun ok(b: List<Band>) = worst(b) <= 0.0 && boostStackDb(b) <= config.maxBoostDb + 0.01
         var bands = bandsAt(1.0)
         var peak = EqCurve.maxSummedDb(bands, fs, config.verifyPointsPerOctave)
         if (!ok(bands)) {
@@ -950,7 +955,8 @@ class PeqFitter(
             }
             peak = EqCurve.maxSummedDb(bands, fs, config.verifyPointsPerOctave)
         }
-        check(peak <= 0.0) { "The total EQ boost is above 0${DisplayFmt.NB}dB (${"%.4f".format(java.util.Locale.ROOT, peak)}${DisplayFmt.NB}dB); refusing to return it" }
+        val dense = worst(bands)
+        check(!(peak > 0.0) && !(dense > 0.0) && !peak.isNaN() && !dense.isNaN()) { "The total EQ boost is above 0${DisplayFmt.NB}dB (${"%.4f".format(java.util.Locale.ROOT, maxOf(peak, dense))}${DisplayFmt.NB}dB); refusing to return it" }
         bands = bands.sortedByFrequency() // v0.2.8: the one place a fit's order is decided (low to high)
         val eqGrid = EqCurve.sumDb(bands, p.gridHz, fs)
         val residual = DoubleArray(p.nFit) { p.dev[it] + eqGrid[it] }

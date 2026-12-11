@@ -110,6 +110,13 @@ class EqGrid(val frequencies: DoubleArray, val sampleRate: Double) {
 
     val size: Int get() = frequencies.size
 
+    /**
+     * Points below [STABLE_BELOW_HZ]. There the cos(w), cos(2w) form loses everything to cancellation (|H|^2 is a difference of terms about
+     * 1e4 times its size at 0.5 Hz), so [bandDb] uses [lowIdx] / [lowPhi] (phi = sin^2(w/2)) with the closed-form DC sums instead.
+     */
+    private val lowIdx: IntArray = frequencies.indices.filter { frequencies[it] < STABLE_BELOW_HZ }.toIntArray()
+    private val lowPhi = DoubleArray(lowIdx.size) { val s = sin(PI * frequencies[lowIdx[it]] / sampleRate); s * s }
+
     fun bandDb(band: Band, out: DoubleArray = DoubleArray(size)): DoubleArray {
         if (!band.enabled) { out.fill(0.0); return out }
         return bandDb(band.type, band.frequency, band.gain, band.q, out)
@@ -137,7 +144,32 @@ class EqGrid(val frequencies: DoubleArray, val sampleRate: Double) {
             val den = d0 + d1 * c1[i] + d2 * c2[i]
             out[i] = 10.0 * log10(maxOf(num, 1e-300) / den)
         }
+        if (lowIdx.isNotEmpty()) lowFrequencyDb(type, gain, c, frequency, out)
         return out
+    }
+
+    /**
+     * [out] at the points below [STABLE_BELOW_HZ] from |B|^2 = S^2 - 4 (b0 b1 + 4 b0 b2 + b1 b2) phi + 16 b0 b2 phi^2, S = b0 + b1 + b2, with S of
+     * numerator and denominator in closed form (cookbook: with s2 = 1 - cos(w0), peak/notch/low pass 2 s2 over 2 s2; low shelf 4 A^2 s2 over 4 s2;
+     * high shelf 4 A s2 over 4 A s2; high pass 0 over 2 s2). At 0 Hz that gives exactly 0 dB, the low shelf's gain, or a closed high pass.
+     */
+    private fun lowFrequencyDb(type: BandType, gain: Double, c: DoubleArray, frequency: Double, out: DoubleArray) {
+        val s2 = 2 * sin(PI * frequency / sampleRate).let { it * it }
+        val a = sqrt(Math.pow(10.0, gain / 20.0))
+        val sb: Double; val sa: Double
+        when (type) {
+            BandType.PEAK, BandType.NOTCH, BandType.LOW_PASS -> { sb = 2 * s2; sa = 2 * s2 }
+            BandType.LOW_SHELF -> { sb = 4 * a * a * s2; sa = 4 * s2 }
+            BandType.HIGH_SHELF -> { sb = 4 * a * s2; sa = 4 * a * s2 }
+            BandType.HIGH_PASS -> { sb = 0.0; sa = 2 * s2 }
+        }
+        val b0 = c[0]; val b1 = c[1]; val b2 = c[2]; val a0 = c[3]; val a1 = c[4]; val a2 = c[5]
+        for (k in lowIdx.indices) {
+            val phi = lowPhi[k]
+            val num = sb * sb - 4 * (b0 * b1 + 4 * b0 * b2 + b1 * b2) * phi + 16 * b0 * b2 * phi * phi
+            val den = sa * sa - 4 * (a0 * a1 + 4 * a0 * a2 + a1 * a2) * phi + 16 * a0 * a2 * phi * phi
+            out[lowIdx[k]] = 10.0 * log10(maxOf(num, 1e-300) / den)
+        }
     }
 
     /** Summed EQ magnitude (dB) of all enabled bands. */
@@ -157,6 +189,8 @@ class EqGrid(val frequencies: DoubleArray, val sampleRate: Double) {
     }
 
     private companion object {
+        /** Frequencies below this use the cancellation-free form of [lowFrequencyDb] (the 5 Hz and up values are the plain cos form, unchanged). */
+        const val STABLE_BELOW_HZ = 5.0
         val coefScratch: ThreadLocal<DoubleArray> = ThreadLocal.withInitial { DoubleArray(6) }
     }
 }
@@ -166,9 +200,20 @@ object EqCurve {
     fun sumDb(bands: List<Band>, frequencies: DoubleArray, sampleRate: Double): DoubleArray =
         EqGrid(frequencies, sampleRate).sumDb(bands)
 
-    /** The dense check grid: 1/[pointsPerOctave] octave from [fMinHz] to just below Nyquist, plus every band centre. */
-    fun verificationGrid(bands: List<Band>, sampleRate: Double, pointsPerOctave: Int = 96, fMinHz: Double = 5.0): DoubleArray {
-        val base = LogGrid.create(fMinHz, sampleRate / 2 * 0.999, pointsPerOctave)
+    /** Low end of the check grid (Hz). Below it only the DC point is checked; shelves and wide low peaks can still lift the sum down there. */
+    const val CHECK_FMIN_HZ = 0.5
+
+    /** The check grid's log part plus the DC point (0 Hz, where cos(w) = cos(2w) = 1). */
+    private fun baseGrid(sampleRate: Double, pointsPerOctave: Int, fMinHz: Double): DoubleArray {
+        val log = LogGrid.create(fMinHz, sampleRate / 2 * 0.999, pointsPerOctave)
+        val out = DoubleArray(log.size + 1)
+        System.arraycopy(log, 0, out, 1, log.size)
+        return out
+    }
+
+    /** The dense check grid: DC, then 1/[pointsPerOctave] octave from [fMinHz] to just below Nyquist, plus every band centre. */
+    fun verificationGrid(bands: List<Band>, sampleRate: Double, pointsPerOctave: Int = 96, fMinHz: Double = CHECK_FMIN_HZ): DoubleArray {
+        val base = baseGrid(sampleRate, pointsPerOctave, fMinHz)
         val centres = bandCentres(bands, sampleRate, fMinHz)
         val all = base.copyOf(base.size + centres.size)
         System.arraycopy(centres, 0, all, base.size, centres.size)
@@ -195,8 +240,8 @@ object EqCurve {
      */
     fun maxSummedDb(bands: List<Band>, sampleRate: Double, pointsPerOctave: Int = 96): Double {
         if (bands.none { it.enabled }) return 0.0
-        val grid = verifyCache.getOrPut(Triple(sampleRate, pointsPerOctave, 5.0)) { EqGrid(LogGrid.create(5.0, sampleRate / 2 * 0.999, pointsPerOctave), sampleRate) }
-        val centres = EqGrid(bandCentres(bands, sampleRate, 5.0), sampleRate)
+        val grid = verifyCache.getOrPut(Triple(sampleRate, pointsPerOctave, CHECK_FMIN_HZ)) { EqGrid(baseGrid(sampleRate, pointsPerOctave, CHECK_FMIN_HZ), sampleRate) }
+        val centres = EqGrid(bandCentres(bands, sampleRate, CHECK_FMIN_HZ), sampleRate)
         val need = maxOf(grid.size, centres.size)
         var sc = scratch.get()
         if (sc == null || sc[0].size < need) { sc = arrayOf(DoubleArray(need), DoubleArray(need)); scratch.set(sc) }

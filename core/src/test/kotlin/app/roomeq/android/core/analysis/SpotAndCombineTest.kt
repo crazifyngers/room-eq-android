@@ -44,6 +44,16 @@ class SpotAndCombineTest {
         assertFalse(all.usable)
     }
 
+    @Test fun levelOutlierUsesTheTrueMedianOfTheOtherSweeps() {
+        fun flat(db: Double) = SweepResult(FrequencyResponse(grid, DoubleArray(grid.size) { db }), fs, 0, 0.1, 0)
+        // sweep 0 is at 0 dB, the others at 1.8 and 3.6 dB: the true median of the others is 2.7 (inside 3 dB); the upper median 3.6 would flag it
+        val r = SpotAverage.average(listOf(flat(0.0), flat(1.8), flat(3.6)))
+        assertFalse(SweepFlag.LEVEL_OUTLIER in r.flags[0], "flags ${r.flags}")
+        // ... and a sweep 3.2 dB from the true median is flagged
+        val r2 = SpotAverage.average(listOf(flat(-0.5), flat(1.8), flat(3.6)))
+        assertTrue(SweepFlag.LEVEL_OUTLIER in r2.flags[0], "flags ${r2.flags}")
+    }
+
     // ---- CombinePositions on synthetic grids ----
     private fun resp(levelFn: (Double) -> Double, snr: Double? = null) =
         FrequencyResponse(grid, DoubleArray(grid.size) { levelFn(grid[it]) }, snr?.let { s -> DoubleArray(grid.size) { s } })

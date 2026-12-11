@@ -24,6 +24,10 @@ class SpotResult(
  * Never complex-average moved sweeps.
  */
 object SpotAverage {
+    /** Median of an ascending, non-empty list: the mean of the two middle values for an even count. */
+    private fun medianOfSorted(v: List<Double>): Double =
+        if (v.size % 2 == 1) v[v.size / 2] else (v[v.size / 2 - 1] + v[v.size / 2]) / 2
+
     const val NOISY_SNR_DB = 10.0
     const val LEVEL_OUTLIER_DB = 3.0
 
@@ -43,14 +47,14 @@ object SpotAverage {
             val snr = s.response.snrDb
             if (snr != null) {
                 val inBand = grid.indices.filter { grid[it] in 100.0..5000.0 }.map { snr[it] }.sorted()
-                if (inBand.isNotEmpty() && inBand[inBand.size / 2] < noisyBelowDb) flags[i].add(SweepFlag.NOISY)
+                if (inBand.isNotEmpty() && medianOfSorted(inBand) < noisyBelowDb) flags[i].add(SweepFlag.NOISY)
             }
         }
         if (sweeps.size >= 3) {
             val lv = sweeps.map { bandLevelDb(it.response) }
             for (i in sweeps.indices) {
                 val others = lv.filterIndexed { j, _ -> j != i }.sorted()
-                val med = others[others.size / 2]
+                val med = medianOfSorted(others)
                 if (kotlin.math.abs(lv[i] - med) > levelOutlierDb) flags[i].add(SweepFlag.LEVEL_OUTLIER)
             }
         }

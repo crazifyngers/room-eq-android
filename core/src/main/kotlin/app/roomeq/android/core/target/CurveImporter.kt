@@ -69,14 +69,14 @@ object CurveImporter {
             if (line.isEmpty()) continue
             if (!numberStart.containsMatchIn(line)) {
                 // AutoEq-style header: pick the "raw" column if present.
-                val header = split(line).map { it.lowercase() }
+                val header = app.roomeq.android.core.analysis.splitNumberColumns(line).map { it.lowercase() }
                 if (header.firstOrNull() == "frequency") {
                     val i = header.indexOf("raw")
                     if (i > 0) gainColumn = i
                 }
                 continue
             }
-            val tokens = split(line)
+            val tokens = app.roomeq.android.core.analysis.splitNumberColumns(line)
             require(tokens.size > gainColumn) { "Line ${n + 1} has fewer than ${gainColumn + 1} columns: '$raw'" }
             val freq = tokens[0].toDoubleOrNull() ?: throw IllegalArgumentException("Line ${n + 1}: bad frequency in '$raw'")
             val gain = tokens[gainColumn].toDoubleOrNull() ?: throw IllegalArgumentException("Line ${n + 1}: bad gain in '$raw'")
@@ -86,12 +86,4 @@ object CurveImporter {
         require(f.size >= 2) { "Curve file needs at least 2 data lines" }
         return ImportedCurve(TabulatedCurve(name, f.toDoubleArray(), v.toDoubleArray(), "Imported curve file"), Format.TEXT_COLUMNS)
     }
-
-    /** Split on ; tab | (then a comma is a decimal comma) or else on comma/whitespace. */
-    private fun split(line: String): List<String> =
-        if (line.contains(';') || line.contains('\t') || line.contains('|')) {
-            line.split(Regex("[;\t|]+")).map { it.trim().replace(',', '.') }.filter { it.isNotEmpty() }
-        } else {
-            line.split(Regex("[,\\s]+")).filter { it.isNotEmpty() }
-        }
 }

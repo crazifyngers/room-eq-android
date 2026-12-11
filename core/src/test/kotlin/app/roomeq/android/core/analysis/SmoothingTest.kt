@@ -67,4 +67,8 @@ class SmoothingTest {
     }
 
     private fun DoubleArray.max() = this.maxOrNull()!!
+
+    @Test fun singlePointIsReturnedUnchanged() {
+        assertArrayEquals(doubleArrayOf(-3.5), VariableSmoothing.fixedOctave(doubleArrayOf(1000.0), doubleArrayOf(-3.5), 6.0), 0.0)
+    }
 }

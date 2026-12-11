@@ -30,4 +30,22 @@ class MicCalTest {
         val out = c.subtractFrom(doubleArrayOf(100.0, 1000.0), doubleArrayOf(10.0, 10.0))
         assertEquals(10.0, out[0], 1e-9); assertEquals(6.0, out[1], 1e-9)
     }
+
+    @Test fun decimalCommaWithTabOrSemicolon() {
+        val t = MicCal.parse("100,5\t-0,3\n200,5\t0,25\n")
+        assertArrayEquals(doubleArrayOf(100.5, 200.5), t.freqHz, 1e-12); assertArrayEquals(doubleArrayOf(-0.3, 0.25), t.db, 1e-12)
+        val s = MicCal.parse("100,5;-0,3\n200,5;0,25\n")
+        assertArrayEquals(doubleArrayOf(100.5, 200.5), s.freqHz, 1e-12); assertArrayEquals(doubleArrayOf(-0.3, 0.25), s.db, 1e-12)
+    }
+
+    @Test fun nonFiniteLinesAreSkipped() {
+        val c = MicCal.parse("100 1\nNaN 2\n150 NaN\nInfinity 3\n160 -Infinity\n200 2\n")
+        assertArrayEquals(doubleArrayOf(100.0, 200.0), c.freqHz, 0.0)
+    }
+
+    @Test fun unsortedInputIsSortedAndFirstDuplicateWins() {
+        val c = MicCal.parse("1000 3\n100 1\n500 2\n500 9\n")
+        assertArrayEquals(doubleArrayOf(100.0, 500.0, 1000.0), c.freqHz, 0.0)
+        assertArrayEquals(doubleArrayOf(1.0, 2.0, 3.0), c.db, 0.0)
+    }
 }

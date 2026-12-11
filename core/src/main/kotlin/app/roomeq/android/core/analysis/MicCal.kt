@@ -59,10 +59,10 @@ class MicCal(val freqHz: DoubleArray, val db: DoubleArray, val headerLines: List
                 if (line.isEmpty()) continue
                 val c = line[0]
                 if (!(c.isDigit() || c == '-' || c == '+' || c == '.')) { header.add(line); continue }
-                val tok = line.split(Regex("[\\s,;]+")).filter { it.isNotEmpty() }
+                val tok = splitNumberColumns(line)
                 val hz = tok.getOrNull(0)?.toDoubleOrNull()
                 val g = tok.getOrNull(1)?.toDoubleOrNull()
-                if (hz == null || g == null) { header.add(line); continue }
+                if (hz == null || g == null || !hz.isFinite() || !g.isFinite()) { header.add(line); continue }
                 if (hz <= 0.0) continue
                 f.add(hz); d.add(g)
             }
