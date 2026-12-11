@@ -343,9 +343,9 @@ object TimingReference {
     ): Aligned {
         val r = ratioOverride ?: clock?.ratio ?: 1.0
         val corrected = (clock != null || ratioOverride != null) && abs((r - 1.0) * 1e6) > correctAbovePpm
-        val hit = if (corrected) refine(rec, first, layout.reference, r) else first
+        val hit = if (corrected) refine(rec, first, layout.reference, r, layout.sampleRate.toDouble()) else first
         val start = hit.position + layout.segmentOffset * r
-        val seg = Resample.segment(rec, start, if (corrected) r else 1.0, layout.sweep.signal.size)
+        val seg = Resample.segment(rec, start, if (corrected) r else 1.0, layout.sweep.signal.size, Resample.cutoffFor(layout.sampleRate.toDouble()))
         return Aligned(seg, hit, clock, corrected, start)
     }
 
@@ -355,10 +355,10 @@ object TimingReference {
      * 4 samples at 100 ppm. Both references move by the same amount, so the spacing (and the ppm) is unaffected, but t=0 is not: so
      * the stretch around reference 1 is resampled to the speaker's clock and reference 1 is located there once more.
      */
-    private fun refine(rec: DoubleArray, first: ReferenceHit, ref: DoubleArray, ratio: Double): ReferenceHit {
+    private fun refine(rec: DoubleArray, first: ReferenceHit, ref: DoubleArray, ratio: Double, sampleRate: Double): ReferenceHit {
         val margin = 2_000
         val a = first.position - margin
-        val local = Resample.segment(rec, a, ratio, ref.size + 2 * margin)
+        val local = Resample.segment(rec, a, ratio, ref.size + 2 * margin, Resample.cutoffFor(sampleRate))
         val hit = detect(local, margin - 64, margin + 65, ref, 0.0, minScoreDb = Double.NEGATIVE_INFINITY, minCorr = 0.0) ?: return first
         return ReferenceHit(a + hit.position * ratio, first.scoreDb, hit.polarity, first.corr)
     }
@@ -410,9 +410,18 @@ object Resample {
     const val HALF = 32
     /** Cut-off as a fraction of the sample rate (11/24: 22 kHz at a 48 kHz capture); flat (well under 0.01 dB) to 20 kHz at that rate. */
     const val CUTOFF = 11.0 / 24.0
+    /** Cut-off in Hz that [cutoffFor] aims for: the passband stays flat to 20 kHz with this transition (checked at 44.1 kHz and above). */
+    private const val CUTOFF_HZ = 22_000.0
+    /** Highest cut-off fraction (just under Nyquist) so the window's transition still fits. */
+    private const val CUTOFF_MAX = 0.499
+
+    /** Cut-off fraction for a capture at [sampleRate]: [CUTOFF_HZ] (never lower than [CUTOFF]), so 20 kHz passes flat at 44.1 kHz too. */
+    fun cutoffFor(sampleRate: Double): Double = maxOf(CUTOFF, minOf(CUTOFF_MAX, CUTOFF_HZ / sampleRate))
     private const val BETA = 8.0
     private const val STEPS = 512
-    private val table: DoubleArray by lazy { DoubleArray(HALF * STEPS + 2) { j -> kernel(j.toDouble() / STEPS, HALF.toDouble(), CUTOFF) } }
+    private val tables = java.util.concurrent.ConcurrentHashMap<Double, DoubleArray>()
+    private fun tableFor(cutoff: Double): DoubleArray =
+        tables.getOrPut(cutoff) { DoubleArray(HALF * STEPS + 2) { j -> kernel(j.toDouble() / STEPS, HALF.toDouble(), cutoff) } }
 
     /** Kaiser-windowed sinc with [half] taps a side and cut-off [fc] (fraction of the sample rate), at offset [t] samples. */
     fun kernel(t: Double, half: Double, fc: Double): Double {
@@ -440,7 +449,7 @@ object Resample {
         return s
     }
 
-    private fun tap(t: Double): Double {
+    private fun tap(table: DoubleArray, t: Double): Double {
         val u = abs(t) * STEPS
         val j = u.toInt()
         if (j >= HALF * STEPS) return 0.0
@@ -449,10 +458,11 @@ object Resample {
     }
 
     /**
-     * out[k] = x(start + k * step) for k in 0 until [n], band-limited to [CUTOFF]; samples outside [x] are zero. With step = the
+     * out[k] = x(start + k * step) for k in 0 until [n], band-limited to [cutoff] (fraction of the sample rate, see [cutoffFor]); samples outside [x] are zero. With step = the
      * capture's clock ratio this undoes the clock offset; with step = 1 it is a pure (sub-sample) shift.
      */
-    fun segment(x: DoubleArray, start: Double, step: Double, n: Int): DoubleArray {
+    fun segment(x: DoubleArray, start: Double, step: Double, n: Int, cutoff: Double = CUTOFF): DoubleArray {
+        val table = tableFor(cutoff)
         val out = DoubleArray(n)
         for (k in 0 until n) {
             val t = start + k * step
@@ -460,7 +470,7 @@ object Resample {
             val frac = t - i0
             var s = 0.0
             val lo = max(-HALF + 1, -i0); val hi = min(HALF, x.size - 1 - i0)
-            for (o in lo..hi) s += x[i0 + o] * tap(frac - o)
+            for (o in lo..hi) s += x[i0 + o] * tap(table, frac - o)
             out[k] = s
         }
         return out

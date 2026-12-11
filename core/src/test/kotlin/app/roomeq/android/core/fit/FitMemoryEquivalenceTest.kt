@@ -38,6 +38,6 @@ class FitMemoryEquivalenceTest {
         val g = EqCurve.verificationGrid(bands, 48_000.0, 96)
         assertArrayEquals(g.sortedArray(), g)
         assertEquals(true, g.any { it == 123.4 } && g.any { it == 4321.0 })
-        assertEquals(LogGrid.create(5.0, 48_000.0 / 2 * 0.999, 96).size + 2, g.size)
+        assertEquals(LogGrid.create(EqCurve.CHECK_FMIN_HZ, 48_000.0 / 2 * 0.999, 96).size + 1 + 2, g.size) // log grid + DC + 2 centres
     }
 }

@@ -212,6 +212,18 @@ class TimingReferenceTest {
         assertTrue(err < 2e-3, "error $err (of amplitude 3)") // -63 dB re one tone
     }
 
+    @Test fun `resampler keeps 20 kHz flat at 44100 and 48000`() {
+        for (rate in listOf(44_100.0, 48_000.0)) {
+            val x = DoubleArray(8_000) { i -> sin(2 * PI * 20_000.0 * i / rate) }
+            for (frac in listOf(0.0, 0.37, 0.5)) {
+                val y = Resample.segment(x, 2_000 + frac, 1.0, 2_000, Resample.cutoffFor(rate))
+                val amp = sqrt(2 * y.sumOf { it * it } / y.size) // RMS: the sampled peaks of a 20 kHz tone depend on the phase
+                assertEquals(0.0, 20 * log10(amp), 0.2, "rate $rate frac $frac amplitude $amp")
+            }
+        }
+        assertEquals(Resample.CUTOFF, Resample.cutoffFor(48_000.0), 0.0)
+    }
+
     // ---------------------------------------------------------------- v0.3.5.5: the clock offset from two paths
     /**
      * A capture whose references meet different rooms: reference 1 is mostly a reflection ([refl1] at +[delay] samples), reference 2

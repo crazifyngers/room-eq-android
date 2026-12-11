@@ -72,6 +72,7 @@ object VariableSmoothing {
         val n = freqHz.size
         require(levelDb.size == n)
         if (n == 0) return DoubleArray(0)
+        if (n == 1) return doubleArrayOf(levelDb[0])
         val l2 = DoubleArray(n) { ln(freqHz[it]) / ln(2.0) }
         val p = DoubleArray(n) { 10.0.pow(levelDb[it] / 10.0) }
         val dl = DoubleArray(n) { i ->
