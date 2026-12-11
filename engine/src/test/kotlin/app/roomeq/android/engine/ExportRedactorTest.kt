@@ -24,7 +24,7 @@ class ExportRedactorTest {
     )
 
     private fun export(): String {
-        val ctx = SessionExport.Context("v0.3.7", "Pixel 9", "capture", null, "2.7.1", sweep, pink,
+        val ctx = SessionExport.Context("v0.3.7", "Example Phone", "capture", null, "2.7.1", sweep, pink,
             connectionEvents = listOf(events[0]), lastError = "12:00:07 ERROR GET $sweep failed",
             stimulusSha256 = mapOf("sweep.wav" to "a".repeat(64)))
         return SessionExport.build(ctx, SessionSettings("p1", "Living Room", BuiltInTargets.FLAT), null, null, emptyList(), null, events)
@@ -37,7 +37,7 @@ class ExportRedactorTest {
             assertFalse(txt.contains(bad), "leaked $bad")
         assertTrue(txt.contains(":41234") && txt.contains("sweep.wav"))
         val o = Json.parseToJsonElement(txt).jsonObject
-        assertEquals("Pixel 9", o["phone"]!!.jsonPrimitive.content)
+        assertEquals("Example Phone", o["phone"]!!.jsonPrimitive.content)
         assertEquals("2.7.1", o["ma_server"]!!.jsonPrimitive.content)
         assertEquals("a".repeat(64), o["stimuli"]!!.jsonObject["sha256"]!!.jsonObject["sweep.wav"]!!.jsonPrimitive.content)
     }
