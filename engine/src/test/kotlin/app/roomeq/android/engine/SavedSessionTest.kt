@@ -96,6 +96,39 @@ class SavedSessionTest {
         assertArrayEquals(a.smoothedDb, b.smoothedDb)
     }
 
+    // ------------------------------------------------------------ load validation
+
+    private fun sessionWithFit(dir: File): String {
+        val pos = positions(); val s = newSession(positions = pos)
+        val rec = SessionRecorder(FileSessionStore(dir), s)
+        rec.addFit(FitParams(flat, listOf(0, 1, 2)), SessionMath.fit(SessionMath.combine(pos, flat), flat, null))
+        return SessionFile.encode(s)
+    }
+
+    @Test fun `a session file with an unusable eq_rate_hz fails cleanly`() {
+        val text = SessionFile.encode(newSession())
+        val rx = Regex("\"eq_rate_hz\"\\s*:\\s*[^,}\\s]+")
+        assertTrue(rx.containsMatchIn(text))
+        for (bad in listOf("0", "-48000.0", "\"NaN\"", "1e9", "4000", "\"abc\"")) {
+            val e = assertThrows(SessionFileException::class.java, { SessionFile.decode(text.replace(rx, "\"eq_rate_hz\":$bad")) }, bad)
+            assertTrue(e.message!!.contains("eq_rate_hz"), "$bad: ${e.message}")
+        }
+        assertEquals(96_000.0, SessionFile.decode(text.replace(rx, "\"eq_rate_hz\":96000.0")).settings.eqRateHz)
+    }
+
+    @Test fun `a band that cannot be read fails cleanly with a message that names the band`(@TempDir dir: File) {
+        val text = sessionWithFit(dir)
+        assertTrue(Regex("\"gain\"\\s*:").containsMatchIn(text), "the fit has bands")
+        fun bad(what: String, t: String) {
+            val e = assertThrows(SessionFileException::class.java, { SessionFile.decode(t) }, what)
+            assertTrue(e.message!!.contains("Band"), "$what: ${e.message}")
+        }
+        bad("null gain", text.replace(Regex("\"gain\"\\s*:\\s*[^,}\\s]+"), "\"gain\":null"))
+        bad("unknown type", text.replace(Regex("\"type\"\\s*:\\s*\"(peak|low_shelf|high_shelf)\""), "\"type\":\"bogus\""))
+        bad("missing q", text.replace(Regex("\"q\"\\s*:\\s*[^,}\\s]+,?"), ""))
+        bad("above half the rate", text.replace(Regex("\"f\"\\s*:\\s*[0-9][^,}\\s]*"), "\"f\":30000.0"))
+    }
+
     // ------------------------------------------------------------ save, reload, re-fit
 
     @Test fun `a reloaded session re-fits with another curve exactly like a fresh fit of the same data`(@TempDir dir: File) {

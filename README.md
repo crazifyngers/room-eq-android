@@ -11,7 +11,7 @@ It is a personal-scale tool and not affiliated with Music Assistant or any micro
 - **Applies the microphone's calibration file** (REW/miniDSP style text file).
 - **Combines spots** into one room response: a main listening spot counts more, or the whole room counts equally.
 - **Fits** up to 20 parametric filters per side to a target curve (flat, Harman-style, B&K, Olive/Toole slope, a REW-style room curve, or an imported curve file), following REW's automatic-EQ rules. The sum of all filters never goes above 0 dB. Three fits are offered (most accurate; fewest filters with peaks within 1.0 dB or 1.5 dB) and a table shows filters against error.
-- **Applies** only this app's own `parametric_eq` filter in the speaker's Music Assistant DSP chain (other filters stay), reads the configuration back and checks it. **Undo** restores the previous configuration exactly. A protective high-pass can be added as a separate filter.
+- **Applies** only this app's own `parametric_eq` filter in the speaker's Music Assistant DSP chain (other filters stay), reads the configuration back and checks it. If the speaker's DSP is off, Apply also turns it on, after asking when that would switch other filters on. **Undo** restores the previous configuration exactly, and asks first when the DSP was changed after the Apply. A protective high-pass can be added as a separate filter.
 - **Stereo:** for a left/right pair it measures both sides together (Combined) or one side at a time (Individual) and writes a per-side correction.
 - **Follows the speaker's sample rate:** the test sounds are made at the rate Music Assistant reports for the speaker.
 - **Keeps sessions:** every measurement is saved on the phone and can be re-fitted, refined (measure again with the EQ on and adjust the filters), compared, exported as a JSON file (Download/RoomEQ) and as an APO/REW-style filter text, and deleted.
@@ -77,7 +77,7 @@ Without these variables the release build is signed with your local debug key (f
 | Module | Contents |
 | --- | --- |
 | `:core` | Pure Kotlin/JVM, no Android. All signal processing: sweep and noise generation, deconvolution, calibration files, averaging, smoothing, the usable-range and quality checks, target curves, the PEQ fitter and biquad maths. |
-| `:ma-client` | Pure Kotlin/JVM. Music Assistant websocket (TLS) client, `DspEditor`/`DspService` (edits only this app's filter, read-back check, undo snapshots), and a fake Music Assistant server for the tests. |
+| `:ma-client` | Pure Kotlin/JVM. Music Assistant websocket (TLS) client, `DspEditor`/`DspService` (edits only this app's filter and turns the DSP on if it was off, read-back check, undo snapshots), and a fake Music Assistant server for the tests. |
 | `:engine` | Pure Kotlin/JVM. The measurement session: stimuli, capture orchestration, spot and moving-mic measurement, combine, fit, apply, the session file format and export, and the https server for the test sounds. |
 | `:app` | The Android application `app.roomeq.android` (minSdk 26, target 35): screens, audio capture and playback, the Keystore-backed token store, the foreground service that serves the test sounds. |
 

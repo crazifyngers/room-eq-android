@@ -24,6 +24,7 @@ object SnapshotCodec {
     fun encode(snapshots: List<DspSnapshot>): String = JsonArray(snapshots.takeLast(MAX_PER_PLAYER).map { s ->
         buildJsonObject {
             put("label", s.label); put("t", s.takenAtMillis); put("config", s.config)
+            s.written?.let { put("w", it) }
             if (s.ownershipKnown) {
                 put("own", true)
                 s.fingerprint?.let { fp -> put("fp", buildJsonObject { put("i", fp.filterIndex); put("h", fp.hash) }) }
@@ -54,6 +55,7 @@ object SnapshotCodec {
                 fp,
                 ownershipKnown = own,
                 hpFingerprint = hp,
+                written = o["w"] as? JsonObject,
             )
         }
 }

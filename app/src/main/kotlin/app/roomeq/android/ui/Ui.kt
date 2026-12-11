@@ -234,9 +234,9 @@ class Ui(private val a: Activity, private val log: EventLog = EventLog()) {
      * Ask before replacing something that exists: Cancel is the filled default button (the expected answer), Overwrite is a plain
      * text button. Returns the dialog (screenshots and tests).
      */
-    fun confirmOverwrite(title: String, msg: String, ok: String = "Overwrite", onOk: () -> Unit): AlertDialog? {
+    fun confirmOverwrite(title: String, msg: String, ok: String = "Overwrite", cancel: String = "Cancel", onOk: () -> Unit): AlertDialog? {
         if (a.isFinishing || a.isDestroyed) return null
-        return dialog(title, listOf(textBlock(msg, pal.text)), ok, destructive = false, onOk = onOk, cancel = "Cancel", okPrimary = false)
+        return dialog(title, listOf(textBlock(msg, pal.text)), ok, destructive = false, onOk = onOk, cancel = cancel, okPrimary = false)
     }
 
     /**

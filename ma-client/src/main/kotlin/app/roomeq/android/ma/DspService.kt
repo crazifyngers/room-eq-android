@@ -1,5 +1,6 @@
 package app.roomeq.android.ma
 
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import java.util.concurrent.ConcurrentHashMap
 
@@ -20,7 +21,26 @@ data class DspSnapshot(
     val ownershipKnown: Boolean = false,
     /** v0.2.8: where this app's high-pass sat in [config] (key [DspEditor.hpKey]) and what it held; null: the config had none. */
     val hpFingerprint: OurFingerprint? = null,
+    /**
+     * The config this app last wrote under this entry (its edit as sent, kept as JSON and compared like [DspService]'s read-back check). Undo
+     * compares the live config with it to notice changes made by someone else after the write. Null for an entry saved without it: undo then
+     * does not check.
+     */
+    val written: JsonObject? = null,
 )
+
+/** What an Apply would do to the speaker's DSP switch ([DspService.planApply]). */
+class ApplyPlan(val dspWasOff: Boolean, val othersSwitchedOn: List<String>)
+
+/** What [DspService.undoChecked] did. */
+sealed class UndoResult {
+    /** The earlier config is back ([config] is what was saved; the live one when it already was that). */
+    class Restored(val config: JsonObject) : UndoResult()
+    /** No undo entry. */
+    object NothingToUndo : UndoResult()
+    /** The live config differs from what this app wrote: nothing was changed. [description] says in short what differs. */
+    class LiveChanged(val description: String, val label: String) : UndoResult()
+}
 
 interface SnapshotStore {
     fun push(s: DspSnapshot)
@@ -118,6 +138,19 @@ class DspService(
         return write(playerId, live, withRemoved(editor.withOursAndSetup(playerId, base, ours, hp, otherEq), live, gone), label)
     }
 
+    /**
+     * What [applyCorrection] / [applyCorrectionWithConditions] (with [conditions]: hp and other-EQ mode, else null) would do to the speaker's DSP switch now:
+     * [ApplyPlan.dspWasOff] when it is off (the write turns it on) and [ApplyPlan.othersSwitchedOn] the other filters that then start running.
+     * Read-only; the same edit the write would make.
+     */
+    fun planApply(playerId: String, ours: OurEq, conditions: Pair<HighPass?, OtherEqMode>? = null, remove: List<SwitchedOffFilter> = emptyList()): ApplyPlan {
+        conn.player(playerId).requireUngrouped()
+        val live = conn.getDsp(playerId)
+        val (base, _) = editor.withoutFilters(playerId, live, remove)
+        val edit = if (conditions == null) editor.withOurs(playerId, base, ours) else editor.withOursAndSetup(playerId, base, ours, conditions.first, conditions.second)
+        return ApplyPlan(edit.dspWasDisabled, editor.othersSwitchedOn(playerId, edit))
+    }
+
     /** What Apply would delete from the speaker now: the filters of [wanted] that are still there and still switched off. Read-only. */
     fun plannedRemoval(playerId: String, wanted: List<SwitchedOffFilter>): List<SwitchedOffFilter> =
         editor.withoutFilters(playerId, conn.getDsp(playerId), wanted).second
@@ -203,9 +236,42 @@ class DspService(
      * Restore the config that was live before the last write of ours. Returns the restored config, or null with nothing to undo.
      * When the live config already is that config nothing is saved (a save restarts playback) and the snapshot is just dropped.
      */
-    fun undo(playerId: String): JsonObject? {
-        val snap = snapshots.last(playerId) ?: return null
+    fun undo(playerId: String): JsonObject? = (undoChecked(playerId, force = true) as? UndoResult.Restored)?.config
+
+    /**
+     * [undo] that does not overwrite changes made after this app wrote: when the live config differs from the one the entry's write left
+     * ([DspSnapshot.written]) and [force] is false, nothing is saved and [UndoResult.LiveChanged] says so, for the caller to ask. [force] goes on.
+     */
+    fun undoChecked(playerId: String, force: Boolean = false): UndoResult {
+        val snap = snapshots.last(playerId) ?: return UndoResult.NothingToUndo
         val before = conn.getDsp(playerId)
+        if (!force && snap.written != null && !same(snap.config, before) && !same(snap.written, before)) {
+            val d = describeChange(snap.written, before)
+            onEvent("DSP: undo of \"${snap.label}\" not done: the live config changed after this app wrote it ($d)")
+            return UndoResult.LiveChanged(d, snap.label)
+        }
+        return UndoResult.Restored(undoNow(playerId, snap, before))
+    }
+
+    private fun describeChange(written: JsonObject, live: JsonObject): String {
+        val parts = ArrayList<String>()
+        val keys = (written.keys + live.keys).filter { it != "preset_id" && it != "filters" && !JsonCanon.equivalent(written[it], live[it]) }
+        if (keys.isNotEmpty()) parts += "settings changed: ${keys.joinToString(", ")}"
+        val wf = written["filters"] as? JsonArray; val lf = live["filters"] as? JsonArray
+        if (!JsonCanon.equivalent(wf, lf)) {
+            parts += if (wf != null && lf != null && wf.size != lf.size) "${lf.size} filters now, ${wf.size} when this app wrote" else "a filter was edited"
+        }
+        return parts.joinToString("; ").ifEmpty { "the config differs" }
+    }
+
+    /** Keeps the entry's record of the last write of this app current after a write that has no entry of its own (gain, comparison). */
+    private fun noteWritten(playerId: String, config: JsonObject) {
+        val last = snapshots.last(playerId) ?: return
+        if (last.written == null) return
+        snapshots.pop(playerId); snapshots.push(last.copy(written = config))
+    }
+
+    private fun undoNow(playerId: String, snap: DspSnapshot, before: JsonObject): JsonObject {
         if (same(snap.config, before)) {
             onEvent("DSP: the config already is the one from before \"${snap.label}\"; nothing to restore")
             snapshots.pop(playerId)
@@ -364,6 +430,7 @@ class DspService(
         onEvent("DSP: the comparison ended; ${if (same(live, target)) "the config already was the one from before it" else "the config from before it is restored"}")
         onEvent("DSP: " + editor.restoreOwnership(playerId, before, back))
         editor.settleGainOwnership(playerId, back)
+        noteWritten(playerId, back)
         return back
     }
 
@@ -399,6 +466,7 @@ class DspService(
         val back = conn.getDsp(playerId)
         verifySame(edit.updated, back, label)
         editor.commit(edit)
+        noteWritten(playerId, edit.updated)
         return back
     }
 
@@ -409,7 +477,7 @@ class DspService(
         editor.markPending(edit)
         // [live] was just searched for our filter by withOurs/withoutOurs (which also settled an earlier unconfirmed save): what is
         // recorded with the undo entry is the ownership that is valid for exactly this config
-        val snap = DspSnapshot(playerId, label, clock(), live, editor.ownedIn(playerId, live), ownershipKnown = true, hpFingerprint = editor.ownedHpIn(playerId, live))
+        val snap = DspSnapshot(playerId, label, clock(), live, editor.ownedIn(playerId, live), ownershipKnown = true, hpFingerprint = editor.ownedHpIn(playerId, live), written = edit.updated)
         snapshots.push(snap)
         try {
             val saved = saveChecked(playerId, edit.updated, live, label)

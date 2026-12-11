@@ -452,7 +452,7 @@ object SessionFile {
         s.dspDuring = o["dsp_during"] as? JsonObject
         s.ourIndexDuring = (o["our_index_during"] as? JsonPrimitive)?.intOrNull
         s.ourFilterSwitchedOff = (o["our_filter_switched_off"] as? JsonPrimitive)?.booleanOrNull == true
-        s.currentBands = (o["current_bands"] as? JsonArray)?.let { readBands(it) }
+        s.currentBands = (o["current_bands"] as? JsonArray)?.let { readBands(it, s.settings.eqRateHz) }
         (o["spl"] as? JsonObject)?.let { s.spl = SplRecord.fromJson(it) }
         (o["level_check"] as? JsonObject)?.let { l -> s.levelCheck = LevelCheck(l.dbl("noise_rms_dbfs"), l.dbl("peak_dbfs"), l.int("clipped"), l.int("rate"), l.strList("warnings")) }
         s.measureAnyway = o.str("measure_anyway"); s.streamLine = o.str("stream")
@@ -501,8 +501,8 @@ object SessionFile {
             s.curves += c; node(cj, c)
             for (pj in (cj["passes"] as? JsonArray)?.map { it.jsonObject } ?: emptyList()) {
                 val p = RefinePass(pj.str("id")!!, c.id, pj.long("at_ms"), pj["positions"]!!.jsonArray.map { readPosition(it.jsonObject) }.toMutableList(),
-                    readBands(pj["applied_bands"]!!.jsonArray), readConditions(pj["conditions"]!!.jsonObject),
-                    (pj["applied_right"] as? JsonArray)?.let { readBands(it) }, readGain(pj["applied_gain_db"] as? JsonObject))
+                    readBands(pj["applied_bands"]!!.jsonArray, c.settings.eqRateHz), readConditions(pj["conditions"]!!.jsonObject),
+                    (pj["applied_right"] as? JsonArray)?.let { readBands(it, c.settings.eqRateHz) }, readGain(pj["applied_gain_db"] as? JsonObject))
                 s.passes += p; node(pj, p)
             }
         }
@@ -534,17 +534,32 @@ object SessionFile {
     }
 
     /** v0.2.8: sorted low to high on load, so a session saved by an older build (fitter order) shows in the new order. */
-    private fun readBands(a: JsonArray) = a.map { e ->
-        val b = e.jsonObject
-        Band(BandType.entries.first { it.maName == b.str("type") }, b.dbl("f"), b.dbl("gain"), b.dbl("q"), b.bool("on"))
+    private fun readBands(a: JsonArray, rateHz: Double? = null) = a.mapIndexed { i, e ->
+        val b = e as? JsonObject ?: throw SessionFileException("Band ${i + 1} is not an object.")
+        val typeName = b.str("type") ?: throw SessionFileException("Band ${i + 1} has no \"type\".")
+        val type = BandType.entries.firstOrNull { it.maName == typeName } ?: throw SessionFileException("Band ${i + 1} has an unknown type \"$typeName\".")
+        fun num(k: String): Double {
+            val v = b[k] as? JsonPrimitive ?: throw SessionFileException("Band ${i + 1} (${type.maName}) has no \"$k\".")
+            val d = if (v is JsonNull) Double.NaN else v.doubleOrNull ?: throw SessionFileException("Band ${i + 1} (${type.maName}): \"$k\" is not a number.")
+            if (!d.isFinite()) throw SessionFileException("Band ${i + 1} (${type.maName}): \"$k\" is not a finite number.")
+            return d
+        }
+        val f = num("f"); val gain = num("gain"); val q = num("q")
+        val on = (b["on"] as? JsonPrimitive)?.booleanOrNull ?: throw SessionFileException("Band ${i + 1} (${type.maName}) has no \"on\" flag.")
+        if (rateHz != null && f >= rateHz / 2) throw SessionFileException("Band ${i + 1} (${type.maName}) is at ${f.toInt()}\u00A0Hz, at or above half the EQ rate (${rateHz.toInt()}\u00A0Hz).")
+        try { Band(type, f, gain, q, on) } catch (e: IllegalArgumentException) { throw SessionFileException("Band ${i + 1} (${type.maName}) is out of range: ${e.message}") }
     }.sortedByFrequency()
 
     fun readSettings(o: JsonObject): SessionSettings {
         val name = o.str("target")!!
         val text = o.str("target_import_text")
         // the rate the session's EQ model runs at: stored since 0.3.2; before that only inside the high-pass; else the labelled fallback
-        val eqRate = (o["eq_rate_hz"] as? JsonPrimitive)?.doubleOrNull
-            ?: ((o["highpass"] as? JsonObject)?.get("rate_hz") as? JsonPrimitive)?.doubleOrNull ?: LegacyRate.HZ
+        val rawRate = o["eq_rate_hz"] as? JsonPrimitive
+        val eqRate = if (rawRate != null && rawRate !is JsonNull) {
+            rawRate.doubleOrNull ?: throw SessionFileException("The session's eq_rate_hz (\"${rawRate.content}\") is not a number.")
+        } else ((o["highpass"] as? JsonObject)?.get("rate_hz") as? JsonPrimitive)?.doubleOrNull ?: LegacyRate.HZ
+        if (!eqRate.isFinite() || eqRate < 8000.0 || eqRate > 768000.0)
+            throw SessionFileException("The session's eq_rate_hz ($eqRate) is not a usable sample rate (8000 to 768000\u00A0Hz).")
         return SessionSettings(
             o.str("player_id")!!, o.str("speaker")!!, TargetResolver.resolve(name, text, eqRate), text,
             MeasureMode.valueOf(o.str("mode")!!), o.int("sweeps_per_spot"), o.dbl("moving_mic_s"),
@@ -678,17 +693,19 @@ object SessionFile {
     private fun JsonPrimitive.int() = intOrNull!!
 
     /** [passId]: the refine pass the fit sits under (the file stores the fit under its pass, not the id in its params). */
-    private fun readFit(o: JsonObject, passId: String? = null): StoredFit = StoredFit(
+    private fun readFit(o: JsonObject, passId: String? = null): StoredFit = readFit(o, passId, readSettings(o["settings"]!!.jsonObject))
+
+    private fun readFit(o: JsonObject, passId: String?, fitSettings: SessionSettings): StoredFit = StoredFit(
         o.str("id")!!, o.long("at_ms"), MeasureKind.valueOf(o.str("kind")!!),
-        FitParams(readSettings(o["settings"]!!.jsonObject), o["positions"]!!.jsonArray.map { it.jsonPrimitive.int() }, passId),
-        readBands(o["bands"]!!.jsonArray), readBands(o["previous_bands"]!!.jsonArray),
+        FitParams(fitSettings, o["positions"]!!.jsonArray.map { it.jsonPrimitive.int() }, passId),
+        readBands(o["bands"]!!.jsonArray, fitSettings.eqRateHz), readBands(o["previous_bands"]!!.jsonArray, fitSettings.eqRateHz),
         o.dbl("summed_eq_max_db"), o.dbl("fit_low_hz"), o.dbl("fit_high_hz"), o.dbl("rms"), o.dbl("max"), o.dbl("min"),
         o.strList("notes"), o.strList("warnings"), o.str("apo") ?: "", o.bool("calibrated"),
         (o.str("option") ?: "").let { SessionMath.normaliseOption(it) }, o.str("structure") ?: "", o.optDbl("weighted_rms") ?: Double.NaN,
         (o["table"] as? JsonArray)?.map { e ->
             val r = e.jsonObject
             SearchRow(r.str("structure") ?: "", r.int("n"), r.dbl("weighted_rms"), r.dbl("rms"), r.dbl("max"), r.dbl("min"), r.dbl("summed_max"),
-                (r["bands"] as? JsonArray)?.let { readBands(it) } ?: emptyList())
+                (r["bands"] as? JsonArray)?.let { readBands(it, fitSettings.eqRateHz) } ?: emptyList())
         } ?: emptyList(),
         // v0.2.7 writes "alternatives"; v0.2.4-v0.2.6 wrote one "alternative" (the Best fit)
         (o["alternatives"] as? JsonArray)?.map { readFit(it.jsonObject, passId) } ?: listOfNotNull((o["alternative"] as? JsonObject)?.let { readFit(it, passId) }),
