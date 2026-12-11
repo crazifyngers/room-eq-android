@@ -409,8 +409,18 @@ class HomeActivity : Activity() {
             "Restores the setup from before" to snap.label,
             "Saved" to FitText.dateTime(snap.takenAtMillis),
             "Active EQ bands then" to chainBands.toString(),
-        ), "If music is playing, Music Assistant restarts playback.", "Undo") {
-            ui.run("Undoing", { AppState.dspService().undo(p.playerId) }) { ui.status("Restored ${p.name}'s setup from before \"${snap.label}\".", Tone.OK); render(); readSpeaker() }
+        ), "If music is playing, Music Assistant restarts playback.", "Undo") { runUndo(p.playerId, p.name, snap.label, force = false) }
+    }
+
+    private fun runUndo(playerId: String, name: String, label: String, force: Boolean) {
+        ui.run("Undoing", { AppState.dspService().undoChecked(playerId, force) }) { res ->
+            when (res) {
+                is app.roomeq.android.ma.UndoResult.LiveChanged ->
+                    ui.confirmOverwrite("Undo?", "The speaker's DSP changed after this app applied its EQ. Undo will replace those later changes with the settings from before Apply.",
+                        ok = "Undo anyway", cancel = "Keep current settings") { runUndo(playerId, name, label, force = true) }
+                is app.roomeq.android.ma.UndoResult.NothingToUndo -> { ui.status("Nothing was restored: no undo entry was left for $name.", Tone.WARN); render() }
+                is app.roomeq.android.ma.UndoResult.Restored -> { ui.status("Restored $name's setup from before \"$label\".", Tone.OK); render(); readSpeaker() }
+            }
         }
     }
 
