@@ -111,28 +111,30 @@ class ExportAndDeleteUiTest {
     @Test fun `long-pressing a saved session asks first, in red, and deleting removes only that file`() {
         val a = Robolectric.buildActivity(SessionsActivity::class.java, Intent(RuntimeEnvironment.getApplication(), SessionsActivity::class.java).putExtra(HomeActivity.EXTRA_PREVIEW, true)).setup().get()
         val store = AppState.sessionStore
-        // two sessions on the phone
-        for (id in listOf("20261205-100000-p-0001", "20261205-110000-p-0002")) {
+        // two sessions on the phone (counted by id: AppState's store is shared with other tests in this JVM)
+        val ids = listOf("20261205-100000-p-0001", "20261205-110000-p-0002")
+        fun ours() = store.list().map { it.id }.filter { it in ids }
+        for (id in ids) {
             val s = app.roomeq.android.engine.SavedSession(id, 1L, 1L, "v0.3.1", 22, "player-1", "Speaker 1", "40", MeasureKind.RAW, SessionStatus.ENDED, app.roomeq.android.engine.SessionSettings("player-1", "Speaker 1"))
             store.save(s)
         }
-        assertEquals(2, store.list().size)
+        assertEquals(2, ours().size)
         a.showList(listOf(summary("20261205-100000-p-0001", "Speaker 1"), summary("20261205-110000-p-0002", "Speaker 2"))); settle()
         val card = find(a.window.decorView) { it.tag == "session-card-20261205-100000-p-0001" }!!
         assertTrue(card.performLongClick()); settle()
         val d = ShadowDialog.getLatestDialog() as AlertDialog
         assertTrue(text(d.window!!.decorView).contains("Delete this session?") && text(d.window!!.decorView).contains("This can't be undone") && text(d.window!!.decorView).contains("The speaker's EQ is not changed"))
         assertEquals("said once", 1, Regex("be undone").findAll(text(d.window!!.decorView)).count())
-        assertEquals("asking deletes nothing", 2, store.list().size)
+        assertEquals("asking deletes nothing", 2, ours().size)
         // Cancel keeps it
         val cancel = find(d.window!!.decorView) { it is TextView && it.text.toString() == "Cancel" }!!; cancel.performClick(); settle()
-        assertEquals(2, store.list().size)
+        assertEquals(2, ours().size)
         card.performLongClick(); settle()
         val d2 = ShadowDialog.getLatestDialog() as AlertDialog
         val del = find(d2.window!!.decorView) { it is TextView && it.text.toString() == "Delete" }!!
         assertNotNull(del.background); del.performClick()
-        repeat(100) { settle(); if (store.list().size == 1) return@repeat; Thread.sleep(20) }; settle()
-        assertEquals("only the long-pressed session is gone", listOf("20261205-110000-p-0002"), store.list().map { it.id })
+        repeat(100) { settle(); if (ours().size == 1) return@repeat; Thread.sleep(20) }; settle()
+        assertEquals("only the long-pressed session is gone", listOf("20261205-110000-p-0002"), ours())
     }
 
     private fun find(root: View, pred: (View) -> Boolean): View? {
