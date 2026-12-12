@@ -80,7 +80,7 @@ class CompareActivity : Activity() {
     private lateinit var input: SessionAudioInput
     private var playerId = ""
     private var speaker = ""
-    /** The confirmed volume of the session (0-100), or what the speaker reports when the screen opened without one. */
+    /** The volume the session screen last showed (0-100; not a value the user confirmed), or what the speaker reports when the screen opened without one. */
     private var volume: Double? = null
     private var hpHz: Double? = null
     private val log: EventLog get() = AppState.sessionLog ?: AppState.connLog
@@ -203,12 +203,15 @@ class CompareActivity : Activity() {
 
     private fun volumeText(): String = volume?.let { DisplayFmt.volume(Math.round(it).toString()) } ?: "the speaker's current volume"
 
+    /** The volume for the start dialog: blank when unknown (the start text then says "the speaker's current volume"). */
+    private fun startVolumeText(): String = volume?.let { DisplayFmt.volume(Math.round(it).toString()) } ?: ""
+
     /** The start dialog: what plays, that it is audible, and that Uncorrected is created when the set lacks it. [Start] is the filled button. */
     internal fun askMatch(auto: Boolean, reason: String? = null, then: (() -> Unit)? = null) {
         val st = hubState ?: run { loadHub { askMatch(auto, reason, then) }; return }
         if (!st.canMatch) { ui.toast(CompareText.APPLY_FIRST); return }
         val count = st.presets.size + if (st.willCreateUncorrected) 1 else 0
-        dialog = CompareDialogs.matchStart(ui, MatchStartInfo(speaker, count, volumeText(), st.willCreateUncorrected, auto, reason, st.repairsUncorrected),
+        dialog = CompareDialogs.matchStart(ui, MatchStartInfo(speaker, count, startVolumeText(), st.willCreateUncorrected, auto, reason, st.repairsUncorrected),
             onStart = { chooseMic(then) },
             onLater = { if (auto) ui.status("Needs re-match: the new curve is not level-matched yet.", Tone.WARN) })
     }

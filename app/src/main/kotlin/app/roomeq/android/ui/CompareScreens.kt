@@ -270,7 +270,7 @@ object CompareDialogs {
 
     /** "Stop the test?": Keep going is filled, Stop plain. */
     fun blindStop(ui: Ui, onStop: () -> Unit, onKeep: () -> Unit = {}): AlertDialog? =
-        ui.dialogOf("Stop the test?", listOf(ui.dialogText("The answers so far are kept in the session.")), "Stop", onStop, cancel = "Keep going", okPrimary = false, onCancel = onKeep)
+        ui.dialogOf("Stop the test?", listOf(ui.dialogText("The answers so far are kept on this phone with this speaker, and are added to its next saved session.")), "Stop", onStop, cancel = "Keep going", okPrimary = false, onCancel = onKeep)
 
     /** The level-match gain was found on and switched off: shown once. */
     fun safety(ui: Ui, message: String, onOk: () -> Unit = {}): AlertDialog? =

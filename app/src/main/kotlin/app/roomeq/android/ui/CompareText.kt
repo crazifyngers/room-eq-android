@@ -194,7 +194,7 @@ object CompareText {
 
     fun startText(i: MatchStartInfo): String = buildString {
         if (i.auto) append(i.reason?.let { "The set of ${i.speaker} changed (${it}), so the levels need to be matched again.\n\n" } ?: "The set of ${i.speaker} changed, so the levels need to be matched again.\n\n")
-        append("This plays pink noise on ${i.speaker} at the confirmed volume of ${i.volumeText}. It is audible, and every preset is measured with the microphone you pick next: keep the room quiet and the microphone at the listening spot.")
+        append("This plays pink noise on ${i.speaker} ${if (i.volumeText.isBlank()) "at the speaker's current volume" else "at the current volume, ${i.volumeText}"}. It is audible, and every preset is measured with the microphone you pick next: keep the room quiet and the microphone at the listening spot.")
         append("\n\nThe ${i.presetCount} presets of the set are played one after another, each more than once; this takes a few minutes.")
         if (i.createsUncorrected) append("\n\nThe set has no Uncorrected preset yet: it is created first from the speaker's current setup (this app's correction left out).")
         i.repairsUncorrected?.let { append("\n\n$it It is saved again first, with the correction left out.") }

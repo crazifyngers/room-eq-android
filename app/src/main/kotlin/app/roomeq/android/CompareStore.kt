@@ -5,6 +5,7 @@ import app.roomeq.android.engine.ComparisonRunRecord
 import app.roomeq.android.engine.KeyValuePort
 import app.roomeq.android.engine.LEVEL_MATCH_ATTEMPTS_KEPT
 import app.roomeq.android.engine.LevelMatchRecord
+import app.roomeq.android.engine.PendingCompareStore
 import app.roomeq.android.engine.SavedSession
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicReference
@@ -22,11 +23,33 @@ class PrefsKeyValue(private val p: SharedPreferences) : KeyValuePort {
 /**
  * Hands the records the Compare screen makes (level matches, A/B and blind runs) to the session screen of the same speaker, which owns the
  * session file: the session screen drains them when it is shown again ([SessionActivity.onResume]) and saves them in the session. A record
- * waits here (in memory) until a session of that speaker is open.
+ * waits here until a session of that speaker is open. Once [attach]ed to a [PendingCompareStore] the waiting records are also kept on disk
+ * (app-private, one file per speaker), so they survive the app being closed; without one (JVM tests) they live in memory only.
  */
 object CompareBridge {
     private val levelMatches = CopyOnWriteArrayList<LevelMatchRecord>()
     private val comparisons = CopyOnWriteArrayList<ComparisonRunRecord>()
+    private var store: PendingCompareStore? = null
+
+    /** The text of the last failed write to disk, or null; a failed write never stops a comparison (the record stays in memory). */
+    @Volatile var lastStoreError: String? = null
+        private set
+
+    /** Starts keeping records in [s] and loads what an earlier run left there (it joins anything already waiting in memory). */
+    @Synchronized fun attach(s: PendingCompareStore?) {
+        store = s
+        if (s == null) return
+        for ((pid, p) in runCatching { s.readAll() }.getOrDefault(emptyMap())) {
+            p.levelMatches.forEach { r -> if (levelMatches.none { it.playerId == pid && it.startedAtMs == r.startedAtMs }) levelMatches += r }
+            p.comparisons.forEach { r -> if (comparisons.none { it.playerId == pid && it.startedAtMs == r.startedAtMs && it.kind == r.kind }) comparisons += r }
+        }
+    }
+
+    private fun persist(playerId: String) {
+        val s = store ?: return
+        runCatching { s.write(playerId, levelMatches.filter { it.playerId == playerId }.sortedBy { it.startedAtMs }, comparisons.filter { it.playerId == playerId }) }
+            .onFailure { lastStoreError = it.message ?: it.javaClass.simpleName }.onSuccess { lastStoreError = null }
+    }
 
     /** Adds an attempt; the same attempt again (it began at the same moment, e.g. finished and then saved) replaces the earlier record. Newest ten per speaker. */
     @Synchronized fun add(r: LevelMatchRecord) {
@@ -35,11 +58,12 @@ object CompareBridge {
         levelMatches += r
         val mine = levelMatches.filter { it.playerId == r.playerId }.sortedBy { it.startedAtMs }
         mine.dropLast(LEVEL_MATCH_ATTEMPTS_KEPT).forEach { levelMatches.remove(it) }
+        persist(r.playerId)
     }
 
     /** The attempts of [playerId] no session holds yet, oldest first (for an export made before a session exists). */
     fun pendingFor(playerId: String): List<LevelMatchRecord> = levelMatches.filter { it.playerId == playerId }.sortedBy { it.startedAtMs }
-    fun add(r: ComparisonRunRecord) { comparisons += r }
+    @Synchronized fun add(r: ComparisonRunRecord) { comparisons += r; persist(r.playerId) }
     val pending: Int get() = levelMatches.size + comparisons.size
 
     /** Moves the waiting records of [s]'s speaker into it; true when it took any (the caller then saves the session). */
@@ -49,10 +73,16 @@ object CompareBridge {
         if (lm.isEmpty() && cmp.isEmpty()) return false
         lm.forEach { s.addLevelMatch(it) }; s.comparisons.addAll(cmp)
         levelMatches.removeAll(lm.toSet()); comparisons.removeAll(cmp.toSet())
+        persist(s.playerId)
         return true
     }
 
-    fun clear() { levelMatches.clear(); comparisons.clear() }
+    /** Forgets every waiting record, in memory and on disk. */
+    @Synchronized fun clear() {
+        val players = (levelMatches.map { it.playerId } + comparisons.map { it.playerId }).toSet()
+        levelMatches.clear(); comparisons.clear()
+        players.forEach { persist(it) }
+    }
 }
 
 /** The one-time notice that the level-match gain was found switched on and was switched off (see [app.roomeq.android.engine.LevelGainSafety]). */

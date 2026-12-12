@@ -87,6 +87,8 @@ object AppState {
         prefs = appCtx.getSharedPreferences("roomeq", Context.MODE_PRIVATE)
         secure = SecureStore(appCtx)
         kv = PrefsKeyValue(appCtx.getSharedPreferences("compare", Context.MODE_PRIVATE))
+        // level matches and A/B / blind runs started from Home wait on disk (app-private) until a session of that speaker takes them
+        CompareBridge.attach(app.roomeq.android.engine.PendingCompareStore(java.io.File(appCtx.filesDir, "pending-compare")))
         presetWatcher = app.roomeq.android.engine.PresetSetWatcher(kv)
         comparisonMarker = app.roomeq.android.engine.ComparisonMarker(kv)
         splCalibrations = app.roomeq.android.engine.SplCalibrationStore(kv)

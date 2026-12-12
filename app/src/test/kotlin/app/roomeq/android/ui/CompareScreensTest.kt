@@ -146,9 +146,16 @@ class CompareScreensTest {
         val (_, ui) = plainUi()
         val d = CompareDialogs.matchStart(ui, MatchStartInfo("Living Room", 3, "35\u00A0%", createsUncorrected = true), {}, {})!!; settle()
         val t = allText(d.window!!.decorView)
-        assertTrue(t, "pink noise" in t && "35\u00A0%" in t && "audible" in t && "no Uncorrected preset yet" in t)
+        assertTrue(t, "pink noise" in t && "at the current volume, 35\u00A0%" in t && "confirmed" !in t && "audible" in t && "no Uncorrected preset yet" in t)
         assertEquals("Start", d.getButton(AlertDialog.BUTTON_POSITIVE).text.toString())
         assertTrue(filled(d.getButton(AlertDialog.BUTTON_POSITIVE))); assertFalse(filled(d.getButton(AlertDialog.BUTTON_NEGATIVE)))
+    }
+
+    @Test fun `the start dialog without a known volume says the speaker's current volume`() {
+        val (_, ui) = plainUi()
+        val d = CompareDialogs.matchStart(ui, MatchStartInfo("Living Room", 3, "", createsUncorrected = false), {}, {})!!; settle()
+        val t = allText(d.window!!.decorView)
+        assertTrue(t, "at the speaker's current volume." in t && "confirmed" !in t)
     }
 
     @Test fun `the automatic re-match asks first with Start filled and Later plain`() {
@@ -190,7 +197,7 @@ class CompareScreensTest {
         val (_, ui) = plainUi(); var stopped = 0; var kept = 0
         val d = CompareDialogs.blindStop(ui, { stopped++ }, { kept++ })!!; settle()
         val t = allText(d.window!!.decorView)
-        assertTrue(t, "Stop the test?" in t && "The answers so far are kept in the session." in t)
+        assertTrue(t, "Stop the test?" in t && "The answers so far are kept on this phone with this speaker, and are added to its next saved session." in t && "in the session." !in t)
         assertTrue(filled(d.getButton(AlertDialog.BUTTON_NEGATIVE))); assertEquals("Keep going", d.getButton(AlertDialog.BUTTON_NEGATIVE).text.toString())
         assertFalse(filled(d.getButton(AlertDialog.BUTTON_POSITIVE))); assertEquals("Stop", d.getButton(AlertDialog.BUTTON_POSITIVE).text.toString())
         d.getButton(AlertDialog.BUTTON_NEGATIVE).performClick(); settle()
