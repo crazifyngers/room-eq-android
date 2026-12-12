@@ -51,6 +51,13 @@ object SessionFile {
     private val READABLE = setOf(FORMAT, V3_FORMAT, V2_FORMAT)
     const val OLD_FORMAT = "room-eq-session-1"
 
+    /**
+     * The key under which an export ([SessionExport.build], format [OLD_FORMAT]) carries the whole saved session: the [FORMAT] record as a nested
+     * object. Only exports made from a saved session have it. An export without it (every one made before this key existed) is the old
+     * low-resolution export and is refused with [OLD_FORMAT_MESSAGE].
+     */
+    const val EXPORT_RECORD_KEY = "session_record"
+
     /** Shown when an old "Copy session export" is imported: refused (it only has 1/12-octave curves, too coarse to fit). */
     const val OLD_FORMAT_MESSAGE =
         "This is an old room-eq-session-1 export. It holds only low-resolution (1/12-oct) curves, for viewing: it can't be re-fitted. " +
@@ -395,7 +402,8 @@ object SessionFile {
 
     /** Reads a session file or on-phone record. Refuses anything that is not [FORMAT]; the old export gets [OLD_FORMAT_MESSAGE]. */
     fun decode(text: String): SavedSession {
-        val o = try { json.parseToJsonElement(text).jsonObject } catch (e: Exception) { throw SessionFileException("This is not a session file (not valid JSON).") }
+        val parsed = try { json.parseToJsonElement(text).jsonObject } catch (e: Exception) { throw SessionFileException("This is not a session file (not valid JSON).") }
+        val o = recordOf(parsed)
         val fmt = o.str("format")
         when (fmt) {
             FORMAT, V3_FORMAT, V2_FORMAT -> {}
@@ -408,9 +416,13 @@ object SessionFile {
         }
     }
 
+    /** The session record inside an export that carries one ([EXPORT_RECORD_KEY]); anything else as it is. */
+    private fun recordOf(o: JsonObject): JsonObject =
+        if (o.str("format") == OLD_FORMAT) (o[EXPORT_RECORD_KEY] as? JsonObject) ?: o else o
+
     /** The list row of a session record without decoding its curves; null when the text is not a readable session. */
     fun summary(text: String): SessionSummary? = runCatching {
-        val o = json.parseToJsonElement(text).jsonObject
+        val o = recordOf(json.parseToJsonElement(text).jsonObject)
         if (o.str("format") !in READABLE) return null
         val sm = o["summary"]!!.jsonObject
         SessionSummary(

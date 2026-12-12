@@ -45,6 +45,25 @@ class ExportRedactor(private val sources: List<String>) {
         if (k in skipKeys) v else walk(v, k in fullKeys)
     })
 
+    /**
+     * Redacts a session record embedded in an export ([SessionFile.EXPORT_RECORD_KEY]). The record's packed curve data (base64 text, which can
+     * contain "/s/") is left exactly as it is, so the record still imports. Strings under the log, event and stream keys at any depth get the token rules too; keys
+     * in [skipKeys] at the top level are kept as they are.
+     */
+    fun record(e: JsonObject, skipKeys: Set<String>): JsonObject = JsonObject(e.mapValues { (k, v) ->
+        if (k in skipKeys) v else walkRecord(v, k, k in RECORD_FULL_KEYS)
+    })
+
+    private fun walkRecord(e: JsonElement, key: String, full: Boolean): JsonElement = when (e) {
+        is JsonPrimitive -> when {
+            !e.isString -> e
+            key in PACKED_KEYS && PACKED.matches(e.content) -> e
+            else -> JsonPrimitive(if (full) text(e.content) else addresses(e.content))
+        }
+        is JsonArray -> JsonArray(e.map { walkRecord(it, key, full) })
+        is JsonObject -> JsonObject(e.mapValues { (k, v) -> walkRecord(v, k, full || k in RECORD_FULL_KEYS) })
+    }
+
     private fun walk(e: JsonElement, full: Boolean): JsonElement = when (e) {
         is JsonPrimitive -> if (e.isString) JsonPrimitive(if (full) text(e.content) else addresses(e.content)) else e
         is JsonArray -> JsonArray(e.map { walk(it, full) })
@@ -52,6 +71,11 @@ class ExportRedactor(private val sources: List<String>) {
     }
 
     companion object {
+        /** Keys whose string value is packed doubles ([SessionFile.packDoubles]): base64, never an address. */
+        private val PACKED_KEYS = setOf("f", "fund", "snr", "repeat", "nf", "l", "freq_hz", "diff", "db", "harm", "noise")
+        private val PACKED = Regex("[A-Za-z0-9+/]*")
+        /** Keys inside a session record that hold log lines or event text (token rules apply to everything below them). */
+        private val RECORD_FULL_KEYS = setOf("log", "events", "stream", "measure_anyway", "detail")
         private val IPV4 = Regex("""(?<![\d.])(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)(?![\d])""")
         private val MA_LINE = Regex("""MA connecting to (\S+)""")
         private val PHONE_LINE = Regex("""(?:serving over https on|started the https server at) ((?:\d{1,3}\.){3}\d{1,3})\b""")

@@ -39,7 +39,7 @@ class SessionsActivity : Activity() {
         ui.btn("Import a session file") {
             startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).apply { addCategory(Intent.CATEGORY_OPENABLE); type = "*/*" }, REQ_IMPORT)
         }
-        ui.caption("Export a session from its screen to keep it across a reinstall or move it to another phone.")
+        ui.caption("Export a session from its screen, then import that file here to keep it across a reinstall or move it to another phone. The file holds the whole session (spots, curves, fits and what was applied). On another phone, also enter the Music Assistant address and token again: they are not in the file.")
         listBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         ui.within(ui.col) { ui.add(listBox, top = 0) }
         ui.show()

@@ -2,6 +2,7 @@ package app.roomeq.android.engine
 
 import app.roomeq.android.core.fit.Band
 import app.roomeq.android.core.fit.sortedByFrequency
+import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
@@ -183,14 +184,19 @@ object SessionExport {
             put("serving_log", strs(events.filter { SERVING_LINE.containsMatchIn(it) }))
             put("measurement_record", measurementRecord(ctx, session, events))
             put("events", strs(events))
+            // v0.4 (additive): the whole saved session (the room-eq-session-4 record), so this file imports again as the full session
+            session?.let { put(SessionFile.EXPORT_RECORD_KEY, Json.parseToJsonElement(SessionFile.encode(it))) }
         }
         // addresses, the MA host and the test-sound token never leave the phone in a shared export
-        val red = ExportRedactor(ctx.connectionEvents + events + listOfNotNull(ctx.lastError, ctx.stimulusSweepUrl, ctx.stimulusPinkUrl, ctx.stimulusSweepM6Url.ifEmpty { null }))
+        val red = ExportRedactor(ctx.connectionEvents + events + listOfNotNull(ctx.lastError, ctx.stimulusSweepUrl, ctx.stimulusPinkUrl, ctx.stimulusSweepM6Url.ifEmpty { null }) + (session?.log ?: emptyList()))
         val fullKeys = setOf("connection", "serving_log", "measurement_record", "events", "last_error")
         val stim = o["stimuli"] as? JsonObject
-        val safe = red.json(o, fullKeys, skipKeys = setOf("phone", "ma_server", "app", "stimuli"))
+        val record = o[SessionFile.EXPORT_RECORD_KEY] as? JsonObject
+        val safe = red.json(o, fullKeys, skipKeys = setOf("phone", "ma_server", "app", "stimuli", SessionFile.EXPORT_RECORD_KEY))
         val safeStim = stim?.let { st -> JsonObject(st.mapValues { (k, v) -> if (k in setOf("sweep", "pink", "sweep_m6db") && v is JsonPrimitive && v.isString) JsonPrimitive(red.text(v.content)) else v }) }
-        return JsonObject(safe + listOfNotNull(safeStim?.let { "stimuli" to it })).toString()
+        // the embedded record: addresses, the MA host and the token path leave its log and events like everything else; its packed curve data is not touched
+        val safeRecord = record?.let { red.record(it, skipKeys = setOf("phone", "ma_server", "app")) }
+        return JsonObject(safe + listOfNotNull(safeStim?.let { "stimuli" to it }, safeRecord?.let { SessionFile.EXPORT_RECORD_KEY to it })).toString()
     }
 
     /** v0.4: the `comparison` section: the file's records plus the plain-words lines of each level match and run. */

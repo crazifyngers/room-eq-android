@@ -414,9 +414,12 @@ class Ui(private val a: Activity, private val log: EventLog = EventLog()) {
         return d
     }
 
-    fun copy(label: String, text: String) {
+    /** Copies [text] to the clipboard; false (with a toast) when Android refuses it, which a session export holding every curve can do (the clipboard is limited to about 1 MB). */
+    fun copy(label: String, text: String): Boolean = try {
         (a.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText(label, text))
-        toast("$label copied.")
+        toast("$label copied."); true
+    } catch (e: Exception) {
+        toast("$label is too large to copy."); false
     }
 
     fun shutdown() = worker.shutdownNow()

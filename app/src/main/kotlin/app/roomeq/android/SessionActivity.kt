@@ -2080,11 +2080,12 @@ class SessionActivity : Activity() {
         val txt = exportText() ?: return
         val name = app.roomeq.android.engine.ExportNaming.fileName(speaker, System.currentTimeMillis())
         val saved = runCatching { ExportSaver.saveToDownloads(this, name, txt) }.onFailure { log.error("Saving the export to Downloads", it) }.getOrNull()
-        ui.copy("Session export", txt)
+        val copied = ui.copy("Session export", txt)
         if (saved != null) {
             log.add("session export saved: ${saved.path}")
-            ui.status(saved.message(txt.length), Tone.OK)
-        } else ui.status("Session export copied (${txt.length} characters). It could NOT be saved to Downloads: use Export to... and pick a folder.", Tone.WARN)
+            ui.status(saved.message(if (copied) txt.length else null) + if (copied) "" else " It is too large for the clipboard, so it was not copied.", Tone.OK)
+        } else if (copied) ui.status("Session export copied (${txt.length} characters). It could NOT be saved to Downloads: use Export to... and pick a folder.", Tone.WARN)
+        else ui.status("The session export could NOT be saved to Downloads and is too large to copy: use Export to... and pick a folder.", Tone.ERROR)
     }
 
     private var pendingExport: String? = null
