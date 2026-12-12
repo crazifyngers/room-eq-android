@@ -101,7 +101,9 @@ class SessionScreensTest {
         assertTrue(str("calibration"), str("calibration").startsWith("calibration.txt"))
         assertTrue(str("stream_text").startsWith("Stream check: OK"))
         val ev = (o["events"] as kotlinx.serialization.json.JsonArray).map { (it as kotlinx.serialization.json.JsonPrimitive).content }
-        assertEquals(stored, ev.take(stored.size))
+        // the export redacts addresses: the phone's own address becomes <phone>
+        assertEquals(stored.map { it.replace("192.0.2.10", "<phone>") }, ev.take(stored.size))
+        assertTrue(ev.none { it.contains("192.0.2.10") })
         assertEquals(app.roomeq.android.engine.REOPENED_MARKER, ev[stored.size])
         assertTrue(ev.last().contains("session export requested"))
         assertEquals(2, (o["serving_log"] as kotlinx.serialization.json.JsonArray).size)
