@@ -18,7 +18,7 @@ class MicCal(val freqHz: DoubleArray, val db: DoubleArray, val headerLines: List
         require(freqHz[0] > 0)
     }
 
-    /** The mic's serial number from the header ("SERNO: 8001234" with or without spaces or a colon); null when the file has none. */
+    /** The mic's serial number from the header ("SERNO: 1234" with or without spaces or a colon); null when the file has none. */
     val serial: String? get() = serialOf(headerLines)
 
     val minHz: Double get() = freqHz.first()

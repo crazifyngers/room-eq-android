@@ -13,8 +13,8 @@ class SplTest {
 
     @Test fun `the Sens Factor and the serial are read with and without spaces`() {
         for ((h, sens, ser) in listOf(
-            Triple("\"Sens Factor =-25.014dB, SERNO: 7001234\"", -25.014, "7001234"),
-            Triple("\"Sens Factor = -25.014 dB, SERNO:7001234\"", -25.014, "7001234"),
+            Triple("\"Sens Factor =-25.014dB, SERNO: 1234\"", -25.014, "1234"),
+            Triple("\"Sens Factor = -25.014 dB, SERNO:1234\"", -25.014, "1234"),
             Triple("Sens Factor=-25.014dB,SERNO 7001234", -25.014, "7001234"),
             Triple("\"Sens Factor =+3.5dB, SERNO= ab-12\"", 3.5, "ab-12"),
         )) {
