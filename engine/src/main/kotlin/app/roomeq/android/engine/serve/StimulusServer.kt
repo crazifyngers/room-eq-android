@@ -48,7 +48,7 @@ class StimulusServer(
     init { require(PrivateNet.isRfc1918(bind)) { "The test-sound server only listens on private addresses (got a public one)." } }
 
     /** Unguessable path part of this instance. */
-    val token: String = ByteArray(16).also { SecureRandom().nextBytes(it) }.joinToString("") { "%02x".format(it) }
+    val token: String = ByteArray(StimulusToken.BYTES).also { SecureRandom().nextBytes(it) }.joinToString("") { "%02x".format(it) }
 
     @Volatile private var server: java.net.ServerSocket? = null
     @Volatile private var running = false
