@@ -411,13 +411,13 @@ class StreamCheckTest {
     @Test fun theQuestionNamesTheSpeakerWhatWouldBeMissingAndWhyItCouldNotBeSeen() {
         val raw = StreamCheck.unconfirmedMessage("Living Room", 2, MeasureKind.RAW, null)
         assertEquals(
-            "Music Assistant didn't report how it processed the test sound, so I can't confirm Living Room's EQ was applied. " +
+            "Music Assistant didn't report how it processed the test sound, so I can't confirm Living Room's fit was applied. " +
                 "When Music Assistant cannot build a speaker's DSP plan it plays without any DSP and says nothing (its log may show a DSP error), " +
                 "and a raw measurement would then be of Living Room without its own filters (2 enabled filters would be missing). Nothing was measured.",
             raw,
         )
         val refine = StreamCheck.unconfirmedMessage("Living Room", 1, MeasureKind.REFINE, "could not read the queue: MaCommandException: queue broke")
-        assertTrue(refine.startsWith("Music Assistant didn't report how it processed the test sound, so I can't confirm Living Room's EQ was applied (could not read the queue: MaCommandException: queue broke). "), refine)
+        assertTrue(refine.startsWith("Music Assistant didn't report how it processed the test sound, so I can't confirm Living Room's fit was applied (could not read the queue: MaCommandException: queue broke). "), refine)
         assertTrue(refine.contains("a refine measurement would then be of Living Room without this app's fit (1 enabled filter would be missing)"), refine)
     }
 }
