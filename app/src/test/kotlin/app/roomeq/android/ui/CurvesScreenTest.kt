@@ -44,6 +44,7 @@ class CurvesScreenTest {
     @Test @Config(qualifiers = "w412dp-h915dp-night-420dpi") fun dark() = shots("dark")
     @Test @Config(qualifiers = "w412dp-h915dp-notnight-420dpi") fun taps() = tapTests()
     @Test @Config(qualifiers = "w412dp-h915dp-notnight-420dpi") fun `the fit graph shows the target and the goal band`() = targetAndGoal()
+    @Test @Config(qualifiers = "w412dp-h915dp-notnight-420dpi") fun `Left and Right curve screens of a pair share one level range and a mono curve does not`() = rangeCases()
 
     // ------------------------------------------------------------------------------------------------------------ fixtures
 
@@ -187,6 +188,18 @@ class CurvesScreenTest {
         r = rig(); r.screen.bind(state(w, canUndo = false, reenable = false), actions(r.log)); r.screen.openNode("curve-2")
         sheetShot(r, r.screen.menuSheet("curve-2"), "menu-minimal", tag)
         sheetShot(r, r.screen.countsSheet("curve-2"), "counts", tag)
+        pairShots(tag)
+    }
+
+    /** Curve detail of an Individual pair: the Left and the Right chart on one level range, and the Compare-curves sheet with every curve in its own colour. */
+    private fun pairShots(tag: String) {
+        val (ss, so) = Fake031.stereoSession()
+        val left = so["fit-1"]!!; val right = so["fit-1:R"]!!
+        var r = rig(); r.screen.bind(CurvesState(ss, "Living Room", outcome = { left }, outcomeRight = { right }, highPassNote = "30 Hz high-pass"), actions(r.log)); r.screen.openNode("curve-1")
+        shot(r, "pair-left", tag)
+        r.screen.side = app.roomeq.android.engine.Side.R; r.screen.openNode("curve-1"); shot(r, "pair-right", tag)
+        val w = world(); r = rig(); r.screen.bind(state(w), actions(r.log)); r.screen.openNode("curve-2")
+        sheetShot(r, r.screen.compareSheet(), "compare-colours", tag)
     }
 
     // ------------------------------------------------------------------------------------------------------------ taps
@@ -206,6 +219,26 @@ class CurvesScreenTest {
     private fun chartOf(r: Rig): CurveView = ShotKit.tagged(r.shell.root, "chart") as CurveView
 
     /** The chart of a fitted curve carries the dashed target series and the goal band around it, from the outcome's own numbers. */
+    private fun rangeCases() {
+        val (ss, so) = Fake031.stereoSession()
+        val left = so["fit-1"]!!; val right = so["fit-1:R"]!!
+        fun lines(o: FitOutcome) = listOf(ChartRange.Line(o.freqHz, o.smoothedDb), ChartRange.Line(o.freqHz, o.predictedDb), ChartRange.Line(o.freqHz, o.targetDb))
+        fun band(o: FitOutcome) = ChartRange.Band(o.freqHz, o.targetDb, o.flatnessDb)
+        var r = rig(); r.screen.bind(CurvesState(ss, "Living Room", outcome = { left }, outcomeRight = { right }, highPassNote = "30 Hz high-pass"), actions(r.log)); r.screen.openNode("curve-1")
+        val l = chartOf(r).yRange; r.screen.side = app.roomeq.android.engine.Side.R; r.screen.openNode("curve-1"); val rr = chartOf(r).yRange
+        assertNotNull("the Left chart has a given range", l); assertEquals("Left and Right share one range", l, rr)
+        // it holds every point of both sides (trace, prediction, target and the goal band's edges)
+        for (o in listOf(left, right)) {
+            for (ln in lines(o)) for (i in ln.f.indices) if (ln.f[i] in 20.0..20000.0 && ln.db[i].isFinite() && ln.db[i] > -150) assertTrue("${ln.db[i]} in $l", l!!.contains(ln.db[i]))
+            val b = band(o); for (i in b.f.indices) if (b.f[i] in 20.0..20000.0) { assertTrue(l!!.contains(b.centerDb[i] + b.halfWidthDb)); assertTrue(l.contains(b.centerDb[i] - b.halfWidthDb)) }
+        }
+        // and it is the union of the two sides' own ranges
+        assertEquals(ChartRange.shared(ChartRange.auto(lines(left), listOf(band(left))), ChartRange.auto(lines(right), listOf(band(right)))), l)
+        // a mono curve keeps its own auto range
+        val w = world(); r = rig(); r.screen.bind(state(w), actions(r.log)); r.screen.openNode("curve-2")
+        assertNull("a mono chart fits its own data", chartOf(r).yRange)
+    }
+
     private fun assertTargetAndGoal(cv: CurveView, o: FitOutcome, who: String = "") {
         val g = cv.goal
         assertNotNull("goal band", g)

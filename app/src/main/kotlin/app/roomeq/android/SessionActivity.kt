@@ -93,6 +93,8 @@ import app.roomeq.android.ui.ApplyFacts
 import app.roomeq.android.ui.CompareBack
 import app.roomeq.android.ui.BarItem
 import app.roomeq.android.ui.Callouts
+import app.roomeq.android.ui.ChartRange
+import app.roomeq.android.ui.SideRange
 import app.roomeq.android.ui.CurvesActions
 import app.roomeq.android.ui.CurvesScreen
 import app.roomeq.android.ui.CurvesState
@@ -732,7 +734,22 @@ class SessionActivity : Activity() {
             val (f, db) = when { c != null -> c.freqHz to c.levelDb; one != null -> one.response.freqHz to one.response.levelDb; else -> return@mapNotNull null }
             app.roomeq.android.ui.CurveView.Series(sd.word, f, SessionMath.smoother.smooth(f, db), ui.pal.side(sd), 2.5f)
         }
-        return ResultsState(ps, st, SessionMath.rangeHz(cal), speaker, combinedOf(side), null, comp, choice, streamNotes() + splNotes(), sideChips = true, sideSel = resultsSide, topNotes = top + driftTop(), both = both, sideName = side.word, spl = splScale())
+        return ResultsState(ps, st, SessionMath.rangeHz(cal), speaker, combinedOf(side), null, comp, choice, streamNotes() + splNotes(), sideChips = true, sideSel = resultsSide, topNotes = top + driftTop(), both = both,
+            sideRange = sideRange(s, ::combinedOf), sideName = side.word, spl = splScale())
+    }
+
+    private var sideRangeCache: Pair<List<Int>, ChartRange.Range>? = null
+
+    /**
+     * The level axis of the Left, Right and Both charts: it holds every spot (smoothed), every spot's noise floor and each side's combined
+     * response of BOTH sides, so switching the side chip never changes the scale and the two sides are compared by eye. Kept until a spot is added or replaced.
+     */
+    private fun sideRange(s: SavedSession, combinedOf: (Side) -> CombineResult?): ChartRange.Range? {
+        val key = Side.entries.flatMap { sd -> s.positionsOf(sd).map { System.identityHashCode(it) } + listOf(-1) }
+        sideRangeCache?.takeIf { it.first == key }?.let { return it.second }
+        val r = SideRange.of(Side.entries.flatMap { s.positionsOf(it) }, Side.entries.map { combinedOf(it) }) ?: return null
+        sideRangeCache = key to r
+        return r
     }
 
     // ---------------------------------------------------------------- the speaker (read, volume, other EQ)

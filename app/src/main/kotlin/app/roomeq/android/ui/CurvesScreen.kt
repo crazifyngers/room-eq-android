@@ -372,7 +372,7 @@ class CurvesScreen(internal val a: Activity, internal val ui: Ui, internal val s
             spotCounts(id).getOrNull(if (pair && side == Side.R) 1 else 0)?.takeIf { it < FEW_SPOTS }?.let {
                 ui.add(Callouts.callout(a, pal, Tone.WARN, FEW_SPOTS_WARNING, plain = true).apply { tag = "few-spots-warning"; setTextIsSelectable(false) }, top = 10)
             }
-            chart(o, if (pair) side else null, curve.id)
+            chart(o, if (pair) side else null, curve.id, if (pair) sharedRange(id) else null)
             filterTable(o)
             summary(id, pair)
         }
@@ -500,9 +500,23 @@ class CurvesScreen(internal val a: Activity, internal val ui: Ui, internal val s
     /** The colour of a curve on every chart: its slot (from its id, stable across deletes) in [Pal.curve]. */
     internal fun curveColor(curveId: String): Int = pal.curve(CurveSlots.slot(curveId, session.curves.indexOfFirst { it.id == curveId }.coerceAtLeast(0)))
 
-    private fun chart(o: FitOutcome, side: Side?, curveId: String) {
+    /** The level range of one outcome's chart (measured, predicted, target and the goal band), as [chart] draws it. */
+    internal fun rangeOf(o: FitOutcome): ChartRange.Range = ChartRange.auto(
+        listOf(ChartRange.Line(o.freqHz, o.smoothedDb), ChartRange.Line(o.freqHz, o.predictedDb), ChartRange.Line(o.freqHz, o.targetDb)),
+        listOf(ChartRange.Band(o.freqHz, o.targetDb, o.flatnessDb)),
+    )
+
+    /** One level range for the Left and the Right chart of a pair, so the two sides are compared on the same scale; null when a side is not loaded yet. */
+    internal fun sharedRange(id: String): ChartRange.Range? {
+        val l = outcomeOf(id, Side.L)?.second ?: return null
+        val r = outcomeOf(id, Side.R)?.second ?: return null
+        return ChartRange.shared(rangeOf(l), rangeOf(r))
+    }
+
+    private fun chart(o: FitOutcome, side: Side?, curveId: String, range: ChartRange.Range? = null) {
         val g = ui.graph()
         g.tag = "chart"
+        g.yRange = range
         val range = if (o.fitLowHz.isFinite() && o.fitHighHz.isFinite()) o.fitLowHz to o.fitHighHz else null
         val who = side?.let { "${it.word}: " } ?: ""
         g.series = listOf(

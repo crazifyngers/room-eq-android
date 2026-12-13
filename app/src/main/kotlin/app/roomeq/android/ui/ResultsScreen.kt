@@ -63,6 +63,8 @@ class ResultsState(
     val topNotes: List<Triple<Tone, String, String>> = emptyList(),
     /** v0.3.1, Both: the left and right averaged responses, overlaid on the Response chart. */
     val both: List<CurveView.Series> = emptyList(),
+    /** v0.3.1, Individual: the level axis that holds both sides' responses (every spot, noise floor and combined line of each), so Left, Right and Both are drawn on one scale. Null: each chart fits its own data. */
+    val sideRange: ChartRange.Range? = null,
     /** v0.3.1, Individual: "Left" / "Right", named in the chart captions. */
     val sideName: String? = null,
     /** v0.3.7: how to turn dBFS into dB SPL (an estimate from the mic file's Sens Factor, or a meter calibration); null: dBFS only. */
@@ -163,7 +165,7 @@ class ResultsScreen(private val a: Activity, private val ui: Ui) {
         if (s.topNotes.isNotEmpty() && (tab == 0 || tab == 1)) { val c = ui.rowCard(); s.topNotes.forEachIndexed { k, (t, title, line) -> c.finding(t, title, line, tag = "top-note-$k") } }
         if (s.sideChips && s.sideSel == 2) {
             if (tab == 0) {
-                val g = ui.graph(); g.series = s.both; g.emptyText = "Measure a spot to see its response."
+                val g = ui.graph(); g.series = s.both; g.yRange = s.sideRange?.let { ChartRange.shared(it, ChartRange.of(s.both)) }; g.emptyText = "Measure a spot to see its response."
                 ui.caption("Left and right, each the average of its spots. Choose Left or Right for the spots, the noise and the usable range.")
             } else ui.caption("Choose Left or Right to see that side's ${tabNames[tab].lowercase()}.")
             return
@@ -265,6 +267,7 @@ class ResultsScreen(private val a: Activity, private val ui: Ui) {
         }
         if (whole && s.positions.size > 1) s.combined?.let { c -> series += CurveView.Series("Combined", c.freqHz, SessionMath.smoother.smooth(c.freqHz, c.levelDb), pal.ink, 3.5f) }
         g.series = series
+        g.yRange = s.sideRange?.let { ChartRange.shared(it, ChartRange.of(series)) }   // Individual: the same level axis as the other side and as Both
         g.extraKeys = if (anyNoiseFloor) listOf(CurveView.Key("Noise floor", pal.text2, dashed = true)) else emptyList()
         judged(ix)?.let { (lo, hi) -> g.fitRange = lo to hi; g.rangeLabels = "Speaker's usable range" to "Below the low-end roll-off (not judged)" }
         // low SNR: the combined response's skipped points, or the spot's own

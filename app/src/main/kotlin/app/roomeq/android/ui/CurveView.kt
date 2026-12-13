@@ -8,10 +8,8 @@ import android.graphics.Path
 import android.graphics.Typeface
 import android.view.View
 import kotlin.math.ceil
-import kotlin.math.floor
 import kotlin.math.ln
 import kotlin.math.max
-import kotlin.math.min
 
 /**
  * Frequency-response graph (v0.2.6): a title, a log frequency axis 20 Hz-20 kHz with gridlines at 20, 50, 100, 200, 500, 1k, 2k, 5k,
@@ -52,6 +50,9 @@ class CurveView(ctx: Context) : View(ctx) {
     var emptyText: String = "No data yet."
     /** Top of the level axis (dB): set it to 0 for an EQ-gain chart so 0 dB is the top line and the curve hangs below it. Null = fit the data. */
     var yMax: Double? = null
+        set(v) { field = v; invalidate() }
+    /** A level axis given by the caller (e.g. one range shared by the Left and Right charts, see [ChartRange.shared]); null = fit this chart's own data. Wins over [yMax]. */
+    var yRange: ChartRange.Range? = null
         set(v) { field = v; invalidate() }
     /** False draws no legend (when several graphs share one legend, shown under the first). */
     var showLegend: Boolean = true
@@ -124,21 +125,10 @@ class CurveView(ctx: Context) : View(ctx) {
         if (title.isNotEmpty()) c.drawText(title, 0f, px(18f), titleP)
         c.drawRect(left, top, left + w, top + h, bgP)
 
-        var lo = Double.MAX_VALUE; var hi = -Double.MAX_VALUE
-        for (s in series) for (i in s.f.indices) if (s.f[i] in fMin..fMax && s.db[i] > -150 && s.db[i].isFinite()) { lo = min(lo, s.db[i]); hi = max(hi, s.db[i]) }
-        goal?.let { g -> for (i in g.f.indices) if (g.f[i] in fMin..fMax && g.centerDb[i].isFinite()) { lo = min(lo, g.centerDb[i] - g.halfWidthDb); hi = max(hi, g.centerDb[i] + g.halfWidthDb) } }
-        val empty = lo > hi
-        if (empty) { lo = -30.0; hi = 10.0 }
-        lo = floor(lo / 5) * 5 - 5; hi = ceil(hi / 5) * 5 + 5
-        if (hi - lo < 20) hi = lo + 20
-        val step = if (hi - lo > 40) 10.0 else 5.0
-        if (step == 10.0) { lo = floor(lo / 10) * 10; hi = ceil(hi / 10) * 10 }
-        yMax?.let { m ->
-            if (empty) lo = -20.0
-            hi = m
-            if (hi - lo < 10) lo = hi - 10
-            lo = floor(lo / 5) * 5
-        }
+        val own = ChartRange.of(series, goal, yMax)
+        val empty = own.empty
+        val range = yRange ?: own
+        val lo = range.lo; val hi = range.hi; val step = range.step
         fun x(f: Double) = left + (w * ln(f / fMin) / ln(fMax / fMin)).toFloat()
         fun y(v: Double) = top + (h * (hi - v) / (hi - lo)).toFloat()
 
