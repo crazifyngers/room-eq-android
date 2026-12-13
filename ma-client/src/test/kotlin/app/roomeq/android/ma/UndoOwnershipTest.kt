@@ -166,6 +166,7 @@ class UndoOwnershipTest {
         override fun push(s: DspSnapshot) = inner.push(s.copy(fingerprint = null, ownershipKnown = false))
         override fun last(playerId: String) = inner.last(playerId)
         override fun pop(playerId: String) = inner.pop(playerId)
+        override fun replaceLast(s: DspSnapshot) = inner.replaceLast(s.copy(fingerprint = null, ownershipKnown = false))
     }
 
     @Test fun anEntryFromV021AdoptsTheFilterWhoseHashThisAppCommitted() {

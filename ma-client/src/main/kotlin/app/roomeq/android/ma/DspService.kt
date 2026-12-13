@@ -46,6 +46,8 @@ interface SnapshotStore {
     fun push(s: DspSnapshot)
     fun last(playerId: String): DspSnapshot?
     fun pop(playerId: String): DspSnapshot?
+    /** Puts [s] in place of the player's newest entry (pushes it when there is none) in ONE write: a crash between a pop and a push would lose the entry. */
+    fun replaceLast(s: DspSnapshot)
 }
 
 class InMemorySnapshotStore : SnapshotStore {
@@ -53,6 +55,7 @@ class InMemorySnapshotStore : SnapshotStore {
     @Synchronized override fun push(s: DspSnapshot) { m.getOrPut(s.playerId) { ArrayDeque() }.addLast(s) }
     @Synchronized override fun last(playerId: String) = m[playerId]?.lastOrNull()
     @Synchronized override fun pop(playerId: String) = m[playerId]?.removeLastOrNull()
+    @Synchronized override fun replaceLast(s: DspSnapshot) { m.getOrPut(s.playerId) { ArrayDeque() }.apply { removeLastOrNull(); addLast(s) } }
 }
 
 /**
@@ -268,7 +271,7 @@ class DspService(
     private fun noteWritten(playerId: String, config: JsonObject) {
         val last = snapshots.last(playerId) ?: return
         if (last.written == null) return
-        snapshots.pop(playerId); snapshots.push(last.copy(written = config))
+        snapshots.replaceLast(last.copy(written = config))
     }
 
     private fun undoNow(playerId: String, snap: DspSnapshot, before: JsonObject): JsonObject {

@@ -245,5 +245,6 @@ class PrefsSnapshotStore(private val p: SharedPreferences) : SnapshotStore {
     @Synchronized override fun pop(playerId: String): DspSnapshot? {
         val l = load(playerId); val r = l.removeLastOrNull(); save(playerId, l); return r
     }
+    @Synchronized override fun replaceLast(s: DspSnapshot) { save(s.playerId, load(s.playerId).apply { removeLastOrNull(); add(s) }) }
     fun count(playerId: String) = load(playerId).size
 }
