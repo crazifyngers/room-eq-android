@@ -1,11 +1,23 @@
 package app.roomeq.android.ui
 
 import android.app.Activity
+import android.content.res.ColorStateList
+import android.graphics.Color
+import android.graphics.Typeface
+import android.graphics.drawable.ColorDrawable
+import android.graphics.drawable.RippleDrawable
+import android.view.Gravity
+import android.view.View
+import android.view.ViewGroup
+import android.widget.Button
+import android.widget.LinearLayout
+import android.widget.TextView
 import app.roomeq.android.core.DisplayFmt
 import app.roomeq.android.core.analysis.SplScale
 import app.roomeq.android.core.analysis.CombineResult
 import app.roomeq.android.core.analysis.CompressionResult
 import app.roomeq.android.core.analysis.CompressionStatus
+import app.roomeq.android.core.analysis.Distortion
 import app.roomeq.android.core.analysis.DistortionResult
 import app.roomeq.android.core.analysis.SnrCheck
 import app.roomeq.android.core.analysis.SweepFlag
@@ -57,13 +69,14 @@ class ResultsState(
     val spl: SplScale? = null,
 )
 
-/** Taps the screen reports. [onVolume] != null puts a "Go to the volume control" button under volume advice (null = no button). */
-class ResultsActions(val onVolume: (() -> Unit)? = null, val onSide: ((Int) -> Unit)? = null)
+/** Taps the screen reports. [onVolume] != null puts a "Go to the volume control" button under volume advice (null = no button). [onFitCurve]: the pinned "Fit a curve" button (the host draws it in the shell footer). */
+class ResultsActions(val onVolume: (() -> Unit)? = null, val onSide: ((Int) -> Unit)? = null, val onFitCurve: (() -> Unit)? = null)
 
 /**
  * The Results screen, built into [ui] by [bind]. [tab] (0 Response, 1 Quality, 2 Distortion, 3 Compression) and [spot] (0 = all spots,
  * 1..n = that spot) are public and may be set before [bind] (e.g. restored); [openSpot] jumps to a spot and tab. Tags: "tab-0..3",
- * "chip-0..n", "find-N" (findings), "quality-table" (the sheet button), "go-volume".
+ * "chip-0..n", "find-N" (findings), "quality-table" (the sheet button), "go-volume", and the "Needs attention" block above the tabs:
+ * "attention-box-N" (one box per tone), "attention-title", "attention-item-N" (tap: its tab or spot), "attention-volume-N" (the volume button).
  */
 class ResultsScreen(private val a: Activity, private val ui: Ui) {
     var tab = 0
@@ -81,6 +94,8 @@ class ResultsScreen(private val a: Activity, private val ui: Ui) {
     private class F(
         val tone: Tone, val title: String, val detail: String?, val short: String = "",
         val spots: List<Int> = emptyList(), val goTab: Int? = null, val volume: Boolean = false,
+        /** The fix is to turn the volume down, so the "Needs attention" block offers the volume button (the Quality tab does not: its volume finding is [volume]). */
+        val volumeFix: Boolean = false,
     )
 
     /** Shows [state] (clears the column first). Keeps [state] and [actions] for the redraws a tap causes. */
@@ -125,6 +140,7 @@ class ResultsScreen(private val a: Activity, private val ui: Ui) {
     // ------------------------------------------------------------------------------------------------------------------ drawing
 
     private val tabNames = listOf("Response", "Quality", "Distortion", "Compression")
+    private val H2_NAME = "2nd harmonic"
 
     private fun label(i: Int) = st!!.positions[i].name.replace(" (MLP)", "")
     private fun sel(): List<Int> { val n = st!!.positions.size; return if (spot in 1..n) listOf(spot - 1) else (0 until n).toList() }
@@ -138,7 +154,9 @@ class ResultsScreen(private val a: Activity, private val ui: Ui) {
         val n = s.positions.size
         if (spot > n) spot = 0
         ui.reset()
-        ui.tabs().set(tabNames, tab) { tab = it; draw() }
+        val attn = attention()
+        if (attn.isNotEmpty()) attentionBlock(attn)
+        ui.tabs().also { if (attn.isNotEmpty()) (it.layoutParams as ViewGroup.MarginLayoutParams).topMargin = a.dp(12) }.set(tabNames, tab) { tab = it; draw() }
         if (s.sideChips) ui.chips().set(listOf("Left", "Right", "Both"), s.sideSel, prefix = "side") { act.onSide?.invoke(it) }
         if (s.topNotes.isNotEmpty() && (tab == 0 || tab == 1)) { val c = ui.rowCard(); s.topNotes.forEachIndexed { k, (t, title, line) -> c.finding(t, title, line, tag = "top-note-$k") } }
         if (s.sideChips && s.sideSel == 2) {
@@ -151,6 +169,66 @@ class ResultsScreen(private val a: Activity, private val ui: Ui) {
         if (tab != 3 && n > 0) ui.chips().set(listOf("All spots") + (0 until n).map { label(it) }, spot) { spot = it; draw() }
         if (n == 0 && tab != 3) { ui.caption("No spots yet. Measure the first spot on the Measure screen."); return }
         when (tab) { 0 -> response(); 1 -> quality(); 2 -> distortion(); else -> compression() }
+    }
+
+    // ---- Needs attention (above the tabs, on every tab)
+
+    /** The red and amber findings of ALL spots (not of the chip that is selected), red first. Empty: the block is not drawn. */
+    private fun attention(): List<F> {
+        val s = st ?: return emptyList()
+        if (s.positions.isEmpty()) return emptyList()
+        return findings(s.positions.indices.toList()).filter { it.tone == Tone.ERROR || it.tone == Tone.WARN }
+    }
+
+    /** Where a tap on [f] goes as (tab, spot to select or -1 to keep the chip); null when there is nowhere to go (the combine failed: only the row is shown). */
+    private fun attentionTarget(f: F): Pair<Int, Int>? {
+        val tab = f.goTab ?: if (f.spots.isNotEmpty() || f.tone == Tone.WARN) 1 else return null
+        val n = st!!.positions.size
+        val one = f.spots.singleOrNull()
+        return tab to when { tab == 3 || n < 2 -> -1; one != null -> one + 1; else -> 0 }
+    }
+
+    /** One box per tone (red first), the heading only in the first; each item taps to its tab or spot, some carry a button. */
+    private fun attentionBlock(items: List<F>) {
+        val rippleColor = ColorStateList.valueOf(Color.argb(50, 128, 128, 128))
+        var k = 0
+        var volumeButton = false   // the same fix for the volume advice and for compression: one button, on the first of them
+        listOf(Tone.ERROR, Tone.WARN).map { t -> t to items.filter { it.tone == t } }.filter { it.second.isNotEmpty() }.forEachIndexed { g, (tone, list) ->
+            val (bg, fg, line) = pal.tone(tone)
+            val box = ui.add(LinearLayout(a).apply {
+                orientation = LinearLayout.VERTICAL; tag = "attention-box-$g"
+                background = rounded(bg, a.dpF(12), line, a.dp(1)); setPadding(a.dp(14), a.dp(12), a.dp(14), a.dp(12))
+            })
+            if (g == 0) box.addView(TextView(a).apply { text = "Needs attention"; textSize = 14f; setTypeface(typeface, Typeface.BOLD); setTextColor(fg); tag = "attention-title" },
+                LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = a.dp(4) })
+            list.forEachIndexed { i, f ->
+                val go = attentionTarget(f)
+                if (i > 0) box.addView(View(a).apply { setBackgroundColor(line) }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, a.dp(1)).apply { topMargin = a.dp(6); bottomMargin = a.dp(6) })
+                val row = LinearLayout(a).apply {
+                    orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; minimumHeight = a.dp(48); tag = "attention-item-$k"
+                    if (go != null) {
+                        isClickable = true; foreground = RippleDrawable(rippleColor, null, ColorDrawable(Color.WHITE))
+                        setOnClickListener { val (t, sp) = go; if (sp >= 0) { spot = sp; tab = t; draw() } else { tab = t; draw() } }
+                    }
+                }
+                row.addView(LinearLayout(a).apply {
+                    orientation = LinearLayout.VERTICAL
+                    addView(TextView(a).apply { text = f.title; textSize = 15f; setTypeface(typeface, Typeface.BOLD); setTextColor(fg) })
+                    if (!f.detail.isNullOrEmpty()) addView(TextView(a).apply { text = f.detail; textSize = 14f; setTextColor(fg) })
+                }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+                if (go != null) row.addView(TextView(a).apply { text = "\u203A"; textSize = 20f; setTextColor(fg); setPadding(a.dp(8), 0, 0, 0) })
+                box.addView(row, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+                val fix = act.onVolume
+                if ((f.volume || f.volumeFix) && fix != null && !volumeButton) box.addView(Button(a).apply {
+                    text = "Go to the volume control"; tag = "attention-volume-$k"
+                    Buttons.style(this, pal, false)
+                    background = RippleDrawable(ColorStateList.valueOf(Color.argb(60, 128, 128, 128)), rounded(Color.TRANSPARENT, a.dpF(10), fg, a.dpF(1.5f).toInt()), null)
+                    setTextColor(fg); setTypeface(typeface, Typeface.BOLD)
+                    setOnClickListener { fix() }
+                }.also { volumeButton = true }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = a.dp(6) })
+                k++
+            }
+        }
     }
 
     private fun card(items: List<F>) {
@@ -194,7 +272,7 @@ class ResultsScreen(private val a: Activity, private val ui: Ui) {
         g.excluded = (if (whole && s.positions.size > 1 && s.combined != null) s.combined.let { c -> SessionMath.excludedMask(c)?.let { spans(c.freqHz, it) } } ?: emptyList()
         else lowSnrSpans(s.positions[ix[0]])).filter { it.second > edge }.map { maxOf(it.first, edge) to it.second }
         ui.caption((s.sideName?.let { "$it side. " } ?: "") +
-            if (ix.size == 1) label(ix[0]) + (if (s.positions[ix[0]].isMlp) " · main seat" else "") + (if (ix[0] in s.excluded) " · left out of the combined response" else "") + ". Gray dashed: room noise."
+            if (ix.size == 1) label(ix[0]) + (if (s.positions[ix[0]].isMlp) " · main spot" else "") + (if (ix[0] in s.excluded) " · left out of the combined response" else "") + ". Gray dashed: room noise."
             else "One line per spot" + (if (s.combined != null) ", thick line: combined" else "") + ". Gray dashed: room noise. Hatched: too noisy, the fit skips it.",
         )
     }
@@ -325,7 +403,7 @@ class ResultsScreen(private val a: Activity, private val ui: Ui) {
         }
         val comp = s.compression?.result
         if (ix.size == ps.size && comp != null && (comp.status == CompressionStatus.COMPRESSES || comp.status == CompressionStatus.NOT_RELIABLE))
-            out += F(Tone.WARN, if (comp.status == CompressionStatus.COMPRESSES) "Compression found" else "Compression not reliable", "See the Compression tab", if (comp.status == CompressionStatus.COMPRESSES) "Compresses" else "Compression unreliable", goTab = 3)
+            out += F(Tone.WARN, if (comp.status == CompressionStatus.COMPRESSES) "Compression found" else "Compression not reliable", "See the Compression tab", if (comp.status == CompressionStatus.COMPRESSES) "Compresses" else "Compression unreliable", goTab = 3, volumeFix = comp.status == CompressionStatus.COMPRESSES)
         // anything else a spot reported
         val other = LinkedHashMap<String, MutableList<Int>>()
         for (i in ix) for (w in ps[i].warnings) {
@@ -420,7 +498,7 @@ class ResultsScreen(private val a: Activity, private val ui: Ui) {
                 for (i in withD) {
                     val d = s.positions[i].distortion!!; val r = reports.getOrNull(i)
                     val lo = r?.judgedLoHz?.takeIf { it.isFinite() } ?: s.rangeHz.first; val hi = r?.judgedHiHz?.takeIf { it.isFinite() } ?: s.rangeHz.second
-                    for ((name, ks, lim) in listOf(Triple("2nd harmonic", listOf(2), set.distH2Pct), Triple("3rd harmonic", listOf(3), set.distH3Pct), Triple("4th/5th harmonic", listOf(4, 5), set.distH45Pct))) {
+                    for ((name, ks, lim) in listOf(Triple(H2_NAME, listOf(2), set.distH2Pct), Triple("3rd harmonic", listOf(3), set.distH3Pct), Triple("4th/5th harmonic", listOf(4, 5), set.distH45Pct))) {
                         val m = worst(d, ks, lo, hi) ?: continue
                         if (m.first / lim > bestRatio) { bestRatio = m.first / lim; best = Triple(name, m, lim) }
                     }
@@ -430,9 +508,12 @@ class ResultsScreen(private val a: Activity, private val ui: Ui) {
                     if (j != null && j.first > s.rangeHz.first * 1.0001) "Below ${Fmt.hzU(j.first)} not judged." else null,
                     if (j != null && j.second < s.rangeHz.second / 1.0001) "Above ${Fmt.hzU(j.second)} not judged." else null,
                 ).joinToString(" ")
+                // the figure is the raw worst against the plain limit; bass H2 over it is exempt (rule 2), so the row says so itself
+                val exempt = best?.let { it.first == H2_NAME && it.second.first > it.third } == true && noteSpots.isNotEmpty()
+                val why = if (exempt) "Below ${Fmt.hzUWhole(Distortion.H2_NOTE_BELOW_HZ)} the 2nd harmonic may pass its limit: it warns only above ${Fmt.withUnit(Distortion.H2_BASS_WARN_PCT.toInt().toString(), "%")} or when it rises sharply with level." else null
                 items += F(
                     Tone.OK, "No distortion warning",
-                    listOfNotNull(best?.let { (n, m, lim) -> "${n.replaceFirstChar { it.uppercase() }} max ${Fmt.pctU(m.first)} at ${Fmt.hzU(m.second)} (limit ${Fmt.pctU(lim)})." }, cut.ifEmpty { null }).joinToString(" ").ifEmpty { null },
+                    listOfNotNull(best?.let { (n, m, lim) -> "${n.replaceFirstChar { it.uppercase() }} max ${Fmt.pctU(m.first)} at ${Fmt.hzU(m.second)} (limit ${Fmt.pctU(lim)})." }, why, cut.ifEmpty { null }).joinToString(" ").ifEmpty { null },
                     "OK",
                 )
             }
@@ -536,7 +617,7 @@ class ResultsScreen(private val a: Activity, private val ui: Ui) {
         ui.within(sh.body) {
             if (set != null) for (i in ix) {
                 val p = s.positions[i]
-                ui.caption(label(i) + (if (p.isMlp) " · main seat" else "") + (if (i in s.excluded) " · excluded" else "")).apply { textSize = 14f; setTextColor(pal.text) }
+                ui.caption(label(i) + (if (p.isMlp) " · main spot" else "") + (if (i in s.excluded) " · excluded" else "")).apply { textSize = 14f; setTextColor(pal.text) }
                 val rs = ranges.getOrNull(i) ?: emptyList()
                 ui.table().set(
                     listOf("Range", "Problem", "Worst", "Limit"),

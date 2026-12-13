@@ -356,13 +356,21 @@ class SessionActivity : Activity() {
         when (screen) {
             "setup" -> setupScreen.bind(setupState(), setupActions())
             "measure" -> measureScreen.bind(measureState(), measureActions())
-            "results" -> if (rs == null) { ui.reset(); ui.caption("Nothing measured yet. Measure the first spot on the Measure screen."); shell.footer() } else { results.bind(rs, resultsActions()); shell.footer() }
+            "results" -> if (rs == null) { ui.reset(); ui.caption("Nothing measured yet. Measure the first spot on the Measure screen."); shell.footer() } else { val acts = resultsActions(); results.bind(rs, acts); shell.footer(shell.footerButton("Fit a curve") { acts.onFitCurve?.invoke() }.apply { tag = "fit-a-curve"; isEnabled = !(ui.busy || previewBusy) }) }
             "curves" -> bindCurves()
         }
         shell.bar(barItems(), screen) { showScreen(it) }
     }
 
-    private fun resultsActions() = ResultsActions(onVolume = { showScreen("setup") }, onSide = { i -> resultsSide = i; render() })
+    private fun resultsActions() = ResultsActions(onVolume = { showScreen("setup") }, onSide = { i -> resultsSide = i; render() }, onFitCurve = { fitACurve() })
+
+    /** The Results footer: the Curves screen on its tree, with the Add a curve sheet open. */
+    private fun fitACurve() {
+        if (ui.busy || previewBusy) return
+        showScreen("curves")
+        if (curves.openNodeId != null) curves.showTree()
+        curves.showAddCurve()
+    }
 
     private fun barItems(): List<BarItem> {
         val res = if (positions.isEmpty()) null else results.badge()

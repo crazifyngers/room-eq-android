@@ -267,19 +267,30 @@ class RowCard(private val a: Activity, private val pal: Pal) : LinearLayout(a) {
         return v
     }
 
-    /** A finding: a status dot ([tone]: WARN = amber, OK = green, INFO = grey), a bold [title] and a grey [detail] under it. */
+    /**
+     * A finding: a status dot ([tone]: WARN = amber, OK = green, INFO = grey), a bold [title] and a grey [detail] under it.
+     * With [onClick] the row looks tappable like [row]: a ripple, a trailing "›" and at least 48 dp of height. Without it the row is plain.
+     */
     fun finding(tone: Tone, title: String, detail: String?, tag: String? = null, onClick: (() -> Unit)? = null): View {
         val dot = when (tone) { Tone.WARN -> pal.warnLine; Tone.OK -> pal.okLine; Tone.ERROR -> pal.red; else -> pal.text2 }
+        val tappable = onClick != null
         val r = LinearLayout(a).apply {
             orientation = HORIZONTAL; setPadding(a.dp(14), a.dp(10), a.dp(14), a.dp(10)); if (tag != null) this.tag = tag
-            if (onClick != null) { isClickable = true; setOnClickListener { onClick() } }
+            if (onClick != null) {
+                isClickable = true; minimumHeight = a.dp(48)
+                if (detail.isNullOrEmpty()) gravity = Gravity.CENTER_VERTICAL   // one line: centered in its 48 dp; with a detail line the dot stays on the title
+                foreground = RippleDrawable(ColorStateList.valueOf(Color.argb(50, 128, 128, 128)), null, ColorDrawable(Color.WHITE))
+                setOnClickListener { onClick() }
+            }
         }
-        r.addView(View(a).apply { background = rounded(dot, a.dpF(5)) }, LayoutParams(a.dp(9), a.dp(9)).apply { topMargin = a.dp(5); marginEnd = a.dp(10) })
+        r.addView(View(a).apply { background = rounded(dot, a.dpF(5)) }, LayoutParams(a.dp(9), a.dp(9)).apply { topMargin = if (tappable && detail.isNullOrEmpty()) 0 else a.dp(5); marginEnd = a.dp(10) })
         r.addView(LinearLayout(a).apply {
             orientation = VERTICAL
             addView(TextView(a).apply { text = title; textSize = 14f; setTypeface(typeface, Typeface.BOLD); setTextColor(pal.text) })
             if (!detail.isNullOrEmpty()) addView(TextView(a).apply { text = detail; textSize = 12f; setTextColor(pal.text2) })
         }, LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        if (tappable) r.addView(TextView(a).apply { text = "›"; textSize = 20f; setTextColor(pal.text2); setPadding(a.dp(8), 0, 0, 0); this.tag = tag?.let { "$it-chevron" } },
+            LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { gravity = Gravity.CENTER_VERTICAL })
         return custom(r)
     }
 }
