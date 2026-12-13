@@ -368,7 +368,11 @@ class SessionActivity : Activity() {
         shell.bar(barItems(), screen) { showScreen(it) }
     }
 
-    private fun resultsActions() = ResultsActions(onVolume = { showScreen("setup") }, onSide = { i -> resultsSide = i; render() }, onFitCurve = { fitACurve() })
+    /** The volume button of Results: the volume control while the conditions can still be set; once a spot is kept the volume is fixed for the session, so it starts a new session instead. */
+    private fun resultsActions() = ResultsActions(
+        onVolume = if (conditionsEditable()) { { showScreen("setup") } } else { { newSessionWithOtherConditions() } },
+        volumeText = if (conditionsEditable()) ResultsActions.VOLUME_GO else ResultsActions.VOLUME_NEW_SESSION,
+        onSide = { i -> resultsSide = i; render() }, onFitCurve = { fitACurve() })
 
     /** The Results footer: the Curves screen on its tree, with the Add a curve sheet open. */
     private fun fitACurve() {
@@ -726,8 +730,13 @@ class SessionActivity : Activity() {
             return c
         }
         val ps = s.positionsOf(side)
-        val comp = s.compressionOf(side) ?: ps.firstNotNullOfOrNull { p -> p.compression?.let { c -> CompressionCheck(c, p.quietSweep, p.repeatSweep) } }
         val choice = compressionChoice ?: s.events.lastOrNull { it.type == SavedSession.EVENT_COMPRESSION }?.detail
+        fun compOf(sd: Side) = s.compressionOf(sd) ?: s.positionsOf(sd).firstNotNullOfOrNull { p -> p.compression?.let { c -> CompressionCheck(c, p.quietSweep, p.repeatSweep) } }
+        val comp = compOf(side)
+        // each side's own spots, for the Needs attention block: a problem on the side whose chip is not selected is listed too, named by its side
+        val sideStates = Side.entries.map { sd ->
+            sd.word to ResultsState(s.positionsOf(sd), st, SessionMath.rangeHz(cal), speaker, combinedOf(sd), null, compOf(sd), choice, emptyList(), sideChips = true, sideSel = if (sd == Side.R) 1 else 0, sideName = sd.word, spl = splScale())
+        }
         val top = listOfNotNull(s.sideLevelDifference()?.let { d -> Triple(Tone.INFO, "Level difference", d.text()) },
             s.sideCheck?.text()?.takeIf { fromSaved || sideCheckAck }?.let { Triple(Tone.WARN, "Side check", it) })
         val both = if (resultsSide != 2) emptyList() else Side.entries.mapNotNull { sd ->
@@ -736,7 +745,7 @@ class SessionActivity : Activity() {
             app.roomeq.android.ui.CurveView.Series(sd.word, f, SessionMath.smoother.smooth(f, db), ui.pal.side(sd), 2.5f)
         }
         return ResultsState(ps, st, SessionMath.rangeHz(cal), speaker, combinedOf(side), null, comp, choice, streamNotes() + splNotes(), sideChips = true, sideSel = resultsSide, topNotes = top + driftTop(), both = both,
-            sideRange = sideRange(s, ::combinedOf), sideName = side.word, spl = splScale())
+            sideRange = sideRange(s, ::combinedOf), sideName = side.word, spl = splScale(), sideStates = sideStates)
     }
 
     private var sideRangeCache: Pair<List<Int>, ChartRange.Range>? = null
@@ -1591,7 +1600,8 @@ class SessionActivity : Activity() {
             outcome = { id -> s.chosenFit(id)?.let { outcomes[it.id] } },
             shownOption = { id -> shownOpt[id] },
             fitProgressText = run?.text(), fittingNodeId = fittingNode, busy = ui.busy || previewBusy,
-            canUndo = undoSnap != null, undoBeforeMs = undoSnap?.takenAtMillis, reenableOffered = remainingOff().isNotEmpty(),
+            canUndo = undoSnap != null, undoBeforeMs = undoSnap?.takenAtMillis,
+            undoIsApplyOf = { id -> app.roomeq.android.ui.UndoOffer.isApplyOf(undoSnap?.label, s.curveOf(id)?.let { c -> s.displayName(c) }) }, reenableOffered = remainingOff().isNotEmpty(),
             otherEqLine = otherEqLine(), highPassNote = s.settings.highPass?.let { "${OtherEqTextHp(it)} high-pass" },
             applyFacts = { id -> applyFacts(id) }, refineBlock = refineBlock, live = !fromSaved,
             outcomeRight = { id -> s.chosenFit(id)?.takeIf { it.right != null }?.let { outcomes[it.id + RIGHT] } },

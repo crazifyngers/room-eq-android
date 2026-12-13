@@ -69,10 +69,21 @@ class ResultsState(
     val sideName: String? = null,
     /** v0.3.7: how to turn dBFS into dB SPL (an estimate from the mic file's Sens Factor, or a meter calibration); null: dBFS only. */
     val spl: SplScale? = null,
+    /**
+     * Individual stereo: each side's own state (name, Left then Right), so "Needs attention" covers both sides whichever chip is selected and names the side of each item.
+     * Empty (Combined, or one speaker): the block reads this state's own spots.
+     */
+    val sideStates: List<Pair<String, ResultsState>> = emptyList(),
 )
 
-/** Taps the screen reports. [onVolume] != null puts a "Go to the volume control" button under volume advice (null = no button). [onFitCurve]: the pinned "Fit a curve" button (the host draws it in the shell footer). */
-class ResultsActions(val onVolume: (() -> Unit)? = null, val onSide: ((Int) -> Unit)? = null, val onFitCurve: (() -> Unit)? = null)
+/**
+ * Taps the screen reports. [onVolume] != null puts a button under volume advice (null = no button); [volumeText] is its label: "Go to the volume control" while the
+ * session's conditions can still be changed, and what the host does instead once a spot is kept (the volume is then a fixed fact of the session: a new session at
+ * another volume). [onFitCurve]: the pinned "Fit a curve" button (the host draws it in the shell footer).
+ */
+class ResultsActions(val onVolume: (() -> Unit)? = null, val onSide: ((Int) -> Unit)? = null, val onFitCurve: (() -> Unit)? = null, val volumeText: String = VOLUME_GO) {
+    companion object { const val VOLUME_GO = "Go to the volume control"; const val VOLUME_NEW_SESSION = "New session at a lower volume" }
+}
 
 /**
  * The Results screen, built into [ui] by [bind]. [tab] (0 Response, 1 Quality, 2 Distortion, 3 Compression) and [spot] (0 = all spots,
@@ -93,11 +104,13 @@ class ResultsScreen(private val a: Activity, private val ui: Ui) {
     private var reports: List<SpotQuality.Report?> = emptyList()
     private var ranges: List<List<SpotQuality.QualityRange>> = emptyList()
 
-    private class F(
+    private data class F(
         val tone: Tone, val title: String, val detail: String?, val short: String = "",
         val spots: List<Int> = emptyList(), val goTab: Int? = null, val volume: Boolean = false,
         /** The fix is to turn the volume down, so the "Needs attention" block offers the volume button (the Quality tab does not: its volume finding is [volume]). */
         val volumeFix: Boolean = false,
+        /** "Needs attention" only: the side chip (0 Left, 1 Right) the finding belongs to in an Individual session, and where a tap goes (tab, spot to select or -1). */
+        val side: Int? = null, val go: Pair<Int, Int>? = null,
     )
 
     /** Shows [state] (clears the column first). Keeps [state] and [actions] for the redraws a tap causes. */
@@ -105,11 +118,18 @@ class ResultsScreen(private val a: Activity, private val ui: Ui) {
 
     /** Takes [state] without drawing (the Measure screen and the bar badges ask [verdict] / [badge] while another screen is shown). */
     fun setState(state: ResultsState, actions: ResultsActions = ResultsActions()) {
-        st = state; act = actions
+        act = actions; attentionCache = null
+        load(state)
+    }
+
+    private fun load(state: ResultsState) {
+        st = state
         val s = state.settings
         reports = if (s != null) state.positions.map { SpotQuality.report(it, s, state.rangeHz, state.speaker) } else emptyList()
         ranges = if (s != null) state.positions.map { SpotQuality.ranges(it, s.distortionLimits, s.highPass) } else emptyList()
     }
+
+    private var attentionCache: List<F>? = null
 
     /** Selects spot [index0] (0-based) and [tab] (default Quality): a tap on a spot of the Measure screen. */
     fun openSpot(index0: Int, tab: Int = 1) {
@@ -181,9 +201,20 @@ class ResultsScreen(private val a: Activity, private val ui: Ui) {
 
     /** The red and amber findings of ALL spots (not of the chip that is selected), red first. Empty: the block is not drawn. */
     private fun attention(): List<F> {
+        attentionCache?.let { return it }
         val s = st ?: return emptyList()
-        if (s.positions.isEmpty()) return emptyList()
-        return findings(s.positions.indices.toList()).filter { it.tone == Tone.ERROR || it.tone == Tone.WARN }
+        fun of(state: ResultsState, side: Int?, prefix: String): List<F> {
+            val keep = Triple(st, reports, ranges)
+            load(state)
+            try {
+                if (state.positions.isEmpty()) return emptyList()
+                return findings(state.positions.indices.toList()).filter { it.tone == Tone.ERROR || it.tone == Tone.WARN }
+                    .map { f -> f.copy(title = prefix + f.title, side = side, go = attentionTarget(f)) }
+            } finally { st = keep.first; reports = keep.second; ranges = keep.third }
+        }
+        // Individual stereo: both sides' spots, each item named by its side (the chip selected does not hide the other side's problems)
+        val all = if (s.sideStates.isNotEmpty()) s.sideStates.flatMapIndexed { i, (name, state) -> of(state, i, "$name: ") } else of(s, null, "")
+        return all.also { attentionCache = it }
     }
 
     /** Where a tap on [f] goes as (tab, spot to select or -1 to keep the chip); null when there is nowhere to go (the combine failed: only the row is shown). */
@@ -208,13 +239,19 @@ class ResultsScreen(private val a: Activity, private val ui: Ui) {
             if (g == 0) box.addView(TextView(a).apply { text = "Needs attention"; textSize = 14f; setTypeface(typeface, Typeface.BOLD); setTextColor(fg); tag = "attention-title" },
                 LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = a.dp(4) })
             list.forEachIndexed { i, f ->
-                val go = attentionTarget(f)
+                val go = f.go
                 if (i > 0) box.addView(View(a).apply { setBackgroundColor(line) }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, a.dp(1)).apply { topMargin = a.dp(6); bottomMargin = a.dp(6) })
                 val row = LinearLayout(a).apply {
                     orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; minimumHeight = a.dp(48); tag = "attention-item-$k"
                     if (go != null) {
                         isClickable = true; foreground = RippleDrawable(rippleColor, null, ColorDrawable(Color.WHITE))
-                        setOnClickListener { val (t, sp) = go; if (sp >= 0) { spot = sp; tab = t; draw() } else { tab = t; draw() } }
+                        setOnClickListener {
+                            val (t, sp) = go
+                            if (sp >= 0) spot = sp
+                            tab = t
+                            // an item of the other side: that side's chip is chosen (the host redraws with its state); else just this screen
+                            if (f.side != null && f.side != st?.sideSel) { if (sp < 0) spot = 0; act.onSide?.invoke(f.side) } else draw()
+                        }
                     }
                 }
                 row.addView(LinearLayout(a).apply {
@@ -226,7 +263,7 @@ class ResultsScreen(private val a: Activity, private val ui: Ui) {
                 box.addView(row, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
                 val fix = act.onVolume
                 if ((f.volume || f.volumeFix) && fix != null && !volumeButton) box.addView(Button(a).apply {
-                    text = "Go to the volume control"; tag = "attention-volume-$k"
+                    text = act.volumeText; tag = "attention-volume-$k"
                     Buttons.style(this, pal, false)
                     background = RippleDrawable(ColorStateList.valueOf(Color.argb(60, 128, 128, 128)), rounded(Color.TRANSPARENT, a.dpF(10), fg, a.dpF(1.5f).toInt()), null)
                     setTextColor(fg); setTypeface(typeface, Typeface.BOLD)
@@ -314,7 +351,7 @@ class ResultsScreen(private val a: Activity, private val ui: Ui) {
         val s = st!!; val ix = sel()
         val items = findings(ix)
         card(items)
-        if (items.any { it.volume }) act.onVolume?.let { f -> ui.btn("Go to the volume control") { f() }.tag = "go-volume" }
+        if (items.any { it.volume }) act.onVolume?.let { f -> ui.btn(act.volumeText) { f() }.tag = "go-volume" }
         ui.btn("Show the full quality table") { qualitySheet().show() }.tag = "quality-table"
         if (s.settings == null) ui.caption("The quality checks need the session's settings.")
     }
@@ -609,7 +646,7 @@ class ResultsScreen(private val a: Activity, private val ui: Ui) {
         }
         chart?.let { draw -> draw(ui.graph().apply { yLabel = "Difference (dB)" }) }
         card(items)
-        if (items.any { it.volume }) act.onVolume?.let { f -> ui.btn("Go to the volume control") { f() }.tag = "go-volume" }
+        if (items.any { it.volume }) act.onVolume?.let { f -> ui.btn(act.volumeText) { f() }.tag = "go-volume" }
         if (chart != null) ui.caption("Below 0 dB the speaker gave less at the full level than at the quiet one.")
     }
 

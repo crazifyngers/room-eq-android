@@ -17,6 +17,8 @@ import app.roomeq.android.engine.FitParams
 import app.roomeq.android.engine.Retune
 import app.roomeq.android.engine.SavedSession
 import app.roomeq.android.engine.addCurve
+import app.roomeq.android.engine.curveOf
+import app.roomeq.android.engine.displayName
 import app.roomeq.android.engine.addFit
 import app.roomeq.android.engine.syncTree
 import app.roomeq.android.ma.DspSnapshot
@@ -64,7 +66,9 @@ class CurveScreenPushedTest {
     private fun tagsOf(v: View, pred: (String) -> Boolean) = ShotKit.findAll(v, { (it.tag as? String)?.let(pred) == true }).map { it.tag as String }
 
     private val takenAt get() = Fake031.at(9, 10)
-    private fun snapshot() = AppState.snapshots.push(DspSnapshot("up_living", "apply Harman (raw)", takenAt, Fake.dsp()))
+    /** The speaker's last undo entry; by default the apply of curve-1 (the label the app writes: `apply <curve name> (<how>)`). */
+    private fun snapshot(label: String? = null, s: SavedSession? = null) =
+        AppState.snapshots.push(DspSnapshot("up_living", label ?: "apply ${s!!.let { x -> x.displayName(x.curveOf("curve-1")!!) }} (saved session)", takenAt, Fake.dsp()))
 
     /** The fake saved session. curve-1 was fitted from 3 spots, curve-2 (Harman) from 2; [oneSpot] adds curve-3, fitted from 1 spot. */
     private fun world(oneSpot: Boolean = false): Pair<SavedSession, Map<String, FitOutcome>> {
@@ -80,11 +84,11 @@ class CurveScreenPushedTest {
     }
 
     /** [undo]: the speaker has an undo entry (saved at [takenAt]), so the applied footer offers Undo. */
-    private fun saved(s: SavedSession, out: Map<String, FitOutcome>, applied: Boolean? = null, undo: Boolean = false): SessionActivity {
+    private fun saved(s: SavedSession, out: Map<String, FitOutcome>, applied: Boolean? = null, undo: Boolean = false, undoLabel: String? = null): SessionActivity {
         val i = Intent(RuntimeEnvironment.getApplication(), SessionActivity::class.java).putExtra(HomeActivity.EXTRA_PREVIEW, true).putExtra("id", s.id)
         val c = Robolectric.buildActivity(SessionActivity::class.java, i); controllers += c
         return c.setup().get().also {
-            if (undo) snapshot() else while (AppState.snapshots.pop("up_living") != null) { /* none left over from another test */ }
+            if (undo) snapshot(undoLabel, s) else while (AppState.snapshots.pop("up_living") != null) { /* none left over from another test */ }
             if (applied != null) it.previewApplied = { _, _, want -> if (applied) Fake031.applied(want) else Fake031.notApplied(AppEq(Fake031.older(want.bands)), want) }
             it.previewSaved(s, out); settle()
         }
@@ -186,6 +190,33 @@ class CurveScreenPushedTest {
         assertFalse(t, t.contains("On speaker") || t.contains("plays now") || t.contains(Regex("\\bnew\\b")))
         assertFalse("no Undo last apply anywhere", t.contains("Undo last apply"))
         done()
+    }
+
+    @Test fun `the footer offers Undo only when the last entry is the apply of this curve, not a switch-off or another curve's apply`() {
+        val (s, out) = world()
+        val other = s.displayName(s.curveOf("curve-2")!!)
+        for (label in listOf("disable ours (raw measurement)", "switch other EQ back on", "apply $other (saved session)", "re-enable ours (refine measurement)")) {
+            val a = saved(s, out, applied = true, undo = true, undoLabel = label)
+            openCurve(a, "curve-1")
+            val ap = ShotKit.tagged(a.shellView.root, "apply") as TextView
+            assertFalse("$label: greyed", ap.isEnabled); assertTrue("$label: Applied", ap.text.toString().startsWith("Applied"))
+            assertTrue("$label: no Undo that would undo something else", tagsOf(a.shellView.root) { it == "undo" }.isEmpty())
+            assertTrue("$label: Applied takes the whole row", ap.width > a.shellView.root.width * 0.9)
+            done()
+        }
+        // and the apply of this very curve does offer it
+        val a = saved(s, out, applied = true, undo = true)
+        openCurve(a, "curve-1")
+        assertEquals(1, tagsOf(a.shellView.root) { it == "undo" }.size)
+        done()
+    }
+
+    @Test fun `the undo offer matches the apply label of exactly this curve`() {
+        assertTrue(UndoOffer.isApplyOf("apply Harman (saved session)", "Harman"))
+        assertTrue(UndoOffer.isApplyOf("apply Harman (raw)", "Harman"))
+        assertFalse(UndoOffer.isApplyOf("apply Harman 2 (raw)", "Harman"))
+        assertFalse(UndoOffer.isApplyOf("disable ours (raw measurement)", "Harman"))
+        assertFalse(UndoOffer.isApplyOf(null, "Harman")); assertFalse(UndoOffer.isApplyOf("apply Harman (raw)", null))
     }
 
     @Test fun `applied with nothing to undo the Applied button takes the whole row`() {

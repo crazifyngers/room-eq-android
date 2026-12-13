@@ -72,6 +72,15 @@ data class ApplyFacts(
 data class RefineChoice(val maxNewFilters: Int, val mainSeatOnly: Boolean)
 
 /**
+ * Which undo entry the curve footer may offer. The entry is the speaker's last DSP write of any kind; the footer's button sits beside "Applied", so it is
+ * offered only when that write is the apply of the curve on screen (its label is `apply <curve name> (<how>)`, see SessionActivity.writeApplyNow).
+ */
+object UndoOffer {
+    fun isApplyOf(snapshotLabel: String?, curveName: String?): Boolean =
+        snapshotLabel != null && curveName != null && snapshotLabel.startsWith("apply $curveName (")
+}
+
+/**
  * Everything the screen shows. [outcome] gives the fit (with its alternatives and pickable rows) of a node, or null when it is not computed (yet);
  * [outcomeRight] the right side's of an Individual fit; [shownOption] the fit choice key shown for a node (null = the one chosen/applied for it).
  * [fitProgressText] != null: a fit is running for [fittingNodeId] (the chart is replaced by the progress panel, [fitFraction] its bar).
@@ -88,6 +97,11 @@ class CurvesState(
     val canUndo: Boolean = false,
     /** When the setup Undo restores was saved (the snapshot's time): the Undo button says "back to before <time>". Null = unknown (the button just says Undo). */
     val undoBeforeMs: Long? = null,
+    /**
+     * Whether the entry Undo would restore is the apply of THIS node ([UndoOffer.isApplyOf]). The footer's Undo shows only then: the entry is the last DSP write
+     * of any kind (a switch-off for a raw measurement, another curve's apply), and a button beside "Applied" must not undo something else. Those are undone from Home.
+     */
+    val undoIsApplyOf: (String) -> Boolean = { true },
     val reenableOffered: Boolean = false,
     val otherEqLine: String? = null,
     val highPassNote: String? = null,
@@ -414,12 +428,12 @@ class CurvesScreen(internal val a: Activity, internal val ui: Ui, internal val s
      * "Undo · back to before <time>" (an enabled outlined button; with nothing to undo, Applied takes the whole row). Otherwise "Apply to <speaker>".
      * "Applied" is said only here.
      */
-    private fun applyFooter(id: String) {
+    private fun applyFooter(id: String) {   // Undo here is only ever the undo of this node's apply (state.undoIsApplyOf)
         val key = shownKey(id) ?: ""
         val av = state.applied(id, key)
         if (av?.applied == true) {
             val done = shell.footerButton(av.state!!.buttonText()) {}.also { it.tag = "apply"; it.isEnabled = false }
-            if (!state.canUndo) { shell.footer(done); return }
+            if (!state.canUndo || !state.undoIsApplyOf(id)) { shell.footer(done); return }
             val undo = shell.footerButton(state.undoBeforeMs?.let { "Undo · back to before ${FitText.timeShort(it)}" } ?: "Undo", primary = false) { act.undo() }.also { it.tag = "undo" }
             val row = LinearLayout(a).apply {
                 orientation = LinearLayout.HORIZONTAL; tag = "footer-row"

@@ -45,10 +45,12 @@ class ResultsAttentionTest {
         val screen = ResultsScreen(a, ui)
         var volumeTaps = 0
         var fitTaps = 0
+        val sideTaps = ArrayList<Int>()
+        var volumeText = ResultsActions.VOLUME_GO
         /** Like the activity: the footer holds the "Fit a curve" button that calls ResultsActions.onFitCurve. */
         fun show(state: ResultsState, tab: Int, spot: Int, name: String? = null, tag: String = "light") {
             screen.tab = tab; screen.spot = spot
-            val acts = ResultsActions(onVolume = { volumeTaps++ }, onFitCurve = { fitTaps++ })
+            val acts = ResultsActions(onVolume = { volumeTaps++ }, onSide = { sideTaps += it }, onFitCurve = { fitTaps++ }, volumeText = volumeText)
             screen.bind(state, acts)
             shell.footer(shell.footerButton("Fit a curve") { acts.onFitCurve?.invoke() }.apply { this.tag = "fit-a-curve" })
             shell.header("Living Room", null, "volume 85 % · high-pass 30 Hz 24 dB · other EQ off")
@@ -157,6 +159,59 @@ class ResultsAttentionTest {
         r.screen.bind(flagged(), ResultsActions(null)); assertTrue(tagged(r, "attention-volume-").isEmpty())
     }
 
+    @Test @Config(qualifiers = "w412dp-h915dp-notnight-420dpi") fun theVolumeButtonSaysWhatItDoesOnceTheVolumeIsFixed() {
+        val r = rig()
+        r.show(flagged(), 0, 0)
+        assertEquals("Go to the volume control", (tagged(r, "attention-volume-")[0] as TextView).text.toString())
+        // a spot has been kept: the host starts a new session instead, and the buttons say so
+        r.volumeText = ResultsActions.VOLUME_NEW_SESSION
+        r.show(flagged(), 0, 0)
+        val b = tagged(r, "attention-volume-")
+        assertEquals(1, b.size); assertEquals("New session at a lower volume", (b[0] as TextView).text.toString())
+        tap(r, b[0].tag as String); assertEquals(1, r.volumeTaps)
+        r.show(flagged(), 1, 0)
+        assertEquals("New session at a lower volume", (tagged(r, "go-volume")[0] as TextView).text.toString())
+        assertFalse(all(r).contains("Go to the volume control"))
+    }
+
+    /** Individual stereo: the Left chip is selected and Left is clean; the Right side's spots are the flagged ones. */
+    private fun individual(sel: Int, left: ResultsState, right: ResultsState): ResultsState =
+        (if (sel == 1) right else left).let { cur ->
+            ResultsState(cur.positions, cur.settings, rangeHz, "Living Room", cur.combined, null, cur.compression, null, emptyList(), sideChips = true, sideSel = sel,
+                sideStates = listOf("Left" to left, "Right" to right))
+        }
+
+    @Test @Config(qualifiers = "w412dp-h915dp-notnight-420dpi") fun individualNeedsAttentionCoversBothSidesWhicheverChipIsSelected() {
+        val r = rig()
+        for (sel in 0..2) {
+            r.show(individual(sel, clean(), flagged()), 0, 0)
+            val items = tagged(r, "attention-item-").map { texts(it).first() }
+            assertTrue("chip $sel: the Right side's problems are listed: $items", items.isNotEmpty() && items.all { it.startsWith("Right: ") })
+            assertTrue(items.toString(), items.any { it == "Right: Compression found" })
+        }
+        // and the other way round, and both sides at once
+        r.show(individual(1, flagged(), clean()), 0, 0)
+        assertTrue(tagged(r, "attention-item-").map { texts(it).first() }.all { it.startsWith("Left: ") })
+        r.show(individual(0, flagged(), flagged()), 0, 0)
+        val both = tagged(r, "attention-item-").map { texts(it).first() }
+        assertTrue(both.toString(), both.any { it.startsWith("Left: ") } && both.any { it.startsWith("Right: ") })
+        // nothing wrong on either side: no block
+        r.show(individual(0, clean(), clean()), 0, 0); assertTrue(tagged(r, "attention-").isEmpty())
+    }
+
+    @Test @Config(qualifiers = "w412dp-h915dp-notnight-420dpi") fun tapOnTheOtherSidesItemSwitchesToThatSideAndOpensItsTab() {
+        val r = rig()
+        r.show(individual(0, clean(), flagged()), 0, 0)
+        val titles = tagged(r, "attention-item-").map { texts(it).first() }
+        tap(r, "attention-item-${titles.indexOf("Right: Compression found")}")
+        assertEquals(listOf(1), r.sideTaps); assertEquals(3, r.screen.tab)
+        // an item of the side already shown stays on this screen
+        r.sideTaps.clear()
+        r.show(individual(1, clean(), flagged()), 0, 0)
+        tap(r, "attention-item-${tagged(r, "attention-item-").map { texts(it).first() }.indexOf("Right: Compression found")}")
+        assertTrue(r.sideTaps.isEmpty()); assertEquals(3, r.screen.tab)
+    }
+
     @Test @Config(qualifiers = "w412dp-h915dp-notnight-420dpi") fun fitACurveFooterIsFilledAndCallsBack() {
         val r = rig()
         r.show(flagged(), 1, 0)
@@ -237,6 +292,29 @@ class ResultsAttentionTest {
         val sheet = ShadowDialog.getLatestDialog().window!!.decorView
         assertTrue(texts(sheet).joinToString("|"), texts(sheet).any { it.contains("Add a curve", true) })
         assertTrue(ShotKit.find(sheet) { it.tag == "add-curve-confirm" } != null)
+    }
+
+    @Test @Config(qualifiers = "w412dp-h915dp-notnight-420dpi") fun activityIndividualListsTheRightSidesProblemWhileLeftIsShown() {
+        val (s, _) = Fake031.stereoSession(withFit = false)
+        val ps = s.positions.toList(); s.positions.clear()
+        s.positions += ps.map { if (it.side == app.roomeq.android.engine.Side.R) it.copy(clippedSamples = 12) else it.copy(clippedSamples = 0) }   // a problem on the Right side only
+        val a = live(); a.previewSession(s); settle()
+        for (side in 0..2) {
+            a.resultsSide = side; a.showScreen("results"); settle()
+            val items = ShotKit.findAll(a.shellView.root, { (it.tag as? String)?.startsWith("attention-item-") == true }).map { texts(it).first() }
+            assertTrue("chip $side: $items", items.contains("Right: Clipping"))
+            assertTrue("chip $side: every item names its side: $items", items.all { it.startsWith("Left: ") || it.startsWith("Right: ") })
+            assertFalse("chip $side: Left has no clipping: $items", items.contains("Left: Clipping"))
+        }
+    }
+
+    @Test @Config(qualifiers = "w412dp-h915dp-notnight-420dpi") fun activityVolumeButtonStartsANewSessionOnceASpotIsKept() {
+        val a = live(); a.previewSession(Fake.liveSession(Fake.positions.take(2))); settle()
+        a.showScreen("results"); settle()
+        val btn = ShotKit.findAll(a.shellView.root, { (it.tag as? String)?.startsWith("attention-volume-") == true })
+        assertTrue("the default fixture advises a lower volume", btn.isNotEmpty())
+        assertEquals("New session at a lower volume", (btn[0] as TextView).text.toString())
+        assertFalse(texts(a.shellView.root).joinToString("|").contains("Go to the volume control"))
     }
 
     // ---- screenshots
