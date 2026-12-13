@@ -3,6 +3,18 @@ plugins {
     id("org.jetbrains.kotlin.android")
 }
 
+// Release signing is decided once, here: [releaseSigningProblem] says why the release key cannot be used (null: it can). The signing config
+// below exists only when it is null, and the release packaging tasks refuse to run when it is not (end of this file).
+// Set ROOMEQ_KEYSTORE (path), ROOMEQ_KEYSTORE_PASS_FILE (a file holding the password) and optionally ROOMEQ_KEY_ALIAS (default "roomeq").
+val releaseKeystore: String? = System.getenv("ROOMEQ_KEYSTORE")?.takeIf { it.isNotBlank() }
+val releasePassFile: String? = System.getenv("ROOMEQ_KEYSTORE_PASS_FILE")?.takeIf { it.isNotBlank() }
+val releaseSigningProblem: String? = when {
+    releaseKeystore == null || releasePassFile == null -> "ROOMEQ_KEYSTORE and ROOMEQ_KEYSTORE_PASS_FILE must both be set"
+    !file(releaseKeystore).isFile -> "the keystore file named by ROOMEQ_KEYSTORE does not exist"
+    !file(releasePassFile).isFile -> "the password file named by ROOMEQ_KEYSTORE_PASS_FILE does not exist"
+    else -> null
+}
+
 android {
     namespace = "app.roomeq.android"
     compileSdk = 35
@@ -15,15 +27,10 @@ android {
         versionName = "0.3.7rc7"
     }
 
-    // Release signing: set ROOMEQ_KEYSTORE (path), ROOMEQ_KEYSTORE_PASS_FILE (a file holding the password) and optionally
-    // ROOMEQ_KEY_ALIAS (default "roomeq") in the environment. Building a release package without them fails (see the
-    // check at the end of this file); compiling, linting and unit tests do not need the keystore.
-    val releaseKeystore = System.getenv("ROOMEQ_KEYSTORE")
-    val releasePassFile = System.getenv("ROOMEQ_KEYSTORE_PASS_FILE")
-    if (releaseKeystore != null && releasePassFile != null && file(releaseKeystore).isFile && file(releasePassFile).isFile) {
+    if (releaseSigningProblem == null) {
         signingConfigs.create("release") {
-            val pass = file(releasePassFile).readText().trim()
-            storeFile = file(releaseKeystore)
+            val pass = file(releasePassFile!!).readText().trim()
+            storeFile = file(releaseKeystore!!)
             storePassword = pass
             keyAlias = System.getenv("ROOMEQ_KEY_ALIAS") ?: "roomeq"
             keyPassword = pass
@@ -80,16 +87,6 @@ dependencies {
 }
 
 // A release package must never be signed with a fallback key: stop before any signing happens when the keystore is missing.
-val releaseSigningProblem: String? = run {
-    val ks = System.getenv("ROOMEQ_KEYSTORE")
-    val pf = System.getenv("ROOMEQ_KEYSTORE_PASS_FILE")
-    when {
-        ks.isNullOrBlank() || pf.isNullOrBlank() -> "ROOMEQ_KEYSTORE and ROOMEQ_KEYSTORE_PASS_FILE must both be set"
-        !file(ks).isFile -> "the keystore file named by ROOMEQ_KEYSTORE does not exist"
-        !file(pf).isFile -> "the password file named by ROOMEQ_KEYSTORE_PASS_FILE does not exist"
-        else -> null
-    }
-}
 if (releaseSigningProblem != null) {
     val problem = releaseSigningProblem
     tasks.matching { it.name in setOf("packageRelease", "bundleRelease", "signReleaseBundle", "assembleRelease") }.configureEach {
