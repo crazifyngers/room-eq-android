@@ -155,6 +155,9 @@ class FitResult(
     val weightedRmsDb: Double = residualRmsDb,
 )
 
+/** The fitter also checks the summed EQ on a grid this many times denser than [FitConfig.verifyPointsPerOctave], so a peak between grid points cannot exceed 0 dB. */
+internal const val DENSE_CHECK_FACTOR = 4
+
 /**
  * REW-like automatic parametric EQ fitter with the hard rule: the summed EQ is <= 0 dB at every
  * frequency (single boost filters are allowed only where they stay under the other filters' cuts).
@@ -166,9 +169,6 @@ class FitResult(
  * filters smaller than half the flatness target; round to export precision; verify the rule on a
  * 1/96-octave grid and, if needed, scale boosts down until it holds. A set that breaks the rule is never returned.
  */
-/** The fitter also checks the summed EQ on a grid this many times denser than [FitConfig.verifyPointsPerOctave], so a peak between grid points cannot exceed 0 dB. */
-internal const val DENSE_CHECK_FACTOR = 4
-
 class PeqFitter(
     private val config: FitConfig,
     private val smoother: ResponseSmoother = ResponseSmoother.NONE,

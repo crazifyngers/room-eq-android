@@ -254,7 +254,7 @@ object SessionMath {
             note("Below ${app.roomeq.android.core.DisplayFmt.hz(lo)} is outside the fit range (below $why), so it is not fitted and not counted as low signal.")
         }
         val max = r.summedEqMaxDb
-        check(!(max > 0.0) && !max.isNaN()) { "Fitter returned a summed EQ of %.4f dB > 0 dB; refusing.".format(max) }
+        check(max <= 0.0) { "Fitter returned a summed EQ of %.4f dB > 0 dB; refusing.".format(max) }
         val warnings = if (c.usedPositions.size == 1) listOf(FitOutcome.ONE_POSITION_WARNING) else emptyList()
         return FitOutcome(
             kind, c, f, p.sm, p.target, eq, predicted, r.bands, previous, max, r.fitLowHz, r.fitHighHz,
