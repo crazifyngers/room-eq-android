@@ -62,4 +62,42 @@ class ExportRedactorTest {
         assertEquals("auth <redacted>", r.text("auth ${"x".repeat(40)}"))
         assertEquals("token <redacted>", r.text("token=secret123"))
     }
+
+    private fun attempt() = LevelMatchRecord(
+        1_000, 61_000, "pid", "Speaker", 50.0, "p-ref", "Harman",
+        listOf(LevelMatchPresetRecord("p1", "Uncorrected", -20.1, -2.5, -22.6, 0.04, false, 0.06, 1)),
+        1, 2, true, 0.1, 40.0, 16_000.0, 48_000, null, null, "summary",
+    )
+
+    @Test
+    fun `the level-match details export has no address, host or token path either`() {
+        val log = events + "12:00:08 Unable to resolve host ma.example.test" + "12:00:09 GET $sweep failed"
+        val txt = SessionExport.levelMatchAttempts("v0.3.7", "Example Phone", "Speaker", listOf(attempt()), log, "Music Assistant 2.7.1")
+        for (bad in listOf("192.168.1.50", "10.0.0.7", "10.0.0.9", "203.0.113.5", "ma.example.test", token))
+            assertFalse(txt.contains(bad), "leaked $bad")
+        val o = Json.parseToJsonElement(txt).jsonObject
+        assertEquals("Example Phone", o["phone"]!!.jsonPrimitive.content)
+        assertEquals("Music Assistant 2.7.1", o["ma_server"]!!.jsonPrimitive.content)
+        val ev = o["events"]!!.jsonArray.map { it.jsonPrimitive.content }
+        assertTrue(ev[2].contains("to <peer-1>") && ev[4].contains("to <peer-1>"), ev.toString())
+        assertTrue(o["comparison"]!!.jsonObject["level_matches"]!!.jsonArray.size == 1)
+    }
+
+    @Test
+    fun `the configured Music Assistant address is removed even when no log line announces it`() {
+        val log = listOf("12:00:08 Unable to resolve host ma.example.test", "12:00:09 wss://ma.example.test:8095/ws closed")
+        assertTrue(ExportRedactor(log).text(log[0]).contains("ma.example.test"), "without the setting the host is not known")
+        val r = ExportRedactor(log, maUrls = listOf("https://ma.example.test:8095"))
+        assertEquals("12:00:08 Unable to resolve host <ma-host>", r.text(log[0]))
+        assertEquals("12:00:09 wss://<ma-host>:8095/ws closed", r.text(log[1]))
+        // a configured address that is an IP is replaced as the host, not labelled
+        assertEquals("connect <ma-host>:8095", ExportRedactor(emptyList(), listOf("https://10.0.0.50:8095")).text("connect 10.0.0.50:8095"))
+    }
+
+    @Test
+    fun `the test-sound path is replaced once and a long token elsewhere is still removed`() {
+        val r = ExportRedactor(emptyList())
+        assertEquals("GET /s/<redacted>/sweep.wav and <redacted>", r.text("GET /s/$token/sweep.wav and ${"Z".repeat(33)}"))
+        assertEquals("/s/<redacted>", CrashStore.redact("/s/$token"))
+    }
 }

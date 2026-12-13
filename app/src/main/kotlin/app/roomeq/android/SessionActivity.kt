@@ -2206,6 +2206,7 @@ class SessionActivity : Activity() {
             stimulusSweepM6Url = st.lastSweepM6Url() ?: "",
             rangeHz = SessionMath.rangeHz(c),
             compressionChoice = compressionChoice,
+            maUrl = AppState.maUrl,
             stimulusSha256 = AppState.stimulusHashes(),
             sampleRate = engine?.sessionRate(),
             reopened = fromSaved,

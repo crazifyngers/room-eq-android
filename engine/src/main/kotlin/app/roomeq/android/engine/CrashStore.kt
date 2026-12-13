@@ -72,9 +72,12 @@ class CrashStore(
         const val MAX_CHARS_OOM = 60_000
         const val RECENT_LINES = 150
         const val RESERVE_BYTES = 1 shl 20
-        private val serverPath = Regex("/s/[0-9A-Za-z]+")
+        /** The per-run test-sound path (`/s/<token>`), shared with [ExportRedactor]. */
+        internal val SERVER_PATH = Regex("/s/[0-9A-Za-z]+")
         private val tokenLike = Regex("[A-Za-z0-9_\\-]{32,}")
         private val bearer = Regex("(?i)(bearer|token|authorization)[=: ]+\\S+")
-        fun redact(s: String): String = s.replace(serverPath, "/s/<redacted>").replace(bearer) { it.groupValues[1] + " <redacted>" }.replace(tokenLike, "<redacted>")
+        fun redact(s: String): String = redactTokens(s.replace(SERVER_PATH, "/s/<redacted>"))
+        /** The bearer and token-like rules of [redact] without the test-sound path (for text whose paths were already replaced). */
+        internal fun redactTokens(s: String): String = s.replace(bearer) { it.groupValues[1] + " <redacted>" }.replace(tokenLike, "<redacted>")
     }
 }

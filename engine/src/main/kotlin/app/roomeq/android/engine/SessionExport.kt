@@ -61,6 +61,8 @@ object SessionExport {
         val sampleRate: SessionRate? = null,
         /** v0.3.1: this export is made from a saved session that was opened again (its measurement is read from the file, not from this opening). */
         val reopened: Boolean = false,
+        /** The configured Music Assistant address: its host is removed from the export even when no log line names it any more. */
+        val maUrl: String = "",
     )
 
     fun build(
@@ -188,7 +190,8 @@ object SessionExport {
             session?.let { put(SessionFile.EXPORT_RECORD_KEY, Json.parseToJsonElement(SessionFile.encode(it))) }
         }
         // addresses, the MA host and the test-sound token never leave the phone in a shared export
-        val red = ExportRedactor(ctx.connectionEvents + events + listOfNotNull(ctx.lastError, ctx.stimulusSweepUrl, ctx.stimulusPinkUrl, ctx.stimulusSweepM6Url.ifEmpty { null }) + (session?.log ?: emptyList()))
+        val red = ExportRedactor(ctx.connectionEvents + events + listOfNotNull(ctx.lastError, ctx.stimulusSweepUrl, ctx.stimulusPinkUrl, ctx.stimulusSweepM6Url.ifEmpty { null }) + (session?.log ?: emptyList()),
+            maUrls = listOf(ctx.maUrl))
         val fullKeys = setOf("connection", "serving_log", "measurement_record", "events", "last_error")
         val stim = o["stimuli"] as? JsonObject
         val record = o[SessionFile.EXPORT_RECORD_KEY] as? JsonObject
@@ -220,14 +223,18 @@ object SessionExport {
      * An export of the level-match attempts alone, for the dialog of an attempt that failed: works with no session, no spot and no fit. Same
      * `comparison` section as a session export, plus the lines of [events].
      */
-    fun levelMatchAttempts(appVersion: String, phone: String, speaker: String, attempts: List<LevelMatchRecord>, events: List<String>, maServer: String = ""): String =
-        SessionFile.noNonFinite(buildJsonObject {
+    fun levelMatchAttempts(appVersion: String, phone: String, speaker: String, attempts: List<LevelMatchRecord>, events: List<String>, maServer: String = "", maUrl: String = ""): String {
+        val o = SessionFile.noNonFinite(buildJsonObject {
             put("format", "room-eq-level-match-attempts-1")
             put("app", appVersion); put("phone", phone); put("speaker", speaker)
             if (maServer.isNotEmpty()) put("ma_server", maServer)
             put("comparison", comparisonJson(attempts.takeLast(LEVEL_MATCH_ATTEMPTS_KEPT), emptyList()))
             put("events", strs(events))
-        }).toString()
+        }) as JsonObject
+        // the same redaction as a session export: the log lines carry the phone and peer addresses, the Music Assistant host and the test-sound path
+        val red = ExportRedactor(events, maUrls = listOf(maUrl))
+        return red.json(o, fullKeys = setOf("events"), skipKeys = setOf("app", "phone", "ma_server")).toString()
+    }
 
     private val SERVING_LINE = Regex("""\bTest sounds[: ]""")
 

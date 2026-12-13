@@ -355,7 +355,7 @@ class CompareActivity : Activity() {
         val all = ArrayList<LevelMatchRecord>().also { l -> CompareBridge.pendingFor(playerId).forEach { l.addAttempt(it) }; l.addAttempt(rec) }
         val txt = SessionExport.levelMatchAttempts(
             BuildConfigCompat.version(this), "${Build.MANUFACTURER} ${Build.MODEL}, Android ${Build.VERSION.RELEASE} (SDK ${Build.VERSION.SDK_INT})", speaker, all, log.lines.takeLast(400),
-            AppState.connection.serverInfo?.let { "Music Assistant ${it.serverVersion} schema ${it.schemaVersion}" } ?: "")
+            AppState.connection.serverInfo?.let { "Music Assistant ${it.serverVersion} schema ${it.schemaVersion}" } ?: "", AppState.maUrl)
         val name = ExportNaming.fileName("$speaker level match", System.currentTimeMillis())
         val saved = runCatching { ExportSaver.saveToDownloads(this, name, txt) }.onFailure { log.error("Saving the level match details", it) }.getOrNull()
         ui.copy("Level match details", txt)

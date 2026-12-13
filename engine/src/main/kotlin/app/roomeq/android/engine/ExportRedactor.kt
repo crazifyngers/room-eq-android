@@ -10,10 +10,15 @@ import kotlinx.serialization.json.JsonPrimitive
  * (`<phone>`, `<peer-1>`, `<ip-1>`), the Music Assistant host becomes `<ma-host>`, and the test-sound token in `/s/<token>/` and
  * token-like strings are removed (as in [CrashStore.redact]). Ports and file names stay: they help debugging and identify nothing.
  * Only the export goes through this; the saved session file the app reopens is never touched.
+ *
+ * [sources] are the lines the labels are learned from; [maUrls] are Music Assistant addresses known from the settings (the host is also
+ * learned from a "MA connecting to" line, but that line can scroll out of the log while others still name the host).
  */
-class ExportRedactor(private val sources: List<String>) {
-    private val maHosts: List<String> = sources.mapNotNull { MA_LINE.find(it)?.groupValues?.get(1) }
+class ExportRedactor(private val sources: List<String>, maUrls: List<String> = emptyList()) {
+    private val maHosts: List<String> = (sources.mapNotNull { MA_LINE.find(it)?.groupValues?.get(1) } + maUrls.map { it.trim() })
         .map { hostOf(it) }.filter { it.isNotEmpty() }.distinct().sortedByDescending { it.length }
+    /** One regex per host, built once (a walk over an export calls [addresses] for every string). */
+    private val hostPatterns: List<Regex> = maHosts.map { Regex("(?<![A-Za-z0-9.-])" + Regex.escape(it) + "(?![A-Za-z0-9-])") }
     private val labels = LinkedHashMap<String, String>()
 
     init {
@@ -32,13 +37,13 @@ class ExportRedactor(private val sources: List<String>) {
     /** Addresses, the MA host and the token path only (safe for any text that is not a log line or URL). */
     fun addresses(s: String): String {
         var t = s
-        for (h in maHosts) t = t.replace(Regex("(?<![A-Za-z0-9.-])" + Regex.escape(h) + "(?![A-Za-z0-9-])"), "<ma-host>")
+        for (re in hostPatterns) t = re.replace(t, "<ma-host>")
         t = IPV4.replace(t) { labels[it.value] ?: "<ip>" }
-        return t.replace(SERVER_PATH, "/s/<redacted>")
+        return t.replace(CrashStore.SERVER_PATH, "/s/<redacted>")
     }
 
-    /** Everything: [addresses] plus the token rules of [CrashStore.redact]. */
-    fun text(s: String): String = CrashStore.redact(addresses(s))
+    /** Everything: [addresses] plus the token rules of [CrashStore.redact] (the test-sound path is replaced once, in [addresses]). */
+    fun text(s: String): String = CrashStore.redactTokens(addresses(s))
 
     /** Redacts every string in [e]; strings under a key in [fullKeys] also get the token rules. Keys in [skipKeys] at the top level are kept as they are. */
     fun json(e: JsonObject, fullKeys: Set<String>, skipKeys: Set<String>): JsonObject = JsonObject(e.mapValues { (k, v) ->
@@ -80,7 +85,6 @@ class ExportRedactor(private val sources: List<String>) {
         private val MA_LINE = Regex("""MA connecting to (\S+)""")
         private val PHONE_LINE = Regex("""(?:serving over https on|started the https server at) ((?:\d{1,3}\.){3}\d{1,3})\b""")
         private val PEER_CONTEXT = Regex("""(from|to)\s*$""")
-        private val SERVER_PATH = Regex("/s/[0-9A-Za-z]+")
         private fun hostOf(url: String): String = url.substringAfter("://").substringBefore('/').substringBefore('?').let {
             if (it.startsWith("[")) it.substringBefore(']') + "]" else it.substringBefore(':')
         }
