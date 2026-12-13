@@ -53,7 +53,8 @@ class ExportRedactor(private val sources: List<String>, maUrls: List<String> = e
     /**
      * Redacts a session record embedded in an export ([SessionFile.EXPORT_RECORD_KEY]). The record's packed curve data (base64 text, which can
      * contain "/s/") is left exactly as it is, so the record still imports. Strings under the log, event and stream keys at any depth get the token rules too; keys
-     * in [skipKeys] at the top level are kept as they are.
+     * in [skipKeys] at the top level are kept as they are. The identity keys (`player_id`, `id`, `speaker`) are never rewritten: the import finds the speaker and links
+     * curves and fits by them.
      */
     fun record(e: JsonObject, skipKeys: Set<String>): JsonObject = JsonObject(e.mapValues { (k, v) ->
         if (k in skipKeys) v else walkRecord(v, k, k in RECORD_FULL_KEYS)
@@ -62,6 +63,7 @@ class ExportRedactor(private val sources: List<String>, maUrls: List<String> = e
     private fun walkRecord(e: JsonElement, key: String, full: Boolean): JsonElement = when (e) {
         is JsonPrimitive -> when {
             !e.isString -> e
+            key in IDENTITY_KEYS -> e
             key in PACKED_KEYS && PACKED.matches(e.content) -> e
             else -> JsonPrimitive(if (full) text(e.content) else addresses(e.content))
         }
@@ -76,8 +78,10 @@ class ExportRedactor(private val sources: List<String>, maUrls: List<String> = e
     }
 
     companion object {
-        /** Keys whose string value is packed doubles ([SessionFile.packDoubles]): base64, never an address. */
-        private val PACKED_KEYS = setOf("f", "fund", "snr", "repeat", "nf", "l", "freq_hz", "diff", "db", "harm", "noise")
+        /** Keys whose string value is packed doubles ([SessionFile.PACKED_KEYS]): base64, never an address. */
+        private val PACKED_KEYS = SessionFile.PACKED_KEYS
+        /** Keys that tie a record to its speaker and its own parts (the import matches on them): never rewritten, whatever they hold. */
+        private val IDENTITY_KEYS = setOf("player_id", "id", "speaker")
         private val PACKED = Regex("[A-Za-z0-9+/]*")
         /** Keys inside a session record that hold log lines or event text (token rules apply to everything below them). */
         private val RECORD_FULL_KEYS = setOf("log", "events", "stream", "measure_anyway", "detail")

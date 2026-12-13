@@ -80,6 +80,8 @@ class SessionRecorder(
      * opening's two or three lines, which is why a saved session's export had no measurement log).
      */
     private val priorLog: List<String> = emptyList(),
+    /** Called after the session file was written (never after a refused or failed save): the caller then drops what it only held until the file had it. */
+    private val onSaved: () -> Unit = {},
 ) {
     /** The log to store and export for [live] lines of this opening: [priorLog], a marker, then [live]; just [live] for a new session. */
     fun fullLog(live: List<String>): List<String> = mergeLog(priorLog, live)
@@ -157,12 +159,15 @@ class SessionRecorder(
 
     @Synchronized fun end(log: List<String>) { session.status = SessionStatus.ENDED; session.log = fullLog(log); save() }
 
-    @Synchronized fun save(log: List<String>? = null) {
-        if (deleted) return
+    /** Writes the session file; true when it was written (false: deleted, nothing measured yet, or the write failed, which goes to the error callback). */
+    @Synchronized fun save(log: List<String>? = null): Boolean {
+        if (deleted) return false
         (log ?: logSource?.invoke())?.let { session.log = fullLog(it) }
-        if (session.positions.isEmpty()) return
+        if (session.positions.isEmpty()) return false
         session.updatedAtMs = now()
-        try { store.save(session) } catch (e: Throwable) { onError(e) }
+        try { store.save(session) } catch (e: Throwable) { onError(e); return false }
+        runCatching { onSaved() }.onFailure { onError(it) }
+        return true
     }
 }
 

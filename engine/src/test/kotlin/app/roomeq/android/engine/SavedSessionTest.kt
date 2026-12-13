@@ -401,9 +401,12 @@ class SavedSessionTest {
     @Test fun `the old room-eq-session-1 export is refused with the low-resolution message`() {
         val p = positions()
         val fit = SessionMath.fit(SessionMath.combine(p, flat), flat, null)
-        val old = SessionExport.build(
+        val made = SessionExport.build(
             SessionExport.Context("v0.2.2", "phone", "usb", null, "ma", "https://x/sweep", "https://x/pink"), flat, null, null, p, fit, emptyList(),
         )
+        // an export of today with no saved session says so; the old export is the same file without that marker
+        assertEquals(SessionFile.NO_SESSION_MESSAGE, assertThrows(SessionFileException::class.java) { SessionFile.decode(made) }.message)
+        val old = kotlinx.serialization.json.JsonObject(kotlinx.serialization.json.Json.parseToJsonElement(made).let { it as kotlinx.serialization.json.JsonObject } - SessionFile.EXPORT_NO_SESSION_KEY).toString()
         assertTrue(old.contains("room-eq-session-1"))
         val e = assertThrows(SessionFileException::class.java) { SessionFile.decode(old) }
         assertTrue(e.message!!.contains("low-resolution (1/12-oct)"), e.message)

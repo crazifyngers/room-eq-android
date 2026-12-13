@@ -58,6 +58,20 @@ object SessionFile {
      */
     const val EXPORT_RECORD_KEY = "session_record"
 
+    /** Set to true in an export made before any spot was kept: there was no saved session to embed, so it can only be read, not imported. */
+    const val EXPORT_NO_SESSION_KEY = "no_saved_session"
+
+    /** Shown when an export that holds no saved session ([EXPORT_NO_SESSION_KEY]) is imported. */
+    const val NO_SESSION_MESSAGE =
+        "This export was made before any spot was measured, so it holds no session to import. It is a report for reading only."
+
+    /**
+     * Keys whose string value is packed doubles ([packDoubles]), at any depth of a session record; the export redactor leaves these alone,
+     * because base64 can contain "/s/" or a word equal to a host name. Every key that [encode] writes a packed array under must be here:
+     * SessionFilePackedKeysTest walks the encoded fixtures and fails on a packed string under any other key.
+     */
+    val PACKED_KEYS: Set<String> = setOf("f", "fund", "snr", "repeat", "nf", "l", "freq_hz", "diff", "db", "harm", "noise")
+
     /** Shown when an old "Copy session export" is imported: refused (it only has 1/12-octave curves, too coarse to fit). */
     const val OLD_FORMAT_MESSAGE =
         "This is an old room-eq-session-1 export. It holds only low-resolution (1/12-oct) curves, for viewing: it can't be re-fitted. " +
@@ -407,7 +421,7 @@ object SessionFile {
         val fmt = o.str("format")
         when (fmt) {
             FORMAT, V3_FORMAT, V2_FORMAT -> {}
-            OLD_FORMAT -> throw SessionFileException(OLD_FORMAT_MESSAGE)
+            OLD_FORMAT -> throw SessionFileException(if ((o[EXPORT_NO_SESSION_KEY] as? JsonPrimitive)?.booleanOrNull == true) NO_SESSION_MESSAGE else OLD_FORMAT_MESSAGE)
             null -> throw SessionFileException("This is not a Room EQ session file (no \"format\" field).")
             else -> throw SessionFileException("Unknown session format \"$fmt\" (this app reads $FORMAT). Update the app, or measure again.")
         }

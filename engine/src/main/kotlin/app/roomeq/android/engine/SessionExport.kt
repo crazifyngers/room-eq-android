@@ -187,7 +187,8 @@ object SessionExport {
             put("measurement_record", measurementRecord(ctx, session, events))
             put("events", strs(events))
             // v0.4 (additive): the whole saved session (the room-eq-session-4 record), so this file imports again as the full session
-            session?.let { put(SessionFile.EXPORT_RECORD_KEY, Json.parseToJsonElement(SessionFile.encode(it))) }
+            if (session != null) put(SessionFile.EXPORT_RECORD_KEY, Json.parseToJsonElement(SessionFile.encode(session)))
+            else put(SessionFile.EXPORT_NO_SESSION_KEY, true)
         }
         // addresses, the MA host and the test-sound token never leave the phone in a shared export
         val red = ExportRedactor(ctx.connectionEvents + events + listOfNotNull(ctx.lastError, ctx.stimulusSweepUrl, ctx.stimulusPinkUrl, ctx.stimulusSweepM6Url.ifEmpty { null }) + (session?.log ?: emptyList()),

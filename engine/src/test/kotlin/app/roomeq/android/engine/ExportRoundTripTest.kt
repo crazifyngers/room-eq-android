@@ -113,7 +113,11 @@ class ExportRoundTripTest {
         // an export made without a session (nothing saved yet) has no record either
         val none = SessionExport.build(ctx, flat, null, null, emptyList(), null, emptyList())
         assertFalse(Json.parseToJsonElement(none).jsonObject.containsKey(SessionFile.EXPORT_RECORD_KEY))
-        assertEquals(SessionFile.OLD_FORMAT_MESSAGE, assertThrows(SessionFileException::class.java) { SessionFile.decode(none) }.message)
+        assertEquals(SessionFile.NO_SESSION_MESSAGE, assertThrows(SessionFileException::class.java) { SessionFile.decode(none) }.message, "an export made now without a session says so, not that it is old")
+        assertFalse(SessionFile.NO_SESSION_MESSAGE.contains("low-resolution"))
+        // the old export is told apart by the marker: the same file without it is the old export
+        val withoutMarker = JsonObject(Json.parseToJsonElement(none).jsonObject - SessionFile.EXPORT_NO_SESSION_KEY).toString()
+        assertEquals(SessionFile.OLD_FORMAT_MESSAGE, assertThrows(SessionFileException::class.java) { SessionFile.decode(withoutMarker) }.message)
         // a record that is not a session record is refused, not read as one
         val bad = JsonObject(Json.parseToJsonElement(old).jsonObject + (SessionFile.EXPORT_RECORD_KEY to buildJsonObject { put("format", "room-eq-session-1") })).toString()
         assertEquals(SessionFile.OLD_FORMAT_MESSAGE, assertThrows(SessionFileException::class.java) { SessionFile.decode(bad) }.message)
@@ -158,5 +162,34 @@ class ExportRoundTripTest {
         assertEquals("mic at <phone>", cal["name"]!!.jsonPrimitive.content)
         assertEquals("seen at <phone> /s/<redacted>", (red["log"] as kotlinx.serialization.json.JsonArray)[0].jsonPrimitive.content)
         assertEquals(JsonPrimitive("Test phone, Android 15"), red["phone"])
+    }
+
+    /** A session whose speaker id is [pid], with three spots and a fit, and a log whose connection line names [maHost]. */
+    private fun sessionOf(pid: String, log: List<String>): SavedSession {
+        val st = SessionSettings(pid, "Speaker 1", BuiltInTargets.FLAT, combineMode = CombineMode.SEAT)
+        val s = SavedSession("20261205-120000-x-0001", 1_000L, 1_000L, "v0.4-test", 22, pid, "Speaker 1", "40", MeasureKind.RAW, SessionStatus.IN_PROGRESS, st)
+        for (i in 1..3) s.positions += spot("Spot $i")
+        s.fits += Retune.toStored("fit-1", 2_000L, FitParams(st, listOf(0, 1, 2)), Retune.fit(s, FitParams(st, listOf(0, 1, 2))))
+        s.log = log
+        return s
+    }
+
+    @Test fun `the redaction never rewrites the speaker id, even when the Music Assistant host is a prefix of it or the id holds an address`() {
+        // the host is read from the connection line; with a bare host name it is a whole word inside "music_room"
+        val s = sessionOf("music_room", listOf("9:00:00 AM MA connecting to ws://music:8095/ws"))
+        val back = SessionFile.decode(export(s))
+        assertEquals("music_room", back.playerId); assertEquals("music_room", back.settings.playerId)
+        assertTrue(back.log.single().contains("<ma-host>"), "the log line itself is still redacted: ${back.log.single()}")
+        back.log = s.log
+        assertSameSession(s, back)
+        // a speaker id that contains an address
+        val ip = sessionOf("dev-192.0.2.44", listOf("9:00:00 AM Test sounds: started the https server at 192.0.2.44 (private network), port 42603"))
+        val back2 = SessionFile.decode(export(ip))
+        assertEquals("dev-192.0.2.44", back2.playerId)
+        assertEquals("dev-192.0.2.44", back2.settings.playerId)
+        back2.log = ip.log
+        assertSameSession(ip, back2)
+        // the id stays what the saved record said, so the phone's own store links it to the same speaker
+        assertEquals(ip.playerId, Json.parseToJsonElement(export(ip)).jsonObject[SessionFile.EXPORT_RECORD_KEY]!!.jsonObject["player_id"]!!.jsonPrimitive.content)
     }
 }
