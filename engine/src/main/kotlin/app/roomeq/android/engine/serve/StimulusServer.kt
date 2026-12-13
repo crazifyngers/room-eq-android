@@ -142,7 +142,10 @@ class StimulusServer(
     private fun handle(s: Socket) {
         try {
             s.soTimeout = readTimeoutMs
-            val ssl = sslContext.socketFactory.createSocket(s, java.io.ByteArrayInputStream(ByteArray(0)), false) as SSLSocket
+            // The layered form (host and port of the accepted socket, autoClose false) is the one Conscrypt, the TLS stack on Android,
+            // implements; createSocket(Socket, InputStream, boolean) throws UnsupportedOperationException there. The host is the peer's
+            // literal address (no lookup). This is also how OkHttp's MockWebServer wraps accepted sockets on Android. We close [s] ourselves.
+            val ssl = sslContext.socketFactory.createSocket(s, s.inetAddress.hostAddress, s.port, false) as SSLSocket
             ssl.useClientMode = false; ssl.needClientAuth = false; ssl.enabledProtocols = enabledProtocols
             // the first deadline covers the handshake and the first request's headers
             val first = deadline(s)

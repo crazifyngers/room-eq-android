@@ -139,4 +139,23 @@ class StimulusServerConscryptTest {
         assertNotNull(log.firstOrNull { it.contains("too many open connections from this address") }, log.toString())
         held.forEach { it.close() }; fifth.close()
     }
+
+    @Test
+    fun `conscrypt - the app made identity, the TLS self-test and the server work together with Conscrypt first in the provider list`() {
+        // The phone builds its identity with KeyFactory/Signature/KeyManagerFactory/SSLContext lookups by name, so with Conscrypt at position 1 they resolve there.
+        val dir = java.nio.file.Files.createTempDirectory("roomeq-conscrypt-id").toFile().apply { deleteOnExit() }
+        val box = object : SecretBox {
+            override fun encrypt(plain: ByteArray) = plain.copyOf()
+            override fun decrypt(boxed: ByteArray) = boxed.copyOf()
+        }
+        val id = AppMadeIdentity(dir, box, { System.currentTimeMillis() })
+        assertEquals("Conscrypt", id.sslContext().provider.name)
+        TlsProbe.prove(id.sslContext(), TestTls.trustAll(conscrypt))   // the self-test: SSLServerSocket accept, Conscrypt on both ends
+        val s = StimulusServer(addr, id.sslContext(), mapOf("a.wav" to data), { log += it }, PrivateNet::isRfc1918).also { it.start(); server = it }
+        client(s).use { c ->
+            val (st, body) = get(c, "/s/${s.token}/a.wav", close = true)
+            assertEquals(200, st); assertArrayEquals(data, body)
+        }
+        assertTrue(log.none { it.contains("a connection failed") }, log.toString())
+    }
 }
