@@ -133,6 +133,15 @@ object CompareText {
     const val OWN_MUSIC_NOTE = "This listens to your own music: whatever is playing on the speaker in Music Assistant, or its queue when paused. No test sound is played. The level match gain is on while you compare, so A and B are equally loud."
     const val LEVEL_NOTE = "Level matching plays pink noise through each preset, measures it with the microphone and stores a gain (0 dB or lower) in the preset, so the presets sound equally loud. The quietest preset is the reference (0 dB)."
     const val SAFETY_TITLE = "Level match gain switched off"
+    const val NOT_STORED_WARNING = "This record could not be written to the phone's storage. It is kept until the app closes: save a session of this speaker, or export the details, before then."
+
+    /** The status line after "Export details": what was saved to Downloads and whether the text reached the clipboard, each said as it happened. */
+    fun exportDetailsStatus(savedPath: String?, copied: Boolean, chars: Int): Pair<String, Tone> = when {
+        savedPath != null && copied -> "Level match details saved to $savedPath and copied ($chars characters)." to Tone.OK
+        savedPath != null -> "Level match details saved to $savedPath. They could NOT be copied (too large for the clipboard)." to Tone.WARN
+        copied -> "Level match details copied ($chars characters). They could NOT be saved to Downloads." to Tone.WARN
+        else -> "Level match details could NOT be saved to Downloads and could NOT be copied ($chars characters)." to Tone.ERROR
+    }
 
     fun gain(db: Double): String = DisplayFmt.db(db)
 

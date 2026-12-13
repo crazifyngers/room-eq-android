@@ -344,7 +344,7 @@ class SessionActivity : Activity() {
     internal fun previewSession(s: SavedSession, precomputed: Map<String, FitOutcome> = emptyMap()) {
         outcomes.putAll(precomputed)
         playerId = s.playerId; speaker = s.speakerName
-        recorder = SessionRecorder(AppState.sessionStore, s, onError = {})
+        recorder = SessionRecorder(AppState.sessionStore, s, onError = {}, onSaved = { CompareBridge.commit(s.id) })
         cal = s.micCal ?: cal; calName = s.cal?.name ?: calName; level = s.levelCheck ?: level; volume = s.volumeText; volumeNow = s.volumeText.trim().removeSuffix("%").trim().toDoubleOrNull()
         settingsUsed = if (s.positions.isEmpty()) null else s.settings
         s.syncTree(); combinedFor = -1; render()
@@ -880,6 +880,7 @@ class SessionActivity : Activity() {
         spotCard?.close()
         engine?.cancel(); input.close(); ui.shutdown()
         recorder?.save(log.lines)
+        session?.let { CompareBridge.release(it.id) }   // records this session took but could not save wait again (they are still on disk)
         if (AppState.sessionLog === log) AppState.sessionLog = null
         super.onDestroy()
     }
@@ -1512,7 +1513,7 @@ class SessionActivity : Activity() {
             ss.maServer = AppState.connection.serverInfo?.let { "Music Assistant ${it.serverVersion} schema ${it.schemaVersion}" } ?: "?"
             ss.stimuliSha256 = AppState.stimulusHashes()
             CompareBridge.pendingFor(playerId).also { waiting -> if (CompareBridge.drainInto(ss)) waiting.forEach { log.add(it.logLine()) } }   // attempts made before the first spot belong to this session
-            SessionRecorder(AppState.sessionStore, ss, onError = { e -> log.error("Saving the session on the phone", e) }, logSource = { log.lines }).also { recorder = it }
+            SessionRecorder(AppState.sessionStore, ss, onError = { e -> log.error("Saving the session on the phone", e) }, logSource = { log.lines }, onSaved = { CompareBridge.commit(ss.id) }).also { recorder = it }
         }
         rec.update {
             // v0.3.1: the channel facts of the session, from the Setup rows (fixed once the first spot is kept)
@@ -1553,7 +1554,7 @@ class SessionActivity : Activity() {
 
     private fun adopt(s: SavedSession) {
         playerId = s.playerId; speaker = s.speakerName
-        recorder = SessionRecorder(AppState.sessionStore, s, onError = { e -> log.error("Saving the session on the phone", e) }, priorLog = s.log)
+        recorder = SessionRecorder(AppState.sessionStore, s, onError = { e -> log.error("Saving the session on the phone", e) }, priorLog = s.log, onSaved = { CompareBridge.commit(s.id) })
         cal = s.micCal; calName = s.cal?.name; level = s.levelCheck; volume = s.volumeText; volumeNow = s.volumeText.trim().removeSuffix("%").trim().toDoubleOrNull()
         settingsUsed = s.settings
         compressionChoice = s.events.lastOrNull { it.type == SavedSession.EVENT_COMPRESSION }?.detail

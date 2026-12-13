@@ -269,8 +269,16 @@ class CompareActivity : Activity() {
 
     /** Stores an attempt in the bridge (the session takes it when one is open) and says it in the session log; [flow] has already logged a failure itself. */
     private fun storeAttempt(rec: LevelMatchRecord, logIt: Boolean = true) {
-        CompareBridge.add(rec)
+        keptOnPhone(CompareBridge.add(rec))
         if (logIt) log.add(rec.logLine())
+    }
+
+    /** A record that could not be written to the phone's storage is only in memory: say so, with the reason, instead of letting it be lost silently. */
+    private fun keptOnPhone(written: Boolean) {
+        if (written) return
+        val why = CompareBridge.lastStoreError ?: "unknown error"
+        log.add("Compare records: could not write them to the phone's storage ($why)")
+        ui.status(CompareText.NOT_STORED_WARNING, Tone.WARN)
     }
 
     /** The record for an attempt that stopped before [LevelMatchFlow] made one (no microphone, the microphone would not open, ...). */
@@ -358,9 +366,10 @@ class CompareActivity : Activity() {
             AppState.connection.serverInfo?.let { "Music Assistant ${it.serverVersion} schema ${it.schemaVersion}" } ?: "", AppState.maUrl)
         val name = ExportNaming.fileName("$speaker level match", System.currentTimeMillis())
         val saved = runCatching { ExportSaver.saveToDownloads(this, name, txt) }.onFailure { log.error("Saving the level match details", it) }.getOrNull()
-        ui.copy("Level match details", txt)
-        if (saved != null) { log.add("level match details saved: ${saved.path}"); ui.status("Level match details saved to ${saved.path} and copied (${txt.length} characters).", Tone.OK) }
-        else ui.status("Level match details copied (${txt.length} characters). They could NOT be saved to Downloads.", Tone.WARN)
+        val copied = ui.copy("Level match details", txt)
+        if (saved != null) log.add("level match details saved: ${saved.path}")
+        val (text, tone) = CompareText.exportDetailsStatus(saved?.path, copied, txt.length)
+        ui.status(text, tone)
     }
 
     private fun matchLine(msg: String) {
@@ -512,7 +521,7 @@ class CompareActivity : Activity() {
     internal val uiView: Ui get() = ui
     internal val shellView: Shell get() = shell
 
-    private fun recordRun(rec: ComparisonRunRecord) { CompareBridge.add(rec) }
+    private fun recordRun(rec: ComparisonRunRecord) { keptOnPhone(CompareBridge.add(rec)) }
 
     // ---------------------------------------------------------------- leaving
 

@@ -31,6 +31,10 @@ object CompareBridge {
     private val comparisons = CopyOnWriteArrayList<ComparisonRunRecord>()
     private var store: PendingCompareStore? = null
 
+    /** What a session has taken ([drainInto]) but its file does not hold yet: it stays on disk until [commit], and returns to waiting on [release]. */
+    private class Taken(val playerId: String, val levelMatches: List<LevelMatchRecord>, val comparisons: List<ComparisonRunRecord>)
+    private val taken = LinkedHashMap<String, Taken>()
+
     /** The text of the last failed write to disk, or null; a failed write never stops a comparison (the record stays in memory). */
     @Volatile var lastStoreError: String? = null
         private set
@@ -45,45 +49,80 @@ object CompareBridge {
         }
     }
 
-    private fun persist(playerId: String) {
-        val s = store ?: return
-        runCatching { s.write(playerId, levelMatches.filter { it.playerId == playerId }.sortedBy { it.startedAtMs }, comparisons.filter { it.playerId == playerId }) }
-            .onFailure { lastStoreError = it.message ?: it.javaClass.simpleName }.onSuccess { lastStoreError = null }
+    /** Rewrites the file of [playerId]: the waiting records and the ones a session has taken but not saved yet. True when it was written (or there is no store). */
+    private fun persist(playerId: String): Boolean {
+        val s = store ?: return true
+        val heldLm = taken.values.filter { it.playerId == playerId }.flatMap { it.levelMatches }
+        val heldCmp = taken.values.filter { it.playerId == playerId }.flatMap { it.comparisons }
+        return runCatching {
+            s.write(playerId, (levelMatches.filter { it.playerId == playerId } + heldLm).sortedBy { it.startedAtMs }, comparisons.filter { it.playerId == playerId } + heldCmp)
+        }.onFailure { lastStoreError = it.message ?: it.javaClass.simpleName }.onSuccess { lastStoreError = null }.isSuccess
     }
 
-    /** Adds an attempt; the same attempt again (it began at the same moment, e.g. finished and then saved) replaces the earlier record. Newest ten per speaker. */
-    @Synchronized fun add(r: LevelMatchRecord) {
+    /**
+     * Adds an attempt; the same attempt again (it began at the same moment, e.g. finished and then saved) replaces the earlier record. Newest ten per speaker.
+     * True when the record is also on disk (or no store is attached); false when the write failed: the record is then kept in memory only, until the app closes.
+     */
+    @Synchronized fun add(r: LevelMatchRecord): Boolean {
         val same = levelMatches.filter { it.playerId == r.playerId && it.startedAtMs == r.startedAtMs }
         levelMatches.removeAll(same.toSet())
         levelMatches += r
         val mine = levelMatches.filter { it.playerId == r.playerId }.sortedBy { it.startedAtMs }
         mine.dropLast(LEVEL_MATCH_ATTEMPTS_KEPT).forEach { levelMatches.remove(it) }
-        persist(r.playerId)
+        return persist(r.playerId)
     }
 
     /** The attempts of [playerId] no session holds yet, oldest first (for an export made before a session exists). */
     fun pendingFor(playerId: String): List<LevelMatchRecord> = levelMatches.filter { it.playerId == playerId }.sortedBy { it.startedAtMs }
-    @Synchronized fun add(r: ComparisonRunRecord) { comparisons += r; persist(r.playerId) }
+
+    /** Adds an A/B or blind run; same return as the level-match [add]. A run that began at the same moment is replaced; the newest [COMPARISON_RUNS_KEPT] per speaker are kept. */
+    @Synchronized fun add(r: ComparisonRunRecord): Boolean {
+        comparisons.removeAll(comparisons.filter { it.playerId == r.playerId && it.startedAtMs == r.startedAtMs && it.kind == r.kind }.toSet())
+        comparisons += r
+        val mine = comparisons.filter { it.playerId == r.playerId }.sortedBy { it.startedAtMs }
+        mine.dropLast(COMPARISON_RUNS_KEPT).forEach { comparisons.remove(it) }
+        return persist(r.playerId)
+    }
     val pending: Int get() = levelMatches.size + comparisons.size
 
-    /** Moves the waiting records of [s]'s speaker into it; true when it took any (the caller then saves the session). */
+    /**
+     * Moves the waiting records of [s]'s speaker into it; true when it took any (the caller then saves the session). The records stay on disk
+     * until [commit] says the session file holds them, so a failed save or a killed app loses nothing.
+     */
     @Synchronized fun drainInto(s: SavedSession): Boolean {
         val lm = levelMatches.filter { it.playerId == s.playerId }
         val cmp = comparisons.filter { it.playerId == s.playerId }
         if (lm.isEmpty() && cmp.isEmpty()) return false
         lm.forEach { s.addLevelMatch(it) }; s.comparisons.addAll(cmp)
         levelMatches.removeAll(lm.toSet()); comparisons.removeAll(cmp.toSet())
-        persist(s.playerId)
+        val before = taken[s.id]
+        taken[s.id] = Taken(s.playerId, (before?.levelMatches.orEmpty()) + lm, (before?.comparisons.orEmpty()) + cmp)
         return true
+    }
+
+    /** The session [sessionId] was written with the records it took: they are only in its file now, so the copy on disk goes. */
+    @Synchronized fun commit(sessionId: String) {
+        val t = taken.remove(sessionId) ?: return
+        persist(t.playerId)
+    }
+
+    /** The session [sessionId] went away without being written: its records wait again (they are still on disk). */
+    @Synchronized fun release(sessionId: String) {
+        val t = taken.remove(sessionId) ?: return
+        t.levelMatches.forEach { r -> if (levelMatches.none { it.playerId == r.playerId && it.startedAtMs == r.startedAtMs }) levelMatches += r }
+        t.comparisons.forEach { r -> if (comparisons.none { it.playerId == r.playerId && it.startedAtMs == r.startedAtMs && it.kind == r.kind }) comparisons += r }
     }
 
     /** Forgets every waiting record, in memory and on disk. */
     @Synchronized fun clear() {
-        val players = (levelMatches.map { it.playerId } + comparisons.map { it.playerId }).toSet()
-        levelMatches.clear(); comparisons.clear()
+        val players = (levelMatches.map { it.playerId } + comparisons.map { it.playerId } + taken.values.map { it.playerId }).toSet()
+        levelMatches.clear(); comparisons.clear(); taken.clear()
         players.forEach { persist(it) }
     }
 }
+
+/** The newest A/B and blind runs kept waiting per speaker (the same cap as the level matches). */
+const val COMPARISON_RUNS_KEPT = LEVEL_MATCH_ATTEMPTS_KEPT
 
 /** The one-time notice that the level-match gain was found switched on and was switched off (see [app.roomeq.android.engine.LevelGainSafety]). */
 object SafetyNotice {
