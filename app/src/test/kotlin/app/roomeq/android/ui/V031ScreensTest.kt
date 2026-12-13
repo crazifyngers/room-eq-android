@@ -227,7 +227,7 @@ class V031ScreensTest {
             val m = StepChecklist(plan); var tt = 1_800_000_000_000L
             m.speakerChecked("40\u00A0%")
             for (msg in listOf("Spot 2: right side (the other side is silent)", "Spot 2: sweep 1 of 3", "Discarding this capture: 1 capture gap: about 1824 samples lost at 3.2\u00A0s (402176 samples got, 404000 expected)", "Spot 2: sweep 1 of 3", "Spot 2: sweep 2 of 3")) { tt += 900; m.onProgress(msg, tt) }
-            ShotKit.sheetView(a, a.shellView, a.previewSteps(m, "Hold the mic still: sweep 2 of 3 (right side)").root, "v031-41-steps-right-redo", tag)
+            ShotKit.sheetView(a, a.shellView, a.previewSteps(m, "Hold the mic still").root, "v031-41-steps-right-redo", tag)
             done()
         }
         // Results and Curves of a saved Individual session

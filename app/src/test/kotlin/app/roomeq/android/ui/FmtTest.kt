@@ -77,34 +77,39 @@ class FmtTest {
     }
 
     @Test fun `the measuring instruction is built from the engine's messages`() {
+        val hold = "Hold the mic still"; val nudge = "Nudge the mic a few inches"
         val m = MeasureInstruction()
-        assertEquals("Spot 2 — sweep 1 of 3 — keep the mic still", m.from("Spot 2: sweep 1 of 3"))
-        assertEquals("Spot 2 — sweep 1 of 3 done — nudge the mic a few inches (next sweep in 4\u00A0s)", m.from("Spot 2: nudge the mic a few inches now (next sweep in 4 s)"))
-        // v0.2.7: sweeps 1, 1b and 1c with the mic held still; no "back to the start" wording anywhere
-        val hold = "Spot 1 (MLP) — hold the mic still for the next 3 sweeps (about 40\u00A0s)"
+        assertEquals(hold, m.from("Spot 2: sweep 1 of 3"))
+        assertEquals(nudge, m.from("Spot 2: nudge the mic a few inches now (next sweep in 4 s)"))
+        // sweeps 1, 1b and 1c with the mic held still: one sentence all through, no spot name or sweep number in it
         val h = MeasureInstruction()
         assertEquals(hold, h.from("Spot 1 (MLP): hold the mic still for the next 3 sweeps (about 40 s)"))
         assertEquals(hold, h.from("Spot 1 (MLP): sweep 1 of 3"))
         assertEquals(hold, h.from("Spot 1 (MLP): sweep 1b - the same again at full level, mic not moved (repeat reference)"))
         assertEquals(hold, h.from("Spot 1 (MLP): sweep 1c - 6 dB quieter, mic not moved"))
-        // v0.2.7: while 1c plays the line stays up through the timing reference; after 1c it names the three sweeps
+        // while a sweep plays the sentence stays up through the timing reference
         assertEquals(hold, h.from("Waiting for the timing reference (5 kHz to 20 kHz chirp)"))
         assertEquals(hold, h.from("Timing reference found 1203 ms after the play command (52 dB above the room noise)"))
-        assertEquals("Spot 1 (MLP) — sweeps 1, 1b and 1c done — nudge the mic a few inches (next sweep in 4\u00A0s)", h.from("Spot 1 (MLP): nudge the mic a few inches now (next sweep in 4 s)"))
-        assertEquals("Spot 1 (MLP) — sweep 2 of 3 — keep the mic still", h.from("Spot 1 (MLP): sweep 2 of 3"))
-        assertEquals("Spot 1 (MLP) — sweep 2 of 3 done — nudge the mic a few inches (next sweep in 4\u00A0s)", MeasureInstruction().also { it.from("Spot 1 (MLP): sweep 2 of 3") }.from("Spot 1 (MLP): nudge the mic a few inches now (next sweep in 4 s)"))
+        assertEquals(nudge, h.from("Spot 1 (MLP): nudge the mic a few inches now (next sweep in 4 s)"))
+        assertEquals(hold, h.from("Spot 1 (MLP): sweep 2 of 3"))
         assertNull(h.from("Spot 1 (MLP): analyzing sweep 2"))
-        // v0.2.7: once the sound is heard the big line says what to do now, not "starting the test sound"
+        // once the sound is heard the card says what to do now, not "starting the test sound"
         assertEquals("Starting the test sound", h.from("Waiting for Music Assistant to report Living Room playing the test sound"))
-        assertEquals("Spot 1 (MLP) — sweep 2 of 3 — keep the mic still", h.from("Sound detected 1.2 s after the play command (-30.0 dBFS; room noise -72.0 dBFS)"))
+        assertEquals(hold, h.from("Sound detected 1.2 s after the play command (-30.0 dBFS; room noise -72.0 dBFS)"))
         // the engine holds the next sweep back while two recordings wait for the analysis
-        assertEquals("Spot 2 — the next sweep waits for the analysis to catch up; leave the mic where it is",
-            MeasureInstruction().from("Spot 2: waiting for the analysis to catch up (2 sweeps waiting) before the next sweep"))
+        assertEquals("Leave the mic where it is", MeasureInstruction().from("Spot 2: waiting for the analysis to catch up (2 sweeps waiting) before the next sweep"))
         assertNull(MeasureInstruction().from("Sound detected 1.2 s after the play command (-30.0 dBFS; room noise -72.0 dBFS)"))
-        assertEquals("Moving mic 1 — 12 of 45\u00A0s — keep moving the mic slowly", m.from("Moving mic 1: 12 of 45 s integrated"))
-        assertEquals("Quiet please — recording the room's noise (3\u00A0s)", m.from("Mic started (48000 Hz); recording 3 s of room noise before the sound"))
+        assertEquals("Move the mic slowly around the room", m.from("Moving mic 1: 12 of 45 s integrated"))
+        assertEquals("Quiet please", m.from("Mic started (48000 Hz); recording 3 s of room noise before the sound"))
         assertNull(m.from("Reading player up_living"))
-        assertEquals("Spot 3 (MLP)", MeasureInstruction().spot("Spot 3 (MLP)"))
+    }
+
+    @Test fun `each instruction is one sentence and the sweep words are said only once per spot`() {
+        val m = MeasureInstruction()
+        val said = listOf("Spot 3: sweep 1 of 3", "Spot 3: nudge the mic a few inches now (next sweep in 4 s)", "Spot 3: sweep 2 of 3").mapNotNull { m.from(it) }
+        assertEquals(1, said.count { it.contains("nudge", true) }, said.toString())
+        assertEquals(2, said.count { it.startsWith("Hold the mic still") }, "once per sweep, never twice in one line")
+        for (t in said) assertEquals(false, t.contains("keep the mic still", true) || t.contains("MLP") || t.contains("Spot"), t)
     }
 
     @Test fun `no unit is ever split from its number by a normal space`() {

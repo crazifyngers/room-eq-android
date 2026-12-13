@@ -126,7 +126,7 @@ class DialogRolesGalleryTest {
     )
 
     /** A button that no dialog may ever show as the filled (EXPECTED) one: a repeat or a "do it anyway". */
-    private val neverExpected = setOf("Run again", "Try again", "Retry", "Keep anyway", "Measure anyway", "Apply anyway", "Overwrite", "Undo anyway", "Export details")
+    private val neverExpected = setOf("Run again", "Try again", "Retry", "Keep anyway", "Turn down 6\u00A0dB and measure again", "Measure anyway", "Apply anyway", "Overwrite", "Undo anyway", "Export details")
 
     // ------------------------------------------------------------------ activities
 
@@ -558,9 +558,9 @@ class DialogRolesGalleryTest {
         g.step("change-volume-big-jump", Expect(bigJump.first, positive = "Set ${DisplayFmt.volume("80")}" to EXPECTED, negative = "Cancel" to CANCEL), replica = { a ->
             opened { (a as SessionActivity).uiView.confirm(bigJump.first, bigJump.second, "Set ${DisplayFmt.volume("80")}") {} }
         }, make = ::session, via = "app: SessionActivity.requestVolume") { a -> (a as SessionActivity).let { it.previewVolume(32.0); settle(); opened { it.requestVolume(80, tap = false) } } }
-        val confirmedJump = VolumeRules.question(speaker, 32.0, 40, 32.0)!!
-        g.step("change-volume-confirmed-for-session", Expect(confirmedJump.first, positive = "Set ${DisplayFmt.volume("40")}" to EXPECTED, negative = "Cancel" to CANCEL), make = ::session, via = "REPLICA: Ui.confirm as in requestVolume (test sounds confirmed at 32 %)") { a ->
-            opened { (a as SessionActivity).uiView.confirm(confirmedJump.first, confirmedJump.second, "Set ${DisplayFmt.volume("40")}") {} }
+        val confirmedJump = VolumeRules.question(speaker, 32.0, 60, 32.0)!!
+        g.step("change-volume-big-jump-confirmed-session", Expect(confirmedJump.first, positive = "Set ${DisplayFmt.volume("60")}" to EXPECTED, negative = "Cancel" to CANCEL), make = ::session, via = "REPLICA: Ui.confirm as in requestVolume (test sounds confirmed at 32 %, jump of 28)") { a ->
+            opened { (a as SessionActivity).uiView.confirm(confirmedJump.first, confirmedJump.second, "Set ${DisplayFmt.volume("60")}") {} }
         }
 
         // ---- 4. HomeActivity
@@ -638,8 +638,15 @@ class DialogRolesGalleryTest {
         g.step("resampled-test-sound-no-rate", Expect("Music Assistant resampled the test sound", positive = "Measure anyway" to ALTERNATIVE, negative = "Stop" to CANCEL), make = ::session, via = "app: SessionActivity.askResampled (no rate to offer)") { a ->
             opened { call(a, "askResampled", "Spot 1 (MLP)", noRate, noop) }
         }
-        g.step("compression-found", Expect("$speaker compresses at this volume", positive = "Stop (drop this spot)" to EXPECTED, negative = "Keep anyway" to ALTERNATIVE), make = ::session, via = "app: SessionActivity.askCompression") { a ->
-            opened { call(a, "askCompression", Fake.settings, "Spot 2", false, Fake.compressionVariants[1], noop) }
+        g.step("compression-found", Expect("$speaker compresses at this volume", positive = "Drop this spot" to EXPECTED, negative = "Turn down 6\u00A0dB and measure again" to ALTERNATIVE, neutral = "Keep anyway" to ALTERNATIVE), make = ::session, via = "app: SessionActivity.askCompression (volume known: three actions)") { a ->
+            (a as SessionActivity).previewVolume(40.0); settle()
+            opened { call(a, "askCompression", Fake.settings, "Spot 1 (MLP)", true, Fake.compressionVariants[1], noop) }
+        }
+        g.step("compression-found-volume-unknown", Expect("$speaker compresses at this volume", positive = "Drop this spot" to EXPECTED, negative = "Keep anyway" to ALTERNATIVE), make = ::session, via = "app: SessionActivity.askCompression (volume not read: two actions)") { a ->
+            opened { call(a, "askCompression", Fake.settings, "Spot 1 (MLP)", true, Fake.compressionVariants[1], noop) }
+        }
+        g.step("remove-last-spot", Expect("Remove Spot 3?", positive = "Remove" to DESTRUCTIVE, negative = "Keep" to CANCEL), make = ::session, via = "app: SessionActivity.askRemoveLastSpot (from the last spot's menu)") { a ->
+            (a as SessionActivity).previewSession(Fake.liveSession()); settle(); a.askRemoveLastSpot()
         }
         g.step("cant-confirm-eq", Expect("Can't confirm $speaker's EQ", positive = "Stop" to EXPECTED, negative = "Measure anyway" to ALTERNATIVE), make = ::session, via = "app: SessionActivity.askMeasureAnyway (with Details)") { a ->
             val e = StreamUnconfirmedException(StreamCheck.unconfirmedMessage(speaker, 3, MeasureKind.RAW, null), StreamCheckResult.unread("test://sound", "no audio_processing reported"))

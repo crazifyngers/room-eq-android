@@ -63,17 +63,18 @@ class SetupScreen(private val a: Activity, private val ui: Ui, private val shell
     }
 }
 
-/** One spot of the Measure list: the title ("Spot 1 · main seat"), its second line, the verdict (a tick / "!" in its tone) and the line under it. */
+/** One spot of the Measure list: the title ("Spot 1 · main spot"), its second line, the verdict (a tick / "!" in its tone) and the line under it. */
 class SpotRow(val title: String, val sub: String?, val verdictMark: String, val verdictTone: Tone)
 
 class MeasureState(
     val spots: List<SpotRow>,
-    /** A measurement (or any job) runs: the footer shows Stop. */
+    /** A measurement (or any job) runs: the footer is empty, the spot card has its own Stop. */
     val busy: Boolean,
     val measuring: Boolean,
     /** "Measure another spot" / "Measure the first spot" / "Measure moving mic". */
     val measureLabel: String,
     val canMeasure: Boolean,
+    /** The last spot can be removed (its row has a ⋯ menu with "Remove this spot"). */
     val canRemove: Boolean,
     /** The mic has to be checked first (a line under the list). */
     val hint: String? = null,
@@ -81,28 +82,43 @@ class MeasureState(
     val sideCheck: Pair<Tone, String>? = null,
     /** Its two buttons, the first keeps going ("Redo spot" / "Keep Individual"). */
     val sideActions: List<String> = emptyList(),
+    /** The spot that is being measured now (null: none): shown as one card under the spots, it goes away by itself when the spot ends. */
+    val card: SpotCard? = null,
+    /** One line of advice on where to put the mic for the next spot; shown between spots, after at least one spot (null: none). */
+    val nextSpotAdvice: String? = null,
 )
 
 class MeasureActions(
     val onSpot: (index: Int) -> Unit = {},
     val onMeasure: () -> Unit = {},
+    /** The last spot's ⋯ menu: "Remove this spot". The activity asks first. */
     val onRemove: () -> Unit = {},
     val onStop: () -> Unit = {},
     /** v0.3.1: a side-check button ([MeasureState.sideActions] index). */
     val onSideAction: (Int) -> Unit = {},
+    /** "Done measuring → Results". */
+    val onDone: () -> Unit = {},
 )
 
 class MeasureScreen(private val a: Activity, private val ui: Ui, private val shell: Shell) {
     fun bind(s: MeasureState, act: MeasureActions) {
         ui.reset()
-        if (s.spots.isEmpty()) {
+        val card = s.card
+        if (s.spots.isEmpty() && card == null) {
             ui.cap("Spots")
-            ui.rowCard().row("No spot measured yet", "Hold the mic where you listen and press the button below.", chevron = false)
-        } else {
+            ui.rowCard().row("No spot measured yet", "Put the mic at ear height where you usually sit, then press the button below.", chevron = false)
+        } else if (s.spots.isNotEmpty()) {
             val c = ui.rowCard()
-            s.spots.forEachIndexed { i, r -> c.row(r.title, r.sub, r.verdictMark, valueTone = r.verdictTone, tag = "spot-$i", onClick = { act.onSpot(i) }) }
-            ui.caption("Each spot shows its verdict; tap one to open its results. Move the mic between spots and stop whenever you like.")
+            val last = s.spots.lastIndex
+            val more: ((Int) -> (() -> Unit)?) = { i -> if (i == last && s.canRemove && !s.busy) ({ act.onRemove() }) else null }
+            s.spots.forEachIndexed { i, r -> c.row(r.title, r.sub, r.verdictMark, valueTone = r.verdictTone, tag = "spot-$i", more = more(i), onClick = { act.onSpot(i) }) }
+            if (card == null) ui.caption("Tap a spot to open its results.")
         }
+        if (card != null) {
+            (card.root.parent as? android.view.ViewGroup)?.removeView(card.root)
+            ui.add(card.root, top = if (s.spots.isEmpty()) 8 else 12)
+        }
+        if (card == null) s.nextSpotAdvice?.let { ui.caption(it) }
         s.sideCheck?.let { (tone, msg) ->
             ui.callouts().set(listOf(tone to msg))
             val row = android.widget.LinearLayout(a).apply { orientation = android.widget.LinearLayout.HORIZONTAL; tag = "side-check" }
@@ -114,12 +130,16 @@ class MeasureScreen(private val a: Activity, private val ui: Ui, private val she
         }
         s.hint?.let { ui.callouts().set(listOf(Tone.INFO to it)) }
         if (s.measuring) {
-            shell.footer(shell.footerButton("Stop measuring") { act.onStop() }.also { it.tag = "stop" })
+            // the spot card has the Stop button; a job without a card (the screenshot harness, a refine pass) keeps the footer one
+            if (card == null) shell.footer(shell.footerButton("Stop measuring", primary = false) { act.onStop() }.also { it.tag = "stop" }) else shell.footer()
         } else {
-            val m = shell.footerButton(s.measureLabel) { act.onMeasure() }.also { it.tag = "measure"; it.isEnabled = s.canMeasure && !s.busy }
-            val r = shell.footerButton("Remove the last spot", primary = false) { act.onRemove() }.also { it.tag = "remove"; it.isEnabled = s.canRemove && !s.busy }
+            val hasSpots = s.spots.isNotEmpty()
+            val canGo = s.measureLabel.isNotBlank()
+            // with a spot kept the filled button is the way forward (Results), measuring another spot is the quiet one
+            val m = shell.footerButton(s.measureLabel, primary = !hasSpots) { act.onMeasure() }.also { it.tag = "measure"; it.isEnabled = s.canMeasure && !s.busy }
+            val d = shell.footerButton("Done measuring \u2192 Results") { act.onDone() }.also { it.tag = "done"; it.isEnabled = !s.busy }
             // a saved session cannot take new spots: its measure button has no label, so it is left out instead of drawn as an empty bar
-            val buttons = listOfNotNull(m.takeIf { s.measureLabel.isNotBlank() }, r.takeIf { s.spots.isNotEmpty() && s.canRemove })
+            val buttons = if (hasSpots && canGo) listOf(d, m) else listOfNotNull(m.takeIf { canGo })
             shell.footer(*buttons.toTypedArray())
         }
     }

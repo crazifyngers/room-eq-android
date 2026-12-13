@@ -1,7 +1,6 @@
 package app.roomeq.android.ui
 
 import android.app.Activity
-import android.app.Dialog
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Paint
@@ -13,124 +12,122 @@ import android.os.Looper
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
-import android.view.Window
 import android.widget.Button
 import android.widget.LinearLayout
-import android.widget.ScrollView
 import android.widget.TextView
+import app.roomeq.android.engine.MeasureKind
 import app.roomeq.android.engine.StepChecklist
 import app.roomeq.android.engine.StepLine
 import app.roomeq.android.engine.StepState
 
 /**
- * v0.2.7: the full-height sheet that opens when a spot starts. The big current instruction stays at the top; below it every step of
- * the spot in order, each with a state icon (pending, running with a live countdown, done, failed with its reason, warning, skipped).
- * Done sweeps fold to one line. The lines come from [StepChecklist] only (the engine's own progress messages); this class draws them.
- * Buttons: Stop while the spot runs, Close when it is over.
+ * The spot that is being measured, as one card in the Measure screen (it replaced the full-screen step sheet). It shows the one instruction
+ * the hands need (large), the current step with the time left, and Stop. The step log of the spot is under a closed "Details" row.
+ * The card has no Close: the activity drops it when the spot ends and the spot appears as a row of the list.
+ * The lines come from [StepChecklist] only (the engine's own progress messages); this class draws them.
  */
-class StepSheet(private val a: Activity, private val pal: Pal, private val onStop: () -> Unit) {
-    private val title = TextView(a).apply { textSize = 22f; setTypeface(typeface, Typeface.BOLD); setTextColor(pal.text) }
-    private val instruction = TextView(a).apply { textSize = 20f; setTypeface(typeface, Typeface.BOLD); setTextColor(pal.accent); visibility = View.GONE }
-    private val list = LinearLayout(a).apply { orientation = LinearLayout.VERTICAL; setPadding(a.dp(16), a.dp(8), a.dp(16), a.dp(16)) }
-    private val scroll = ScrollView(a).apply { addView(list); isFillViewport = true }
-    private val stop = Button(a).apply { text = "Stop measuring"; Buttons.style(this, pal, false); setOnClickListener { onStop() } }
-    private val close = Button(a).apply { text = "Close"; Buttons.style(this, pal, true); setOnClickListener { dismiss() }; visibility = View.GONE }
+class SpotCard(private val a: Activity, private val pal: Pal, private val onStop: () -> Unit) {
+    private val title = TextView(a).apply { textSize = 14f; setTypeface(typeface, Typeface.BOLD); setTextColor(pal.text2) }
+    private val subtitle = TextView(a).apply { textSize = 12f; setTextColor(pal.text2); visibility = View.GONE }
+    private val instruction = TextView(a).apply { textSize = 26f; setTypeface(typeface, Typeface.BOLD); setTextColor(pal.accent); tag = "spot-card-instruction" }
+    private val detail = TextView(a).apply { textSize = 14f; setTextColor(pal.text); tag = "spot-card-detail" }
+    private val list = LinearLayout(a).apply { orientation = LinearLayout.VERTICAL; visibility = View.GONE }
+    private val detailsTitle = TextView(a).apply { textSize = 14f; setTypeface(typeface, Typeface.BOLD); setTextColor(pal.text) }
+    private val detailsChevron = TextView(a).apply { textSize = 14f; setTypeface(typeface, Typeface.BOLD); setTextColor(pal.accent); gravity = Gravity.CENTER; minWidth = a.dp(56); text = "Show" }
+    private val detailsHead = LinearLayout(a).apply {
+        orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; minimumHeight = a.dp(48); tag = "spot-card-details"
+        addView(detailsTitle, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)); addView(detailsChevron)
+        isClickable = true; setOnClickListener { setDetailsOpen(!detailsOpen) }
+    }
+    private val stop = Button(a).apply { text = "Stop measuring"; tag = "stop"; Buttons.style(this, pal, false); setOnClickListener { onStop() } }
 
-    /** The scrolling list of steps (the screenshot test scrolls it). */
-    internal val scroller: ScrollView get() = scroll
-
-    /** The whole sheet; the screenshot test draws this directly. */
+    /** The whole card; the Measure screen adds it to its column and the screenshot test draws it. */
     val root = LinearLayout(a).apply {
-        orientation = LinearLayout.VERTICAL; setBackgroundColor(pal.bg)
-        val head = LinearLayout(a).apply {
-            orientation = LinearLayout.VERTICAL; setPadding(a.dp(16), a.dp(12), a.dp(16), a.dp(10)); setBackgroundColor(pal.card)
-            addView(title); addView(instruction, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = a.dp(6) })
-        }
-        addView(head, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-        addView(View(a).apply { setBackgroundColor(pal.stroke) }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, a.dp(1)))
-        addView(scroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
-        val bar = LinearLayout(a).apply {
-            orientation = LinearLayout.VERTICAL; setPadding(a.dp(16), a.dp(8), a.dp(16), a.dp(12)); setBackgroundColor(pal.card)
-            addView(stop, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-            addView(close, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-        }
-        addView(View(a).apply { setBackgroundColor(pal.stroke) }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, a.dp(1)))
-        addView(bar, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-        Insets.pad(this)
+        orientation = LinearLayout.VERTICAL; tag = "spot-card"
+        background = rounded(pal.card, a.dpF(12), pal.accent, a.dp(2))
+        setPadding(a.dp(14), a.dp(12), a.dp(14), a.dp(12))
+        addView(title); addView(subtitle)
+        addView(instruction, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = a.dp(8) })
+        addView(detail, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = a.dp(2) })
+        addView(View(a).apply { setBackgroundColor(pal.stroke) }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, a.dp(1)).apply { topMargin = a.dp(10) })
+        addView(detailsHead)
+        addView(list)
+        addView(stop, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = a.dp(6) })
     }
 
-    private var dialog: Dialog? = null
-    private var model: StepChecklist? = null
+    private var detailsOpen = false
     private var lines: List<StepLine> = emptyList()
+    private var ended = false
     private val countdowns = ArrayList<Pair<TextView, StepLine>>()
     private val main = Handler(Looper.getMainLooper())
     private var ticking = false
-    /** One chain, re-posted only by itself every 250 ms while the sheet shows; [show] and [dismiss] remove it first. */
+    /** One chain, re-posted only by itself every 250 ms while the card shows; [start] and [close] remove it first. */
     private val tick = object : Runnable { override fun run() { if (ticking) { tickRuns++; refreshCountdowns(System.currentTimeMillis()); main.postDelayed(this, 250) } } }
-    /** one pending scroll at most, however many updates come in before it runs. */
-    private val scrollLater = Runnable { scrollToActive() }
 
-    /** Test hooks: how often the countdown tick ran, and how many countdowns it updates. */
+    /** Test hooks: how often the countdown tick ran, how many countdowns it updates, how many step rows are built. */
     internal var tickRuns = 0; private set
     internal val countdownRows: Int get() = countdowns.size
     internal val rowCount: Int get() = list.childCount
+    internal val detailsShown: Boolean get() = detailsOpen
+    internal val instructionText: String get() = instruction.text.toString()
+    internal val detailText: String get() = detail.text.toString()
+    internal val running: Boolean get() = ticking
 
-    val isShowing: Boolean get() = dialog?.isShowing == true
+    fun start() { main.removeCallbacks(tick); ticking = true; main.post(tick) }
 
-    fun show() {
-        if (a.isFinishing || a.isDestroyed) return
-        if (dialog?.isShowing == true) return   // shown once; a second call would start a second tick chain
-        val d = Dialog(a, android.R.style.Theme_DeviceDefault_NoActionBar)
-        d.requestWindowFeature(Window.FEATURE_NO_TITLE)
-        d.setContentView(root, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
-        d.window?.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
-        d.window?.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(pal.bg))
-        d.setCancelable(false)   // a running spot is stopped with Stop; Close appears when it is over
-        d.setOnDismissListener { ticking = false; main.removeCallbacks(tick); scroll.removeCallbacks(scrollLater) }
-        dialog = d
-        d.show()
-        main.removeCallbacks(tick); ticking = true; main.post(tick)
+    /** The spot is over: the tick stops and the card is dropped by its owner. Safe to call twice. */
+    fun close() { ticking = false; main.removeCallbacks(tick); (root.parent as? ViewGroup)?.removeView(root) }
+
+    fun setDetailsOpen(open: Boolean) {
+        detailsOpen = open
+        detailsChevron.text = if (open) "Hide" else "Show"
+        list.visibility = if (open) View.VISIBLE else View.GONE
+        if (open) rebuild(System.currentTimeMillis())
     }
 
-    fun dismiss() { ticking = false; main.removeCallbacks(tick); scroll.removeCallbacks(scrollLater); dialog?.dismiss(); dialog = null }
-
-    /** Redraws from [m]; [instr] is the big current instruction (null hides it). */
+    /** Redraws from [m]; [instr] is the one instruction (the engine's messages decide it; null: the step says what is going on). */
     fun update(m: StepChecklist, instr: String?, nowMs: Long = System.currentTimeMillis()) {
-        model = m
+        ended = m.ended
         title.text = m.plan.title
-        instruction.text = instr ?: ""; instruction.visibility = if (instr.isNullOrEmpty() || m.ended) View.GONE else View.VISIBLE
-        stop.visibility = if (m.ended) View.GONE else View.VISIBLE
-        close.visibility = if (m.ended) View.VISIBLE else View.GONE
-        dialog?.setCancelable(m.ended)
+        subtitle.text = if (m.plan.kind == MeasureKind.REFINE) "Measured with the curve's EQ on" else ""
+        subtitle.visibility = if (subtitle.text.isEmpty()) View.GONE else View.VISIBLE
         lines = m.lines()
-        rebuild(nowMs)
+        val top = topLine()
+        val analysing = top != null && top.title.startsWith("Analyze")
+        instruction.text = when {
+            analysing -> "Analyzing this spot"
+            !instr.isNullOrEmpty() -> instr
+            top != null -> top.title
+            else -> "Measuring"
+        }
+        detailsTitle.text = "Details (${lines.count { it.depth == 0 }} steps)"
+        refreshDetail(nowMs)
+        if (detailsOpen) rebuild(nowMs)
     }
 
-    private var active: View? = null
+    /** The step that is running now (or the one that failed). */
+    private fun topLine(): StepLine? = lines.firstOrNull { it.depth == 0 && it.state == StepState.RUNNING } ?: lines.lastOrNull { it.depth == 0 && it.state == StepState.FAILED }
 
-    /** Scrolls so the step that is running (or the one that failed) is near the top, below the instruction. */
-    fun scrollToActive(smooth: Boolean = true) {
-        val r = active ?: return
-        val y = if (model?.ended == true && r === list.getChildAt(list.childCount - 1)) (list.height - scroll.height + a.dp(0)).coerceAtLeast(0) else (r.top - a.dp(120)).coerceAtLeast(0)
-        if (smooth) scroll.smoothScrollTo(0, y) else scroll.scrollTo(0, y)
+    /** "Sweep 2 of 3 · about 8 s left": the running step, then the longest countdown among the running lines. */
+    private fun refreshDetail(nowMs: Long) {
+        val top = topLine()
+        val left = lines.filter { it.state == StepState.RUNNING }.mapNotNull { it.countdownSec(nowMs) }.maxOrNull()
+        val analysing = top != null && top.title.startsWith("Analyze")
+        val t = listOfNotNull(
+            if (analysing) "Sweeps done, you can move the mic" else top?.title,
+            left?.takeIf { it > 0 }?.let { "about ${Fmt.withUnit(it.toString(), "s")} left" },
+        ).joinToString(" \u00B7 ")
+        if (!android.text.TextUtils.equals(detail.text, t)) detail.text = t
     }
 
     private fun rebuild(nowMs: Long) {
         list.removeAllViews(); countdowns.clear()
-        var running: View? = null
-        for (l in lines) {
-            val row = row(l, nowMs)
-            list.addView(row, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-            if (l.state == StepState.RUNNING && l.depth == 0 || l.state == StepState.FAILED && l.depth == 0) running = row
-        }
-        // a finished spot shows its end (the result and its warnings); a failed or running one shows the step that matters
-        if (running == null && model?.ended == true && list.childCount > 0) running = list.getChildAt(list.childCount - 1)
-        active = running
-        if (running != null) { scroll.removeCallbacks(scrollLater); scroll.post(scrollLater) }
+        for (l in lines) list.addView(row(l, nowMs), LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
     }
 
     /** no iterator or pair per tick, and a text is set only when it changes (no relayout four times a second). */
     private fun refreshCountdowns(nowMs: Long) {
+        refreshDetail(nowMs)
         for (i in 0 until countdowns.size) {
             val (tv, l) = countdowns[i]
             val t = countdownText(l, nowMs)

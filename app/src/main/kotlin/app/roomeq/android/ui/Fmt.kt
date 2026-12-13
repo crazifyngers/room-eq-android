@@ -81,58 +81,30 @@ object Fmt {
 }
 
 /**
- * The big instruction line shown while a position is measured, made from the engine's progress messages:
- * "Spot 2 — sweep 1 of 3 — keep the mic still", then "Spot 2 — sweep 1 of 3 done — nudge the mic a few inches".
- * Returns null for a message that is not an instruction (the small line under it shows every message anyway).
+ * The one instruction the hands need while a spot is measured, made from the engine's progress messages: "Hold the mic still" while a
+ * sweep plays or is recorded, "Nudge the mic a few inches" in the pause between sweeps. Said once, by the spot card; the spot's name,
+ * the sweep number and the time left are the card's own lines. Returns null for a message that is not an instruction.
  */
 class MeasureInstruction {
-    private var sweep: Pair<Int, Int>? = null
-    /** The hold-still sentence while sweeps 1, 1b and 1c play (v0.2.7); null otherwise. */
-    private var hold: String? = null
-    /** What the big line said last for the sweep that is being recorded: it stays up while the sound plays and is heard. */
+    /** What the card said last: it stays up while the sound plays and is heard (the timing reference and "sound detected" messages repeat it). */
     private var current: String? = null
 
-    /** v0.2.7: "b" or "c" while sweeps 1b / 1c of the compression check are the last ones played. */
-    private var held: String? = null
-
-    fun reset() { sweep = null; hold = null; current = null; held = null }
+    fun reset() { current = null }
 
     fun from(msg: String): String? {
-        HOLD.find(msg)?.let { m ->
-            hold = "${spot(m.groupValues[1])} — hold the mic still for the next 3 sweeps (about ${Fmt.withUnit(m.groupValues[2], "s")})"
-            current = hold
-            return hold
-        }
-        // sweeps 1b and 1c of the compression check: the mic is still held
-        HOLD_SWEEP.find(msg)?.let { m -> held = m.groupValues[2]; current = hold; return hold }
-        SWEEP.find(msg)?.let { m ->
-            val i = m.groupValues[2].toInt(); val n = m.groupValues[3].toInt(); sweep = i to n; held = null
-            if (i == 1 && hold != null) { current = hold; return hold }
-            hold = null
-            current = "${spot(m.groupValues[1])} — sweep $i of $n — keep the mic still"
-            return current
-        }
-        // the sound is playing and heard: the line says what to do now, not "starting the test sound"
+        if (HOLD.containsMatchIn(msg) || HOLD_SWEEP.containsMatchIn(msg) || SWEEP.containsMatchIn(msg)) { current = HOLD_STILL; return current }
+        // the sound is playing and heard: the card says what to do now, not "starting the test sound"
         if (msg.startsWith("Sound detected ") || msg.startsWith("Waiting for the timing reference") || msg.startsWith("Timing reference ")) return current
-        NUDGE.find(msg)?.let { m ->
-            hold = null; current = null
-            // after the compression check's hold-still group the last sweeps were 1, 1b and 1c, not "sweep 1 of n"
-            val s = if (held == "c") " — sweeps 1, 1b and 1c done" else sweep?.let { (i, n) -> " — sweep $i of $n done" } ?: ""
-            held = null
-            return "${spot(m.groupValues[1])}$s — nudge the mic a few inches (next sweep in ${Fmt.withUnit(m.groupValues[2], "s")})"
-        }
+        if (NUDGE.containsMatchIn(msg)) { current = NUDGE_TEXT; return current }
         // the next sweep waits while the analysis is more than two sweeps behind
-        WAIT.find(msg)?.let { m -> return "${spot(m.groupValues[1])} — the next sweep waits for the analysis to catch up; leave the mic where it is" }
-        MOVING.find(msg)?.let { m -> return "${spot(m.groupValues[1])} — move the mic slowly around the listening area" }
-        INTEGRATED.find(msg)?.let { m -> return "${spot(m.groupValues[1])} — ${m.groupValues[2]} of ${Fmt.withUnit(m.groupValues[3], "s")} — keep moving the mic slowly" }
-        if (msg.startsWith("Mic started") && "room noise" in msg) return "Quiet please — recording the room's noise (${Fmt.withUnit("3", "s")})"
+        if (WAIT.containsMatchIn(msg)) { current = null; return "Leave the mic where it is" }
+        if (MOVING.containsMatchIn(msg)) { current = MOVE_TEXT; return current }
+        if (INTEGRATED.containsMatchIn(msg)) { current = MOVE_TEXT; return current }
+        if (msg.startsWith("Mic started") && "room noise" in msg) return "Quiet please"
         if (msg.startsWith("Waiting for Music Assistant to report")) return "Starting the test sound"
-        if (msg.startsWith("Level check:")) return "Listening to the room for ${Fmt.withUnit("3", "s")} — no sound plays"
+        if (msg.startsWith("Level check:")) return "Listening to the room, no sound plays"
         return null
     }
-
-    /** v0.2.9: spots are open-ended: no planned count, the name as it is ("Spot 2 (MLP)"). */
-    fun spot(name: String): String = name
 
     private companion object {
         val SWEEP = Regex("^(.+?): sweep (\\d+) of (\\d+)$")
@@ -143,5 +115,8 @@ class MeasureInstruction {
         val WAIT = Regex("^(.+?): waiting for the analysis to catch up")
         val INTEGRATED = Regex("^(.+?): (\\d+) of (\\d+) s integrated$")
         val SPOT = Regex("^(Spot|Moving mic) \\d+")
+        const val HOLD_STILL = "Hold the mic still"
+        const val NUDGE_TEXT = "Nudge the mic a few inches"
+        const val MOVE_TEXT = "Move the mic slowly around the room"
     }
 }

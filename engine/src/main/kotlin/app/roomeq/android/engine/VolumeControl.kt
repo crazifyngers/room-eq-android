@@ -42,16 +42,28 @@ object VolumeRules {
     fun isBigJump(current: Double?, target: Int) = current != null && Math.abs(target - Math.round(current)) > BIG_JUMP
 
     /**
-     * The question to ask before writing [target], or null when no question is needed: a session whose test sounds were already confirmed
-     * ([confirmedAt] is that volume) always asks, and a jump of more than [BIG_JUMP] asks. A tap on -/+ with nothing confirmed does not ask.
+     * The question to ask before writing [target], or null when none is needed. Only a jump of more than [BIG_JUMP] steps asks; a -/+ tap
+     * (1 step) never does, also after the test sounds were confirmed. The rule counts volume steps because Music Assistant's percent has
+     * no fixed dB meaning (only its AirPlay players state one, 0.3 dB a step), so a dB limit could not be computed for most speakers.
+     * [confirmedAt] (the volume of the confirmed test sounds) only adds the line that every spot of the session is measured at the new volume.
      */
-    fun question(speaker: String, current: Double?, target: Int, confirmedAt: Double?): Pair<String, String>? {
+    fun question(speaker: String, current: Double?, target: Int, confirmedAt: Double? = null): Pair<String, String>? {
+        if (!isBigJump(current, target)) return null
         val to = DisplayFmt.volume(target.toString())
-        if (confirmedAt != null) return "Change volume for this session?" to
-            "You confirmed the test sounds at ${DisplayFmt.volume(Math.round(confirmedAt).toString())}. Set $speaker to $to? Every spot of this session will be measured at $to; no spot has been kept yet. The change is written to the event log."
-        if (isBigJump(current, target)) return "Set $speaker to $to?" to
-            "That is a jump of ${Math.abs(target - Math.round(current!!))} from ${DisplayFmt.volume(Math.round(current).toString())}. Nothing plays when the volume changes."
-        return null
+        val from = DisplayFmt.volume(Math.round(current!!).toString())
+        return "Set $speaker to $to?" to
+            "That is a jump of ${Math.abs(target - Math.round(current))} steps from $from." + (if (confirmedAt != null) " Every spot of this session will be measured at $to." else "")
+    }
+
+    /**
+     * The volume that is about 6 dB lower than [current], or null when it cannot go lower. ASSUMPTION, not a measurement: the percent is
+     * taken as proportional to amplitude, so 6 dB (a factor of 2 in amplitude) is half the percent. Music Assistant forwards the percent to
+     * the device (Cast, Sonos, ...) whose own curve it does not know; the level change of the next spot is measured and reported.
+     */
+    fun sixDbDown(current: Double?): Int? {
+        val now = current?.let { Math.round(it).toInt() } ?: return null
+        val to = (now / 2.0).let { Math.round(it).toInt() }.coerceAtLeast(1)
+        return to.takeIf { it < now }
     }
 
     /** The event-log line for a finished change (the log stamps its own time). */

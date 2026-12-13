@@ -164,7 +164,7 @@ class StepChecklist(val plan: StepPlan) {
             for (i in 2..plan.sweeps) labels += "$i"
             for ((k, l) in labels.withIndex()) {
                 rows += captureRow(l)
-                if (k + 1 < labels.size && !(plan.rawCheck && (l == "1" || l == "1b"))) rows += Row(Kind.NUDGE, "Nudge the mic a few inches")
+                if (k + 1 < labels.size && !(plan.rawCheck && (l == "1" || l == "1b"))) rows += Row(Kind.NUDGE, "Pause between sweeps")
             }
             rows += Row(Kind.ANALYSE, "Analyze the spot (response, noise, distortion)")
             if (plan.firstSpot) rows += Row(Kind.COMPRESSION, "Compression check")
@@ -178,7 +178,7 @@ class StepChecklist(val plan: StepPlan) {
     private fun sweepTitle(l: String) = when (l) {
         "1b" -> "Sweep 1b: repeat at full level (used only for the compression check)"
         "1c" -> "Sweep 1c: ${nb("6 dB")} quieter (used only for the compression check)"
-        "1" -> if (plan.rawCheck) "Sweep 1 of ${plan.sweeps} (mic held still for sweeps 1, 1b and 1c)" else "Sweep 1 of ${plan.sweeps}"
+        "1" -> "Sweep 1 of ${plan.sweeps}"
         else -> "Sweep $l of ${plan.sweeps}"
     }
 
@@ -186,9 +186,9 @@ class StepChecklist(val plan: StepPlan) {
 
     // ---------------------------------------------------------------- events
 
-    /** The speaker was read and the volume checked before the sheet opened (preflight): "volume locked at 32 %". */
+    /** The speaker was read and the volume checked before the sheet opened (preflight): "volume 32 %". */
     fun speakerChecked(volumeText: String) {
-        rows.first { it.kind == Kind.SPEAKER }.apply { state = StepState.DONE; detail = "volume locked at $volumeText" }
+        rows.first { it.kind == Kind.SPEAKER }.apply { state = StepState.DONE; detail = "volume $volumeText" }
     }
 
     /** One progress message of the engine, at wall-clock time [nowMs]. Messages that are no step are ignored. */
@@ -284,7 +284,7 @@ class StepChecklist(val plan: StepPlan) {
     private fun nudge(sec: Double, now: Long) {
         closeCapture(); closePrep(); closeNudges()
         val row = rows.firstOrNull { it.kind == Kind.NUDGE && it.state == StepState.PENDING }
-            ?: Row(Kind.NUDGE, "Nudge the mic a few inches").also { rows.add(suffixIndex(), it) }
+            ?: Row(Kind.NUDGE, "Pause between sweeps").also { rows.add(suffixIndex(), it) }
         row.state = StepState.RUNNING; row.endsAtMs = now + (sec * 1000).toLong()
     }
 

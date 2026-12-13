@@ -60,22 +60,22 @@ class StepChecklistTest {
         val titles = c.lines().filter { it.depth == 0 }.map { it.title }
         assertEquals(
             listOf(
-                "Check the speaker and volume", "Sweep 1 of 3 (mic held still for sweeps 1, 1b and 1c)",
+                "Check the speaker and volume", "Sweep 1 of 3",
                 "Sweep 1b: repeat at full level (used only for the compression check)", "Sweep 1c: 6${NB}dB quieter (used only for the compression check)",
-                "Nudge the mic a few inches", "Sweep 2 of 3", "Nudge the mic a few inches", "Sweep 3 of 3",
+                "Pause between sweeps", "Sweep 2 of 3", "Pause between sweeps", "Sweep 3 of 3",
                 "Analyze the spot (response, noise, distortion)", "Compression check", "Result",
             ), titles,
         )
         val states = c.lines().map { it.state }
         assertEquals(StepState.DONE, states[0]); assertTrue(states.drop(1).all { it == StepState.PENDING })
-        assertEquals("volume locked at 32$NB%", c.lines()[0].detail)
+        assertEquals("volume 32$NB%", c.lines()[0].detail)
         assertFalse(c.ended)
     }
 
     @Test fun `a later spot has no 1b, 1c, compression row or speaker preparation`() {
         val c = spot(first = false, n = 2, name = "Spot 2")
         assertEquals(
-            listOf("Check the speaker and volume", "Sweep 1 of 2", "Nudge the mic a few inches", "Sweep 2 of 2", "Analyze the spot (response, noise, distortion)", "Result"),
+            listOf("Check the speaker and volume", "Sweep 1 of 2", "Pause between sweeps", "Sweep 2 of 2", "Analyze the spot (response, noise, distortion)", "Result"),
             c.lines().map { it.title },
         )
     }
@@ -83,7 +83,7 @@ class StepChecklistTest {
     @Test fun `a refine spot says this app's EQ is checked on and the compression check is skipped, nothing is played for it`() {
         val c = spot(kind = MeasureKind.REFINE, prepares = true, n = 2, name = "Spot 1")
         assertEquals(
-            listOf("Check the speaker and volume", "Check this app's EQ is on (refine measures with it on)", "Sweep 1 of 2", "Nudge the mic a few inches", "Sweep 2 of 2", "Analyze the spot (response, noise, distortion)", "Compression check", "Result"),
+            listOf("Check the speaker and volume", "Check this app's EQ is on (refine measures with it on)", "Sweep 1 of 2", "Pause between sweeps", "Sweep 2 of 2", "Analyze the spot (response, noise, distortion)", "Compression check", "Result"),
             c.lines().map { it.title },
         )
         c.ev("Reading the DSP config of Living Room").ev("This app's EQ is on for Living Room").ev("Settling for 2${NB}s (a DSP change restarts playback)")
@@ -140,7 +140,7 @@ class StepChecklistTest {
         assertEquals(StepState.DONE, sweep1.state); assertEquals("sound detected after 1.2${NB}s · timing reference found", sweep1.detail)
         assertTrue(c.lines().none { it.depth == 1 }, "a done sweep is one line: " + c.dump())
         // the nudge counts down from the engine's number
-        val nudge = c.lines().first { it.title.startsWith("Nudge") && it.state == StepState.RUNNING }
+        val nudge = c.lines().first { it.title.startsWith("Pause") && it.state == StepState.RUNNING }
         assertEquals(4, nudge.countdownSec(t))
     }
 
@@ -155,12 +155,12 @@ class StepChecklistTest {
         capture(c)
         c.ev("Spot 1 (MLP): sweep 1c - 6${NB}dB quieter, mic not moved"); capture(c)
         // no nudge ran between the three
-        assertTrue(c.lines().filter { it.title.startsWith("Nudge") }.all { it.state == StepState.PENDING })
+        assertTrue(c.lines().filter { it.title.startsWith("Pause") }.all { it.state == StepState.PENDING })
         c.ev("Spot 1 (MLP): nudge the mic a few inches now (next sweep in 4${NB}s)")
         assertEquals(StepState.DONE, c.row("Sweep 1c").state)
-        assertEquals(1, c.lines().count { it.title.startsWith("Nudge") && it.state == StepState.RUNNING })
+        assertEquals(1, c.lines().count { it.title.startsWith("Pause") && it.state == StepState.RUNNING })
         c.ev("Spot 1 (MLP): sweep 2 of 3")
-        assertEquals(1, c.lines().count { it.title.startsWith("Nudge") && it.state == StepState.DONE })
+        assertEquals(1, c.lines().count { it.title.startsWith("Pause") && it.state == StepState.DONE })
         assertEquals(StepState.RUNNING, c.row("Sweep 2 of 3").state); assertEquals(StepState.PENDING, c.row("Sweep 3 of 3").state)
     }
 
@@ -207,8 +207,8 @@ class StepChecklistTest {
         c.ev("Spot 2: redo sweep 2 of 3")
         val titles = c.lines().filter { it.depth == 0 }.map { it.title }
         assertEquals(
-            listOf("Check the speaker and volume", "Sweep 1 of 3", "Nudge the mic a few inches", "Sweep 2 of 3", "Nudge the mic a few inches", "Sweep 3 of 3",
-                "Nudge the mic a few inches", "Redo sweep 2 of 3", "Analyze the spot (response, noise, distortion)", "Result"), titles,
+            listOf("Check the speaker and volume", "Sweep 1 of 3", "Pause between sweeps", "Sweep 2 of 3", "Pause between sweeps", "Sweep 3 of 3",
+                "Pause between sweeps", "Redo sweep 2 of 3", "Analyze the spot (response, noise, distortion)", "Result"), titles,
         )
         c.ev("Spot 2: sweep 2 of 3"); capture(c)
         assertEquals(StepState.RUNNING, c.row("Redo sweep 2 of 3").state)
@@ -455,7 +455,7 @@ class StepChecklistTest {
             if (!opened) assertEquals(StepState.PENDING, l.state, "sweep $k before its message: " + c.dump())
         }
         if (seen.none { it.contains("sweep 1b") }) assertEquals(StepState.PENDING, lines.firstOrNull { it.title.startsWith("Sweep 1b") }?.state ?: StepState.PENDING)
-        if (seen.none { it.contains("nudge") }) assertTrue(lines.filter { it.title.startsWith("Nudge") }.all { it.state == StepState.PENDING })
+        if (seen.none { it.contains("nudge") }) assertTrue(lines.filter { it.title.startsWith("Pause") }.all { it.state == StepState.PENDING })
     }
 
     @Test fun `the first raw spot on the real engine plays 1, 1b, 1c, nudges, 2, 3, never ahead of the engine and all done at the end`() {
@@ -472,8 +472,8 @@ class StepChecklistTest {
         assertTrue(top.dropLast(1).all { it.state == StepState.DONE }, c.dump())
         assertEquals(if (p.warnings.isEmpty()) "Result: OK" else "Result: ${p.warnings.size} ${if (p.warnings.size == 1) "warning" else "warnings"}", top.last().title)
         // the order on screen is the order the engine ran
-        val order = top.map { it.title.substringBefore(":").substringBefore(" (") }.filter { it.startsWith("Sweep") || it.startsWith("Nudge") }
-        assertEquals(listOf("Sweep 1 of 3", "Sweep 1b", "Sweep 1c", "Nudge the mic a few inches", "Sweep 2 of 3", "Nudge the mic a few inches", "Sweep 3 of 3"), order)
+        val order = top.map { it.title.substringBefore(":").substringBefore(" (") }.filter { it.startsWith("Sweep") || it.startsWith("Pause") }
+        assertEquals(listOf("Sweep 1 of 3", "Sweep 1b", "Sweep 1c", "Pause between sweeps", "Sweep 2 of 3", "Pause between sweeps", "Sweep 3 of 3"), order)
         for (k in listOf("1", "1b", "1c", "2", "3")) assertTrue(ev.any { it.contains("analyzed sweep $k in ") }, "analysed $k")
         for (k in listOf("Sweep 1 of 3", "Sweep 1b", "Sweep 1c", "Sweep 2 of 3", "Sweep 3 of 3")) assertTrue(c.row(k).detail!!.contains("analyzed in"), c.row(k).toString() + " / " + c.row(k).detail)
         assertEquals(StepState.DONE, c.row("Compression check").state)
@@ -491,7 +491,7 @@ class StepChecklistTest {
         eng.measureSpot(pid, "Spot 2", false, 2, null, 500)
         c.finish(emptyList())
         println(c.dump())
-        assertEquals(listOf("Sweep 1 of 2", "Nudge the mic a few inches", "Sweep 2 of 2"), c.lines().filter { it.depth == 0 }.map { it.title }.filter { it.startsWith("Sweep") || it.startsWith("Nudge") })
+        assertEquals(listOf("Sweep 1 of 2", "Pause between sweeps", "Sweep 2 of 2"), c.lines().filter { it.depth == 0 }.map { it.title }.filter { it.startsWith("Sweep") || it.startsWith("Pause") })
         assertTrue(c.lines().none { it.title.startsWith("Compression") || it.title.contains("1b") })
         assertTrue(c.lines().filter { it.depth == 0 }.drop(1).all { it.state == StepState.DONE }, c.dump())
     }
@@ -499,7 +499,7 @@ class StepChecklistTest {
     private fun neverAhead2(events: List<String>, c: StepChecklist) {
         val seen = synchronized(events) { events.toList() }
         assertTrue(c.lines().count { it.depth == 1 && it.title.startsWith("Stop and clear") && it.state == StepState.DONE } <= seen.count { it == "Queue stopped and cleared" })
-        if (seen.none { it.contains("nudge") }) assertTrue(c.lines().filter { it.title.startsWith("Nudge") }.all { it.state == StepState.PENDING })
+        if (seen.none { it.contains("nudge") }) assertTrue(c.lines().filter { it.title.startsWith("Pause") }.all { it.state == StepState.PENDING })
     }
 
     @Test fun `a refine spot on the real engine checks the EQ is on and skips the compression check`() {

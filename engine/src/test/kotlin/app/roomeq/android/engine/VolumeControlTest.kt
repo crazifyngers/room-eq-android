@@ -73,10 +73,21 @@ class VolumeControlTest {
         assertNotNull(VolumeRules.question("Living Room", 32.0, 21, null))
     }
 
-    @Test fun afterTheTestSoundsAreConfirmedEveryChangeAsksForTheSession() {
-        val q = VolumeRules.question("Living Room", 32.0, 33, 32.0)!!
-        assertEquals("Change volume for this session?", q.first)
-        assertTrue(q.second.contains("confirmed the test sounds at 32\u00A0%") && q.second.contains("33\u00A0%"), q.second)
+    @Test fun afterTheTestSoundsAreConfirmedASmallStepStillDoesNotAsk() {
+        for (target in listOf(31, 33, 42, 22)) assertNull(VolumeRules.question("Living Room", 32.0, target, 32.0), "step to $target")
+    }
+
+    @Test fun aBigJumpAfterConfirmationSaysEverySpotUsesTheNewVolume() {
+        val q = VolumeRules.question("Living Room", 32.0, 60, 32.0)!!
+        assertEquals("Set Living Room to 60\u00A0%?", q.first)
+        assertTrue(q.second.contains("jump of 28") && q.second.contains("Every spot of this session will be measured at 60\u00A0%"), q.second)
+        assertTrue(q.second.split(" ").size <= 30, "short: ${q.second}")
+        assertFalse(VolumeRules.question("Living Room", 32.0, 60, null)!!.second.contains("Every spot"), "nothing confirmed yet, nothing to add")
+    }
+
+    @Test fun sixDbDownIsHalfThePercentAndNeverZeroOrUp() {
+        assertEquals(20, VolumeRules.sixDbDown(40.0)); assertEquals(18, VolumeRules.sixDbDown(35.4)); assertEquals(1, VolumeRules.sixDbDown(2.0))
+        assertNull(VolumeRules.sixDbDown(1.0), "cannot go lower than 1"); assertNull(VolumeRules.sixDbDown(0.0)); assertNull(VolumeRules.sixDbDown(null))
     }
 
     // ---- the write

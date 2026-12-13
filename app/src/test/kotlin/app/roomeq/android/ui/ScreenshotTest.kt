@@ -233,16 +233,15 @@ class ScreenshotTest {
     }
 
     private fun stepShot(a: SessionActivity, name: String, r: Run) {
-        val sheet = a.previewSteps(r.m, r.instruction)
-        sheet.update(r.m, r.instruction, r.now + 1200)
+        val card = a.previewSteps(r.m, r.instruction)
+        card.update(r.m, r.instruction, r.now + 1200)
         val dm = a.resources.displayMetrics
-        layout(sheet.root, dm.widthPixels, dm.heightPixels)
-        sheet.scrollToActive(false)
-        save(sheet.root, dm.widthPixels, dm.heightPixels, "$name-screen", Pal.of(a).bg)
-        // the whole list, for reading every line
-        val list = sheet.scroller.getChildAt(0)
-        layout(list, dm.widthPixels, 0)
-        save(list, list.width, list.height, "$name-full", Pal.of(a).bg)
+        layout(card.root, dm.widthPixels, dm.heightPixels)
+        save(card.root, dm.widthPixels, card.root.measuredHeight, "$name-screen", Pal.of(a).bg)
+        // the step log opened, for reading every line
+        card.setDetailsOpen(true)
+        layout(card.root, dm.widthPixels, 0)
+        save(card.root, card.root.width, card.root.height, "$name-full", Pal.of(a).bg)
     }
 
     private fun timingLine(label: String, ppm: Double, spot: String = "Spot 1 (MLP)") =
