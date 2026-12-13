@@ -70,11 +70,25 @@ object HeapEvidence {
     /** Removes the heap dump and the high-heap report (when the crash report is dismissed). */
     fun clear(ctx: Context) { runCatching { dumpFile(ctx).delete() }; runCatching { highFile(ctx).delete() } }
 
-    /** What a dump must not carry: the Music Assistant token and address. Built at save time; null-safe, tolerates a garbage URL. */
-    internal fun secretsToScrub(): List<String> {
+    /** The saved Music Assistant token could not be read back, so a dump cannot be cleaned of it. Save the full dump or delete it. */
+    class CannotCleanDump(message: String) : IllegalStateException(message)
+
+    /**
+     * What a dump must not carry: the Music Assistant token and address. Built at save time; tolerates a garbage URL. Fails closed: when a token is
+     * stored but cannot be decrypted, the dump cannot be cleaned of it, so this throws [CannotCleanDump] instead of returning a list without it.
+     */
+    internal fun secretsToScrub(
+        hasToken: () -> Boolean = { AppState.secure.hasToken() },
+        token: () -> String? = { AppState.secure.token() },
+        maUrl: () -> String? = { AppState.maUrl },
+    ): List<String> {
         val out = ArrayList<String>()
-        runCatching { AppState.secure.token() }.getOrNull()?.let { out += it }
-        val url = runCatching { AppState.maUrl }.getOrNull()?.trim().orEmpty()
+        val tk = runCatching { token() }.getOrNull()
+        if (!tk.isNullOrEmpty()) out += tk
+        else if (runCatching { hasToken() }.getOrDefault(true)) {
+            throw CannotCleanDump("The saved Music Assistant token could not be read, so the heap dump cannot be cleaned of it. Save the full dump only to debug your own setup, or dismiss the crash report to delete the dump.")
+        }
+        val url = runCatching { maUrl() }.getOrNull()?.trim().orEmpty()
         if (url.isNotEmpty()) {
             out += url
             runCatching {
@@ -85,20 +99,54 @@ object HeapEvidence {
         return out
     }
 
+    /** Only one of [saveDump] and [credentialsChanged] works on the pending dump at a time. */
+    private val dumpLock = Any()
+
+    /**
+     * Save and connect is about to replace the token or address: the pending dump holds the OLD ones, which [saveDump] can no longer name.
+     * [oldSecrets] (from [secretsToScrub], read before the change) are scrubbed out of it in place on a background thread; when that is not
+     * possible or fails, the dump is deleted. Either way the old token and address do not stay in a file later called "-scrubbed".
+     */
+    fun credentialsChanged(ctx: Context, oldSecrets: List<String>?) {
+        val f = dumpFile(ctx)
+        if (!f.isFile) return
+        if (oldSecrets == null) { synchronized(dumpLock) { runCatching { f.delete() } }; return }
+        Thread {
+            synchronized(dumpLock) {
+                if (!f.isFile) return@Thread
+                val ok = runCatching { scrubInPlace(f, oldSecrets) }.isSuccess
+                if (!ok) runCatching { f.delete() }
+            }
+        }.start()
+    }
+
+    /** Overwrites [secrets] in [f] through a temporary file next to it. */
+    internal fun scrubInPlace(f: File, secrets: List<String>) {
+        val tmp = File(f.parentFile, f.name + ".tmp")
+        try {
+            f.inputStream().buffered(64 * 1024).use { i -> tmp.outputStream().buffered(64 * 1024).use { o -> HeapScrubber(secrets).scrub(i, o) } }
+            if (tmp.length() != f.length()) throw java.io.IOException("the cleaned dump has another size")
+            if (!tmp.renameTo(f)) throw java.io.IOException("could not replace the dump")
+        } finally { runCatching { tmp.delete() } }
+    }
+
     /**
      * Copies the heap dump, gzip-compressed, to Download/RoomEQ/ (Android 10+: MediaStore, no permission; older: the app's own Download
      * folder), then deletes it from the app's storage. Unless [includeSensitive], the copy is scrubbed on the way ([HeapScrubber]): the
      * Music Assistant token and address and network addresses are overwritten. Blocking: call off the UI thread. Returns where it went.
      */
-    fun saveDump(ctx: Context, includeSensitive: Boolean = false): String {
+    fun saveDump(ctx: Context, includeSensitive: Boolean = false): String = saveDump(ctx, includeSensitive) { secretsToScrub() }
+
+    /** [saveDump] with the secrets to remove given by [secrets] (read before anything is created: when it throws, no file is written and the dump stays). */
+    internal fun saveDump(ctx: Context, includeSensitive: Boolean, secrets: () -> List<String>): String = synchronized(dumpLock) {
         val src = dumpFile(ctx)
         require(src.isFile) { "no heap dump" }
         val name = "room-eq-heap-" + SimpleDateFormat("yyyyMMdd-HHmm", Locale.US).format(Date(src.lastModified())) +
             (if (includeSensitive) "-FULL" else "-scrubbed") + ".hprof.gz"
-        val secrets = if (includeSensitive) emptyList() else secretsToScrub()
+        val toScrub = if (includeSensitive) emptyList() else secrets()
         fun copy(dest: java.io.OutputStream) {
             GZIPOutputStream(dest, 64 * 1024).use { z ->
-                src.inputStream().buffered(64 * 1024).use { i -> if (includeSensitive) i.copyTo(z, 64 * 1024) else HeapScrubber(secrets).scrub(i, z) }
+                src.inputStream().buffered(64 * 1024).use { i -> if (includeSensitive) i.copyTo(z, 64 * 1024) else HeapScrubber(toScrub).scrub(i, z) }
             }
         }
         val where: String
@@ -123,6 +171,6 @@ object HeapEvidence {
             where = "Android/data/${ctx.packageName}/files/Download/RoomEQ/${f.name}"
         }
         src.delete()
-        return where
+        where
     }
 }

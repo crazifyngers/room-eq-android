@@ -163,7 +163,7 @@ class HomeActivity : Activity() {
             isChecked = false; tag = "heap-dump-include"; textSize = 14f; setTextColor(ui.pal.text); minHeight = dp(48)
         }
         heapDialog = ui.roleDialog("Save the heap dump", listOf(
-            ui.dialogText("The heap dump is cleaned of the Music Assistant token and network addresses by default, so it is safer to attach to a bug report.", ui.pal.text2),
+            ui.dialogText("The heap dump is cleaned of the Music Assistant token and network addresses by default, so it is safer to attach to a bug report. Not removed: IPv6 addresses, IPv4 addresses stored as numbers, and the bare 32-character test-sound token.", ui.pal.text2),
             include),
             listOf(DialogButton("Cancel", DialogRole.CANCEL), DialogButton("Save", DialogRole.EXPECTED) { saveDump(include.isChecked) }))
     }
@@ -202,10 +202,14 @@ class HomeActivity : Activity() {
         sh.primary("Save and connect") {
             val u = url.text.toString().trim()
             if (!u.lowercase().startsWith("https://")) { ui.toast("The address must start with https:// (TLS only)."); return@primary }
-            AppState.maUrl = u
             val tk = token.text.toString().trim()
             if (tk.isNotEmpty()) AppState.secure.putToken(tk)
+            // a pending heap dump holds the old token and address, which a later save can no longer name: clean it of them first, or delete it
+            val changed = tk.isNotEmpty() || u != AppState.maUrl.trim()
+            val old = if (changed && HeapEvidence.dumpFile(this).isFile) runCatching { HeapEvidence.secretsToScrub() }.getOrNull() else null
+            AppState.maUrl = u
             sh.dismiss(); connect()
+            if (changed) HeapEvidence.credentialsChanged(this, old)
         }.tag = "ma-save"
         sh.secondary("Close").tag = "close"
         return show(sh, "ma")
