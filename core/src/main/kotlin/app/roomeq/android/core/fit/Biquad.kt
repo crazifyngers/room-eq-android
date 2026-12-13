@@ -103,19 +103,19 @@ object Biquad {
     }
 }
 
-/** A frequency grid with cos(w), cos(2w) precomputed so many bands can be evaluated cheaply. */
+/**
+ * A frequency grid with phi = sin^2(w/2) precomputed so many bands can be evaluated cheaply.
+ *
+ * |B|^2 of a biquad on the unit circle is S^2 - 4 (b0 b1 + 4 b0 b2 + b1 b2) phi + 16 b0 b2 phi^2 with S = b0 + b1 + b2, and the same for the
+ * denominator. The plain form (b0^2 + b1^2 + b2^2 + 2 (b0 b1 + b1 b2) cos(w) + 2 b0 b2 cos(2w)) is a difference of terms of about 1 that
+ * leaves S^2, which is about 1e-7 or less for a band well below the sample rate: it loses its digits to cancellation (0.002 dB at 192 kHz,
+ * 0.5 dB and more at DC). S itself has a closed form in the band's own numbers, so this form has no cancellation at any frequency or rate.
+ */
 class EqGrid(val frequencies: DoubleArray, val sampleRate: Double) {
-    private val cos1 = DoubleArray(frequencies.size) { cos(2 * PI * frequencies[it] / sampleRate) }
-    private val cos2 = DoubleArray(frequencies.size) { cos(4 * PI * frequencies[it] / sampleRate) }
+    private val phi = DoubleArray(frequencies.size) { val s = sin(PI * frequencies[it] / sampleRate); s * s }
+    private val phi2 = DoubleArray(frequencies.size) { phi[it] * phi[it] }
 
     val size: Int get() = frequencies.size
-
-    /**
-     * Points below [STABLE_BELOW_HZ]. There the cos(w), cos(2w) form loses everything to cancellation (|H|^2 is a difference of terms about
-     * 1e4 times its size at 0.5 Hz), so [bandDb] uses [lowIdx] / [lowPhi] (phi = sin^2(w/2)) with the closed-form DC sums instead.
-     */
-    private val lowIdx: IntArray = frequencies.indices.filter { frequencies[it] < STABLE_BELOW_HZ }.toIntArray()
-    private val lowPhi = DoubleArray(lowIdx.size) { val s = sin(PI * frequencies[lowIdx[it]] / sampleRate); s * s }
 
     fun bandDb(band: Band, out: DoubleArray = DoubleArray(size)): DoubleArray {
         if (!band.enabled) { out.fill(0.0); return out }
@@ -132,28 +132,9 @@ class EqGrid(val frequencies: DoubleArray, val sampleRate: Double) {
         require(gain in -60.0..60.0) { "gain out of range: $gain" }
         val c = coefScratch.get()
         Biquad.coefficientsInto(type, frequency, gain, q, sampleRate, c)
-        // v0.3.1: Biquad.magnitudeDb with the parts that do not depend on the frequency worked out once per band. Same operations in the
-        // same order ((b0^2 + b1^2) + b2^2, then + (2*(b0*b1 + b1*b2))*cos1, then + ((2*b0)*b2)*cos2), so every value is bit for bit
-        // the one magnitudeDb gives (BiquadAndExportTest checks it); the fitter calls this hundreds of millions of times per fit.
         val b0 = c[0]; val b1 = c[1]; val b2 = c[2]; val a0 = c[3]; val a1 = c[4]; val a2 = c[5]
-        val n0 = b0 * b0 + b1 * b1 + b2 * b2; val n1 = 2 * (b0 * b1 + b1 * b2); val n2 = 2 * b0 * b2
-        val d0 = a0 * a0 + a1 * a1 + a2 * a2; val d1 = 2 * (a0 * a1 + a1 * a2); val d2 = 2 * a0 * a2
-        val c1 = cos1; val c2 = cos2
-        for (i in 0 until size) {
-            val num = n0 + n1 * c1[i] + n2 * c2[i]
-            val den = d0 + d1 * c1[i] + d2 * c2[i]
-            out[i] = 10.0 * log10(maxOf(num, 1e-300) / den)
-        }
-        if (lowIdx.isNotEmpty()) lowFrequencyDb(type, gain, c, frequency, out)
-        return out
-    }
-
-    /**
-     * [out] at the points below [STABLE_BELOW_HZ] from |B|^2 = S^2 - 4 (b0 b1 + 4 b0 b2 + b1 b2) phi + 16 b0 b2 phi^2, S = b0 + b1 + b2, with S of
-     * numerator and denominator in closed form (cookbook: with s2 = 1 - cos(w0), peak/notch/low pass 2 s2 over 2 s2; low shelf 4 A^2 s2 over 4 s2;
-     * high shelf 4 A s2 over 4 A s2; high pass 0 over 2 s2). At 0 Hz that gives exactly 0 dB, the low shelf's gain, or a closed high pass.
-     */
-    private fun lowFrequencyDb(type: BandType, gain: Double, c: DoubleArray, frequency: Double, out: DoubleArray) {
+        // S of numerator and denominator in closed form (cookbook: with s2 = 1 - cos(w0), peak/notch/low pass 2 s2 over 2 s2; low shelf
+        // 4 A^2 s2 over 4 s2; high shelf 4 A s2 over 4 A s2; high pass 0 over 2 s2; A = sqrt(10^(gain / 20)))
         val s2 = 2 * sin(PI * frequency / sampleRate).let { it * it }
         val a = sqrt(Math.pow(10.0, gain / 20.0))
         val sb: Double; val sa: Double
@@ -163,13 +144,15 @@ class EqGrid(val frequencies: DoubleArray, val sampleRate: Double) {
             BandType.HIGH_SHELF -> { sb = 4 * a * s2; sa = 4 * a * s2 }
             BandType.HIGH_PASS -> { sb = 0.0; sa = 2 * s2 }
         }
-        val b0 = c[0]; val b1 = c[1]; val b2 = c[2]; val a0 = c[3]; val a1 = c[4]; val a2 = c[5]
-        for (k in lowIdx.indices) {
-            val phi = lowPhi[k]
-            val num = sb * sb - 4 * (b0 * b1 + 4 * b0 * b2 + b1 * b2) * phi + 16 * b0 * b2 * phi * phi
-            val den = sa * sa - 4 * (a0 * a1 + 4 * a0 * a2 + a1 * a2) * phi + 16 * a0 * a2 * phi * phi
-            out[lowIdx[k]] = 10.0 * log10(maxOf(num, 1e-300) / den)
+        val n0 = sb * sb; val n1 = -4 * (b0 * b1 + 4 * b0 * b2 + b1 * b2); val n2 = 16 * b0 * b2
+        val d0 = sa * sa; val d1 = -4 * (a0 * a1 + 4 * a0 * a2 + a1 * a2); val d2 = 16 * a0 * a2
+        val p1 = phi; val p2 = phi2
+        for (i in 0 until size) {
+            val num = n0 + n1 * p1[i] + n2 * p2[i]
+            val den = d0 + d1 * p1[i] + d2 * p2[i]
+            out[i] = 10.0 * log10(maxOf(num, 1e-300) / den)
         }
+        return out
     }
 
     /** Summed EQ magnitude (dB) of all enabled bands. */
@@ -189,8 +172,6 @@ class EqGrid(val frequencies: DoubleArray, val sampleRate: Double) {
     }
 
     private companion object {
-        /** Frequencies below this use the cancellation-free form of [lowFrequencyDb] (the 5 Hz and up values are the plain cos form, unchanged). */
-        const val STABLE_BELOW_HZ = 5.0
         val coefScratch: ThreadLocal<DoubleArray> = ThreadLocal.withInitial { DoubleArray(6) }
     }
 }

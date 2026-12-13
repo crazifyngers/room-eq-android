@@ -33,6 +33,49 @@ class FitFixesTest {
         assertEquals(dc, EqCurve.sumDb(reproBands, doubleArrayOf(0.0), fs)[0], 1e-9)
     }
 
+    /** |H|^2 in dB from the direct complex sums b0 + b1 e^-jw + b2 e^-2jw (real part first: its cancellation stays near 1e-9 relative here). */
+    private fun directDb(band: Band, f: Double, rate: Double): Double {
+        val c = Biquad.coefficients(band, rate)
+        val w = 2 * Math.PI * f / rate
+        fun mag2(x0: Double, x1: Double, x2: Double): Double {
+            val re = x0 + x1 * Math.cos(w) + x2 * Math.cos(2 * w)
+            val im = -(x1 * Math.sin(w) + x2 * Math.sin(2 * w))
+            return re * re + im * im
+        }
+        return 10 * log10(mag2(c.b0, c.b1, c.b2) / mag2(c.a0, c.a1, c.a2))
+    }
+
+    @Test
+    fun `grid values are exact at every sample rate from DC to Nyquist - 192 kHz included`() {
+        val bands = reproBands + listOf(
+            Band(BandType.HIGH_PASS, 20.0, 0.0, 0.7071), Band(BandType.PEAK, 12.0, 4.0, 0.5), Band(BandType.HIGH_SHELF, 9000.0, -2.0, 0.7),
+            Band(BandType.LOW_PASS, 8000.0, 0.0, 1.5), Band(BandType.NOTCH, 100.0, 0.0, 3.0), Band(BandType.LOW_SHELF, 100.0, 6.0, 0.7),
+        )
+        val freqs = doubleArrayOf(0.5, 1.0, 2.0, 4.9, 5.0, 6.0, 8.0, 10.0, 15.0, 19.9, 20.0, 25.0, 40.0, 100.0, 1_000.0, 10_000.0, 20_000.0)
+        var worstAt192 = 0.0
+        for (rate in doubleArrayOf(44_100.0, 48_000.0, 96_000.0, 192_000.0)) {
+            val grid = EqGrid(freqs, rate)
+            for (b in bands) {
+                val got = grid.bandDb(b)
+                for (i in freqs.indices) {
+                    val ref = directDb(b, freqs[i], rate)
+                    if (ref < -90.0) continue   // a notch's floor: the reference itself is noise there
+                    assertEquals(ref, got[i], 1e-4, "$b at ${freqs[i]} Hz, rate $rate")
+                    if (rate == 192_000.0) worstAt192 = maxOf(worstAt192, kotlin.math.abs(ref - got[i]))
+                }
+            }
+        }
+        assertTrue(worstAt192 < 1e-4, "worst difference at 192 kHz $worstAt192 dB")
+    }
+
+    @Test
+    fun `the review's repro sums to the same maximum at 192 kHz as the direct evaluation`() {
+        val rate = 192_000.0
+        val f = doubleArrayOf(0.5, 2.0, 5.0, 10.0, 20.0, 40.0)
+        val sum = EqGrid(f, rate).sumDb(reproBands)
+        for (i in f.indices) assertEquals(reproBands.sumOf { directDb(it, f[i], rate) }, sum[i], 1e-4, "at ${f[i]} Hz")
+    }
+
     @Test
     fun `fitter result never has a sum above 0 dB at DC or below 5 Hz`() {
         val grid = SyntheticRoom.GRID

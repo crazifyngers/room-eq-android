@@ -7,21 +7,33 @@ import org.junit.jupiter.api.Test
 class BiquadAndExportTest {
     private val fs = 48_000.0
 
+    /** |H|^2 in dB from the direct complex sums (the real part first, so the cancellation near DC stays far below the tolerance). */
+    private fun directDb(c: BiquadCoefficients, f: Double, rate: Double): Double {
+        val w = 2 * Math.PI * f / rate
+        fun mag2(x0: Double, x1: Double, x2: Double): Double {
+            val re = x0 + x1 * Math.cos(w) + x2 * Math.cos(2 * w)
+            val im = -(x1 * Math.sin(w) + x2 * Math.sin(2 * w))
+            return re * re + im * im
+        }
+        return 10 * Math.log10(mag2(c.b0, c.b1, c.b2) / mag2(c.a0, c.a1, c.a2))
+    }
+
     @Test
-    fun `v0_3_1 EqGrid bandDb is bit for bit Biquad magnitudeDb for every band type`() {
+    fun `v0_3_1 EqGrid bandDb matches the direct evaluation for every band type, and the numbers overload is bit for bit the Band one`() {
         val rnd = java.util.Random(7)
-        for (rate in listOf(44_100.0, 48_000.0, 96_000.0)) {
+        for (rate in listOf(44_100.0, 48_000.0, 96_000.0, 192_000.0)) {
             val grid = LogGrid.create(5.0, rate / 2 * 0.999, 48)
             val eq = EqGrid(grid, rate)
             repeat(300) {
                 val type = BandType.entries[rnd.nextInt(BandType.entries.size)]
                 val b = Band(type, 10.0 * Math.pow(2000.0, rnd.nextDouble()), rnd.nextGaussian() * 8, 0.3 + rnd.nextDouble() * 12)
                 val fast = eq.bandDb(b)
+                val byNumbers = eq.bandDb(b.type, b.frequency, b.gain, b.q, DoubleArray(grid.size))
+                val c = Biquad.coefficients(b, rate)
                 for (i in grid.indices) {
-                    val w = 2 * Math.PI * grid[i] / rate
-                    val ref = Biquad.magnitudeDb(Biquad.coefficients(b, rate), kotlin.math.cos(w), kotlin.math.cos(2 * w))
-                    val refGrid = Biquad.magnitudeDb(Biquad.coefficients(b, rate), kotlin.math.cos(2 * Math.PI * grid[i] / rate), kotlin.math.cos(4 * Math.PI * grid[i] / rate))
-                    assertTrue(fast[i].toBits() == refGrid.toBits(), "$b at ${grid[i]} Hz: ${fast[i]} vs $refGrid ($ref)")
+                    assertTrue(fast[i].toBits() == byNumbers[i].toBits(), "$b at ${grid[i]} Hz: ${fast[i]} vs $byNumbers")
+                    val ref = directDb(c, grid[i], rate)
+                    if (ref > -30.0) assertEquals(ref, fast[i], 1e-4, "$b at ${grid[i]} Hz, rate $rate")
                 }
             }
         }
