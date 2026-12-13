@@ -17,6 +17,7 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import app.roomeq.android.engine.MeasureKind
 import app.roomeq.android.engine.StepChecklist
+import app.roomeq.android.engine.StepKind
 import app.roomeq.android.engine.StepLine
 import app.roomeq.android.engine.StepState
 
@@ -92,14 +93,7 @@ class SpotCard(private val a: Activity, private val pal: Pal, private val onStop
         subtitle.text = if (m.plan.kind == MeasureKind.REFINE) "Measured with the curve's fit on" else ""
         subtitle.visibility = if (subtitle.text.isEmpty()) View.GONE else View.VISIBLE
         lines = m.lines()
-        val top = topLine()
-        val analysing = top != null && top.title.startsWith("Analyze")
-        instruction.text = when {
-            analysing -> "Analyzing this spot"
-            !instr.isNullOrEmpty() -> instr
-            top != null -> top.title
-            else -> "Measuring"
-        }
+        instruction.text = instructionFor(topLine(), instr)
         detailsTitle.text = "Details (${lines.count { it.depth == 0 }} steps)"
         refreshDetail(nowMs)
         if (detailsOpen) rebuild(nowMs)
@@ -108,13 +102,30 @@ class SpotCard(private val a: Activity, private val pal: Pal, private val onStop
     /** The step that is running now (or the one that failed). */
     private fun topLine(): StepLine? = lines.firstOrNull { it.depth == 0 && it.state == StepState.RUNNING } ?: lines.lastOrNull { it.depth == 0 && it.state == StepState.FAILED }
 
-    /** "Sweep 2 of 3 · about 8 s left": the running step, then the longest countdown among the running lines. */
+    /**
+     * The large line. Only a sweep or a pause asks something of the hands, and then it is the engine's instruction ("Hold the mic still").
+     * Every other step (the speaker set-up, the checks, the analysis, the result) is a short status that says the user can wait: its own
+     * title can be a whole sentence, and that sentence belongs once, in its row under Details.
+     */
+    private fun instructionFor(top: StepLine?, instr: String?): String = when {
+        top?.state == StepState.FAILED -> "This spot did not finish"
+        top?.kind == StepKind.SPEAKER -> "Checking the speaker"
+        top?.kind == StepKind.EQ -> "Setting up the speaker"
+        top?.kind == StepKind.ANALYSE -> "Analyzing this spot"
+        top?.kind == StepKind.COMPRESSION -> "Checking for compression"
+        top?.kind == StepKind.RESULT || ended -> "Spot finished"
+        !instr.isNullOrEmpty() -> instr
+        top != null -> "Measuring"
+        else -> "Getting ready"
+    }
+
+    /** "Sweep 2 of 3 · about 8 s left": the running step's short name, then the longest countdown among the running lines. Never a copy of the large line. */
     private fun refreshDetail(nowMs: Long) {
         val top = topLine()
         val left = lines.filter { it.state == StepState.RUNNING }.mapNotNull { it.countdownSec(nowMs) }.maxOrNull()
-        val analysing = top != null && top.title.startsWith("Analyze")
+        val name = if (top?.kind == StepKind.ANALYSE) "Sweeps done, you can move the mic" else top?.let { it.shortTitle ?: it.title }
         val t = listOfNotNull(
-            if (analysing) "Sweeps done, you can move the mic" else top?.title,
+            name,
             left?.takeIf { it > 0 }?.let { "about ${Fmt.withUnit(it.toString(), "s")} left" },
         ).joinToString(" \u00B7 ")
         if (!android.text.TextUtils.equals(detail.text, t)) detail.text = t
