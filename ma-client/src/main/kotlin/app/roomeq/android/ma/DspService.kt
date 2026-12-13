@@ -39,7 +39,7 @@ sealed class UndoResult {
     /** No undo entry. */
     object NothingToUndo : UndoResult()
     /** The live config differs from what this app wrote: nothing was changed. [description] says in short what differs. */
-    class LiveChanged(val description: String, val label: String) : UndoResult()
+    class LiveChanged(val description: String) : UndoResult()
 }
 
 interface SnapshotStore {
@@ -248,7 +248,7 @@ class DspService(
         if (!force && snap.written != null && !same(snap.config, before) && !same(snap.written, before)) {
             val d = describeChange(snap.written, before)
             onEvent("DSP: undo of \"${snap.label}\" not done: the live config changed after this app wrote it ($d)")
-            return UndoResult.LiveChanged(d, snap.label)
+            return UndoResult.LiveChanged(d)
         }
         return UndoResult.Restored(undoNow(playerId, snap, before))
     }

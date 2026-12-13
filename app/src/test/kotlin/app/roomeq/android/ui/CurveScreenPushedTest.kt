@@ -225,7 +225,7 @@ class CurveScreenPushedTest {
         val (s, out) = world(); val a = saved(s, out, applied = true, undo = true)
         openCurve(a, "curve-1")
         val snap = AppState.snapshots.last("up_living")!!
-        a.undoResult(snap, UndoResult.LiveChanged("settings changed: input_gain", snap.label), force = false); settle()
+        a.undoResult(snap, UndoResult.LiveChanged("settings changed: input_gain"), force = false); settle()
         val dlg = ShadowDialog.getLatestDialog() as AlertDialog
         val t = plain(text(dialogRoot()))
         assertTrue(t, t.contains("Undo?") && t.contains("The speaker's DSP changed after this app applied its fit"))

@@ -127,6 +127,7 @@ import app.roomeq.android.ui.SpotRow
 import app.roomeq.android.ui.Tone
 import app.roomeq.android.ui.Ui
 import app.roomeq.android.ui.dp
+import app.roomeq.android.ui.UndoFlow
 import kotlinx.serialization.json.JsonObject
 import java.io.File
 import java.text.SimpleDateFormat
@@ -1855,18 +1856,14 @@ class SessionActivity : Activity() {
 
     /** What an undo came back with: done, nothing to undo, or (the one question) the speaker's DSP changed after this app wrote it. */
     internal fun undoResult(snap: app.roomeq.android.ma.DspSnapshot, res: app.roomeq.android.ma.UndoResult, force: Boolean) {
-        when (res) {
-            is app.roomeq.android.ma.UndoResult.LiveChanged -> {
-                log.add("undo ${snap.label}: not done, the speaker's DSP changed after the apply (${res.description})")
-                ui.confirmOverwrite("Undo?", "The speaker's DSP changed after this app applied its fit. Undo will replace those later changes with the settings from before Apply.",
-                    ok = "Undo anyway", cancel = "Keep current settings") { runUndo(snap, force = true) }
-            }
-            is app.roomeq.android.ma.UndoResult.NothingToUndo -> {
+        UndoFlow.handle(ui, res, undoForced = { runUndo(snap, force = true) },
+            onLiveChanged = { d -> log.add("undo ${snap.label}: not done, the speaker's DSP changed after the apply ($d)") },
+            onNothing = {
                 ui.status("Nothing was restored: no undo entry was left for $speaker.", Tone.WARN)
                 log.add("undo ${snap.label}: no undo entry was left")
                 render()
-            }
-            is app.roomeq.android.ma.UndoResult.Restored -> {
+            },
+            onRestored = {
                 ui.status("Restored the setup from before \"${snap.label}\".", Tone.OK)
                 log.add("undo ${snap.label}" + if (force) " (after later changes in Music Assistant, confirmed)" else "")
                 recorder?.event(SavedSession.EVENT_UNDO, null, "undo of \"${snap.label}\"")
@@ -1874,8 +1871,8 @@ class SessionActivity : Activity() {
                 readLiveDsp(force = true)
                 if (snap.label.startsWith("disable ours")) prep = prep?.let { PrepareResult(it.kind, false, it.reenabledOurs, it.dspDuring, it.stoppedPlayback) }
                 render()
-            }
-        }
+            },
+        )
     }
 
     /** The multi-choice question of the filters this app switched off and that are still off (screenshots: returns the dialog). */
@@ -2206,10 +2203,10 @@ class SessionActivity : Activity() {
             stimulusSweepM6Url = st.lastSweepM6Url() ?: "",
             rangeHz = SessionMath.rangeHz(c),
             compressionChoice = compressionChoice,
-            maUrl = AppState.maUrl,
             stimulusSha256 = AppState.stimulusHashes(),
             sampleRate = engine?.sessionRate(),
             reopened = fromSaved,
+            maUrl = AppState.maUrl,
         )
         // v0.3.1: a reopened saved session's events are the log of its measurement, then a marker, then this opening's lines
         val events = recorder?.fullLog(log.lines) ?: log.lines

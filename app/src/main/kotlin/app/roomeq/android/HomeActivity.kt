@@ -31,6 +31,7 @@ import app.roomeq.android.ui.Sheet
 import app.roomeq.android.ui.Tone
 import app.roomeq.android.ui.Ui
 import app.roomeq.android.ui.dp
+import app.roomeq.android.ui.UndoFlow
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 
@@ -203,13 +204,13 @@ class HomeActivity : Activity() {
             val u = url.text.toString().trim()
             if (!u.lowercase().startsWith("https://")) { ui.toast("The address must start with https:// (TLS only)."); return@primary }
             val tk = token.text.toString().trim()
-            if (tk.isNotEmpty()) AppState.secure.putToken(tk)
             // a pending heap dump holds the old token and address, which a later save can no longer name: clean it of them first, or delete it
             val changed = tk.isNotEmpty() || u != AppState.maUrl.trim()
             val old = if (changed && HeapEvidence.dumpFile(this).isFile) runCatching { HeapEvidence.secretsToScrub() }.getOrNull() else null
             AppState.maUrl = u
-            sh.dismiss(); connect()
+            if (tk.isNotEmpty()) AppState.secure.putToken(tk)
             if (changed) HeapEvidence.credentialsChanged(this, old)
+            sh.dismiss(); connect()
         }.tag = "ma-save"
         sh.secondary("Close").tag = "close"
         return show(sh, "ma")
@@ -426,13 +427,9 @@ class HomeActivity : Activity() {
 
     private fun runUndo(playerId: String, name: String, label: String, force: Boolean) {
         ui.run("Undoing", { AppState.dspService().undoChecked(playerId, force) }) { res ->
-            when (res) {
-                is app.roomeq.android.ma.UndoResult.LiveChanged ->
-                    ui.confirmOverwrite("Undo?", "The speaker's DSP changed after this app applied its fit. Undo will replace those later changes with the settings from before Apply.",
-                        ok = "Undo anyway", cancel = "Keep current settings") { runUndo(playerId, name, label, force = true) }
-                is app.roomeq.android.ma.UndoResult.NothingToUndo -> { ui.status("Nothing was restored: no undo entry was left for $name.", Tone.WARN); render() }
-                is app.roomeq.android.ma.UndoResult.Restored -> { ui.status("Restored $name's setup from before \"$label\".", Tone.OK); render(); readSpeaker() }
-            }
+            UndoFlow.handle(ui, res, undoForced = { runUndo(playerId, name, label, force = true) },
+                onNothing = { ui.status("Nothing was restored: no undo entry was left for $name.", Tone.WARN); render() },
+                onRestored = { ui.status("Restored $name's setup from before \"$label\".", Tone.OK); render(); readSpeaker() })
         }
     }
 

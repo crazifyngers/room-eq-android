@@ -45,6 +45,7 @@ import app.roomeq.android.ma.DspEditor
 import app.roomeq.android.ma.DspSnapshot
 import app.roomeq.android.ma.NativeRate
 import app.roomeq.android.ma.SetupPlan
+import app.roomeq.android.ma.UndoResult
 import app.roomeq.android.ui.DialogRole.ALTERNATIVE
 import app.roomeq.android.ui.DialogRole.CANCEL
 import app.roomeq.android.ui.DialogRole.DESTRUCTIVE
@@ -426,14 +427,12 @@ class DialogRolesGalleryTest {
             "ui.confirmOverwrite(\"Overwrite the preset?\", \"A preset named \${existing.name} already exists on this speaker. Overwrite it?\")",
             "ui.confirmOverwrite(\"Turn on Music Assistant's DSP?\",",
             "ok = \"Apply and turn them on\", cancel = \"Cancel\")",
-            "ok = \"Undo anyway\", cancel = \"Keep current settings\")",
             "ui.confirm(\"Save preset?\",",
             "\"Save\") { go() }",
             "ui.roleDialog(\"The speaker's other EQ changed\",",
             "DialogButton(\"Measure again\", DialogRole.EXPECTED)",
             "DialogButton(\"Apply anyway\", DialogRole.ALTERNATIVE)",
         ))
-        g.replicaGuard("HomeActivity.kt", listOf("ok = \"Undo anyway\", cancel = \"Keep current settings\")"))
 
         // ---- 1. the Ui helpers
         g.step("mic-check-running", Expect("Checking the mic", positive = "Stop" to CANCEL), make = ::plain, via = "app: Ui.runningDialog (call site copied)") { a ->
@@ -517,9 +516,8 @@ class DialogRolesGalleryTest {
         }
         fun seedSnapshot() = AppState.snapshots.push(DspSnapshot("up_living", "apply Harman (raw)", Fake031.at(9, 14), Fake.dsp()))
         // SessionActivity.undo has no plain 'Undo?' question any more: the Undo button says what it restores, only the changed-speaker question below remains
-        g.step("undo-live-changed", Expect("Undo?", positive = "Keep current settings" to EXPECTED, negative = "Undo anyway" to ALTERNATIVE), make = ::session, via = "REPLICA: Ui.confirmOverwrite as in runUndo (LiveChanged)") { a ->
-            opened { (a as SessionActivity).uiView.confirmOverwrite("Undo?", "The speaker's DSP changed after this app applied its fit. Undo will replace those later changes with the settings from before Apply.",
-                ok = "Undo anyway", cancel = "Keep current settings") {} }
+        g.step("undo-live-changed", Expect("Undo?", positive = "Keep current settings" to EXPECTED, negative = "Undo anyway" to ALTERNATIVE), make = ::session, via = "app: UndoFlow.handle (the one helper of the start screen and the session)") { a ->
+            opened { UndoFlow.handle((a as SessionActivity).uiView, UndoResult.LiveChanged("settings changed: input_gain"), undoForced = {}, onNothing = {}, onRestored = {}) }
         }
         g.step("undo-home", Expect("Undo the last change on $speaker?", positive = "Undo" to EXPECTED, negative = "Cancel" to CANCEL), replica = { a ->
             opened { Ui(a).confirmFacts("Undo the last change on $speaker?", listOf("Restores the setup from before" to "apply Harman (raw)", "Saved" to FitText.dateTime(Fake031.at(9, 14)), "Active EQ bands then" to "4"),
