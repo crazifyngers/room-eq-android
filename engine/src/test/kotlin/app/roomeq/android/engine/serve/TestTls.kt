@@ -22,7 +22,10 @@ object TestTls {
     private val cached: Identity by lazy { make() }
     fun identity(): Identity = cached
 
-    private fun make(): Identity {
+    /** The same kind of identity, but its server-side SSLContext comes from [provider] (for example Conscrypt, the TLS stack on Android). */
+    fun identity(provider: java.security.Provider): Identity = make(provider)
+
+    private fun make(provider: java.security.Provider? = null): Identity {
         val dir = java.nio.file.Files.createTempDirectory("roomeq-tls").toFile().apply { deleteOnExit() }
         val ks = File(dir, "k.p12")
         val keytool = File(System.getProperty("java.home"), "bin/keytool").path
@@ -33,14 +36,17 @@ object TestTls {
         check(p.waitFor() == 0) { "keytool failed: $out" }
         val store = KeyStore.getInstance("PKCS12").apply { ks.inputStream().use { load(it, "changeit".toCharArray()) } }
         val kmf = KeyManagerFactory.getInstance(KeyManagerFactory.getDefaultAlgorithm()).apply { init(store, "changeit".toCharArray()) }
-        val ctx = SSLContext.getInstance("TLS").apply { init(kmf.keyManagers, null, null) }
+        val ctx = (if (provider == null) SSLContext.getInstance("TLS") else SSLContext.getInstance("TLS", provider)).apply { init(kmf.keyManagers, null, null) }
         val cert = store.getCertificate("t") as X509Certificate
         val fp = MessageDigest.getInstance("SHA-256").digest(cert.encoded).joinToString("") { "%02x".format(it) }
         return Identity(ctx, fp)
     }
 
     /** A client context that accepts any certificate (MA's ffmpeg does not verify either; see FfmpegServeTest). */
-    fun trustAll(): SSLContext = SSLContext.getInstance("TLS").apply {
+    fun trustAll(): SSLContext = trustAll(null)
+
+    /** The same trust-all client context from a named provider (null = the JDK default). */
+    fun trustAll(provider: java.security.Provider?): SSLContext = (if (provider == null) SSLContext.getInstance("TLS") else SSLContext.getInstance("TLS", provider)).apply {
         init(null, arrayOf<TrustManager>(object : X509TrustManager {
             override fun checkClientTrusted(c: Array<out X509Certificate>?, a: String?) {}
             override fun checkServerTrusted(c: Array<out X509Certificate>?, a: String?) {}

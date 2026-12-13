@@ -22,6 +22,9 @@ dependencies {
     testImplementation(platform("org.junit:junit-bom:5.14.5"))
     testImplementation("org.junit.jupiter:junit-jupiter")
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")
+    // Conscrypt is the TLS stack on Android; the desktop JVM uses SunJSSE, which accepts socket calls Conscrypt rejects.
+    // The Conscrypt serving tests run the test-sound server on it.
+    testImplementation("org.conscrypt:conscrypt-openjdk-uber:2.10.0")
 }
 
 // ./gradlew :engine:run --args="<out dir>" writes the hosted stimulus WAVs + manifest (see StimulusFiles).
