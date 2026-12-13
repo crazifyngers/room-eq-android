@@ -28,8 +28,11 @@ import app.roomeq.android.engine.MeterCalMeasurement
 import app.roomeq.android.engine.MeterCalRequest
 import app.roomeq.android.engine.SystemClock
 import app.roomeq.android.engine.VolumeReader
+import app.roomeq.android.ui.DialogButton
+import app.roomeq.android.ui.DialogRole
 import app.roomeq.android.ui.Fmt
 import app.roomeq.android.ui.KvList
+import app.roomeq.android.ui.PlainError
 import app.roomeq.android.ui.Tone
 import app.roomeq.android.ui.Ui
 import app.roomeq.android.ui.dp
@@ -141,8 +144,11 @@ class MeterCalActivity : Activity() {
     }
 
     private fun askClear() {
-        dialog = ui.dialogOf("Clear the calibration?", listOf(ui.dialogText("dB SPL goes back to the estimate from the Sens Factor (or is hidden if the file has none). Sessions already saved keep the numbers they were made with.")),
-            "Clear", { micId?.let { AppState.splCalibrations.clear(it) }; stored = null; log.add("Meter calibration cleared for $micId"); render(); ui.status("The calibration was cleared.", Tone.OK) }, cancel = "Keep it", okPrimary = false)
+        // clearing throws a stored calibration away: red, not filled, next to a quiet Keep it (no button is the filled default)
+        dialog = ui.roleDialog("Clear the calibration?", listOf(ui.dialogText("dB SPL goes back to the estimate from the Sens Factor (or is hidden if the file has none). Sessions already saved keep the numbers they were made with.")),
+            listOf(DialogButton("Keep it", DialogRole.CANCEL), DialogButton("Clear", DialogRole.DESTRUCTIVE) {
+                micId?.let { AppState.splCalibrations.clear(it) }; stored = null; log.add("Meter calibration cleared for $micId"); render(); ui.status("The calibration was cleared.", Tone.OK)
+            }))
     }
 
     // ---------------------------------------------------------------- the run
@@ -168,7 +174,8 @@ class MeterCalActivity : Activity() {
                 ui.main.post { ended(); showStopped() }
             } catch (e: Throwable) {
                 log.error("Meter calibration", e)
-                ui.main.post { ended(); showFailed(e.message ?: e.javaClass.simpleName) }
+                val say = PlainError.say(e)
+                ui.main.post { ended(); showFailed(say.plain, say.details) }
             }
         }
     }
@@ -186,10 +193,12 @@ class MeterCalActivity : Activity() {
             ui.dialogText("Type the number the meter showed while it played (C- or Z-weighted, Slow). If it moved, use the middle of its range.", ui.pal.text2, top = 8),
             field.also { (it.layoutParams as? LinearLayout.LayoutParams)?.topMargin = dp(8) },
         ) + listOfNotNull(error?.let { ui.dialogText(it, ui.pal.errFg, top = 8) })
-        dialog = ui.dialogOf("Meter reading", parts, "Save", {
-            val v = field.text.toString().trim().toDoubleOrNull()
-            if (v == null) askReading(m, "That is not a number.") else save(m, v)
-        }, cancel = "Discard", okPrimary = true, onCancel = { showDiscarded() })
+        dialog = ui.roleDialog("Meter reading", parts, listOf(
+            DialogButton("Discard", DialogRole.CANCEL) { showDiscarded() },
+            DialogButton("Save", DialogRole.EXPECTED) {
+                val v = field.text.toString().trim().toDoubleOrNull()
+                if (v == null) askReading(m, "That is not a number.") else save(m, v)
+            }))
     }
 
     private fun save(m: MeterCalMeasurement, reading: Double) {
@@ -198,22 +207,27 @@ class MeterCalActivity : Activity() {
         AppState.splCalibrations.put(c); stored = c
         log.add("Meter calibration stored for $id: meter ${"%.1f".format(java.util.Locale.US, reading)} dB, mic ${"%.1f".format(java.util.Locale.US, m.dbfs)} dBFS, offset ${"%.1f".format(java.util.Locale.US, c.offsetDb)} dB")
         render()
-        dialog = ui.dialogOf("Calibration finished", listOf(
+        dialog = ui.roleDialog("Calibration finished", listOf(
             ui.dialogText("dB SPL is now calibrated: the mic level plus ${"%.1f".format(java.util.Locale.US, c.offsetDb)}\u00A0dB (meter ${"%.1f".format(java.util.Locale.US, reading)}\u00A0dB, mic ${"%.1f".format(java.util.Locale.US, m.dbfs)}\u00A0dBFS)."),
             ui.dialogText("New sessions show \"dB SPL (calibrated ${SplScale.dateText(c.atMs)})\". It holds while the mic gain stays as it is.", ui.pal.text2, top = 8),
-        ), "Done", {}, cancel = "Calibrate again", okPrimary = true, onCancel = { ui.status("Press Start to calibrate again.") })
+        ), listOf(DialogButton("Calibrate again", DialogRole.ALTERNATIVE) { ui.status("Press Start to calibrate again.") }, DialogButton("Done", DialogRole.EXPECTED)))
     }
 
     private fun showStopped() {
-        dialog = ui.dialogOf("Calibration stopped", listOf(ui.dialogText("You stopped it before it finished. Nothing was stored and the speaker is silent.")), "Try again", { confirm?.isChecked = false; ui.status("Tick the box and press Start to try again.") }, cancel = "Close", okPrimary = false)
+        dialog = ui.roleDialog("Calibration stopped", listOf(ui.dialogText("You stopped it before it finished. Nothing was stored and the speaker is silent.")), listOf(
+            DialogButton("Try again", DialogRole.ALTERNATIVE) { confirm?.isChecked = false; ui.status("Tick the box and press Start to try again.") },
+            DialogButton("Close", DialogRole.EXPECTED)))
     }
 
-    private fun showFailed(why: String) {
-        dialog = ui.dialogOf("Calibration failed", listOf(ui.dialogText(why + "\n\nNothing was stored and the speaker is silent.")), "Try again", { ui.status("Tick the box and press Start to try again.") }, cancel = "Close", okPrimary = false)
+    /** [why] is plain words; [details] (the raw exception text, optional) sits under "Details". */
+    private fun showFailed(why: String, details: String? = null) {
+        dialog = ui.roleDialog("Calibration failed", listOf(ui.dialogText(why + "\n\nNothing was stored and the speaker is silent.")), listOf(
+            DialogButton("Try again", DialogRole.ALTERNATIVE) { ui.status("Tick the box and press Start to try again.") },
+            DialogButton("Close", DialogRole.EXPECTED)), details = details)
     }
 
     private fun showDiscarded() {
-        dialog = ui.dialogOf("Nothing stored", listOf(ui.dialogText("You discarded the reading. dB SPL stays as it was.")), "Done", {}, cancel = null, okPrimary = true)
+        dialog = ui.roleDialog("Nothing stored", listOf(ui.dialogText("You discarded the reading. dB SPL stays as it was.")), listOf(DialogButton("Done", DialogRole.EXPECTED)))
     }
 
     // ---------------------------------------------------------------- screenshot tests

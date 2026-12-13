@@ -161,8 +161,8 @@ class MainActivity : Activity() {
         val i = c?.info
         startBtn.text = if (c?.isRunning == true) "Stop" else "Start"   // Start becomes Stop while capturing
         if (c == null || i == null) { screen.status("Not capturing. Press Start."); meter.set(emptyList()); captureKv.set(listOf("Capture" to "Not started")); return }
-        if (c.error != null) screen.status("Capture error: ${c.error}", Tone.ERROR) else screen.status(if (c.isRunning) "Capturing from ${i.routed}." else "Stopped.")
-        captureKv.set(listOf("Source granted" to "${i.requestedSource}", "Format" to "${Fmt.hzU(i.deliveredRate.toDouble())} mono ${i.encoding}", "Routed to" to "${i.routed}", "Effects" to "${i.effects}", "Device format" to "${i.deviceFormat}"))
+        if (c.error != null) screen.status("The microphone could not be captured. Press Start to try again; the raw error is in the Capture list below.", Tone.ERROR) else screen.status(if (c.isRunning) "Capturing from ${i.routed}." else "Stopped.")
+        captureKv.set(listOf("Source granted" to "${i.requestedSource}", "Format" to "${Fmt.hzU(i.deliveredRate.toDouble())} mono ${i.encoding}", "Routed to" to "${i.routed}", "Effects" to "${i.effects}", "Device format" to "${i.deviceFormat}") + listOfNotNull(c.error?.let { "Error details" to it }))
         if (!c.isRunning) return
         val pkDb = if (c.peak > 0) 20 * Math.log10(c.peak) else -200.0
         val rng = c.rmsRangeLast(10)

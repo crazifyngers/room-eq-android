@@ -17,9 +17,12 @@ import app.roomeq.android.engine.enabledChainBands
 import app.roomeq.android.engine.parametricBandsLenient
 import app.roomeq.android.ma.MaPlayer
 import app.roomeq.android.ui.Buttons
+import app.roomeq.android.ui.DialogButton
+import app.roomeq.android.ui.DialogRole
 import app.roomeq.android.ui.FitText
 import app.roomeq.android.ui.Fmt
 import app.roomeq.android.ui.HomeText
+import app.roomeq.android.ui.PlainError
 import app.roomeq.android.ui.ResultsView
 import app.roomeq.android.ui.RowCard
 import app.roomeq.android.ui.Shell
@@ -133,7 +136,8 @@ class HomeActivity : Activity() {
     private fun crashCard() {
         val c = AppState.crashes(this).last() ?: return
         val card = ui.rowCard()
-        card.finding(Tone.ERROR, "The app closed unexpectedly last time", c.lineSequence().take(3).joinToString(" ").take(220) + " · Copy the report to send it.", tag = "crash")
+        // the report's own text (a stack trace) is for the developer: it is copied with Copy, not read on the card
+        card.finding(Tone.ERROR, "The app closed unexpectedly last time", "Copy the report and send it so the problem can be fixed.", tag = "crash")
         val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(dp(14), 0, dp(14), dp(12)) }
         fun b(t: String, tag: String, f: () -> Unit) = Button(this).apply { text = t; this.tag = tag; Buttons.style(this, ui.pal, false); setOnClickListener { f() } }
         row.addView(b("Copy", "crash-copy") { ui.copy("Crash report", c) }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
@@ -157,10 +161,10 @@ class HomeActivity : Activity() {
             text = "Include the Music Assistant token and network addresses (debugging your own setup only; never post publicly)"
             isChecked = false; tag = "heap-dump-include"; textSize = 14f; setTextColor(ui.pal.text); minHeight = dp(48)
         }
-        heapDialog = ui.dialogOf("Save the heap dump", listOf(
+        heapDialog = ui.roleDialog("Save the heap dump", listOf(
             ui.dialogText("The heap dump is cleaned of the Music Assistant token and network addresses by default, so it is safer to attach to a bug report.", ui.pal.text2),
             include),
-            ok = "Save", onOk = { saveDump(include.isChecked) }, cancel = "Cancel")
+            listOf(DialogButton("Cancel", DialogRole.CANCEL), DialogButton("Save", DialogRole.EXPECTED) { saveDump(include.isChecked) }))
     }
 
     private fun saveDump(includeSensitive: Boolean) {
@@ -168,7 +172,10 @@ class HomeActivity : Activity() {
         Thread {
             val r = runCatching { HeapEvidence.saveDump(this, includeSensitive) }
             runOnUiThread {
-                Toast.makeText(this, r.fold({ "Saved to $it" }, { "Could not save the heap dump: ${it.message}" }), Toast.LENGTH_LONG).show()
+                r.fold({ Toast.makeText(this, "Saved to $it", Toast.LENGTH_LONG).show() }, { e ->
+                    val say = PlainError.say(e)
+                    ui.showError("Could not save the heap dump", say.plain, retry = { saveDump(includeSensitive) }, details = say.details)
+                })
                 render()
             }
         }.start()

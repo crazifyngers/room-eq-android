@@ -95,6 +95,9 @@ import app.roomeq.android.ui.Callouts
 import app.roomeq.android.ui.CurvesActions
 import app.roomeq.android.ui.CurvesScreen
 import app.roomeq.android.ui.CurvesState
+import app.roomeq.android.ui.DialogButton
+import app.roomeq.android.ui.DialogRole
+import app.roomeq.android.ui.PlainError
 import app.roomeq.android.ui.Fmt
 import app.roomeq.android.ui.FitText
 import app.roomeq.android.ui.KvList
@@ -642,7 +645,7 @@ class SessionActivity : Activity() {
         if (combinedFor != s.positions.size) {
             combinedFor = s.positions.size; combined = null; combineError = null
             if (s.positions.size >= 2) runCatching { SessionMath.combine(s.positions, st, cal) }
-                .onFailure { log.error("Combining the positions", it); combineError = "${EventLog.className(it)}: ${it.message}" }
+                .onFailure { log.error("Combining the positions", it); combineError = PlainError.say(it).plain }
                 .getOrNull()?.let { combined = it }
         }
         val comp = s.compressionCheck ?: s.positions.firstNotNullOfOrNull { p -> p.compression?.let { c -> CompressionCheck(c, p.quietSweep, p.repeatSweep) } }
@@ -682,10 +685,11 @@ class SessionActivity : Activity() {
 
     // ---------------------------------------------------------------- the speaker (read, volume, other EQ)
 
-    private fun fail(label: String, message: String) {
-        log.error(label, IllegalStateException(message))
+    /** [message] is plain words; [details] (the raw text, optional) goes under the dialog's Details expander and into the log. */
+    private fun fail(label: String, message: String, details: String? = null) {
+        log.error(label, IllegalStateException(if (details != null) "$message ($details)" else message))
         ui.status("$label: $message", Tone.ERROR)
-        ui.showError(label, message)
+        ui.showError(label, message, details = details)
     }
 
     /** Informational read of the speaker's volume and other EQ when the screen opens; the real check is the preflight before each spot. */
@@ -753,7 +757,7 @@ class SessionActivity : Activity() {
             always = { settingVolume = false },
             failed = { e ->
                 (e as? app.roomeq.android.engine.VolumeNotAppliedException)?.let { volumeNow = it.reported; volume = it.reported?.let { r -> Math.round(r).toString() } ?: "?" }
-                volumeResult = Tone.ERROR to (e.message ?: e.javaClass.simpleName); refreshVolume(force = true); render()
+                volumeResult = Tone.ERROR to PlainError.say(e).plain; refreshVolume(force = true); render()
             },
         ) { c ->
             volumeNow = c.readBack; volume = Math.round(c.readBack ?: 0.0).toString()
@@ -825,7 +829,7 @@ class SessionActivity : Activity() {
         val d = device()
         val t = d?.let { calPrefs.getString("text." + AudioInputs.key(it), null) }
         calError = null
-        cal = t?.let { try { MicCal.parse(it) } catch (e: Exception) { log.error("Stored calibration file", e); calError = e.message ?: EventLog.className(e); null } }
+        cal = t?.let { try { MicCal.parse(it) } catch (e: Exception) { log.error("Stored calibration file", e); calError = "its frequency and dB lines could not be read"; null } }
         calName = d?.let { calPrefs.getString("name." + AudioInputs.key(it), null) }
     }
 
@@ -837,7 +841,7 @@ class SessionActivity : Activity() {
         if (positions.isNotEmpty() && input.isOpen) { ui.toast("The mic stays as it is for the whole session (fixed gain).") }
         micRunning = ui.runningDialog("Checking the mic", "Listening for ${Fmt.withUnit("3", "s")}. No sound is played. Stay quiet until this finishes.") { engine?.cancel() }
         ui.run("Listening for ${Fmt.withUnit("3", "s")} (no sound)", {
-            if (!input.isOpen && !input.open(device())) throw IllegalStateException(input.error ?: "could not open the mic")
+            if (!input.isOpen && !input.open(device())) throw MicOpenException(input.error ?: "could not open the mic")
             engine().levelCheck(3.0)
         }, retry = { levelCheck() }, always = { micRunning?.dismiss(); micRunning = null; closeMicSheet() }, handled = { e -> micCheckFailed(e); true }) { l -> micCheckDone(l) }
     }
@@ -870,8 +874,15 @@ class SessionActivity : Activity() {
     /** The mic check was stopped or could not run. */
     internal fun micCheckFailed(e: Throwable) {
         closeMicSheet()
-        micResult = if (e is MeasurementCancelled) micResultStopped() else micResultFailed("${EventLog.className(e)}: ${e.message ?: "(no message)"}")
+        micResult = when {
+            e is MeasurementCancelled -> micResultStopped()
+            e is MicOpenException -> micResultFailed("The microphone could not be opened. Check that it is plugged in and that no other app is using it.", "${EventLog.className(e)}: ${e.message}")
+            else -> PlainError.say(e).let { micResultFailed(it.plain, it.details) }
+        }
     }
+
+    /** The mic could not be opened (the input said why in its own words, kept as the raw text for Details). */
+    private class MicOpenException(raw: String) : IllegalStateException(raw)
 
     private var micRunning: AlertDialog? = null
     /** The mic check's ending dialog (passed, problems found, stopped, failed to run; screenshots and tests read it). */
@@ -892,7 +903,7 @@ class SessionActivity : Activity() {
         val ok = todo.isEmpty()
         val sorted = rows.filter { !it.ok } + rows.filter { it.ok } + calRow() + listOfNotNull(driftRow())   // failed checks first; the calibration file's state last (it does not decide the outcome)
         return ui.resultDialog(if (ok) Ui.Outcome.PASSED else Ui.Outcome.PROBLEMS, if (ok) "All checks passed. The mic is ready." else "${rows.count { !it.ok }} of ${rows.size} checks failed.", sorted,
-            if (ok) "Press Done to go on." else todo.joinToString(" ") + " Then press Run again.") { levelCheck() }
+            if (ok) "Press Done to go on." else todo.joinToString(" ") + " Then press Run again.", again = { levelCheck() })
     }
 
     /** The mic-gain note as a row of the mic-check dialog (amber; it does not decide the outcome); null when there is none. */
@@ -909,13 +920,14 @@ class SessionActivity : Activity() {
         }
     }
 
-    internal fun micResultFailed(what: String): AlertDialog? = ui.resultDialog(Ui.Outcome.FAILED, "The check could not run. Reason below.",
+    /** [what] is the reason in plain words (the row of the dialog); [details] is the raw text, shown only under Details. */
+    internal fun micResultFailed(what: String, details: String? = null): AlertDialog? = ui.resultDialog(Ui.Outcome.FAILED, "The check could not run. Reason below.",
         listOf(Ui.CheckRow(false, "The mic opened and recorded", what)),
-        "Check that the mic is plugged in and the microphone permission is allowed, then press Run again.") { levelCheck() }
+        "Check that the mic is plugged in and the microphone permission is allowed, then press Run again.", { levelCheck() }, details = details)
 
     internal fun micResultStopped(reason: String = "You pressed Stop."): AlertDialog? = ui.resultDialog(Ui.Outcome.STOPPED, "The check was stopped before it finished. $reason",
         listOf(Ui.CheckRow(false, "Listening for ${Fmt.withUnit("3", "s")}", "Stopped. Nothing was checked and nothing was saved.", label = "Not done")),
-        "Press Run again to check the mic.") { levelCheck() }
+        "Press Run again to check the mic.", again = { levelCheck() })
 
     /** What to do once the mic is open and checked (a refine started from a saved session before the mic was checked). */
     private var pendingAfterMic: (() -> Unit)? = null
@@ -1053,7 +1065,7 @@ class SessionActivity : Activity() {
         }
         draw()
         sh.primary("Use the selected rate") {
-            runCatching { (e ?: throw IllegalStateException("not connected")).choosePlaybackRate(pick) }.onSuccess { log.add("Sample rate confirmed by you: ${app.roomeq.android.ma.NativeRate.khz(pick)}") }.onFailure { ui.showError("Sample rate", it.message ?: "") }
+            runCatching { (e ?: throw IllegalStateException("not connected")).choosePlaybackRate(pick) }.onSuccess { log.add("Sample rate confirmed by you: ${app.roomeq.android.ma.NativeRate.khz(pick)}") }.onFailure { err -> val say = PlainError.say(err); ui.showError("Sample rate", say.plain, details = say.details) }
             sh.dismiss()
         }.tag = "rate-use"
         sh.secondary("Cancel").tag = "cancel"
@@ -1073,15 +1085,18 @@ class SessionActivity : Activity() {
         log.error("Measuring $name", e)
         ui.status("Measuring $name: stopped, Music Assistant changed the test sound's sample rate.", Tone.WARN)
         if (isFinishing || isDestroyed) return
-        val sug = e.rate.suggested
-        val b = AlertDialog.Builder(this).setTitle("Music Assistant resampled the test sound").setCancelable(false)
-            .setMessage("${e.rate.text()}\n\nA resampled sweep is not what the speaker plays natively, so the measurement would not be exact.")
-            .setNegativeButton("Stop") { _, _ -> log.add("Resampled: stopped, nothing kept") }
-            .setNeutralButton("Measure anyway") { _, _ -> engine().acceptUnverifiedStream(e); log.add("Resampled: measured anyway"); again() }
-        if (sug != null && engine?.rateLocked != true) b.setPositiveButton("Use ${app.roomeq.android.ma.NativeRate.khz(sug)}") { _, _ ->
-            runCatching { engine().choosePlaybackRate(sug) }.onSuccess { log.add("Resampled: switched the test sounds to ${app.roomeq.android.ma.NativeRate.khz(sug)}"); again() }.onFailure { fail("Sample rate", it.message ?: "") }
+        val sug = e.rate.suggested?.takeIf { engine?.rateLocked != true }
+        val buttons = ArrayList<DialogButton>()
+        buttons += DialogButton("Stop", DialogRole.CANCEL) { log.add("Resampled: stopped, nothing kept") }
+        buttons += DialogButton("Measure anyway", DialogRole.ALTERNATIVE) { engine().acceptUnverifiedStream(e); log.add("Resampled: measured anyway"); again() }
+        // the safe fix is the expected answer when it is offered; without a rate to switch to there is no expected answer (no filled button)
+        if (sug != null) buttons += DialogButton("Use ${app.roomeq.android.ma.NativeRate.khz(sug)}", DialogRole.EXPECTED) {
+            runCatching { engine().choosePlaybackRate(sug) }.onSuccess { log.add("Resampled: switched the test sounds to ${app.roomeq.android.ma.NativeRate.khz(sug)}"); again() }
+                .onFailure { err -> PlainError.say(err).let { fail("Sample rate", it.plain, it.details) } }
         }
-        b.show().findViewById<TextView>(android.R.id.message)?.setTextIsSelectable(true)
+        ui.roleDialog("Music Assistant resampled the test sound",
+            listOf(ui.dialogText("Music Assistant changed the sample rate of the test sound on its way to the speaker. A resampled sweep is not what the speaker plays natively, so the measurement would not be exact.").apply { setTextIsSelectable(true) }),
+            buttons, details = e.rate.text())
     }
 
     /** Measure rows of an Individual session: one per spot, with its left and right verdicts. */
@@ -1129,7 +1144,7 @@ class SessionActivity : Activity() {
             mode = if (modeMoving) MeasureMode.MOVING_MIC else MeasureMode.SWEEP_SPOTS, sweepsPerSpot = sweeps, movingMicSeconds = mmSeconds,
             highPass = highPassView.value(), otherEq = otherEqView.mode, adoptUserHighPass = otherEqView.adopt,
         )
-    } catch (e: Exception) { log.error("Settings", e); ui.showError("Settings", "${EventLog.className(e)}: ${e.message}"); null }
+    } catch (e: Exception) { log.error("Settings", e); PlainError.say(e).let { ui.showError("Settings", it.plain, details = it.details) }; null }
 
     // ---------------------------------------------------------------- measure
 
@@ -1191,7 +1206,7 @@ class SessionActivity : Activity() {
             catch (e: app.roomeq.android.engine.HighPassChainNeedsConfirmException) { PositionOutcome.NeedsChain(e) }
         }, retry = { measure() }, failed = { e ->
             dismissStopAsk()
-            steps?.let { m -> if (e is MeasurementCancelled) m.stopped() else m.failed("${EventLog.className(e)}: ${e.message ?: "(no message)"}"); stepSheet?.update(m, null) }
+            steps?.let { m -> if (e is MeasurementCancelled) m.stopped() else m.failed(PlainError.say(e).plain); stepSheet?.update(m, null) }
             render()
         }) { outcome ->
             dismissStopAsk()
@@ -1232,22 +1247,23 @@ class SessionActivity : Activity() {
         log.add("Compression check: $msg")
         ui.status("$name: $msg. Turn it down and measure again.", Tone.WARN)
         if (isFinishing || isDestroyed) return
-        val d = AlertDialog.Builder(this).setTitle("$speaker compresses at this volume").setCancelable(false)
-            .setMessage("$msg.\n\nTo measure lower, turn $speaker down (about ${Fmt.dbU(6.0)}, a few volume steps) in Setup, Volume, and measure this spot again. The volume cannot change once a spot has been kept.")
-            .setNegativeButton("Stop (drop this spot)") { _, _ ->
-                compressionChoice = "stopped: %.1f dB at %.0f Hz".format(c.maxAbsDb, c.atHz)
-                log.add("Compression: stopped, $name dropped; turn $speaker down (Setup, Volume) and measure again")
-                ui.status("$name not kept: $speaker compresses at this volume. Turn it down in Setup, Volume and measure again.", Tone.WARN)
-                render()
-            }
-            .setPositiveButton("Keep anyway") { _, _ ->
-                compressionChoice = "kept anyway: %.1f dB at %.0f Hz".format(c.maxAbsDb, c.atHz)
-                log.add("Compression: kept anyway ($name)")
-                keep()
-                recorder?.event(SavedSession.EVENT_COMPRESSION, null, "kept anyway: $msg")
-            }
-            .show()
-        d.findViewById<TextView>(android.R.id.message)?.setTextIsSelectable(true)
+        ui.roleDialog("$speaker compresses at this volume",
+            listOf(ui.dialogText("$msg.\n\nTo measure lower, turn $speaker down (about ${Fmt.dbU(6.0)}, a few volume steps) in Setup, Volume, and measure this spot again. The volume cannot change once a spot has been kept.").apply { setTextIsSelectable(true) }),
+            listOf(
+                // dropping the spot is the safe default; keeping a compressed measurement is the "do it anyway"
+                DialogButton("Stop (drop this spot)", DialogRole.EXPECTED) {
+                    compressionChoice = "stopped: %.1f dB at %.0f Hz".format(c.maxAbsDb, c.atHz)
+                    log.add("Compression: stopped, $name dropped; turn $speaker down (Setup, Volume) and measure again")
+                    ui.status("$name not kept: $speaker compresses at this volume. Turn it down in Setup, Volume and measure again.", Tone.WARN)
+                    render()
+                },
+                DialogButton("Keep anyway", DialogRole.ALTERNATIVE) {
+                    compressionChoice = "kept anyway: %.1f dB at %.0f Hz".format(c.maxAbsDb, c.atHz)
+                    log.add("Compression: kept anyway ($name)")
+                    keep()
+                    recorder?.event(SavedSession.EVENT_COMPRESSION, null, "kept anyway: $msg")
+                },
+            ))
     }
 
     private fun keepPosition(s: SessionSettings, name: String, isMlp: Boolean, p: PositionResult) {
@@ -1283,11 +1299,12 @@ class SessionActivity : Activity() {
         log.error("Measuring $name", e)
         ui.status("Measuring $name: stopped, $speaker's EQ could not be confirmed.", Tone.WARN)
         if (isFinishing || isDestroyed) return
-        val d = AlertDialog.Builder(this).setTitle("Can't confirm $speaker's EQ").setMessage(e.message).setCancelable(false)
-            .setNegativeButton("Stop") { _, _ -> log.add("Stop chosen: $name was not measured, $speaker's EQ could not be confirmed") }
-            .setPositiveButton("Measure anyway") { _, _ -> engine().acceptUnverifiedStream(e); again() }
-            .show()
-        d.findViewById<TextView>(android.R.id.message)?.setTextIsSelectable(true)
+        ui.roleDialog("Can't confirm $speaker's EQ",
+            listOf(ui.dialogText("Music Assistant did not say how it processed the test sound, so the app cannot confirm that $speaker's EQ was in place. Nothing was measured. Measuring anyway may give a result without the speaker's EQ in the path.").apply { setTextIsSelectable(true) }),
+            listOf(
+                DialogButton("Stop", DialogRole.EXPECTED) { log.add("Stop chosen: $name was not measured, $speaker's EQ could not be confirmed") },
+                DialogButton("Measure anyway", DialogRole.ALTERNATIVE) { engine().acceptUnverifiedStream(e); again() },
+            ), details = e.message)
     }
 
     private fun recordedOtherEq() = engine?.sessionOtherEq ?: session?.otherEqState
@@ -1528,10 +1545,10 @@ class SessionActivity : Activity() {
         val rec = recorder ?: run { ui.toast("Measure a spot first."); return }
         if (ui.busy) { ui.toast("Still working on the previous step."); return }
         val s = rec.session
-        val target = try { TargetResolver.resolve(targetName, importText, session?.settings?.eqRateHz ?: engine?.streamRateHz ?: LegacyRate.HZ) } catch (e: Exception) { log.error("Target curve", e); ui.showError("Could not read the curve", "${EventLog.className(e)}: ${e.message}"); return }
+        val target = try { TargetResolver.resolve(targetName, importText, session?.settings?.eqRateHz ?: engine?.streamRateHz ?: LegacyRate.HZ) } catch (e: Exception) { log.error("Target curve", e); PlainError.say(e).let { ui.showError("Could not read the curve", it.plain, details = it.details) }; return }
         val last = s.curves.lastOrNull()?.settings ?: s.settings
         val st = last.copy(target = target, targetImportText = importText)
-        val c = try { rec.session.addCurve(st, System.currentTimeMillis()) } catch (e: Exception) { ui.showError("Add a curve", e.message ?: e.javaClass.simpleName); return }
+        val c = try { rec.session.addCurve(st, System.currentTimeMillis()) } catch (e: Exception) { PlainError.say(e).let { ui.showError("Add a curve", it.plain, details = it.details) }; return }
         rec.save()
         log.add("curve added: ${rec.session.displayName(c)}")
         curves.openNode(c.id)
@@ -1624,14 +1641,15 @@ class SessionActivity : Activity() {
         }, retry = { applyNode(nodeId, key) }) { st ->
             if (!st.stale) { writeApply(f, sf, null, cond); return@run }
             if (isFinishing || isDestroyed) return@run
-            val d = AlertDialog.Builder(this).setTitle("The speaker's other EQ changed").setMessage(st.message(speaker)).setCancelable(false)
-                .setNegativeButton("Measure again") { _, _ ->
-                    recorder?.event(SavedSession.EVENT_STALE, f.id, "warned (${st.diffs.joinToString("; ")}); chose: measure again, nothing written")
-                    ui.status("Not applied: $speaker's other EQ changed since this measurement. Measure again (new session).", Tone.WARN)
-                }
-                .setPositiveButton("Apply anyway") { _, _ -> writeApply(f, sf, "warned (${st.diffs.joinToString("; ")}); chose: apply anyway", cond) }
-                .show()
-            d.findViewById<TextView>(android.R.id.message)?.setTextIsSelectable(true)
+            ui.roleDialog("The speaker's other EQ changed",
+                listOf(ui.dialogText("$speaker's other EQ changed since this measurement, so the result may be wrong. Measure again, or apply anyway.").apply { setTextIsSelectable(true) }),
+                listOf(
+                    DialogButton("Measure again", DialogRole.EXPECTED) {
+                        recorder?.event(SavedSession.EVENT_STALE, f.id, "warned (${st.diffs.joinToString("; ")}); chose: measure again, nothing written")
+                        ui.status("Not applied: $speaker's other EQ changed since this measurement. Measure again (new session).", Tone.WARN)
+                    },
+                    DialogButton("Apply anyway", DialogRole.ALTERNATIVE) { writeApply(f, sf, "warned (${st.diffs.joinToString("; ")}); chose: apply anyway", cond) },
+                ), details = st.diffs.joinToString("\n").ifEmpty { null })
         }
     }
 
@@ -1666,7 +1684,8 @@ class SessionActivity : Activity() {
             log.add(detail)
             recorder?.event(SavedSession.EVENT_APPLY, f.id, detail, optKey)
             val extra = (if (rb.dspTurnedOn) " Music Assistant's DSP was off and is now on." else "") + (if (rb.removed.isNotEmpty()) " Removed ${Fmt.count(rb.removed.size, "other EQ filter")} this app had switched off." else "") +
-                (rb.preset?.let { " Preset \"${it.name}\" saved." } ?: rb.presetError?.let { " The preset was NOT saved: $it" } ?: "")
+                (rb.preset?.let { " Preset \"${it.name}\" saved." } ?: rb.presetError?.let { " The preset was NOT saved: ${PlainError.sayText(it).plain}" } ?: "")
+            rb.presetError?.let { log.add("Apply: the preset was not saved: $it") }
             rb.preset?.let { p -> recorder?.event(SavedSession.EVENT_PRESET, f.id, "preset \"${p.name}\" (id ${p.presetId})") }
             ui.status("Applied to $speaker and read back: ${Fmt.count(rb.stored.size, "band")} in filter ${rb.filterIndex + 1} of the chain, highest combined boost ${Fmt.dbSignedU(rb.maxSummedDb)}.$extra", if (rb.presetError != null) Tone.WARN else Tone.OK)
             render(); readLiveDsp(force = true)
@@ -1677,7 +1696,7 @@ class SessionActivity : Activity() {
     private fun settleAfterFailedApply(eq: AppEq) {
         val pid = playerId; val name = speaker
         Thread {
-            val r = runCatching { ApplyFlow.settle(AppState.connection, AppState.editor, pid, name, eq) }.getOrElse { ApplyFlow.SettleResult(ApplyFlow.Settled.UNREADABLE, "The speaker could not be read again: ${it.message}") }
+            val r = runCatching { ApplyFlow.settle(AppState.connection, AppState.editor, pid, name, eq) }.getOrElse { log.error("Reading the speaker again after the failed apply", it); ApplyFlow.SettleResult(ApplyFlow.Settled.UNREADABLE, "The speaker could not be read again.") }
             log.add("apply interrupted: ${r.text}")
             ui.main.post { ui.status(r.text, if (r.state == ApplyFlow.Settled.LANDED) Tone.OK else Tone.WARN); render() }
         }.start()
@@ -1857,7 +1876,7 @@ class SessionActivity : Activity() {
             catch (e: RefineFlow.ConditionsDifferException) { PassOutcome.Differs(e) }
         }, retry = { refineCurve(curveId) }, failed = { e ->
             dismissStopAsk()
-            steps?.let { m -> if (e is MeasurementCancelled) m.stopped() else m.failed("${EventLog.className(e)}: ${e.message ?: "(no message)"}"); stepSheet?.update(m, null) }
+            steps?.let { m -> if (e is MeasurementCancelled) m.stopped() else m.failed(PlainError.say(e).plain); stepSheet?.update(m, null) }
             render()
         }) { out ->
             dismissStopAsk(); endProgress()
@@ -1933,7 +1952,7 @@ class SessionActivity : Activity() {
             ui.main.post {
                 readingDsp = false
                 r.onSuccess { liveDsp = it; liveDspAt = System.currentTimeMillis(); liveDspError = null; appliedCache.clear() }
-                    .onFailure { liveDspError = it.message ?: it.javaClass.simpleName; log.add("Applied state: the speaker could not be read (${liveDspError})") }
+                    .onFailure { liveDspError = PlainError.say(it).plain; log.error("Applied state: the speaker could not be read", it) }
                 if (!isDestroyed && screen == "curves") bindCurves()
             }
         }.start()
@@ -1961,7 +1980,7 @@ class SessionActivity : Activity() {
 
     private fun renameCurve(curveId: String, name: String?) {
         val rec = recorder ?: return
-        runCatching { rec.session.renameCurve(curveId, name) }.onFailure { ui.showError("Rename curve", it.message ?: "") ; return }
+        runCatching { rec.session.renameCurve(curveId, name) }.onFailure { PlainError.say(it).let { s -> ui.showError("Rename curve", s.plain, details = s.details) }; return }
         rec.save()
         log.add("curve renamed: ${rec.session.curve(curveId)?.let { rec.session.displayName(it) }}")
         render()
@@ -1972,7 +1991,7 @@ class SessionActivity : Activity() {
         val rec = recorder ?: return
         if (ui.busy) { ui.toast("Wait for the current step to end."); return }
         val name = rec.session.curve(curveId)?.let { rec.session.displayName(it) } ?: curveId
-        val r = runCatching { rec.removeCurve(curveId) }.getOrElse { ui.showError("Delete curve", it.message ?: it.javaClass.simpleName); return }
+        val r = runCatching { rec.removeCurve(curveId) }.getOrElse { PlainError.say(it).let { s -> ui.showError("Delete curve", s.plain, details = s.details) }; return }
         log.add("curve deleted: $name (${Fmt.count(r.passIds.size, "refine pass", "refine passes")}, ${Fmt.count(r.fits, "fit")})${if (r.wasOnSpeaker) "; it was on the speaker, which was not changed" else ""}; nothing was sent to the speaker")
         ui.status("Deleted $name. The speaker's EQ is not changed.", Tone.OK)
         curves.showTree(); render()
@@ -1982,7 +2001,7 @@ class SessionActivity : Activity() {
         val rec = recorder ?: return
         if (ui.busy) { ui.toast("Wait for the current step to end."); return }
         val curveId = rec.session.pass(passId)?.curveId ?: return
-        val r = runCatching { rec.removeLastPass(curveId) }.getOrElse { ui.showError("Delete refine pass", it.message ?: it.javaClass.simpleName); return }
+        val r = runCatching { rec.removeLastPass(curveId) }.getOrElse { PlainError.say(it).let { s -> ui.showError("Delete refine pass", s.plain, details = s.details) }; return }
         log.add("refine pass deleted: $passId (${Fmt.count(r.fits, "fit")})${if (r.wasOnSpeaker) "; it was on the speaker, which was not changed" else ""}; nothing was sent to the speaker")
         ui.status("Refine pass deleted. The speaker's EQ is not changed.", Tone.OK)
         curves.openNode(curveId); render()
@@ -2132,7 +2151,7 @@ class SessionActivity : Activity() {
             val shownName = displayNameOf(contentResolver, uri)
             runCatching { ExportSaver.writeTo(this, uri, txt) }
                 .onSuccess { log.add("session export saved to the picked place: $shownName"); ui.status("Session export saved as $shownName in the place you picked.", Tone.OK) }
-                .onFailure { log.error("Saving the export to the picked place", it); ui.status("The export could not be saved there: ${it.message}", Tone.WARN) }
+                .onFailure { log.error("Saving the export to the picked place", it); ui.status("The export could not be saved there. Pick another place.", Tone.WARN) }
             return
         }
         if (res != RESULT_OK) return
@@ -2141,13 +2160,13 @@ class SessionActivity : Activity() {
         val text = try {
             contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() } ?: throw IllegalStateException("the file could not be opened")
         } catch (e: Exception) {
-            log.error("Reading $name", e); ui.showError("Could not read $name", "${EventLog.className(e)}: ${e.message}"); return
+            log.error("Reading $name", e); PlainError.say(e).let { ui.showError("Could not read $name", it.plain, details = it.details) }; return
         }
         when (req) {
             REQ_CAL -> {
                 val parsed = try { MicCal.parse(text) } catch (e: Exception) {
                     log.error("Calibration file $name", e)
-                    ui.showError("Not a calibration file", "$name: ${e.message}. Expected lines of \"frequency dB\"."); return
+                    ui.showError("Not a calibration file", "$name has no readable calibration lines. Expected lines of \"frequency dB\".", details = PlainError.say(e).details); return
                 }
                 device()?.let { calPrefs.edit().putString("text." + AudioInputs.key(it), text).putString("name." + AudioInputs.key(it), name).apply() }
                 cal = parsed; calName = name; loadCal()
@@ -2156,7 +2175,7 @@ class SessionActivity : Activity() {
             }
             REQ_CURVE -> {
                 val c = runCatching { CurveImporter.parse(text, name.substringBeforeLast('.')) }
-                c.onFailure { log.error("Target curve file $name", it); ui.showError("Could not read the curve", "$name: ${EventLog.className(it)}: ${it.message}") }
+                c.onFailure { log.error("Target curve file $name", it); ui.showError("Could not read the curve", "$name could not be read as a target curve. Expected lines of \"frequency dB\".", details = PlainError.say(it).details) }
                 c.onSuccess { ic ->
                     log.add("target curve imported: $name (${ic.format}), ${ic.curve.name}")
                     ui.toast("Imported ${ic.curve.name} (${ic.format})")

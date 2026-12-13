@@ -85,8 +85,10 @@ class LevelAttemptsUiTest {
         val failed = CompareDialogs.matchEnded(a.uiView, stopped = false, message = "The microphone stopped delivering audio.\n\nNothing was saved.", onTryAgain = {}, onClose = {}, onExport = { exported++ })!!; settle()
         val export = failed.getButton(AlertDialog.BUTTON_NEUTRAL)
         assertEquals("Export details", export.text.toString()); assertFalse(filled(export))
-        assertEquals("Close", failed.getButton(AlertDialog.BUTTON_NEGATIVE).text.toString()); assertTrue(filled(failed.getButton(AlertDialog.BUTTON_NEGATIVE)))
-        assertFalse(filled(failed.getButton(AlertDialog.BUTTON_POSITIVE)))   // Try again is plain
+        assertEquals("Close", failed.getButton(AlertDialog.BUTTON_POSITIVE).text.toString()); assertTrue(filled(failed.getButton(AlertDialog.BUTTON_POSITIVE)))
+        assertEquals(DialogRole.EXPECTED, failed.getButton(AlertDialog.BUTTON_POSITIVE).tag)
+        assertEquals("Try again", failed.getButton(AlertDialog.BUTTON_NEGATIVE).text.toString()); assertFalse(filled(failed.getButton(AlertDialog.BUTTON_NEGATIVE)))   // Try again is plain
+        assertEquals(DialogRole.ALTERNATIVE, failed.getButton(AlertDialog.BUTTON_NEGATIVE).tag); assertEquals(DialogRole.ALTERNATIVE, export.tag)
         export.performClick(); settle(); assertEquals(1, exported)
         failed.dismiss()
         val stopped = CompareDialogs.matchEnded(a.uiView, stopped = true, message = "Stopped.", onTryAgain = {}, onClose = {})!!; settle()

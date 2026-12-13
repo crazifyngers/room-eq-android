@@ -1,0 +1,268 @@
+package app.roomeq.android.ui
+
+import app.roomeq.android.core.fit.FitCancelled
+import app.roomeq.android.engine.ApplyRefused
+import app.roomeq.android.engine.CaptureDisturbedException
+import app.roomeq.android.engine.CaptureGapException
+import app.roomeq.android.engine.CaptureRateTooLowException
+import app.roomeq.android.engine.ComparisonInterruptedException
+import app.roomeq.android.engine.EventLog
+import app.roomeq.android.engine.HighPassChainNeedsConfirmException
+import app.roomeq.android.engine.LevelMatchCancelled
+import app.roomeq.android.engine.LevelMatchMicException
+import app.roomeq.android.engine.LevelMatchMicLostException
+import app.roomeq.android.engine.LevelMatchSetException
+import app.roomeq.android.engine.LevelMatchStaleException
+import app.roomeq.android.engine.LevelMatchUntrustworthyException
+import app.roomeq.android.engine.LevelMatchVolumeMovedException
+import app.roomeq.android.engine.MeasurementCancelled
+import app.roomeq.android.engine.MeterCalCancelled
+import app.roomeq.android.engine.MusicNotPlayingException
+import app.roomeq.android.engine.NoMusicException
+import app.roomeq.android.engine.serve.NoPrivateAddressException
+import app.roomeq.android.engine.NoSignalException
+import app.roomeq.android.engine.PlaybackNotStartedException
+import app.roomeq.android.engine.PreflightBlockedException
+import app.roomeq.android.engine.PresetNotConfirmedException
+import app.roomeq.android.engine.RefineFlow
+import app.roomeq.android.engine.SessionFileException
+import app.roomeq.android.engine.SessionHighPassChangedException
+import app.roomeq.android.engine.SessionVolumeChangedException
+import app.roomeq.android.engine.StreamCheckException
+import app.roomeq.android.engine.StreamResampledException
+import app.roomeq.android.engine.StreamUnconfirmedException
+import app.roomeq.android.engine.VolumeNotAppliedException
+import app.roomeq.android.ma.MaAuthException
+import app.roomeq.android.ma.MaCommandException
+import app.roomeq.android.ma.MaConnectionException
+import app.roomeq.android.ma.MaGroupedPlayerException
+import app.roomeq.android.ma.MaInsecureUrlException
+import app.roomeq.android.ma.MaMissingScopeException
+import java.io.FileNotFoundException
+import java.io.IOException
+import java.lang.reflect.InvocationTargetException
+import java.lang.reflect.UndeclaredThrowableException
+import java.net.ConnectException
+import java.net.NoRouteToHostException
+import java.net.SocketTimeoutException
+import java.net.UnknownHostException
+import java.util.concurrent.ExecutionException
+import javax.net.ssl.SSLException
+
+/**
+ * Raw engine or exception text turned into plain words for the user. [Say.plain] says what happened and what to do, in a sentence or
+ * two; [Say.details] is the raw text ("ClassName: message", with the cause chain), shown only under a "Details" expander and kept in
+ * the event log. No class names, no card ids, no personal data in the plain text. Pure Kotlin: no Android views, so it is unit-tested
+ * on the host.
+ */
+object PlainError {
+    data class Say(val plain: String, val details: String?)
+
+    /**
+     * Plain words for a throwable. Known engine exceptions get their own wording (matched on the class, and on the message where a
+     * generic IllegalStateException or IOException is reused for different causes); anything else gets a generic sentence and the raw
+     * text goes to details. [step] names what was running ("the speaker check"): only the generic sentence uses it.
+     */
+    fun say(e: Throwable, step: String? = null): Say = Say(plainOf(e, step), rawOf(e))
+
+    /** The raw text of [e]: "ClassName: message", then "Caused by: ..." for up to three causes. */
+    fun rawOf(e: Throwable): String {
+        val sb = StringBuilder("${EventLog.className(e)}: ${e.message ?: "(no message)"}")
+        var c = e.cause
+        var n = 0
+        while (c != null && c !== e && n < 3) { sb.append("\nCaused by: ${EventLog.className(c)}: ${c.message ?: "(no message)"}"); c = c.cause; n++ }
+        return sb.toString()
+    }
+
+    /** The sentence for an exception this file does not know. */
+    fun generic(step: String? = null): String =
+        "Something went wrong and ${step ?: "the step"} could not finish. Try again; if it keeps happening, the event log has the technical text."
+
+    // ---------------------------------------------------------------- throwables
+
+    private fun plainOf(e: Throwable, step: String?): String {
+        // wrappers that only carry the real failure
+        val inner = e.cause
+        if ((e is ExecutionException || e is InvocationTargetException || e is UndeclaredThrowableException) && inner != null) return plainOf(inner, step)
+        val msg = e.message?.trim().orEmpty()
+        return when (e) {
+            // ---- stops by the user: not failures
+            is FitCancelled -> "The fit was canceled. Your measurement is kept."
+            is MeasurementCancelled -> "The measurement was stopped."
+            is LevelMatchCancelled -> "The level match was stopped. Nothing was saved."
+            is MeterCalCancelled -> "The meter calibration was stopped. Nothing was stored."
+
+            // ---- volume, speaker state
+            is VolumeNotAppliedException -> volumeNotApplied(msg) ?: authored(msg, "The speaker did not take the volume that was asked for. Set it in Music Assistant, then try again.")
+            is PreflightBlockedException -> authored(msg, "The speaker cannot play a test sound right now. Check that it is on, not muted and not at volume 0 in Music Assistant, then check again.")
+            is SessionVolumeChangedException -> authored(msg, "The speaker's volume or mute is not what you confirmed for this session. Set it back, or start a new session.")
+            is SessionHighPassChangedException -> "The speaker's high-pass filter is not the one this session was measured with. Set it back in Music Assistant, or start a new session. Nothing was played."
+            is HighPassChainNeedsConfirmException -> "Music Assistant has other filters on this speaker that would be active during the measurement. Confirm them to go on, or stop. Nothing was written yet."
+            is MaGroupedPlayerException -> "This speaker is part of a group, and Music Assistant switches a grouped speaker's sound settings off. Ungroup it in Music Assistant, then try again."
+
+            // ---- Music Assistant
+            is MaInsecureUrlException -> "The Music Assistant address has to start with wss:// or https://. Fix it on the start screen, then connect again."
+            is MaAuthException -> "Music Assistant did not accept the access token. Create a new long-lived token in Music Assistant (Settings, then Profile) and enter it on the start screen."
+            is MaMissingScopeException -> "The access token is not allowed to change speaker settings. Create a long-lived token for an admin user in Music Assistant and enter it on the start screen."
+            is MaCommandException -> "Music Assistant refused a command. Try again; if it keeps happening, check the speaker in Music Assistant."
+            is MaConnectionException -> connection(msg)
+            is PlaybackNotStartedException -> "Music Assistant did not play the test sound. Check that the speaker is on and is not playing an announcement, then try again."
+            is StreamResampledException -> "Music Assistant played the test sound at a different sample rate than the app made it at. Nothing was measured. Choose the rate Music Assistant uses, then try again."
+            is StreamUnconfirmedException -> "Music Assistant did not say how it processed the test sound, so the app cannot tell whether the speaker's EQ was in effect. Nothing was measured. Check the speaker's sound settings in Music Assistant, then try again."
+            is StreamCheckException -> "Music Assistant is changing the test sound (for example volume normalization, crossfade or extra filters), so a measurement would show that and not the room. Turn those off for the speaker in Music Assistant, then try again. Nothing was measured."
+            is NoPrivateAddressException -> "The phone is not on a home network, so it cannot hand the test sounds to Music Assistant. Connect to your home Wi-Fi, then try again."
+
+            // ---- microphone and capture
+            is LevelMatchMicLostException -> authored(msg, "The microphone went away during the level match (unplugged, or the phone moved the recording to another input). Nothing was saved. Plug it in and run the level match again.")
+            is LevelMatchMicException -> authored(msg, "The level match cannot use the microphone it was given. Check that it is plugged in and picked, then run the level match again. Nothing was played.")
+            is CaptureRateTooLowException -> authored(msg, "The microphone's sample rate is too low for the test sound. Use a microphone that records at the speaker's sample rate or higher, or choose a lower sample rate for the test sounds.")
+            is NoSignalException -> authored(msg, "No usable sound came in from the microphone. Check that the speaker is playing, the microphone faces it and the volume is up, then try again.")
+            is CaptureGapException -> gapPlain(msg) ?: "The recording lost part of the sound. $RETRY_HINT"
+            is CaptureDisturbedException -> "The speaker's volume or mute changed while the phone was recording, so that recording was thrown away. Leave the volume and mute alone while it measures, then try again."
+
+            // ---- level match, comparison, apply
+            is LevelMatchVolumeMovedException -> authored(msg, "The speaker's volume was changed or muted during the level match. Nothing was saved. Set the volume back and run the level match again.")
+            is LevelMatchSetException -> authored(msg, "Two presets of this set hold the same filters, so they cannot be told apart. Nothing was played or saved.")
+            is LevelMatchStaleException -> "The presets changed after they were measured, so the measured gains no longer belong to them. Nothing was saved. Run the level match again."
+            is PresetNotConfirmedException -> "Music Assistant did not confirm that the preset is the one in use, so it was not measured. Nothing was saved. Try again."
+            is LevelMatchUntrustworthyException -> authored(msg, "The measured levels did not change between the presets, so the measurement is not trustworthy. Nothing was saved. Check that the right microphone is picked and faces the speaker, then run the level match again.")
+            is NoMusicException -> authored(msg, "The speaker's queue is empty. Start some music on it in Music Assistant, then come back.")
+            is MusicNotPlayingException -> authored(msg, "The music is not playing. Press Play to resume the queue, then switch.")
+            is ComparisonInterruptedException -> comparison(e, step)
+            is ApplyRefused -> authored(msg, "The EQ was not applied, and the speaker was not changed. Check the EQ and the speaker's sample rate, then try again.")
+            is RefineFlow.ConditionsDifferException -> authored(msg, "The speaker's conditions differ from the ones this session was measured under. Set them back, or start a new session.")
+
+            // ---- files
+            is SessionFileException -> authored(msg, "This file could not be read as a session. It may be damaged or from another app.")
+
+            // ---- JVM and Android
+            is SocketTimeoutException -> "Music Assistant did not answer in time. Check that it is running and that the phone is on the same network, then try again."
+            is UnknownHostException, is ConnectException, is NoRouteToHostException -> "The phone could not reach Music Assistant. Check the address and that the phone is on the same network, then try again."
+            is SSLException -> "The secure connection could not be set up. Check that the address is right and that the phone trusts the certificate, then try again."
+            is FileNotFoundException -> "The phone could not find or open that file. Check that it is still there, then try again."
+            is IOException -> io(msg)
+            is SecurityException -> "Android did not allow that. Check the app's permissions in the phone's settings, then try again."
+            is OutOfMemoryError -> "The phone ran out of memory. Close other apps, then try again."
+            is NumberFormatException -> "A number could not be read. Check the value, then try again."
+            else -> byMessage(msg) ?: if (isSerialization(e)) "The data could not be read. It may be damaged or from another version of the app." else generic(step)
+        }
+    }
+
+    private fun isSerialization(e: Throwable): Boolean {
+        var c: Class<*>? = e.javaClass
+        while (c != null) { if (c.simpleName.endsWith("SerializationException") || c.simpleName == "JsonDecodingException") return true; c = c.superclass }
+        return false
+    }
+
+    /** The message of an engine exception that was written for the user (a sentence of plain words), else [fallback]. */
+    private fun authored(msg: String, fallback: String): String {
+        if (msg.isEmpty() || msg.contains("Exception") || msg.contains("Error:") || msg.contains("\n\tat ")) return fallback
+        return if (msg.last() in ".!?") msg else "$msg."
+    }
+
+    private val VOLUME_NOT_APPLIED = Regex("""^(.+?) did not take (.+?): Music Assistant now reports (.+?)\.""")
+    private fun volumeNotApplied(msg: String): String? = VOLUME_NOT_APPLIED.find(msg)?.let { m ->
+        val (name, asked, reported) = m.destructured
+        if (reported == "unknown") "$name did not change to $asked, and Music Assistant does not report its volume. Set the volume in Music Assistant, then try again."
+        else "$name did not change to $asked. Music Assistant still reports $reported. Set the volume in Music Assistant, then try again."
+    }
+
+    private fun connection(msg: String): String = when {
+        msg.contains("timed out", true) -> "Music Assistant did not answer in time. Check that it is running and that the phone is on the same network, then try again."
+        msg.contains("No server info", true) -> "The phone could not reach Music Assistant at that address. Check the address and that Music Assistant is running, then try again."
+        else -> "The phone lost its connection to Music Assistant. Check that it is running and that the phone is on the same network, then try again."
+    }
+
+    private val MIC_OPEN = Regex("""(?i)could not open the mic|microphone could not be opened|microphone is not open|mic is not open|no capture configuration worked|not open \(no sample rate\)""")
+    private val MIC_READ = Regex("""(?i)^read error -?\d+|^capture thread:""")
+    private val NO_TOKEN = Regex("""(?i)no music assistant token""")
+    private val TOKEN_UNREADABLE = Regex("""(?i)token could not be decrypted""")
+    private val NOT_CONNECTED = Regex("""(?i)^not connected$|^this client already authenticated|^already connected$""")
+    private val GONE_SESSION = Regex("""(?i)no longer on the phone""")
+    private val STORE_FAILED = Regex("""(?i)^could not store |^could not write """)
+    private val NET_IO = Regex("""(?i)reader stopped|^not connected|^no address for|^canceled$|socket""")
+
+    /** Messages that generic IllegalStateException / IllegalArgumentException / IOException are reused for, matched on the text. */
+    private fun byMessage(msg: String): String? = when {
+        MIC_OPEN.containsMatchIn(msg) -> "The phone could not open the microphone. Check that no other app is using it and that the mic is plugged in, then try again."
+        MIC_READ.containsMatchIn(msg) -> "The microphone stopped delivering sound while it was recording. Check that it is still plugged in, then try again."
+        TOKEN_UNREADABLE.containsMatchIn(msg) -> "The saved Music Assistant token can no longer be read (the phone's secure storage changed). Enter the token again on the start screen."
+        NO_TOKEN.containsMatchIn(msg) -> "No Music Assistant token is saved on this phone. Enter one on the start screen, then connect again."
+        NOT_CONNECTED.containsMatchIn(msg) -> "The app is not connected to Music Assistant. Connect first, then try again."
+        GONE_SESSION.containsMatchIn(msg) -> "That session is no longer saved on this phone."
+        STORE_FAILED.containsMatchIn(msg) -> "The phone could not save what it needs to keep. Nothing was written to the speaker. Free some storage on the phone, then try again."
+        else -> null
+    }
+
+    private fun io(msg: String): String = when {
+        msg.contains("Downloads", true) || msg.contains("file you picked", true) || msg.contains("new file", true) -> "The phone could not save the file there. Pick another place or free some storage, then try again."
+        NET_IO.containsMatchIn(msg) -> "The phone lost its connection to Music Assistant. Check that it is running and that the phone is on the same network, then try again."
+        else -> byMessage(msg) ?: "The phone could not finish reading or writing data. Check the connection and the phone's free storage, then try again."
+    }
+
+    private fun comparison(e: ComparisonInterruptedException, step: String?): String {
+        val back = if (e.restored) "The speaker is back as it was." else "The speaker could not be put back; check it in Music Assistant."
+        val why = e.cause?.let { plainOf(it, step) }
+        return "The comparison stopped because a step failed. $back" + (why?.let { " What happened: $it" } ?: "")
+    }
+
+    // ---------------------------------------------------------------- raw text
+
+    private val GAP_LOST = Regex("""about (\d+) samples? lost(?: at ([\d.]+)[\s\u00A0]s)?""")
+    private val GOT_EXPECTED = Regex("""\((\d+) (?:samples )?got, (\d+) expected\)""")
+    private val READ_ERRORS = Regex("""(\d+) read errors? from the microphone""")
+    private val CLOCK_OFFSET = Regex("""timing references measured a clock offset""")
+    private val NO_LOSS = Regex("""^(?:Capture check: )?no samples lost""")
+    private val RAW_CLASS = Regex("""^[A-Za-z0-9_.]*(?:Exception|Error): """)
+    private const val RETRY_HINT = "Keep this app on screen while it measures and close other apps, then try again."
+
+    /**
+     * Plain words for a raw message string that is not a throwable (a capture-check line, a dropped-samples note, a connection-drop
+     * note). Text that is already plain comes back unchanged with no details; raw engine text gets plain words and the raw text as
+     * [Say.details].
+     */
+    fun sayText(raw: String): Say {
+        val t = raw.trim()
+        gapPlain(t)?.let { return Say(it, raw) }
+        if (NO_LOSS.containsMatchIn(t)) return Say("The phone recorded every sample of the sound.", raw)
+        if (RAW_CLASS.containsMatchIn(t)) return Say(generic(), raw)
+        return Say(raw, null)
+    }
+
+    /** The plain sentence for a capture-gap text ("... about N samples lost ... (X samples got, Y expected)"), or null when [text] is not one. */
+    private fun gapPlain(text: String): String? {
+        val prefix = if (text.startsWith("Discarding this capture:")) "That recording was thrown away and measured again. " else ""
+        val gaps = GAP_LOST.findAll(text).toList()
+        val readErrors = READ_ERRORS.find(text)?.groupValues?.get(1)?.toIntOrNull() ?: 0
+        if (gaps.isEmpty() && readErrors == 0) {
+            return if (CLOCK_OFFSET.containsMatchIn(text)) "${prefix}The timing of the recording drifted from the timing of the test sound, so a few samples were probably lost or added along the way. $RETRY_HINT" else null
+        }
+        val lost = gaps.sumOf { it.groupValues[1].toLong() }
+        val ge = GOT_EXPECTED.find(text)
+        val got = ge?.groupValues?.get(1)?.toLongOrNull()
+        val expected = ge?.groupValues?.get(2)?.toLongOrNull()
+        val pct: Double? = when {
+            expected == null || expected <= 0L -> null
+            got != null && got < expected -> (expected - got) * 100.0 / expected
+            lost > 0 -> lost * 100.0 / expected
+            else -> null
+        }
+        val times = if (readErrors == 1) "once" else "$readErrors times"
+        val sb = StringBuilder(prefix)
+        if (lost > 0) {
+            sb.append("The phone dropped about ${plural(lost, "sample")} of the recording")
+            if (pct != null) sb.append(" (about ${Fmt.pctU(pct)} of it)")
+            val at = gaps.singleOrNull()?.groupValues?.get(2)?.takeIf { it.isNotEmpty() }
+            if (gaps.size == 1 && at != null) sb.append(", around ${Fmt.withUnit(at, "s")} in")
+            else if (gaps.size > 1) sb.append(", in ${gaps.size} places")
+            sb.append(".")
+            if (readErrors > 0) sb.append(" The microphone also failed to hand over data $times.")
+        } else {
+            sb.append("The microphone failed to hand over data $times while recording, so part of the sound may be missing.")
+        }
+        sb.append(" $RETRY_HINT")
+        return sb.toString()
+    }
+
+    private fun plural(n: Long, one: String): String = "$n ${if (n == 1L) one else one + "s"}"
+}

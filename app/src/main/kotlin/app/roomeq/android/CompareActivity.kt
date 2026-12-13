@@ -57,6 +57,7 @@ import app.roomeq.android.ui.CompareScreens
 import app.roomeq.android.ui.CompareText
 import app.roomeq.android.ui.HubActions
 import app.roomeq.android.ui.MusicPanel
+import app.roomeq.android.ui.PlainError
 import app.roomeq.android.ui.HubState
 import app.roomeq.android.ui.HubStatus
 import app.roomeq.android.ui.MatchProgressState
@@ -174,7 +175,8 @@ class CompareActivity : Activity() {
                 ui.main.post { entries = list; hubState = st; if (screen == "hub") showHub(); then?.invoke() }
             } catch (e: Throwable) {
                 log.error("Reading the presets", e)
-                ui.main.post { ui.status("Could not read the presets of $speaker: ${e.message ?: e.javaClass.simpleName}", Tone.ERROR) }
+                // plain words in the banner; the raw text is in the event log (log.error above)
+                ui.main.post { ui.status("Could not read the presets of $speaker. ${PlainError.say(e).plain}", Tone.ERROR) }
             }
         }
     }
@@ -294,7 +296,7 @@ class CompareActivity : Activity() {
                     when (e) {
                         is LevelMatchUntrustworthyException -> dialog = CompareDialogs.matchRefused(ui, CompareText.refusal(e), onTryAgain = { askMatch(auto = false, then = then) }, onClose = {}, onExport = { exportAttempt(rec) })
                         is LevelMatchCancelled -> matchEnded(true, "The level match was stopped. Nothing was saved and the speaker is back as it was.", then, rec)
-                        else -> matchEnded(false, (e.message ?: e.javaClass.simpleName) + "\n\nNothing was saved.", then, rec)
+                        else -> PlainError.say(e).let { say -> matchEnded(false, say.plain + "\n\nNothing was saved.", then, rec, say.details) }
                     }
                 }
             }
@@ -347,10 +349,10 @@ class CompareActivity : Activity() {
 
     internal fun showMatchState(p: MatchProgressState) { screen = "match"; CompareScreens.matchProgress(ui, p) { dialog = CompareDialogs.matchStop(ui) { flow?.cancel() } } }
 
-    private fun matchEnded(stopped: Boolean, message: String, then: (() -> Unit)?, rec: LevelMatchRecord? = null) {
+    private fun matchEnded(stopped: Boolean, message: String, then: (() -> Unit)?, rec: LevelMatchRecord? = null, details: String? = null) {
         matchStopped(); screen = "hub"
         loadHub()
-        dialog = CompareDialogs.matchEnded(ui, stopped, message, onTryAgain = { askMatch(auto = false, then = then) }, onClose = {}, onExport = if (!stopped && rec != null) ({ exportAttempt(rec) }) else null)
+        dialog = CompareDialogs.matchEnded(ui, stopped, message, onTryAgain = { askMatch(auto = false, then = then) }, onClose = {}, onExport = if (!stopped && rec != null) ({ exportAttempt(rec) }) else null, details = details)
     }
 
     private fun showResult(result: LevelMatchResult, f: LevelMatchFlow, then: (() -> Unit)?) {
@@ -369,7 +371,8 @@ class CompareActivity : Activity() {
                 ui.main.post { ui.status("Saved the level-match gains of ${saved.presetNames.size} presets.", Tone.OK); loadHub(then) }
             } catch (e: Throwable) {
                 log.error("Saving the level match", e)
-                ui.main.post { dialog = CompareDialogs.problem(ui, "The gains were not saved", e.message ?: e.javaClass.simpleName); loadHub() }
+                val say = PlainError.say(e)
+                ui.main.post { dialog = CompareDialogs.problem(ui, "The gains were not saved", say.plain, say.details); loadHub() }
             }
         }
     }
@@ -396,7 +399,8 @@ class CompareActivity : Activity() {
                 ui.main.post { runner = null; showNoMusic(a, b, mode, n) }
             } catch (e: Throwable) {
                 log.error("Comparison", e)
-                ui.main.post { runner = null; screen = "hub"; dialog = CompareDialogs.problem(ui, "The comparison did not start", e.message ?: e.javaClass.simpleName); showHub() }
+                val say = PlainError.say(e)
+                ui.main.post { runner = null; screen = "hub"; dialog = CompareDialogs.problem(ui, "The comparison did not start", say.plain, say.details); showHub() }
             }
         }
     }
@@ -441,10 +445,11 @@ class CompareActivity : Activity() {
         if (!v.running) return
         exec.execute {
             try { step(r) } catch (e: MusicNotPlayingException) {
-                ui.main.post { dialog = CompareDialogs.problem(ui, "The music is not playing", e.message ?: "Press Play to resume the queue.") }
+                ui.main.post { dialog = CompareDialogs.problem(ui, "The music is not playing", "Press Play to resume the queue.", e.message) }
             } catch (e: Throwable) {
                 log.error("Comparison", e)
-                ui.main.post { dialog = CompareDialogs.problem(ui, "The comparison stopped", e.message ?: e.javaClass.simpleName) }
+                val say = PlainError.say(e)
+                ui.main.post { dialog = CompareDialogs.problem(ui, "The comparison stopped", say.plain, say.details) }
             }
             ui.main.post { lastKey = null; refreshRun() }
         }

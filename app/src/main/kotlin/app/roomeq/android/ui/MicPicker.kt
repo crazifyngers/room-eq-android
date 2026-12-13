@@ -5,8 +5,8 @@ import app.roomeq.android.core.analysis.MicCal
 import app.roomeq.android.engine.CalNames
 import app.roomeq.android.engine.InputDeviceId
 
-/** The calibration state of one input, as the Setup screen shows it: [tone] green (OK), amber (WARN) or red (ERROR) and one plain [line]. */
-class MicCalState(val tone: Tone, val line: String) {
+/** The calibration state of one input, as the Setup screen shows it: [tone] green (OK), amber (WARN) or red (ERROR) and one plain [line]; [details] is the raw reason of an error, for a Details expander. */
+class MicCalState(val tone: Tone, val line: String, val details: String? = null) {
     val calibrated: Boolean get() = tone == Tone.OK
 }
 
@@ -32,7 +32,7 @@ object MicPickerText {
     fun calState(storedText: String?, storedName: String?): MicCalState {
         if (storedText.isNullOrBlank()) return MicCalState(Tone.WARN, "No calibration file for this input: the levels are relative to the mic. Load the mic's file in the session's Microphone sheet for real levels.")
         val c = try { MicCal.parse(storedText) } catch (e: Exception) {
-            return MicCalState(Tone.ERROR, "The stored calibration file cannot be used: ${e.message ?: e.javaClass.simpleName}. Load the mic's file again.")
+            return MicCalState(Tone.ERROR, "The stored calibration file cannot be used. Load the mic's file again.", details = PlainError.say(e).details)
         }
         return MicCalState(Tone.OK, "\u2713 Calibration file loaded: ${CalNames.shown(storedName, c.headerLines.firstOrNull())} (${Fmt.hzRange(c.minHz, c.maxHz)}). The levels are corrected for this mic.")
     }

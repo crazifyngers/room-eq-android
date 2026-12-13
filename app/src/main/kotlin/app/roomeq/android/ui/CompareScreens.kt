@@ -206,7 +206,8 @@ object CompareScreens {
 object CompareDialogs {
     /** "Match levels?": [Start] is filled, the other button ("Cancel", or "Later" for an automatic re-match) is plain. */
     fun matchStart(ui: Ui, i: MatchStartInfo, onStart: () -> Unit, onLater: () -> Unit = {}): AlertDialog? =
-        ui.dialogOf(if (i.auto) "Match levels again?" else "Match levels?", listOf(scroll(ui, ui.dialogText(CompareText.startText(i)))), "Start", onStart, cancel = if (i.auto) "Later" else "Cancel", okPrimary = true, onCancel = onLater)
+        ui.roleDialog(if (i.auto) "Match levels again?" else "Match levels?", listOf(scroll(ui, ui.dialogText(CompareText.startText(i)))),
+            listOf(DialogButton(if (i.auto) "Later" else "Cancel", DialogRole.CANCEL) { onLater() }, DialogButton("Start", DialogRole.EXPECTED) { onStart() }))
 
     /** The finished match: [Save] is filled, Discard is plain. One confirmation for the whole set. */
     fun matchResult(ui: Ui, r: MatchResultInfo, onSave: () -> Unit, onDiscard: () -> Unit): AlertDialog? {
@@ -233,7 +234,8 @@ object CompareDialogs {
         }
         if (r.inputText.isNotBlank()) parts += ui.dialogText("Measured with: ${r.inputText}", ui.pal.text2, top = 8).apply { tag = "result-input" }
         if (r.details.isNotBlank()) parts += ui.dialogText(r.details, ui.pal.text, top = 12).apply { tag = "result-details" }
-        return ui.dialogOf("Level match finished", listOf(ScrollView(ctx).apply { addView(LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL; parts.forEach { addView(it) } }) }), "Save", onSave, cancel = "Discard", okPrimary = true, onCancel = onDiscard)
+        return ui.roleDialog("Level match finished", listOf(ScrollView(ctx).apply { addView(LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL; parts.forEach { addView(it) } }) }),
+            listOf(DialogButton("Discard", DialogRole.CANCEL) { onDiscard() }, DialogButton("Save", DialogRole.EXPECTED) { onSave() }))
     }
 
     /** The level match refused its own result: predicted against measured level changes. Nothing was saved; "Try again" is plain, Close is filled. */
@@ -252,37 +254,48 @@ object CompareDialogs {
             set(listOf("Preset", "Predicted", "Measured"), r.rows, numeric = setOf(1, 2))
         }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)) }
         parts += ui.dialogText(r.message, ui.pal.text, top = 12).apply { tag = "refusal-text" }
-        return ui.dialogOf("Level match stopped", listOf(ScrollView(ctx).apply { addView(LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL; parts.forEach { addView(it) } }) }), "Close", onClose, cancel = "Try again", okPrimary = true, onCancel = onTryAgain,
-            neutral = if (onExport != null) EXPORT_DETAILS else null, onNeutral = { onExport?.invoke() })
+        val buttons = ArrayList<DialogButton>()
+        if (onExport != null) buttons += DialogButton(EXPORT_DETAILS, DialogRole.ALTERNATIVE) { onExport() }
+        buttons += DialogButton("Try again", DialogRole.ALTERNATIVE) { onTryAgain() }
+        buttons += DialogButton("Close", DialogRole.EXPECTED) { onClose() }
+        return ui.roleDialog("Level match stopped", listOf(ScrollView(ctx).apply { addView(LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL; parts.forEach { addView(it) } }) }), buttons)
     }
 
     /** The label of the extra button on a refused or failed level match: it writes the attempt's details to a file. Never the filled button. */
     const val EXPORT_DETAILS = "Export details"
 
     /** A level match that did not finish (failed or stopped): nothing was saved. The plain button repeats it; the filled one closes. */
-    fun matchEnded(ui: Ui, stopped: Boolean, message: String, onTryAgain: () -> Unit, onClose: () -> Unit, onExport: (() -> Unit)? = null): AlertDialog? =
-        ui.dialogOf(if (stopped) "Level match stopped" else "Level match failed", listOf(scroll(ui, ui.dialogText(message))), "Try again", onTryAgain, cancel = "Close", okPrimary = false, onCancel = onClose,
-            neutral = if (onExport != null) EXPORT_DETAILS else null, onNeutral = { onExport?.invoke() })
+    fun matchEnded(ui: Ui, stopped: Boolean, message: String, onTryAgain: () -> Unit, onClose: () -> Unit, onExport: (() -> Unit)? = null, details: String? = null): AlertDialog? {
+        val buttons = ArrayList<DialogButton>()
+        if (onExport != null) buttons += DialogButton(EXPORT_DETAILS, DialogRole.ALTERNATIVE) { onExport() }
+        buttons += DialogButton("Try again", DialogRole.ALTERNATIVE) { onTryAgain() }
+        buttons += DialogButton("Close", DialogRole.EXPECTED) { onClose() }
+        return ui.roleDialog(if (stopped) "Level match stopped" else "Level match failed", listOf(scroll(ui, ui.dialogText(message))), buttons, details = details)
+    }
 
-    /** "Stop the level match?": Keep going is filled, Stop plain. */
+    /** "Stop the level match?": Stop throws the run away, so it is red and not filled; Keep going is quiet. No button is filled. */
     fun matchStop(ui: Ui, onStop: () -> Unit): AlertDialog? =
-        ui.dialogOf("Stop the level match?", listOf(ui.dialogText("Nothing is saved and the speaker is put back as it was.")), "Stop", onStop, cancel = "Keep going", okPrimary = false)
+        ui.roleDialog("Stop the level match?", listOf(ui.dialogText("Nothing is saved and the speaker is put back as it was.")),
+            listOf(DialogButton("Keep going", DialogRole.CANCEL), DialogButton("Stop", DialogRole.DESTRUCTIVE) { onStop() }))
 
-    /** "Stop the test?": Keep going is filled, Stop plain. */
+    /** "Stop the test?": Stop ends the run, so it is red and not filled; Keep going is quiet. No button is filled. */
     fun blindStop(ui: Ui, onStop: () -> Unit, onKeep: () -> Unit = {}): AlertDialog? =
-        ui.dialogOf("Stop the test?", listOf(ui.dialogText("The answers so far are kept on this phone with this speaker, and are added to its next saved session.")), "Stop", onStop, cancel = "Keep going", okPrimary = false, onCancel = onKeep)
+        ui.roleDialog("Stop the test?", listOf(ui.dialogText("The answers so far are kept on this phone with this speaker, and are added to its next saved session.")),
+            listOf(DialogButton("Keep going", DialogRole.CANCEL) { onKeep() }, DialogButton("Stop", DialogRole.DESTRUCTIVE) { onStop() }))
 
     /** The level-match gain was found on and switched off: shown once. */
     fun safety(ui: Ui, message: String, onOk: () -> Unit = {}): AlertDialog? =
-        ui.dialogOf(CompareText.SAFETY_TITLE, listOf(ui.dialogText("$message.").apply { tag = "safety-text" }, ui.dialogText("Your speaker's sound is as it was before the comparison.", ui.pal.text2, top = 8)), "OK", onOk, cancel = null, okPrimary = true)
+        ui.roleDialog(CompareText.SAFETY_TITLE, listOf(ui.dialogText("$message.").apply { tag = "safety-text" }, ui.dialogText("Your speaker's sound is as it was before the comparison.", ui.pal.text2, top = 8)),
+            listOf(DialogButton("OK", DialogRole.EXPECTED) { onOk() }))
 
-    /** An A/B or blind run could not start or was cut short. */
-    fun problem(ui: Ui, title: String, message: String): AlertDialog? =
-        ui.dialogOf(title, listOf(scroll(ui, ui.dialogText(message))), "OK", {}, cancel = null, okPrimary = true)
+    /** An A/B or blind run could not start or was cut short: [message] says it in plain words, [details] (raw engine text, optional) sits under "Details". */
+    fun problem(ui: Ui, title: String, message: String, details: String? = null): AlertDialog? =
+        ui.roleDialog(title, listOf(scroll(ui, ui.dialogText(message))), listOf(DialogButton("OK", DialogRole.EXPECTED)), details = details)
 
     /** A match is due before the comparison can start: Match levels is filled. */
     fun matchFirst(ui: Ui, onMatch: () -> Unit): AlertDialog? =
-        ui.dialogOf("Match levels first?", listOf(ui.dialogText("The set needs a level match before presets are compared, so that a louder preset does not win. Match the levels now, then the comparison starts.")), "Match levels", onMatch, cancel = "Cancel", okPrimary = true)
+        ui.roleDialog("Match levels first?", listOf(ui.dialogText("The set needs a level match before presets are compared, so that a louder preset does not win. Match the levels now, then the comparison starts.")),
+            listOf(DialogButton("Cancel", DialogRole.CANCEL), DialogButton("Match levels", DialogRole.EXPECTED) { onMatch() }))
 
     private fun scroll(ui: Ui, v: View): View = ScrollView(ui.col.context).apply { addView(v) }
 }

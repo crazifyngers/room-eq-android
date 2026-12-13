@@ -38,18 +38,19 @@ class OverwriteDialogTest {
 
     @Test fun `Cancel is the filled default and Overwrite is plain`() {
         val (_, d) = open(ArrayList())
-        val cancel = d.getButton(AlertDialog.BUTTON_NEGATIVE); val ow = d.getButton(AlertDialog.BUTTON_POSITIVE)
+        val cancel = d.getButton(AlertDialog.BUTTON_POSITIVE); val ow = d.getButton(AlertDialog.BUTTON_NEGATIVE)
         assertEquals("Cancel", cancel.text.toString()); assertEquals("Overwrite", ow.text.toString())
         assertTrue("Cancel is filled", filled(cancel)); assertFalse("Overwrite is plain", filled(ow))
+        assertEquals(DialogRole.EXPECTED, cancel.tag); assertEquals(DialogRole.ALTERNATIVE, ow.tag)
     }
 
     @Test fun `Cancel changes nothing and Overwrite goes on`() {
         val calls = ArrayList<String>()
         val (_, d) = open(calls)
-        d.getButton(AlertDialog.BUTTON_NEGATIVE).performClick(); shadowOf(android.os.Looper.getMainLooper()).idle()
+        d.getButton(AlertDialog.BUTTON_POSITIVE).performClick(); shadowOf(android.os.Looper.getMainLooper()).idle()
         assertTrue("Cancel runs nothing: $calls", calls.isEmpty()); assertFalse(d.isShowing)
         val (_, d2) = open(calls)
-        d2.getButton(AlertDialog.BUTTON_POSITIVE).performClick(); shadowOf(android.os.Looper.getMainLooper()).idle()
+        d2.getButton(AlertDialog.BUTTON_NEGATIVE).performClick(); shadowOf(android.os.Looper.getMainLooper()).idle()
         assertEquals(listOf("overwrite"), calls); assertFalse(d2.isShowing)
     }
 

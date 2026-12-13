@@ -334,10 +334,11 @@ class Callouts(ctx: Context, private val pal: Pal) : LinearLayout(ctx) {
 
 /** Full-width buttons: primary (filled) or secondary (outlined); at least 48 dp tall. */
 object Buttons {
-    /** Destructive action (delete): red fill, white/dark text; use with a confirm dialog that says it cannot be undone. */
+    /** Destructive action (delete): red text on a red outline, never filled (a destructive action is never the default); use with a confirm that says it cannot be undone. */
     fun danger(b: Button, pal: Pal) {
-        style(b, pal, true)
-        stateful(b, pal, rounded(pal.danger, b.context.dpF(10)), pal.onDanger)
+        style(b, pal, false)
+        b.setTypeface(b.typeface, Typeface.BOLD)
+        stateful(b, pal, rounded(pal.card, b.context.dpF(10), pal.danger, b.context.dp(2)), pal.danger)
     }
 
     fun style(b: Button, pal: Pal, primary: Boolean) {

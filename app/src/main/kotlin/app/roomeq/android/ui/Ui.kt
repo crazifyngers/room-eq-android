@@ -5,6 +5,7 @@ import android.app.AlertDialog
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.graphics.Color
 import android.graphics.Typeface
 import android.os.Handler
 import android.os.Looper
@@ -189,7 +190,8 @@ class Ui(private val a: Activity, private val log: EventLog = EventLog()) {
     /**
      * Run [work] off the UI thread; [done] on the UI thread with its result. One job at a time. The banner says what is running.
      * A failure is never silent: it goes to the event log (so into the session export), to the banner (red), and into an
-     * AlertDialog with the exception class and message (with a Retry button when [retry] is given). A user stop is an amber banner.
+     * AlertDialog that says it in plain words ([PlainError]) with the raw exception text under "Details" (and a Retry button when
+     * [retry] is given). A user stop is an amber banner.
      */
     fun <T> run(label: String, work: () -> T, retry: (() -> Unit)? = null, always: (() -> Unit)? = null, failed: ((Throwable) -> Unit)? = null, handled: ((Throwable) -> Boolean)? = null, done: (T) -> Unit) {
         val busyText = "$label…"
@@ -203,63 +205,64 @@ class Ui(private val a: Activity, private val log: EventLog = EventLog()) {
                 else if (e is app.roomeq.android.core.fit.FitCancelled) status("Fit canceled. Your measurement is kept.", Tone.WARN)
                 else if (e is MeasurementCancelled) status("$label: stopped.", Tone.WARN)
                 else {
-                    val what = "${EventLog.className(e)}: ${e.message ?: "(no message)"}" + (runner.lastDropNote?.let { "\n\n$it" } ?: "")
-                    status("$label failed: $what", Tone.ERROR)
-                    showError("$label failed", what, retry)
+                    // plain words for the banner and the dialog; the raw exception text (and the raw dropped-samples / connection note) goes
+                    // under the dialog's "Details" expander. The event log already holds the raw text (JobRunner logs it).
+                    val say = PlainError.say(e)
+                    val note = runner.lastDropNote?.let { PlainError.sayText(it) }
+                    val plain = say.plain + (note?.let { "\n\n${it.plain}" } ?: "")
+                    val raw = listOfNotNull(say.details, runner.lastDropNote).joinToString("\n\n")
+                    status("$label failed: $plain", Tone.ERROR)
+                    showError("$label failed", plain, retry, details = raw.ifBlank { null })
                 }
             },
         )
         if (!started) toast("Still working on the previous step.")
     }
 
-    /** A dialog the user has to dismiss; [retry] adds a Retry button. Skipped (the error is already logged) when the screen is gone. */
-    fun showError(title: String, msg: String, retry: (() -> Unit)? = null) {
-        if (a.isFinishing || a.isDestroyed) return
-        val d = AlertDialog.Builder(a).setTitle(title).setMessage(msg).setCancelable(true)
-            .setNegativeButton("Close", null)
-            .apply { if (retry != null) setPositiveButton("Retry") { _, _ -> retry() } }
-            .show()
-        d.window?.setBackgroundDrawable(rounded(pal.card, a.dpF(16), pal.stroke, a.dp(1)))
-        d.findViewById<TextView>(android.R.id.message)?.apply { setTextIsSelectable(true); setTextColor(pal.text) }   // so the error text can be copied
-        d.findViewById<TextView>(a.resources.getIdentifier("alertTitle", "id", "android"))?.setTextColor(pal.text)
-        d.getButton(AlertDialog.BUTTON_NEGATIVE)?.setTextColor(pal.text2); d.getButton(AlertDialog.BUTTON_POSITIVE)?.setTextColor(pal.accent)
-    }
-
-    fun confirm(title: String, msg: String, ok: String, onOk: () -> Unit) {
-        if (a.isFinishing || a.isDestroyed) return   // a dialog on a finished screen throws BadTokenException
-        dialog(title, listOf(textBlock(msg, pal.text)), ok, destructive = false, onOk = onOk)
-    }
-
     /**
-     * Ask before replacing something that exists: Cancel is the filled default button (the expected answer), Overwrite is a plain
-     * text button. Returns the dialog (screenshots and tests).
+     * A dialog the user has to dismiss: [msg] says in plain words what went wrong, [details] (the raw exception or engine text,
+     * optional) sits under a "Details" expander. Close is the expected (filled) button; [retry] adds a quiet Retry, because a
+     * repeat is never the default. Skipped (the error is already logged) when the screen is gone.
      */
-    fun confirmOverwrite(title: String, msg: String, ok: String = "Overwrite", cancel: String = "Cancel", onOk: () -> Unit): AlertDialog? {
-        if (a.isFinishing || a.isDestroyed) return null
-        return dialog(title, listOf(textBlock(msg, pal.text)), ok, destructive = false, onOk = onOk, cancel = cancel, okPrimary = false)
+    fun showError(title: String, msg: String, retry: (() -> Unit)? = null, details: String? = null) {
+        val buttons = ArrayList<DialogButton>()
+        buttons += DialogButton("Close", DialogRole.EXPECTED)
+        if (retry != null) buttons += DialogButton("Retry", DialogRole.ALTERNATIVE) { retry() }
+        roleDialog(title, listOf(textBlock(msg, pal.text).apply { setTextIsSelectable(true) }), buttons, details = details)?.setCanceledOnTouchOutside(true)
+    }
+
+    /** Ask before doing [ok]: the action is the expected (filled) button, Cancel is quiet. */
+    fun confirm(title: String, msg: String, ok: String, onOk: () -> Unit) {
+        roleDialog(title, listOf(textBlock(msg, pal.text)), listOf(DialogButton("Cancel", DialogRole.CANCEL), DialogButton(ok, DialogRole.EXPECTED) { onOk() }))
     }
 
     /**
-     * Confirm a destructive action (delete a saved session): the button is red, and "This cannot be undone." closes the text
-     * (added when [msg] does not already say it). Cancel is the quiet button.
+     * Ask before replacing something that exists: Cancel is the expected (filled) button, Overwrite is the quiet alternative
+     * (a replacement is never the default). Returns the dialog (screenshots and tests).
+     */
+    fun confirmOverwrite(title: String, msg: String, ok: String = "Overwrite", cancel: String = "Cancel", onOk: () -> Unit): AlertDialog? =
+        roleDialog(title, listOf(textBlock(msg, pal.text)), listOf(DialogButton(ok, DialogRole.ALTERNATIVE) { onOk() }, DialogButton(cancel, DialogRole.EXPECTED)))
+
+    /**
+     * Confirm a destructive action (delete a saved session, stop and throw the sweeps away): the button is red and not filled,
+     * next to a quiet Cancel / Keep; "This cannot be undone." closes the text (added when [msg] does not already say it).
      */
     fun confirmDestructive(title: String, msg: String, ok: String = "Delete", cancel: String = "Cancel", onOk: () -> Unit): AlertDialog? {
-        if (a.isFinishing || a.isDestroyed) return null
         val text = if (msg.contains("cannot be undone", ignoreCase = true) || msg.contains("can't be undone", ignoreCase = true)) msg else "$msg This cannot be undone."
-        return dialog(title, listOf(textBlock(text, pal.text)), ok, destructive = true, onOk = onOk, cancel = cancel)
+        return roleDialog(title, listOf(textBlock(text, pal.text)), listOf(DialogButton(cancel, DialogRole.CANCEL), DialogButton(ok, DialogRole.DESTRUCTIVE) { onOk() }))
     }
 
     /**
      * A confirmation with labelled [facts] above the explanation (the Apply dialog). [filters] are extra lines listed under
-     * the facts, one per line (\"Peak 63 Hz, +3.0 dB, Q 4.2\"). [ok] is the filled button; Cancel is a low-weight text button.
+     * the facts, one per line ("Peak 63 Hz, +3.0 dB, Q 4.2"). [ok] is the expected (filled) button; Cancel is quiet.
      * The old call (title, facts, msg, ok, onOk) still works. Returns the dialog (for the screenshots).
      */
     fun confirmFacts(title: String, facts: List<Pair<String, String>>, msg: String, ok: String = "Apply", filters: List<String> = emptyList(), onOk: () -> Unit): AlertDialog? {
         if (a.isFinishing || a.isDestroyed) return null
         val parts = ArrayList<View>()
-        // a fact value with several lines (\"7\\nPeak 63 Hz, ...\") keeps its first line in the label/value row; the other lines
+        // a fact value with several lines ("7\nPeak 63 Hz, ...") keeps its first line in the label/value row; the other lines
         // are filter lines: they go in their own full-width block, one line each, never wrapped
-        val perFilter = Regex("Filter \\d+")   // a caller that lists one fact per filter (\"Filter 1\" to \"Peak 285 Hz, ...\") gets the same full-width lines
+        val perFilter = Regex("Filter \\d+")   // a caller that lists one fact per filter ("Filter 1" to "Peak 285 Hz, ...") gets the same full-width lines
         val rows = facts.filter { !perFilter.matches(it.first) }.map { (k, v) -> k to Fmt.glue(v.substringBefore('\n')) }
         val lines = filters + facts.flatMap { (k, v) -> if (perFilter.matches(k)) listOf(v) else v.split('\n').drop(1) }
         if (rows.isNotEmpty()) parts += KvList(a, pal).apply { set(rows, labelWeight = 0.45f) }
@@ -271,22 +274,18 @@ class Ui(private val a: Activity, private val log: EventLog = EventLog()) {
             }) }
         }
         if (msg.isNotEmpty()) parts += textBlock(msg, pal.text2, top = 12)
-        return dialog(title, parts, ok, destructive = false, onOk = onOk)
+        return roleDialog(title, parts, listOf(DialogButton("Cancel", DialogRole.CANCEL), DialogButton(ok, DialogRole.EXPECTED) { onOk() }))
     }
 
-    /** A confirmation with a long, scrolling, selectable text in the one dialog look; [onCancel] runs when the user presses [cancel] (the dialog cannot be dismissed any other way). */
+    /** A confirmation with a long, scrolling, selectable text; [onCancel] runs when the user presses [cancel] (the dialog cannot be dismissed any other way). */
     fun confirmLong(title: String, msg: String, ok: String, cancel: String = "Cancel", onCancel: () -> Unit = {}, onOk: () -> Unit): AlertDialog? {
-        if (a.isFinishing || a.isDestroyed) return null
         val scroll = ScrollView(a).apply { addView(textBlock(msg, pal.text).apply { setTextIsSelectable(true) }) }
-        val d = dialog(title, listOf(scroll), ok, destructive = false, onOk = onOk, cancel = cancel)
-        d.setCancelable(false)
-        d.getButton(AlertDialog.BUTTON_NEGATIVE)?.setOnClickListener { d.dismiss(); onCancel() }
-        return d
+        return roleDialog(title, listOf(scroll), listOf(DialogButton(cancel, DialogRole.CANCEL) { onCancel() }, DialogButton(ok, DialogRole.EXPECTED) { onOk() }), cancelable = false)
     }
 
     /**
      * A dialog with [intro] text and one tick box per entry of [items] (all ticked at the start); [onOk] gets the ticked positions.
-     * The action button is disabled while nothing is ticked. Returns the dialog (screenshots).
+     * The action button is the expected (filled) one and is disabled while nothing is ticked. Returns the dialog (screenshots).
      */
     fun pickMany(title: String, intro: String, items: List<String>, ok: String, footer: String = "", onOk: (List<Int>) -> Unit): AlertDialog? {
         if (a.isFinishing || a.isDestroyed) return null
@@ -298,60 +297,76 @@ class Ui(private val a: Activity, private val log: EventLog = EventLog()) {
         val scroll = ScrollView(a).apply {
             addView(LinearLayout(a).apply { orientation = LinearLayout.VERTICAL; parts.forEach { addView(it) } })
         }
-        val d = dialog(title, listOf(scroll), ok, destructive = false, onOk = { onOk(boxes.indices.filter { boxes[it].isChecked }) })
+        val d = roleDialog(title, listOf(scroll), listOf(DialogButton("Cancel", DialogRole.CANCEL), DialogButton(ok, DialogRole.EXPECTED) { onOk(boxes.indices.filter { boxes[it].isChecked }) })) ?: return null
         fun sync() { d.getButton(AlertDialog.BUTTON_POSITIVE)?.isEnabled = boxes.any { it.isChecked } }
         boxes.forEach { it.setOnCheckedChangeListener { _, _ -> sync() } }
         return d
     }
 
-    /**
-     * v0.4: a dialog of the app's look with views of the caller's. [ok] is the positive button, [cancel] the negative one (null: none).
-     * [okPrimary] true: [ok] is the filled button (the expected next step); false: [cancel] is (repeat and destructive actions never are the default).
-     * Not closed by a tap outside it. Returns null on a finished screen.
-     */
-    fun dialogOf(title: String, parts: List<View>, ok: String, onOk: () -> Unit, cancel: String? = "Cancel", okPrimary: Boolean = true, onCancel: () -> Unit = {},
-                 neutral: String? = null, onNeutral: () -> Unit = {}): AlertDialog? {
-        if (a.isFinishing || a.isDestroyed) return null
-        return dialog(title, parts, ok, destructive = false, onOk = onOk, cancel = cancel, okPrimary = okPrimary, onCancel = onCancel, neutral = neutral, onNeutral = onNeutral).also { it.setCanceledOnTouchOutside(false) }
-    }
-
-    /** A plain paragraph for [dialogOf]. */
+    /** A plain paragraph for [roleDialog]. */
     fun dialogText(t: String, color: Int = pal.text, top: Int = 0): TextView = textBlock(t, color, top)
 
     private fun textBlock(t: String, color: Int, top: Int = 0) = TextView(a).apply { text = t; textSize = 14f; setTextColor(color); setPadding(0, a.dp(top), 0, 0) }
 
     /**
-     * The one dialog look: surface [Pal.card] (#1e2226 in dark), title and body in [Pal.text] / [Pal.text2] (both at least 4.5:1
-     * on it), Cancel as a quiet text button and the action as a filled button (accent, or red when [destructive]).
+     * The one dialog system. Every dialog in the app is built here from a list of [buttons], each with a [DialogRole]:
+     *  - [DialogRole.EXPECTED]: the default or expected next step; the only filled button (accent). At most one, never next to a destructive one.
+     *  - [DialogRole.ALTERNATIVE]: another way forward (a repeat, "do it anyway", an extra action); quiet.
+     *  - [DialogRole.DESTRUCTIVE]: throws data away; red text and red outline, never filled.
+     *  - [DialogRole.CANCEL]: dismiss, keep, discard; quiet.
+     * Placement is the same everywhere: left to right in the order CANCEL, ALTERNATIVE, DESTRUCTIVE, EXPECTED, so the answer
+     * the dialog expects is always the rightmost. At most 3 buttons (the platform's neutral / negative / positive slots, which
+     * the tests read with `getButton`; each button's [DialogRole] is its `tag`). The dialog surface is [Pal.card], title and body
+     * use [Pal.text] / [Pal.text2]. [details] (raw engine or exception text) sits under a "Details" expander, closed at the start.
+     * Not closed by a tap outside it unless the caller then calls `setCanceledOnTouchOutside(true)`. Returns null on a finished screen.
      */
-    private fun dialog(title: String, parts: List<View>, ok: String, destructive: Boolean, onOk: () -> Unit, cancel: String? = "Cancel", okPrimary: Boolean = true, onCancel: () -> Unit = {},
-                       neutral: String? = null, onNeutral: () -> Unit = {}): AlertDialog {
+    fun roleDialog(title: String, parts: List<View>, buttons: List<DialogButton>, details: String? = null, cancelable: Boolean = false): AlertDialog? {
+        if (a.isFinishing || a.isDestroyed) return null   // a dialog on a finished screen throws BadTokenException
+        DialogButton.check(buttons)
+        val ordered = buttons.sortedBy { it.role.order }   // stable: equal roles keep the caller's order
+        val body = LinearLayout(a).apply { orientation = LinearLayout.VERTICAL; parts.forEach { addView(it) } }
+        if (details != null) body.addView(detailsExpander(details), LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = a.dp(12) })
         val v = LinearLayout(a).apply {
             orientation = LinearLayout.VERTICAL; setPadding(a.dp(24), a.dp(20), a.dp(24), a.dp(4))
             addView(TextView(a).apply { text = title; textSize = 20f; setTypeface(typeface, Typeface.BOLD); setTextColor(pal.text); setPadding(0, 0, 0, a.dp(12)) })
-            parts.forEach { addView(it) }
+            if (details != null) addView(ScrollView(a).apply { addView(body) }) else addView(body)
         }
-        val d = AlertDialog.Builder(a).setView(v).setPositiveButton(ok) { _, _ -> onOk() }.apply { if (cancel != null) setNegativeButton(cancel) { _, _ -> onCancel() }; if (neutral != null) setNeutralButton(neutral) { _, _ -> onNeutral() } }.create()
+        val b = AlertDialog.Builder(a).setView(v)
+        // slots, right to left: positive, negative, neutral
+        val slots = ordered.reversed()
+        slots.getOrNull(0)?.let { x -> b.setPositiveButton(x.label) { _, _ -> x.onClick() } }
+        slots.getOrNull(1)?.let { x -> b.setNegativeButton(x.label) { _, _ -> x.onClick() } }
+        slots.getOrNull(2)?.let { x -> b.setNeutralButton(x.label) { _, _ -> x.onClick() } }
+        val d = b.create()
+        d.setCancelable(cancelable)
         d.window?.setBackgroundDrawable(rounded(pal.card, a.dpF(16), pal.stroke, a.dp(1)))   // before show: the surface never depends on the show listener having run
         d.setOnShowListener {
             d.window?.setBackgroundDrawable(rounded(pal.card, a.dpF(16), pal.stroke, a.dp(1)))
-            fun quiet(b: android.widget.Button?) = b?.apply {
-                isAllCaps = false; textSize = 15f; minHeight = a.dp(48); background = null
-                setTextColor(pal.text2); setTypeface(Typeface.DEFAULT)
+            listOf(AlertDialog.BUTTON_POSITIVE, AlertDialog.BUTTON_NEGATIVE, AlertDialog.BUTTON_NEUTRAL).zip(slots).forEach { (which, x) ->
+                d.getButton(which)?.apply {
+                    tag = x.role
+                    isAllCaps = false; textSize = 15f; minHeight = a.dp(48); minimumHeight = a.dp(48)
+                    when (x.role) {
+                        DialogRole.EXPECTED -> { setTypeface(typeface, Typeface.BOLD); background = rounded(pal.accent, a.dpF(10)); setTextColor(pal.onAccent); setPadding(a.dp(20), a.dp(8), a.dp(20), a.dp(8)) }
+                        DialogRole.DESTRUCTIVE -> { setTypeface(typeface, Typeface.BOLD); background = rounded(Color.TRANSPARENT, a.dpF(10), pal.danger, a.dp(2)); setTextColor(pal.danger); setPadding(a.dp(20), a.dp(8), a.dp(20), a.dp(8)) }
+                        else -> { setTypeface(Typeface.DEFAULT); background = null; setTextColor(pal.text2) }
+                    }
+                }
             }
-            fun filled(b: android.widget.Button?) = b?.apply {
-                isAllCaps = false; textSize = 15f; minHeight = a.dp(48); setTypeface(typeface, Typeface.BOLD)
-                background = rounded(if (destructive) pal.danger else pal.accent, a.dpF(10))
-                setTextColor(if (destructive) pal.onDanger else pal.onAccent)
-                setPadding(a.dp(20), a.dp(8), a.dp(20), a.dp(8))
-            }
-            // the filled button is the likely next step: the action by default, the other button when [okPrimary] is false
-            quiet(d.getButton(AlertDialog.BUTTON_NEUTRAL))   // an extra action (e.g. Export details) is never the filled one
-            if (okPrimary) { quiet(d.getButton(AlertDialog.BUTTON_NEGATIVE)); filled(d.getButton(AlertDialog.BUTTON_POSITIVE)) }
-            else { filled(d.getButton(AlertDialog.BUTTON_NEGATIVE)); quiet(d.getButton(AlertDialog.BUTTON_POSITIVE)) }
         }
         d.show()
         return d
+    }
+
+    /** A closed "Details" row; a tap opens the raw text (selectable, monospace) so it can be copied into a bug report. */
+    private fun detailsExpander(raw: String): View = LinearLayout(a).apply {
+        orientation = LinearLayout.VERTICAL; tag = "details"
+        val text = TextView(a).apply { this.text = raw; textSize = 12f; typeface = Typeface.MONOSPACE; setTextColor(pal.text2); setTextIsSelectable(true); visibility = View.GONE; tag = "details-text"; setPadding(0, a.dp(4), 0, 0) }
+        val head = TextView(a).apply {
+            this.text = "Details \u203A"; textSize = 14f; setTextColor(pal.accent); minHeight = a.dp(48); gravity = android.view.Gravity.CENTER_VERTICAL; tag = "details-toggle"; isClickable = true
+            setOnClickListener { val open = text.visibility != View.VISIBLE; text.visibility = if (open) View.VISIBLE else View.GONE; this.text = if (open) "Details \u2304" else "Details \u203A" }
+        }
+        addView(head); addView(text)
     }
 
     /** One line of a finished check: [ok] is pass or fail, [what] the check, [detail] the number or the reason. */
@@ -364,11 +379,12 @@ class Ui(private val a: Activity, private val log: EventLog = EventLog()) {
     }
 
     /**
-     * v0.3.5.4: the one ending of a check (mic level check): a dialog titled [title] that says at once what happened. Each
-     * [rows] entry reads "Pass" or "Fail" in words and colour, [note] says what to do next, "Done" closes it and
-     * [again] ("Run again") starts the check again. The filled button is the likely next step: Done when it passed or was stopped, Run again when problems were found or it failed to run. Never dismissed by a tap outside it.
+     * v0.3.5.4: the one ending of a check (mic level check): a dialog titled by [outcome] that says at once what happened. Each
+     * [rows] entry reads "Pass" or "Fail" in words and colour, [note] says what to do next, [details] holds raw engine text
+     * (under "Details"). Done is the expected (filled) button in every outcome; "Run again" ([again]) is the quiet alternative,
+     * never filled, because a repeat is never the default. Never dismissed by a tap outside it.
      */
-    fun resultDialog(outcome: Outcome, summary: String, rows: List<CheckRow>, note: String, again: () -> Unit): AlertDialog? {
+    fun resultDialog(outcome: Outcome, summary: String, rows: List<CheckRow>, note: String, again: () -> Unit, details: String? = null): AlertDialog? {
         if (a.isFinishing || a.isDestroyed) return null
         val parts = ArrayList<View>()
         val (bg, fg) = when (outcome) {
@@ -392,27 +408,13 @@ class Ui(private val a: Activity, private val log: EventLog = EventLog()) {
             }
         }
         if (note.isNotEmpty()) parts += textBlock(note, pal.text, top = 12)
-        val d = dialog(outcome.title, listOf(ScrollView(a).apply { addView(LinearLayout(a).apply { orientation = LinearLayout.VERTICAL; parts.forEach { addView(it) } }) }), "Run again", destructive = false, onOk = again, cancel = "Done",
-            okPrimary = outcome == Outcome.PROBLEMS || outcome == Outcome.FAILED)   // Done is the filled button unless the user has something to fix and re-check
-        d.setCanceledOnTouchOutside(false)
-        return d
+        val body = ScrollView(a).apply { addView(LinearLayout(a).apply { orientation = LinearLayout.VERTICAL; parts.forEach { addView(it) } }) }
+        return roleDialog(outcome.title, listOf(body), listOf(DialogButton("Run again", DialogRole.ALTERNATIVE) { again() }, DialogButton("Done", DialogRole.EXPECTED)), details = details)
     }
 
-    /** Shown while a check runs, with a Stop button; the caller dismisses it and shows [resultDialog]. */
-    fun runningDialog(title: String, msg: String, onStop: () -> Unit): AlertDialog? {
-        if (a.isFinishing || a.isDestroyed) return null
-        val v = LinearLayout(a).apply {
-            orientation = LinearLayout.VERTICAL; setPadding(a.dp(24), a.dp(20), a.dp(24), a.dp(4))
-            addView(TextView(a).apply { text = title; textSize = 20f; setTypeface(typeface, Typeface.BOLD); setTextColor(pal.text); setPadding(0, 0, 0, a.dp(12)) })
-            addView(android.widget.ProgressBar(a).apply { isIndeterminate = true })
-            addView(textBlock(msg, pal.text2, top = 12))
-        }
-        val d = AlertDialog.Builder(a).setView(v).setCancelable(false).setNegativeButton("Stop") { _, _ -> onStop() }.create()
-        d.window?.setBackgroundDrawable(rounded(pal.card, a.dpF(16), pal.stroke, a.dp(1)))
-        d.setOnShowListener { d.getButton(AlertDialog.BUTTON_NEGATIVE)?.apply { isAllCaps = false; textSize = 15f; minHeight = a.dp(48); setTextColor(pal.accent) } }
-        d.show()
-        return d
-    }
+    /** Shown while a check runs, with a Stop button (quiet: stopping is the way out, not the next step); the caller dismisses it and shows [resultDialog]. */
+    fun runningDialog(title: String, msg: String, onStop: () -> Unit): AlertDialog? =
+        roleDialog(title, listOf(android.widget.ProgressBar(a).apply { isIndeterminate = true }, textBlock(msg, pal.text2, top = 12)), listOf(DialogButton("Stop", DialogRole.CANCEL) { onStop() }))
 
     /** Copies [text] to the clipboard; false (with a toast) when Android refuses it, which a session export holding every curve can do (the clipboard is limited to about 1 MB). */
     fun copy(label: String, text: String): Boolean = try {

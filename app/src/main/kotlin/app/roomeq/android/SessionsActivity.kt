@@ -18,6 +18,7 @@ import app.roomeq.android.engine.SessionSummary
 import app.roomeq.android.ui.FitText
 import app.roomeq.android.ui.Fmt
 import app.roomeq.android.ui.KvList
+import app.roomeq.android.ui.PlainError
 import app.roomeq.android.ui.Tone
 import app.roomeq.android.ui.Ui
 import app.roomeq.android.ui.dp
@@ -104,10 +105,15 @@ class SessionsActivity : Activity() {
         val name = displayNameOf(contentResolver, uri)
         ui.run("Importing $name", {
             val text = contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() } ?: throw IllegalStateException("the file could not be opened")
-            try { AppState.sessionStore.import(text).let { (s, had) -> if (had) "$name: this phone already has that session (${s.speakerName}); nothing was changed." else "Imported ${s.speakerName}: ${Fmt.count(s.positions.size, "spot")}, ${Fmt.count(s.fits.size, "fit")}." } }
-            catch (e: SessionFileException) { "Not imported: ${e.message}" }
-        }) { msg ->
-            if (msg.startsWith("Not imported")) { ui.status(msg, Tone.ERROR); ui.showError("Session file", msg) } else { refresh(); ui.toast(msg) }
+            try { AppState.sessionStore.import(text).let { (s, had) -> (if (had) "$name: this phone already has that session (${s.speakerName}); nothing was changed." else "Imported ${s.speakerName}: ${Fmt.count(s.positions.size, "spot")}, ${Fmt.count(s.fits.size, "fit")}.") to (null as SessionFileException?) } }
+            catch (e: SessionFileException) { "" to e }
+        }) { (msg, err) ->
+            if (err != null) {
+                // plain words in the banner and the dialog; the file's own error text sits under "Details"
+                val say = PlainError.say(err)
+                val plain = "$name was not imported and nothing on this phone was changed. ${say.plain}"
+                ui.status(plain, Tone.ERROR); ui.showError("Session file", plain, details = say.details)
+            } else { refresh(); ui.toast(msg) }
         }
     }
 

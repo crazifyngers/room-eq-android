@@ -186,20 +186,24 @@ class CompareScreensTest {
         val d = CompareDialogs.matchEnded(ui, stopped = false, message = "The volume of Living Room changed from 35 % to 40 %.", onTryAgain = {}, onClose = {})!!; settle()
         val t = allText(d.window!!.decorView)
         assertTrue(t, "Level match failed" in t && "changed from 35 % to 40 %" in t)
-        assertFalse(filled(d.getButton(AlertDialog.BUTTON_POSITIVE))); assertTrue(filled(d.getButton(AlertDialog.BUTTON_NEGATIVE)))
+        val close = d.getButton(AlertDialog.BUTTON_POSITIVE); val again = d.getButton(AlertDialog.BUTTON_NEGATIVE)
+        assertEquals("Close", close.text.toString()); assertTrue(filled(close)); assertEquals(DialogRole.EXPECTED, close.tag)
+        assertEquals("Try again", again.text.toString()); assertFalse(filled(again)); assertEquals(DialogRole.ALTERNATIVE, again.tag)
         val s = CompareDialogs.matchEnded(ui, stopped = true, message = "The level match was stopped.", onTryAgain = {}, onClose = {})!!; settle()
         assertTrue(allText(s.window!!.decorView).contains("Level match stopped"))
     }
 
     // ---------------------------------------------------------------- blind
 
-    @Test fun `the blind stop confirm has Keep going filled and Stop plain`() {
-        val (_, ui) = plainUi(); var stopped = 0; var kept = 0
+    @Test fun `the blind stop confirm has no filled button, Stop is red and Keep going is quiet`() {
+        val (act, ui) = plainUi(); var stopped = 0; var kept = 0
         val d = CompareDialogs.blindStop(ui, { stopped++ }, { kept++ })!!; settle()
         val t = allText(d.window!!.decorView)
         assertTrue(t, "Stop the test?" in t && "The answers so far are kept on this phone with this speaker, and are added to its next saved session." in t && "in the session." !in t)
-        assertTrue(filled(d.getButton(AlertDialog.BUTTON_NEGATIVE))); assertEquals("Keep going", d.getButton(AlertDialog.BUTTON_NEGATIVE).text.toString())
-        assertFalse(filled(d.getButton(AlertDialog.BUTTON_POSITIVE))); assertEquals("Stop", d.getButton(AlertDialog.BUTTON_POSITIVE).text.toString())
+        assertEquals("Keep going", d.getButton(AlertDialog.BUTTON_NEGATIVE).text.toString()); assertEquals(DialogRole.CANCEL, d.getButton(AlertDialog.BUTTON_NEGATIVE).tag)
+        assertEquals("Stop", d.getButton(AlertDialog.BUTTON_POSITIVE).text.toString()); assertEquals(DialogRole.DESTRUCTIVE, d.getButton(AlertDialog.BUTTON_POSITIVE).tag)
+        assertEquals(Pal.of(act).danger, d.getButton(AlertDialog.BUTTON_POSITIVE).currentTextColor)
+        assertFalse("no button is filled", filled(d.getButton(AlertDialog.BUTTON_NEGATIVE)) || DialogRole.EXPECTED == d.getButton(AlertDialog.BUTTON_POSITIVE).tag)
         d.getButton(AlertDialog.BUTTON_NEGATIVE).performClick(); settle()
         assertEquals(0, stopped); assertEquals(1, kept)
     }

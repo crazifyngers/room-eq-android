@@ -90,7 +90,7 @@ class Ui031Test {
         assertTrue(text(dialogRoot()).contains("Delete session"))
         tapIn("menu-delete-session")
         val d = text(dialogRoot()); assertTrue(d, d.contains("Delete this session?") && d.contains("This can't be undone. The speaker's EQ is not changed."))
-        assertEquals(Pal.of(h).onDanger, (ShotKit.tagged(dialogRoot(), "delete") as TextView).currentTextColor)
+        assertEquals("Delete is red text on an outline, not filled", Pal.of(h).danger, (ShotKit.tagged(dialogRoot(), "delete") as TextView).currentTextColor)
         tapIn("keep"); assertEquals(2, store.list().count { it.id in ids })
         // press and hold opens the same menu
         lay(root); assertTrue(ShotKit.tagged(root, "session-${ids[1]}").performLongClick()); settle()
