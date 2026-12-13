@@ -42,6 +42,10 @@ import java.util.Locale
  * calls. The activity builds a [CurvesState], hands the taps back through [CurvesActions] and calls [CurvesScreen.bind] again after a change.
  */
 
+/** A fit from fewer spots than this gets the warning below (it never blocks Apply). */
+internal const val FEW_SPOTS = 3
+internal const val FEW_SPOTS_WARNING = "A fit from fewer than $FEW_SPOTS spots corrects one seat's bass modes and may not suit other seats."
+
 /** One "put this setting back" button of the refine condition check (kind = the [app.roomeq.android.engine.ConditionMismatch.Kind] name). */
 data class RestoreAction(val kind: String, val label: String)
 
@@ -82,6 +86,8 @@ class CurvesState(
     val fittingNodeId: String? = null,
     val busy: Boolean = false,
     val canUndo: Boolean = false,
+    /** When the setup Undo restores was saved (the snapshot's time): the Undo button says "back to before <time>". Null = unknown (the button just says Undo). */
+    val undoBeforeMs: Long? = null,
     val reenableOffered: Boolean = false,
     val otherEqLine: String? = null,
     val highPassNote: String? = null,
@@ -244,14 +250,12 @@ class CurvesScreen(internal val a: Activity, internal val ui: Ui, internal val s
     internal fun rangeText(): String? = state.fitRangeHz?.let { (lo, hi) -> "${Fmt.hzUWhole(lo)} - ${Fmt.hzU(hi)}" }
 
     /** "Up to 10 filters · flat within ±1.5 dB" and the gray line under it. */
-    internal fun settingsLines(s: SessionSettings, o: FitOutcome?): Pair<String, String> {
+    internal fun settingsLines(s: SessionSettings): Pair<String, String> {
         val head = "Up to ${Fmt.count(s.maxFilters, "filter")}${if (stereo) " per side" else ""} · flat within ±${Fmt.plainDb(s.flatnessDb)}${Fmt.NB}dB"
         val parts = ArrayList<String>()
         parts += "Boost up to ${Fmt.plain(s.maxBoostDb)}${Fmt.NB}dB per filter"
         parts += shelvesText(s)
         if (s.narrowBass) parts += "Q up to 10 below 200${Fmt.NB}Hz"
-        if (o != null && o.fitLowHz.isFinite() && o.fitHighHz.isFinite()) parts += "fit ${Fmt.hzUWhole(o.fitLowHz)} - ${Fmt.hzU(o.fitHighHz)}"
-        else rangeText()?.let { parts += "fit $it" }
         if (stereo && s.matchSideLevels) parts += "side levels matched"
         return head to parts.joinToString(" · ")
     }
@@ -265,6 +269,22 @@ class CurvesScreen(internal val a: Activity, internal val ui: Ui, internal val s
     /** The Apply of [id] in this session (time), when it is the node on the speaker by the session's records. */
     internal fun appliedAtMs(id: String): Long? = session.appliedEventOf(id)?.atMs
 
+    /** How many spots the chosen fit of [id] used: one number, or left and right for an Individual fit. Empty when there is no fit. */
+    internal fun spotCounts(id: String): List<Int> {
+        val f = session.chosenFit(id) ?: return emptyList()
+        return listOfNotNull(f.params.includedPositions.size, f.right?.params?.includedPositions?.size)
+    }
+
+    internal fun spotsText(n: Int) = "$n${Fmt.NB}${if (n == 1) "spot" else "spots"}"
+
+    /** "From 3 spots" (an Individual fit with different counts: "From 3 spots (left) · 2 spots (right)"). */
+    internal fun fromSpotsLine(counts: List<Int>) =
+        if (counts.size == 2 && counts[0] != counts[1]) "From ${spotsText(counts[0])} (left) · ${spotsText(counts[1])} (right)" else "From ${spotsText(counts.first())}"
+
+    /** The fit range of [o] (or the mic calibration's), "40 Hz - 16.7 kHz"; null when none is known. */
+    internal fun fitRangeOf(o: FitOutcome?): String? =
+        if (o != null && o.fitLowHz.isFinite() && o.fitHighHz.isFinite()) "${Fmt.hzUWhole(o.fitLowHz)} - ${Fmt.hzU(o.fitHighHz)}" else rangeText()
+
     // ------------------------------------------------------------------------------------------------------------ render
 
     private fun render() {
@@ -276,18 +296,17 @@ class CurvesScreen(internal val a: Activity, internal val ui: Ui, internal val s
     private fun tree() {
         shell.footer()
         val s = session
-        val applied = s.appliedNodeId
         ui.cap("Measurement")
         // no spot count on any screen (0.2.9 rule: spots are open-ended)
         ui.rowCard().row("Raw sweeps", "${FitText.timeShort(s.createdAtMs)} · shared by every curve below", chevron = false, tag = "root")
         ui.cap("Curves")
         val card = ui.rowCard()
         s.curves.forEach { c ->
-            card.row(curveName(c), treeLine(c.id, "Fit: ").let { if (c.legacy && shownStored(c.id) != null) "$it · from the old Refine" else it }, pill = if (applied == c.id) "On speaker" else null, tag = "node-${c.id}") { openNode(c.id) }
+            card.row(curveName(c), treeLine(c.id, "Fit: ").let { if (c.legacy && shownStored(c.id) != null) "$it · from the old Refine" else it }, tag = "node-${c.id}") { openNode(c.id) }
             s.passesOf(c.id).forEach { p ->
                 val f = shownStored(p.id)
                 val sub = "with this EQ on · ${if (f == null) treeLine(p.id, "") else treeLine(p.id, "")}"
-                card.row("Refine pass ${passNo(p)}", sub, pill = if (applied == p.id) "On speaker" else null, indent = 1, tag = "node-${p.id}") { openNode(p.id) }
+                card.row("Refine pass ${passNo(p)}", sub, indent = 1, tag = "node-${p.id}") { openNode(p.id) }
             }
         }
         if (!s.rootIsLegacyRefine) card.row("+ Add a curve", "Fits the same sweeps to another target, when you tap Fit", titleColor = pal.accent, tag = "add-curve") { showAddCurve() }
@@ -314,36 +333,21 @@ class CurvesScreen(internal val a: Activity, internal val ui: Ui, internal val s
         }
     }
 
-    private fun chipView(text: String, tag: String, onClick: () -> Unit) = TextView(a).apply {
-        this.text = text; this.tag = tag; textSize = 12f; setTypeface(typeface, Typeface.BOLD); setTextColor(pal.accent); gravity = Gravity.CENTER
-        background = rounded(pal.selBg, a.dpF(18)); setPadding(a.dp(12), a.dp(6), a.dp(12), a.dp(6)); minHeight = a.dp(48)
-        isClickable = true; setOnClickListener { onClick() }
-    }
-
     private fun detail(id: String) {
         val node = session.node(id)!!
         val curve = session.curveOf(id)!!
         val stored = session.chosenFit(id)
         val fitting = state.fitProgressText != null && state.fittingNodeId == id
-        val top = LinearLayout(a).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
-        top.addView(chipView("‹ All curves", "back") { showTree() })
-        top.addView(View(a), LinearLayout.LayoutParams(0, 1, 1f))
-        top.addView(TextView(a).apply {
-            text = "⋯"; tag = "menu"; textSize = 22f; setTypeface(typeface, Typeface.BOLD); setTextColor(pal.text2); gravity = Gravity.CENTER; contentDescription = "More"
-            minWidth = a.dp(48); minHeight = a.dp(48); isClickable = true; setOnClickListener { lastSheet = menuSheet(id).show() }
-        })
-        ui.add(top, top = 0)
-        val nameRow = LinearLayout(a).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
-        nameRow.addView(TextView(a).apply { text = nodeName(id); tag = "node-name"; textSize = 16f; setTypeface(typeface, Typeface.BOLD); setTextColor(pal.text) }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        val pillText = when { session.appliedNodeId == id -> "On speaker"; stored == null && !fitting -> "Not fitted yet"; else -> null }
-        pillText?.let { t ->
-            nameRow.addView(TextView(a).apply {
-                text = t; tag = "node-pill"; textSize = 11f; setTypeface(typeface, Typeface.BOLD)
-                val warn = t == "Not fitted yet"
-                setTextColor(if (warn) pal.warnFg else pal.accent); background = rounded(if (warn) pal.warnBg else pal.selBg, a.dpF(10)); setPadding(a.dp(8), a.dp(2), a.dp(8), a.dp(2))
-            }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginStart = a.dp(8) })
+        // the curve's name and "<speaker> · session <time>" are in the header, its ⋯ is the header's; only "Not fitted yet" stays here
+        if (stored == null && !fitting) {
+            val row = LinearLayout(a).apply { orientation = LinearLayout.HORIZONTAL }
+            row.addView(TextView(a).apply {
+                text = "Not fitted yet"; tag = "node-pill"; textSize = 12f; setTypeface(typeface, Typeface.BOLD)
+                setTextColor(pal.warnFg); background = rounded(pal.warnBg, a.dpF(10)); setPadding(a.dp(8), a.dp(2), a.dp(8), a.dp(2))
+            }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+            ui.add(row, top = 0)
         }
-        ui.add(nameRow, top = 4)
+        if (stored != null && !fitting) fromSpots(id, stored)
         state.otherEqLine?.let { line -> ui.add(TextView(a).apply { text = line; tag = "other-eq"; textSize = 12f; setTextColor(pal.text2) }, top = 2) }
         if (curve.legacy || session.rootIsLegacyRefine) ui.add(TextView(a).apply { text = SessionTree.LEGACY_REFINE_MESSAGE; tag = "legacy-note"; textSize = 12f; setTextColor(pal.text2) }, top = 4)
 
@@ -352,9 +356,8 @@ class CurvesScreen(internal val a: Activity, internal val ui: Ui, internal val s
 
         // fitted: settings line (opens the sheet), the side chips of a pair, the choices, the chart, the table, the summary
         val pair = stored.right != null
-        val ocL = outcomeOf(id, Side.L)
         ui.cap("Fit settings")
-        val (head, sub) = settingsLines(settingsOf(id), ocL?.second)
+        val (head, sub) = settingsLines(settingsOf(id))
         ui.rowCard().row(head, sub, tag = "fit-settings") { lastSheet = fitSettingsSheet(id).show() }
         if (pair) ui.chips().set(listOf("Left", "Right"), if (side == Side.L) 0 else 1) { i -> side = if (i == 0) Side.L else Side.R; render() }
         val oc = outcomeOf(id, if (pair) side else Side.L)
@@ -365,6 +368,10 @@ class CurvesScreen(internal val a: Activity, internal val ui: Ui, internal val s
                 ui.cap(if (pair) "Pick a fit (both sides use the same choice)" else "Pick a fit")
                 ui.seg().set(items.map { it.second to it.third }, sel) { i -> act.chooseOption(id, items[i].first) }
             }
+            // a fit from fewer than 3 spots: said before the chart; nothing is blocked
+            spotCounts(id).getOrNull(if (pair && side == Side.R) 1 else 0)?.takeIf { it < FEW_SPOTS }?.let {
+                ui.add(Callouts.callout(a, pal, Tone.WARN, FEW_SPOTS_WARNING, plain = true).apply { tag = "few-spots-warning"; setTextIsSelectable(false) }, top = 10)
+            }
             chart(o, if (pair) side else null)
             filterTable(o)
             summary(id, pair)
@@ -373,6 +380,16 @@ class CurvesScreen(internal val a: Activity, internal val ui: Ui, internal val s
             ui.rowCard().row("Refine this curve", "Opens its settings first. Nothing starts until you tap Start refine.", titleColor = pal.accent, tag = "refine") { lastSheet = refineSheet(curve.id).show() }
         }
         applyFooter(id)
+    }
+
+    /** First line of a fitted curve: "From 3 spots · fit range 40 Hz - 16.7 kHz" (the spots of the side shown for an Individual fit). */
+    private fun fromSpots(id: String, stored: StoredFit) {
+        val counts = spotCounts(id)
+        if (counts.isEmpty()) return
+        val pair = stored.right != null
+        val n = counts[if (pair && side == Side.R) 1 else 0]
+        val range = fitRangeOf(outcomeOf(id, if (pair) side else Side.L)?.second)
+        ui.add(TextView(a).apply { text = "From ${spotsText(n)}" + (range?.let { " · fit range $it" } ?: ""); tag = "from-spots"; textSize = 14f; setTextColor(pal.text2) }, top = 4)
     }
 
     /** The fit summary: one line per side for a pair, else the mockup's line. */
@@ -392,14 +409,24 @@ class CurvesScreen(internal val a: Activity, internal val ui: Ui, internal val s
             "Boost up to ${Fmt.plain(s.maxBoostDb)}${Fmt.NB}dB per filter · each side's combined EQ never above 0${Fmt.NB}dB · listed low to high").joinToString("\n")).tag = "fit-summary"
     }
 
-    /** Apply in the footer: greyed "Applied · 9:14 AM" when the speaker has exactly this choice, else "Apply to <speaker>". */
+    /**
+     * The footer of a fitted curve. On the speaker: a greyed "Applied · 9:14 AM" and, beside it when the speaker has something to go back to,
+     * "Undo · back to before <time>" (an enabled outlined button; with nothing to undo, Applied takes the whole row). Otherwise "Apply to <speaker>".
+     * "Applied" is said only here.
+     */
     private fun applyFooter(id: String) {
         val key = shownKey(id) ?: ""
         val av = state.applied(id, key)
         if (av?.applied == true) {
-            val b = shell.footerButton(av.state!!.buttonText()) {}.also { it.tag = "apply"; it.isEnabled = false }
-            val note = TextView(a).apply { text = "This is what ${state.speaker} plays now"; tag = "applied-note"; textSize = 12f; setTextColor(pal.text2); gravity = Gravity.CENTER }
-            shell.footer(b, note)
+            val done = shell.footerButton(av.state!!.buttonText()) {}.also { it.tag = "apply"; it.isEnabled = false }
+            if (!state.canUndo) { shell.footer(done); return }
+            val undo = shell.footerButton(state.undoBeforeMs?.let { "Undo · back to before ${FitText.timeShort(it)}" } ?: "Undo", primary = false) { act.undo() }.also { it.tag = "undo" }
+            val row = LinearLayout(a).apply {
+                orientation = LinearLayout.HORIZONTAL; tag = "footer-row"
+                addView(done, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f))
+                addView(undo, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f).apply { marginStart = a.dp(8) })
+            }
+            shell.footer(row)
         } else {
             shell.footer(shell.footerButton("Apply to ${state.speaker}") { lastSheet = applySheet(id).show() }.also { it.tag = "apply"; it.isEnabled = !state.busy })
         }

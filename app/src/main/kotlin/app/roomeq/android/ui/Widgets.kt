@@ -57,7 +57,11 @@ class Pal(val dark: Boolean) {
     val excludedFill = if (dark) Color.argb(90, 150, 150, 150) else Color.argb(70, 110, 110, 110)
     /** Hatch lines of the low-SNR zones (opaque, so they show on both fills). */
     val hatch = if (dark) Color.rgb(205, 210, 218) else Color.rgb(70, 76, 86)
-    /** Disabled button: fill and text (text on fill at least 3:1, but clearly not an active button). */
+    /**
+     * Disabled button: fill, outline and label. The outline ([disabledFg], 1.5 dp) is at least 3:1 against [card] (the edge of a control, WCAG 1.4.11),
+     * the label ([text2]) at least 4.5:1 on [disabledBg] (WCAG 1.4.3); grey outline and grey label, no accent, so it still reads as not active
+     * (see WidgetsTest).
+     */
     val disabledBg = if (dark) Color.rgb(46, 52, 58) else Color.rgb(226, 229, 234)
     val disabledFg = if (dark) Color.rgb(150, 158, 168) else Color.rgb(102, 110, 121)
     /** Faint hatch of the zone outside the fit range (over its tint). */
@@ -366,15 +370,15 @@ object Buttons {
     private fun lum(c: Int): Double = 0.2126 * lin(Color.red(c)) + 0.7152 * lin(Color.green(c)) + 0.0722 * lin(Color.blue(c))
     fun contrast(a: Int, b: Int): Double { val x = lum(a); val y = lum(b); return (maxOf(x, y) + 0.05) / (minOf(x, y) + 0.05) }
 
-    /** Enabled look = [content] and [fg]; disabled look = flat [Pal.disabledBg] with [Pal.disabledFg] text (no transparency tricks). */
+    /** Enabled look = [content] and [fg]; disabled look = flat [Pal.disabledBg], a 1.5 dp [Pal.disabledFg] outline and [Pal.text2] text (no transparency tricks). */
     private fun stateful(b: Button, pal: Pal, content: android.graphics.drawable.Drawable, fg: Int) {
         val ctx = b.context
         val states = android.graphics.drawable.StateListDrawable().apply {
-            addState(intArrayOf(-android.R.attr.state_enabled), rounded(pal.disabledBg, ctx.dpF(10), pal.stroke, ctx.dp(1)))
+            addState(intArrayOf(-android.R.attr.state_enabled), rounded(pal.disabledBg, ctx.dpF(10), pal.disabledFg, ctx.dp(1.5)))
             addState(intArrayOf(), content)
         }
         b.background = RippleDrawable(ColorStateList.valueOf(Color.argb(60, 128, 128, 128)), states, null)
-        b.setTextColor(ColorStateList(arrayOf(intArrayOf(-android.R.attr.state_enabled), intArrayOf()), intArrayOf(pal.disabledFg, fg)))
+        b.setTextColor(ColorStateList(arrayOf(intArrayOf(-android.R.attr.state_enabled), intArrayOf()), intArrayOf(pal.text2, fg)))
     }
 }
 

@@ -134,7 +134,7 @@ class Ui031Test {
         val b = ShotKit.tagged(a.shellView.root, "apply") as TextView
         assertFalse("greyed", b.isEnabled)
         assertEquals("Applied \u00B7 9:14 AM", b.text.toString())
-        assertTrue(text(a.shellView.root).contains("This is what Living Room plays now"))
+        assertFalse("Applied is said once, in the footer", text(a.shellView.root).contains("plays now") || text(a.shellView.root).contains("On speaker"))
         assertFalse("nothing says new", text(a.shellView.root).contains(Regex("\\bnew\\b")))
         appliedNow = false; a.showScreen("curves")
         val b2 = ShotKit.tagged(a.shellView.root, "apply") as TextView
@@ -161,7 +161,7 @@ class Ui031Test {
         assertTrue(t, t.contains("Fit this curve") && t.contains("Nothing is fitted until you tap the button") && t.contains("Not fitted yet"))
         assertTrue("no progress panel", ShotKit.find(a.shellView.root) { it.tag == "fit-progress" } == null)
         // the tree and back again: still nothing running
-        tap(a.shellView.root, "back"); tap(a.shellView.root, "node-$id")
+        tap(a.shellView.root, "header-back"); tap(a.shellView.root, "node-$id")
         assertTrue(ShotKit.find(a.shellView.root) { it.tag == "fit-progress" } == null)
         done()
     }
@@ -245,19 +245,19 @@ class Ui031Test {
         val (s, out) = passWorld()
         s.events += SessionEvent(Fake031.at(19, 30, 3), SavedSession.EVENT_APPLY, "fit-1", "applied x: 5 filters", s.chosenFit("curve-1")?.option)
         val a = saved(s, out)
-        a.showScreen("curves"); tap(a.shellView.root, "node-curve-1"); tap(a.shellView.root, "menu")
+        a.showScreen("curves"); tap(a.shellView.root, "node-curve-1"); tap(a.shellView.root, "header-menu")
         val items = ShotKit.findAll(dialogRoot(), { (it.tag as? String)?.startsWith("menu-") == true && !(it.tag as String).endsWith("-label") }).map { it.tag as String }
-        assertEquals("Delete curve is last", "menu-delete-curve", items.last())
+        assertEquals("the red deletes are last: the curve's, then the session's", listOf("menu-delete-curve", "menu-delete-session"), items.takeLast(2))
         tapIn("menu-delete-curve")
         val first = text(dialogRoot())
         assertTrue(first, first.contains("Delete this curve?") && first.contains("This curve is on the speaker now; deleting it does not change the speaker."))
         tapIn("keep"); assertNotNull(a.sessionRecord!!.curve("curve-1"))
-        tap(a.shellView.root, "menu"); tapIn("menu-delete-curve"); tapIn("delete")
+        tap(a.shellView.root, "header-menu"); tapIn("menu-delete-curve"); tapIn("delete")
         assertNull("one confirm for a curve without passes", a.sessionRecord!!.curve("curve-1"))
         assertNull("no On-speaker node until the next Apply", a.sessionRecord!!.appliedNodeId)
         assertFalse(text(a.shellView.root).contains("On speaker"))
         // with passes: the first confirm, then the second naming them
-        tap(a.shellView.root, "node-curve-2"); tap(a.shellView.root, "menu"); tapIn("menu-delete-curve")
+        tap(a.shellView.root, "node-curve-2"); tap(a.shellView.root, "header-menu"); tapIn("menu-delete-curve")
         assertTrue(text(dialogRoot()).contains("This can't be undone. The speaker's EQ is not changed."))
         tapIn("delete")
         val second = text(dialogRoot()).replace('\u00A0', ' ')
@@ -272,19 +272,20 @@ class Ui031Test {
         val (s, out) = passWorld()
         val a = saved(s, out)
         val passes = s.passesOf("curve-2")
-        a.showScreen("curves"); tap(a.shellView.root, "node-${passes[0].id}"); tap(a.shellView.root, "menu")
+        a.showScreen("curves"); tap(a.shellView.root, "node-${passes[0].id}"); tap(a.shellView.root, "header-menu")
         assertFalse("an older pass cannot go on its own", ShotKit.tagged(dialogRoot(), "menu-delete-pass").isClickable)
         assertTrue(text(dialogRoot()).contains("Only the newest pass can be deleted"))
         ShadowDialog.getLatestDialog().dismiss(); settle()
-        a.curvesScreen.showTree(); tap(a.shellView.root, "node-${passes[1].id}"); tap(a.shellView.root, "menu"); tapIn("menu-delete-pass")
+        a.curvesScreen.showTree(); tap(a.shellView.root, "node-${passes[1].id}"); tap(a.shellView.root, "header-menu"); tapIn("menu-delete-pass")
         assertTrue(text(dialogRoot()).contains("Delete this refine pass?")); tapIn("delete")
         assertEquals(listOf(passes[0].id), a.sessionRecord!!.passesOf("curve-2").map { it.id })
         assertEquals("the curve opens after its pass is gone", "curve-2", a.curvesScreen.openNodeId)
-        // Undo history is on the phone by speaker, not by curve: Undo last apply is still offered
+        // Undo history is on the phone by speaker, not by curve: the footer's Undo is still offered after a delete (it is no longer in the menu)
         AppState.snapshots.push(app.roomeq.android.ma.DspSnapshot("up_living", "apply test", 1L, kotlinx.serialization.json.buildJsonObject {}))
         a.showScreen("curves"); assertEquals("curve-2", a.curvesScreen.openNodeId)
-        tap(a.shellView.root, "menu")
-        assertTrue(text(dialogRoot()), text(dialogRoot()).contains("Undo last apply"))
+        tap(a.shellView.root, "header-menu")
+        assertFalse(text(dialogRoot()), text(dialogRoot()).contains("Undo last apply"))
+        ShadowDialog.getLatestDialog().dismiss(); settle()
         done()
     }
 }

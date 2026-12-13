@@ -57,7 +57,7 @@ class SessionScreensTest {
         return a
     }
 
-    /** v0.3.1 part 4: the More menu carries Export, Export to... and a red Delete session that asks first, then removes the saved file and leaves. */
+    /** v0.3.1 part 4: the header's More menu carries Export, Export to... and a red Delete session that asks first, then removes the saved file and leaves. */
     @Test @Config(qualifiers = "w412dp-h915dp-notnight-420dpi") fun menuHasExportAndDeleteSession() {
         val a = saved()
         val sid = a.sessionRecord!!.id
@@ -70,8 +70,8 @@ class SessionScreensTest {
             ShadowDialog.getLatestDialog().dismiss(); settle()
         }
         val firstNode = run { ShotKit.layout(a.shellView.root, a.resources.displayMetrics.widthPixels, a.resources.displayMetrics.heightPixels); ShotKit.find(a.shellView.root) { (it.tag as? String)?.startsWith("node-") == true }!!.tag as String }
-        tap(a, firstNode); tap(a, "menu")
-        assertFalse(text(dialogRoot()), text(dialogRoot()).contains("Export session"))
+        tap(a, firstNode); tap(a, "header-menu")
+        run { val m = text(dialogRoot()); assertTrue(m, m.contains("Compare curves") && m.contains("Export session") && m.contains("Delete session")) }   // one merged ⋯ on a curve's page
         ShadowDialog.getLatestDialog().dismiss(); settle()
         tap(a, "header-menu")
         val labels = text(dialogRoot())
@@ -173,7 +173,7 @@ class SessionScreensTest {
             val firstNode = a.curvesScreen.let { c -> ShotKit.layout(a.shellView.root, a.resources.displayMetrics.widthPixels, a.resources.displayMetrics.heightPixels); ShotKit.find(a.shellView.root) { (it.tag as? String)?.startsWith("node-") == true }!!.tag as String }
             tap(a, firstNode); ShotKit.screen(a, a.shellView, "s-24-saved-curve-detail", tag); ShotKit.full(a, a.shellView, "s-24-saved-curve-detail", tag)
             tap(a, "apply"); sheetShot(a, "s-25-saved-apply", tag); ShadowDialog.getLatestDialog().dismiss(); settle()
-            tap(a, "menu"); sheetShot(a, "s-26-saved-menu", tag); ShadowDialog.getLatestDialog().dismiss(); settle()
+            tap(a, "header-menu"); sheetShot(a, "s-26-saved-menu", tag); ShadowDialog.getLatestDialog().dismiss(); settle()
             tap(a, "header-menu"); sheetShot(a, "s-29-session-menu", tag); ShadowDialog.getLatestDialog().dismiss(); settle()
             tap(a, "refine"); sheetShot(a, "s-27-saved-refine", tag); ShadowDialog.getLatestDialog().dismiss(); settle()
             tap(a, "fit-settings"); sheetShot(a, "s-28-saved-fit-settings", tag); ShadowDialog.getLatestDialog().dismiss(); settle()
@@ -207,7 +207,7 @@ class SessionScreensTest {
         val node = ShotKit.find(a.shellView.root) { (it.tag as? String)?.startsWith("node-") == true }!!.tag as String
         tap(a, node)
         assertEquals(node.removePrefix("node-"), a.curvesScreen.openNodeId)
-        tap(a, "back")
+        tap(a, "header-back")
         assertNull(a.curvesScreen.openNodeId)
         tapBar(a, "results"); tapBar(a, "curves")
         assertNull(a.curvesScreen.openNodeId)
@@ -258,14 +258,14 @@ class SessionScreensTest {
             app.roomeq.android.ma.OtherEqFilter(4, "convolution", "h4", false, "convolution (room correction, DRC-living.wav)")))
         ShotKit.layout(a.shellView.root, a.resources.displayMetrics.widthPixels, a.resources.displayMetrics.heightPixels)
         val node = ShotKit.find(a.shellView.root) { (it.tag as? String)?.startsWith("node-") == true }!!.tag as String
-        tap(a, node); tap(a, "menu")
+        tap(a, node); tap(a, "header-menu")
         assertTrue(text(dialogRoot()), "Re-enable other EQ" in text(dialogRoot()))
         ShadowDialog.getLatestDialog().dismiss(); settle()
         // everything is back on
         a.previewLiveOtherEq(listOf(
             app.roomeq.android.ma.OtherEqFilter(2, "parametric_eq", "h2", true, "parametric EQ with 5 bands"),
             app.roomeq.android.ma.OtherEqFilter(4, "convolution", "h4", true, "convolution (room correction, DRC-living.wav)")))
-        tap(a, "menu")
+        tap(a, "header-menu")
         assertFalse(text(dialogRoot()), "Re-enable other EQ" in text(dialogRoot()))
         ShadowDialog.getLatestDialog().dismiss(); settle()
         done()

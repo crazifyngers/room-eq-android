@@ -95,7 +95,7 @@ import java.util.concurrent.Executor
  *    Ui.run with a throwing job (the real failure path), SessionActivity.askStop / deleteSession / requestVolume / reenableDialog / onBackPressed /
  *    micResultFinished / micResultStopped / micResultFailed, SessionsActivity.askDelete, CompareDialogs.*, MeterCalActivity.askReading,
  *    HomeActivity.showSafetyNotice.
- *  - app, private method called by reflection on the real Activity: SessionActivity.undo / askChain / askResampled / askCompression /
+ *  - app, private method called by reflection on the real Activity: SessionActivity.askChain / askResampled / askCompression /
  *    askMeasureAnyway / restoreCondition / newSessionWithOtherConditions, HomeActivity.undo / askSaveDump,
  *    MeterCalActivity.askClear / save / showStopped / showFailed / showDiscarded / start (with a no-op executor).
  *  - REPLICA (the dialog is built inside a lambda that needs a live Music Assistant, so the same Ui helper is called with the same literals):
@@ -516,9 +516,7 @@ class DialogRolesGalleryTest {
                 ok = "Apply and turn them on", cancel = "Cancel") {} }
         }
         fun seedSnapshot() = AppState.snapshots.push(DspSnapshot("up_living", "apply Harman (raw)", Fake031.at(9, 14), Fake.dsp()))
-        g.step("undo-session", Expect("Undo?", positive = "Undo" to EXPECTED, negative = "Cancel" to CANCEL), replica = { a ->
-            opened { (a as SessionActivity).uiView.confirm("Undo?", "Restore $speaker's DSP setup from before \"apply Harman (raw)\" (saved ${FitText.dateTime(Fake031.at(9, 14))}).", "Undo") {} }
-        }, make = ::session, via = "app: SessionActivity.undo") { a -> seedSnapshot(); opened { call(a, "undo") } }
+        // SessionActivity.undo has no plain 'Undo?' question any more: the Undo button says what it restores, only the changed-speaker question below remains
         g.step("undo-live-changed", Expect("Undo?", positive = "Keep current settings" to EXPECTED, negative = "Undo anyway" to ALTERNATIVE), make = ::session, via = "REPLICA: Ui.confirmOverwrite as in runUndo (LiveChanged)") { a ->
             opened { (a as SessionActivity).uiView.confirmOverwrite("Undo?", "The speaker's DSP changed after this app applied its EQ. Undo will replace those later changes with the settings from before Apply.",
                 ok = "Undo anyway", cancel = "Keep current settings") {} }

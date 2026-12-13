@@ -89,6 +89,9 @@ class Shell(private val a: Activity, val ui: Ui) {
     /** v0.3.1: shows the ‹ back arrow (null hides it). */
     fun onBack(f: (() -> Unit)?) { backButton.visibility = if (f == null) View.GONE else View.VISIBLE; backButton.setOnClickListener { f?.invoke() } }
 
+    /** What a screen reader says for the ‹ button: it goes to the main screen, or one step back inside a session (Back to all curves). */
+    fun backDescription(text: String) { backButton.contentDescription = text }
+
     /** v0.3.1: shows the ⋯ menu button (null hides it). */
     fun onMenu(f: (() -> Unit)?) { menuButton.visibility = if (f == null) View.GONE else View.VISIBLE; menuButton.setOnClickListener { f?.invoke() } }
 
@@ -229,8 +232,8 @@ class RowCard(private val a: Activity, private val pal: Pal) : LinearLayout(a) {
         }, LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         fun btn(t: String, k: String, f: (() -> Unit)?) = TextView(a).apply {
             text = t; this.tag = "$tag-$k"; textSize = 20f; gravity = Gravity.CENTER; setTypeface(typeface, Typeface.BOLD)
-            setTextColor(if (f != null) pal.accent else pal.disabledFg); contentDescription = if (k == "minus") "Less" else "More"
-            background = rounded(if (f != null) pal.card else pal.disabledBg, a.dpF(10), if (f != null) pal.accent else pal.stroke, a.dp(1))
+            setTextColor(if (f != null) pal.accent else pal.text2); contentDescription = if (k == "minus") "Less" else "More"
+            background = rounded(if (f != null) pal.card else pal.disabledBg, a.dpF(10), if (f != null) pal.accent else pal.disabledFg, if (f != null) a.dp(1) else a.dp(1.5))
             isClickable = f != null; isEnabled = f != null; setOnClickListener { f?.invoke() }
         }
         r.addView(btn("\u2212", "minus", minus), LayoutParams(a.dp(48), a.dp(48)))

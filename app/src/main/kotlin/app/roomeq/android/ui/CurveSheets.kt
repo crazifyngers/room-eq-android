@@ -1,5 +1,7 @@
 package app.roomeq.android.ui
 
+import android.app.Activity
+import android.graphics.Typeface
 import android.view.Gravity
 import android.view.View
 import android.widget.Button
@@ -139,7 +141,7 @@ internal fun CurvesScreen.refineSheet(curveId: String): Sheet {
             c.row("Spots to measure", "Measured again with this EQ on", chevron = false, tag = "refine-spots")
         }
         sheet.option("All spots of this session", null, on = !mainOnly, tag = "refine-all") { mainOnly = false; draw() }
-        if (mlp >= 0) sheet.option("Main seat only (${spotNames[mlp].first.replace(" (MLP)", "")})", null, on = mainOnly, tag = "refine-main") { mainOnly = true; draw() }
+        if (mlp >= 0) sheet.option("Main spot only (${spotNames[mlp].first.replace(" (MLP)", "")})", null, on = mainOnly, tag = "refine-main") { mainOnly = true; draw() }
         into(sheet.body) {
             ui.cap("Measured with (same as this session)")
             val f = ui.rowCard()
@@ -171,6 +173,12 @@ internal fun CurvesScreen.applySheet(nodeId: String): Sheet {
     val facts = state.applyFacts(nodeId)
     val st = av?.state
     sheet.text(if (st != null) "What changes on the speaker. Grayed rows stay as they are." else "The speaker could not be read just now${av?.readError?.let { " ($it)" } ?: ""}, so this lists what Apply writes.")
+    // how many spots the curve was fitted from; under 3 a warning, and Apply stays enabled
+    val spots = spotCounts(nodeId)
+    if (spots.isNotEmpty()) {
+        sheet.add(TextView(a).apply { text = fromSpotsLine(spots); tag = "apply-from-spots"; textSize = 12f; setTextColor(pal.text2) }, top = 0)
+        if (spots.any { it < FEW_SPOTS }) sheet.add(Callouts.callout(a, pal, Tone.WARN, FEW_SPOTS_WARNING, plain = true).apply { tag = "apply-few-spots"; setTextIsSelectable(false) }, top = 8)
+    }
     val box = into(sheet.body) { ui.box() }
     box.tag = "apply-diff"
     into(box) {
@@ -242,36 +250,48 @@ private fun kindLabel(k: ApplyChange.Kind, side: Side?): String = when (k) {
     ApplyChange.Kind.OTHER_EQ -> "Other EQ"
 }
 
+/** One tappable row of a ⋯ sheet: [label], an optional grey [sub], red when [color] says so; a disabled row has no tap. Tags: [tag] and "[tag]-label". */
+internal fun menuItem(a: Activity, pal: Pal, sheet: Sheet, label: String, tag: String, sub: String? = null, color: Int = pal.text, enabled: Boolean = true, go: () -> Unit) {
+    sheet.add(LinearLayout(a).apply {
+        orientation = LinearLayout.VERTICAL; this.tag = tag; minimumHeight = a.dp(48); gravity = Gravity.CENTER_VERTICAL; setPadding(a.dp(2), a.dp(4), a.dp(2), a.dp(4))
+        addView(TextView(a).apply { text = label; this.tag = "$tag-label"; textSize = 15f; setTextColor(if (enabled) color else pal.disabledFg) })
+        if (sub != null) addView(TextView(a).apply { text = sub; textSize = 12f; setTextColor(pal.text2) })
+        if (enabled) { isClickable = true; setOnClickListener { sheet.dismiss(); go() } }
+    }, top = 0)
+}
+
+/** A small grey label over a group of items in a ⋯ sheet. */
+internal fun menuGroup(a: Activity, pal: Pal, sheet: Sheet, text: String) {
+    sheet.add(TextView(a).apply { this.text = text; tag = "menu-group"; textSize = 12f; setTypeface(typeface, Typeface.BOLD); setTextColor(pal.text2); setPadding(a.dp(2), 0, 0, 0) }, top = 12)
+}
+
 /**
- * The ⋯ menu of a curve / pass: Compare curves, All filter counts, Undo last apply (only if it can), Re-enable other EQ (only if offered),
- * Save as preset, Rename curve (a curve), and last, in red, Delete curve / Delete this pass (the newest pass only). Export is a session action
- * (the session's ⋯ in the header).
+ * The one ⋯ menu of a curve / pass (the header's): the curve's items (Compare curves, All filter counts, Re-enable other EQ when offered, Save as preset,
+ * Rename curve), then the session's ([sessionItems], null = none), then, in red text and last, Delete curve / Delete this pass and the session's
+ * [sessionDanger] (Delete session). Undo is the footer's button, not an item here. Export is a session item.
  */
-internal fun CurvesScreen.menuSheet(nodeId: String): Sheet {
+internal fun CurvesScreen.menuSheet(nodeId: String, sessionItems: ((Sheet) -> Unit)? = null, sessionDanger: ((Sheet) -> Unit)? = null): Sheet {
     val sheet = ui.sheet().title("More")
     sheet.root.tag = "sheet-menu"
-    fun item(label: String, tag: String, sub: String? = null, color: Int = pal.text, enabled: Boolean = true, go: () -> Unit) {
-        sheet.add(LinearLayout(a).apply {
-            orientation = LinearLayout.VERTICAL; this.tag = tag; minimumHeight = a.dp(48); gravity = Gravity.CENTER_VERTICAL; setPadding(a.dp(2), a.dp(4), a.dp(2), a.dp(4))
-            addView(TextView(a).apply { text = label; this.tag = "$tag-label"; textSize = 15f; setTextColor(if (enabled) color else pal.disabledFg) })
-            if (sub != null) addView(TextView(a).apply { text = sub; textSize = 12f; setTextColor(pal.text2) })
-            if (enabled) { isClickable = true; setOnClickListener { sheet.dismiss(); go() } }
-        }, top = 0)
-    }
+    fun item(label: String, tag: String, sub: String? = null, color: Int = pal.text, enabled: Boolean = true, go: () -> Unit) = menuItem(a, pal, sheet, label, tag, sub, color, enabled, go)
     val isPass = session.pass(nodeId) != null
+    val grouped = sessionItems != null
+    if (grouped) menuGroup(a, pal, sheet, if (isPass) "This pass" else "This curve")
     item("Compare curves", "menu-compare") { showCompare() }
     if (outcomeOf(nodeId)?.first?.searchTable?.isNotEmpty() == true) item("All filter counts", "menu-counts") { lastSheet = countsSheet(nodeId).show() }
-    if (state.canUndo) item("Undo last apply", "menu-undo") { act.undo() }
     if (state.reenableOffered) item("Re-enable other EQ", "menu-reenable") { act.reenableOtherEq() }
     item("Save as preset", "menu-preset") { act.savePreset(nodeId) }
     val c = session.curve(nodeId)
+    if (c != null) item("Rename curve", "menu-rename") { lastSheet = renameSheet(nodeId).show() }
+    if (sessionItems != null) { menuGroup(a, pal, sheet, "Session"); sessionItems(sheet) }
+    // red items last
     if (c != null) {
-        item("Rename curve", "menu-rename") { lastSheet = renameSheet(nodeId).show() }
         if (!c.legacy) item("Delete curve", "menu-delete-curve", color = pal.danger) { lastSheet = deleteCurveSheet(nodeId).show() }
     } else if (isPass) {
         val newest = session.isNewestPass(nodeId)
         item("Delete this pass", "menu-delete-pass", if (newest) null else "Only the newest pass can be deleted (passes build on each other)", color = pal.danger, enabled = newest) { lastSheet = deletePassSheet(nodeId).show() }
     }
+    sessionDanger?.invoke(sheet)
     sheet.secondary("Close").tag = "close"
     return sheet
 }

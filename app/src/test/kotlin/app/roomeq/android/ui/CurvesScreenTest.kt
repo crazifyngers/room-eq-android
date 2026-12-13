@@ -48,6 +48,7 @@ class CurvesScreenTest {
     // ------------------------------------------------------------------------------------------------------------ fixtures
 
     private val hp = HighPass(24, 30.0)
+    private val UNDO_AT = 1_764_001_000_000L
 
     /** The fake session: Flat (curve-1), Harman (curve-2, with one refine pass), B&K (curve-3, not fitted). The pass is on the speaker. */
     private class World(val s: SavedSession, val outcomes: Map<String, FitOutcome>)
@@ -101,7 +102,7 @@ class CurvesScreenTest {
     )
 
     private fun state(w: World, canUndo: Boolean = true, reenable: Boolean = true, fitting: String? = null, fittingNode: String? = null, block: RefineBlock? = null, shown: Map<String, String> = emptyMap(), outcomes: Map<String, FitOutcome> = w.outcomes, facts: ApplyFacts = ApplyFacts("30 Hz 24 dB", "kept", "Parametric EQ (user)", "off", "kept")) = CurvesState(
-        w.s, "Living Room", outcome = { outcomes[it] }, shownOption = { shown[it] }, fitProgressText = fitting, fittingNodeId = fittingNode, canUndo = canUndo, reenableOffered = reenable,
+        w.s, "Living Room", outcome = { outcomes[it] }, shownOption = { shown[it] }, fitProgressText = fitting, fittingNodeId = fittingNode, canUndo = canUndo, undoBeforeMs = if (canUndo) UNDO_AT else null, reenableOffered = reenable,
         otherEqLine = "Other EQ: switched off (1 filter) · limiter kept", highPassNote = "30 Hz high-pass", refineBlock = block,
         applyFacts = { facts },
     )
@@ -194,6 +195,8 @@ class CurvesScreenTest {
         ShotKit.layout(r.shell.root, r.a.resources.displayMetrics.widthPixels, r.a.resources.displayMetrics.heightPixels)
         ShotKit.tagged(r.shell.root, tag).performClick()
     }
+    /** The one ⋯ menu of the open curve (the header's, built by the activity) as this screen alone builds it. */
+    private fun openMenu(r: Rig): Sheet = r.screen.menuSheet(r.screen.openNodeId!!).show().also { r.screen.lastSheet = it }
     private fun clickIn(sheet: Sheet, tag: String) = ShotKit.tagged(sheet.root, tag).performClick()
     private fun tags(v: View, pred: (String) -> Boolean) = ShotKit.findAll(v, { (it.tag as? String)?.let(pred) == true }).map { it.tag as String }
     private fun texts(v: View) = ShotKit.findAll(v, { it is TextView }).map { (it as TextView).text.toString() }
@@ -245,20 +248,21 @@ class CurvesScreenTest {
         val t = texts(r.shell.root)
         assertTrue(t.toString(), t.contains("Raw sweeps")); assertTrue(t.any { it.endsWith("shared by every curve below") && !it.contains("spot") })
         assertTrue(t.any { it.startsWith("Fit: ") && it.contains(" filter") && it.contains("dB") })
-        assertTrue(t.contains("Not fitted yet · set up the fit")); assertTrue(t.contains("On speaker"))
+        assertTrue(t.contains("Not fitted yet · set up the fit"))
+        assertFalse("no On speaker pill in the tree", t.contains("On speaker")); assertTrue("the tree row still says what is on the speaker: $t", t.any { (it.contains("Applied ") || it.contains("On speaker: ")) && it.contains(" filter") })
         assertTrue(t.contains("└ Refine pass 1")); assertTrue(t.any { it.startsWith("with this EQ on · ") })
         assertTrue(t.contains("Compare curves")); assertTrue(t.contains("+ Add a curve"))
-        // row -> node -> back chip -> tree
+        // row -> node -> tree (the way back is the header's ‹, wired by the activity: SessionActivity tests)
         click(r, "node-curve-2"); assertEquals("curve-2", r.screen.openNodeId); assertEquals("node:curve-2", r.log.last())
-        assertTrue(texts(r.shell.root).contains("Harman"))
+        assertEquals("Harman", r.screen.nodeName("curve-2")); assertTrue("the name is in the header now", tags(r.shell.root) { it == "node-name" || it == "back" || it == "menu" }.isEmpty())
         assertTrue(texts(r.shell.root).contains("Other EQ: switched off (1 filter) · limiter kept"))
         assertTrue(texts(r.shell.root).any { it.replace('\u00A0', ' ').startsWith("Gray dashed: measured · blue: predicted with this EQ and the 30 Hz high-pass") })
         assertTrue(texts(r.shell.root).map { it.replace('\u00A0', ' ') }.any { Regex("\\d+ filters? · boost up to 3 dB per filter · combined never above 0 dB · listed low to high").matches(it) })
         assertTrue(texts(r.shell.root).contains("Apply to Living Room"))
-        click(r, "back"); assertNull(r.screen.openNodeId); assertEquals("node:null", r.log.last())
+        r.screen.showTree(); assertNull(r.screen.openNodeId); assertEquals("node:null", r.log.last())
         // pass node: named under its curve, footer names the curve
-        click(r, "node-curve-2-pass-1"); assertTrue(texts(r.shell.root).contains("Harman · refine pass 1")); assertTrue(texts(r.shell.root).contains("Apply to Living Room"))
-        click(r, "back")
+        click(r, "node-curve-2-pass-1"); assertEquals("Harman · refine pass 1", r.screen.nodeName("curve-2-pass-1")); assertTrue(texts(r.shell.root).contains("Apply to Living Room"))
+        r.screen.showTree()
         // seg buttons
         click(r, "node-curve-2")
         click(r, "seg-0"); assertEquals("choose:curve-2:accurate", r.log.last())
@@ -275,21 +279,21 @@ class CurvesScreenTest {
         click(r, "refine"); assertTrue(r.screen.lastSheet!!.isShowing); assertEquals("opening the refine sheet starts nothing", n0, r.log.size)
         clickIn(r.screen.lastSheet!!, "refine-new-filters-plus"); clickIn(r.screen.lastSheet!!, "refine-main")
         clickIn(r.screen.lastSheet!!, "start-refine"); assertEquals("refine:curve-2:1:true", r.log.last())
-        click(r, "menu"); var sh = r.screen.lastSheet!!; assertTrue(sh.isShowing)
-        assertEquals(setOf("menu-compare", "menu-counts", "menu-undo", "menu-reenable", "menu-preset", "menu-rename", "menu-delete-curve"), tags(sh.root) { it.startsWith("menu-") && !it.endsWith("-label") }.toSet())
-        clickIn(sh, "menu-undo"); assertEquals("undo", r.log.last())
-        click(r, "menu"); clickIn(r.screen.lastSheet!!, "menu-reenable"); assertEquals("reenable", r.log.last())
-        click(r, "menu"); clickIn(r.screen.lastSheet!!, "menu-preset"); assertEquals("preset:curve-2", r.log.last())
-        // the delete item is the last one and red; Export is a session action now (the header's menu)
+        var sh = openMenu(r); assertTrue(sh.isShowing)
+        assertEquals(setOf("menu-compare", "menu-counts", "menu-reenable", "menu-preset", "menu-rename", "menu-delete-curve"), tags(sh.root) { it.startsWith("menu-") && !it.endsWith("-label") && it != "menu-group" }.toSet())
+        assertFalse("Undo is the footer's button", texts(sh.root).any { it.contains("Undo") })
+        clickIn(sh, "menu-reenable"); assertEquals("reenable", r.log.last())
+        clickIn(openMenu(r), "menu-preset"); assertEquals("preset:curve-2", r.log.last())
+        // the delete item is the last one and red; Export is a session item (added by the activity: SessionActivity tests)
         run {
-            click(r, "menu"); val m = r.screen.lastSheet!!
+            val m = openMenu(r)
             val items = tags(m.root) { it.startsWith("menu-") && !it.endsWith("-label") }
             assertEquals("menu-delete-curve", items.last())
             assertEquals(Pal.of(r.a).danger, (ShotKit.tagged(m.root, "menu-delete-curve-label") as TextView).currentTextColor)
             m.dismiss()
         }
-        click(r, "menu"); clickIn(r.screen.lastSheet!!, "menu-compare"); assertTrue(r.screen.lastSheet!!.root.tag == "sheet-compare"); r.screen.lastSheet!!.dismiss()
-        click(r, "menu"); clickIn(r.screen.lastSheet!!, "menu-counts"); assertTrue(r.screen.lastSheet!!.root.tag == "sheet-counts")
+        clickIn(openMenu(r), "menu-compare"); assertTrue(r.screen.lastSheet!!.root.tag == "sheet-compare"); r.screen.lastSheet!!.dismiss()
+        clickIn(openMenu(r), "menu-counts"); assertTrue(r.screen.lastSheet!!.root.tag == "sheet-counts")
         run { // a row of the counts table picks that many filters
             val table = ShotKit.tagged(r.screen.lastSheet!!.root, "counts-table")
             val rows = ShotKit.findAll(table, { it.isClickable })
@@ -304,7 +308,7 @@ class CurvesScreenTest {
         assertTrue(texts(sh.root).any { it.startsWith("The speaker could not be read just now") })
         clickIn(sh, "apply-confirm"); assertTrue(r.log.last(), r.log.last().startsWith("apply:curve-2:"))
         val before = r.log.size; click(r, "apply"); clickIn(r.screen.lastSheet!!, "apply-cancel"); assertEquals(before, r.log.size)   // Cancel calls nothing
-        // menu hides Re-enable / Undo when not offered
+        // menu hides Re-enable when not offered
         val r2 = rig(); r2.screen.bind(state(w, canUndo = false, reenable = false), actions(r2.log)); r2.screen.openNode("curve-2")
         val m = r2.screen.menuSheet("curve-2")
         assertEquals(setOf("menu-compare", "menu-counts", "menu-preset", "menu-rename", "menu-delete-curve"), tags(m.root) { it.startsWith("menu-") && !it.endsWith("-label") }.toSet())

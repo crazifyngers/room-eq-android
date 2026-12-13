@@ -64,6 +64,23 @@ class WidgetsTest {
         }
     }
 
+    @Test fun `a disabled button has an outline of at least 3 to 1 against the card and a label of at least 4_5 to 1 on its fill`() {
+        for (q in listOf(Pal(false), Pal(true))) {
+            assertTrue("outline dark=${q.dark}: ${ratio(q.disabledFg, q.card)}", ratio(q.disabledFg, q.card) >= 3.0)   // WCAG 1.4.11: the control's edge
+            assertTrue("label dark=${q.dark}: ${ratio(q.text2, q.disabledBg)}", ratio(q.text2, q.disabledBg) >= 4.5)   // WCAG 1.4.3: its text
+            assertTrue("the label is grey, not the accent", q.text2 != q.accent)
+        }
+    }
+
+    @Test @org.robolectric.annotation.Config(qualifiers = "notnight") fun `Buttons draw the disabled outline and label from the palette`() {
+        val a = org.robolectric.Robolectric.buildActivity(android.app.Activity::class.java).setup().get()
+        val pal = Pal.of(a)
+        val b = android.widget.Button(a).also { Buttons.style(it, pal, true); it.isEnabled = false }
+        assertEquals(pal.text2, b.currentTextColor)
+        b.isEnabled = true
+        assertEquals(pal.onAccent, b.currentTextColor)
+    }
+
     @Test fun `table text glues numbers to units and header units to their names`() {
         assertEquals("Peak\u00A0left after EQ\u00A0(dB)".replace("Peak\u00A0left", "Peak left"), Fmt.glue("Peak left after EQ (dB)"))
         assertEquals("peaks within 1.0\u00A0dB", Fmt.glue("peaks within 1.0 dB"))

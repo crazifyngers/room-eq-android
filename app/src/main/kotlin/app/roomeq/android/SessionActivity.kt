@@ -106,6 +106,8 @@ import app.roomeq.android.ui.MeasureInstruction
 import app.roomeq.android.ui.MeasureScreen
 import app.roomeq.android.ui.MeasureState
 import app.roomeq.android.ui.SpotCard
+import app.roomeq.android.ui.menuItem
+import app.roomeq.android.ui.menuSheet
 import app.roomeq.android.ui.RefineBlock
 import app.roomeq.android.ui.RestoreAction
 import app.roomeq.android.ui.ResultsActions
@@ -303,7 +305,7 @@ class SessionActivity : Activity() {
         // the adoption tick box and its note sit under the high-pass they are about (the first two views of the other-EQ view)
         for (i in 0 until 2) oeqHolder.getChildAt(0)?.let { v -> oeqHolder.removeView(v); hpHolder.addView(v, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(8) }) }
 
-        shell.onBack { leaveToHome() }
+        shell.onBack { headerBack() }
         shell.onMenu { sessionMenu() }
         shell.show()
         ui.status("")
@@ -383,8 +385,21 @@ class SessionActivity : Activity() {
         )
     }
 
+    /** The curve open on the Curves screen (the header then shows it), or null. */
+    private fun openCurveNode(): String? = if (screen == "curves") curves.openNodeId?.takeIf { session?.node(it) != null } else null
+
+    /** The header's ‹: from an open curve one step back to the tree of curves, from anywhere else back to the main screen. */
+    private fun headerBack() { if (openCurveNode() != null) curves.showTree() else leaveToHome() }
+
     private fun refreshHeader() {
         val s = session
+        val open = openCurveNode()
+        shell.backDescription(if (open != null) "Back to all curves" else "Back to the main screen")
+        if (open != null) {
+            // the curve's name as the title, "<speaker> · session <time>" under it (no pill)
+            shell.header(curves.nodeName(open), null, "${speaker.ifEmpty { "Session" }} · session ${FitText.timeShort(s?.createdAtMs ?: openedAtMs)}")
+            return
+        }
         val title = speaker.ifEmpty { "Session" }
         val pill = "Session ${dateFmt.format(Date(s?.createdAtMs ?: openedAtMs))}"
         val vol = if (s != null && !conditionsEditable() && s.volumeText != "?") DisplayFmt.volume(s.volumeText) else volumeNow?.let { DisplayFmt.volume(Math.round(it).toString()) } ?: DisplayFmt.volume(volume)
@@ -1529,12 +1544,13 @@ class SessionActivity : Activity() {
         }
         ensureOutcomes()
         val run = fitRun
+        val undoSnap = AppState.snapshots.last(playerId)
         curves.bind(CurvesState(
             session = s, speaker = speaker,
             outcome = { id -> s.chosenFit(id)?.let { outcomes[it.id] } },
             shownOption = { id -> shownOpt[id] },
             fitProgressText = run?.text(), fittingNodeId = fittingNode, busy = ui.busy || previewBusy,
-            canUndo = AppState.snapshots.last(playerId) != null, reenableOffered = remainingOff().isNotEmpty(),
+            canUndo = undoSnap != null, undoBeforeMs = undoSnap?.takenAtMillis, reenableOffered = remainingOff().isNotEmpty(),
             otherEqLine = otherEqLine(), highPassNote = s.settings.highPass?.let { "${OtherEqTextHp(it)} high-pass" },
             applyFacts = { id -> applyFacts(id) }, refineBlock = refineBlock, live = !fromSaved,
             outcomeRight = { id -> s.chosenFit(id)?.takeIf { it.right != null }?.let { outcomes[it.id + RIGHT] } },
@@ -1814,31 +1830,34 @@ class SessionActivity : Activity() {
 
     private fun undo() {
         val snap = AppState.snapshots.last(playerId) ?: run { ui.toast("Nothing to undo."); return }
-        ui.confirm("Undo?", "Restore $speaker's DSP setup from before \"${snap.label}\" (saved ${FitText.dateTime(snap.takenAtMillis)}).", "Undo") { runUndo(snap, force = false) }
+        runUndo(snap, force = false)   // the button says what it restores; the only confirm is "the speaker changed since" (in runUndo)
     }
 
     private fun runUndo(snap: app.roomeq.android.ma.DspSnapshot, force: Boolean) {
-        ui.run("Undoing", { AppState.dspService().undoChecked(playerId, force) }, retry = { runUndo(snap, force) }) { res ->
-            when (res) {
-                is app.roomeq.android.ma.UndoResult.LiveChanged -> {
-                    log.add("undo ${snap.label}: not done, the speaker's DSP changed after the apply (${res.description})")
-                    ui.confirmOverwrite("Undo?", "The speaker's DSP changed after this app applied its EQ. Undo will replace those later changes with the settings from before Apply.",
-                        ok = "Undo anyway", cancel = "Keep current settings") { runUndo(snap, force = true) }
-                }
-                is app.roomeq.android.ma.UndoResult.NothingToUndo -> {
-                    ui.status("Nothing was restored: no undo entry was left for $speaker.", Tone.WARN)
-                    log.add("undo ${snap.label}: no undo entry was left")
-                    render()
-                }
-                is app.roomeq.android.ma.UndoResult.Restored -> {
-                    ui.status("Restored the setup from before \"${snap.label}\".", Tone.OK)
-                    log.add("undo ${snap.label}" + if (force) " (after later changes in Music Assistant, confirmed)" else "")
-                    recorder?.event(SavedSession.EVENT_UNDO, null, "undo of \"${snap.label}\"")
-                    if (snap.label.startsWith("apply")) applied = false
-                    readLiveDsp(force = true)
-                    if (snap.label.startsWith("disable ours")) prep = prep?.let { PrepareResult(it.kind, false, it.reenabledOurs, it.dspDuring, it.stoppedPlayback) }
-                    render()
-                }
+        ui.run("Undoing", { AppState.dspService().undoChecked(playerId, force) }, retry = { runUndo(snap, force) }) { res -> undoResult(snap, res, force) }
+    }
+
+    /** What an undo came back with: done, nothing to undo, or (the one question) the speaker's DSP changed after this app wrote it. */
+    internal fun undoResult(snap: app.roomeq.android.ma.DspSnapshot, res: app.roomeq.android.ma.UndoResult, force: Boolean) {
+        when (res) {
+            is app.roomeq.android.ma.UndoResult.LiveChanged -> {
+                log.add("undo ${snap.label}: not done, the speaker's DSP changed after the apply (${res.description})")
+                ui.confirmOverwrite("Undo?", "The speaker's DSP changed after this app applied its EQ. Undo will replace those later changes with the settings from before Apply.",
+                    ok = "Undo anyway", cancel = "Keep current settings") { runUndo(snap, force = true) }
+            }
+            is app.roomeq.android.ma.UndoResult.NothingToUndo -> {
+                ui.status("Nothing was restored: no undo entry was left for $speaker.", Tone.WARN)
+                log.add("undo ${snap.label}: no undo entry was left")
+                render()
+            }
+            is app.roomeq.android.ma.UndoResult.Restored -> {
+                ui.status("Restored the setup from before \"${snap.label}\".", Tone.OK)
+                log.add("undo ${snap.label}" + if (force) " (after later changes in Music Assistant, confirmed)" else "")
+                recorder?.event(SavedSession.EVENT_UNDO, null, "undo of \"${snap.label}\"")
+                if (snap.label.startsWith("apply")) applied = false
+                readLiveDsp(force = true)
+                if (snap.label.startsWith("disable ours")) prep = prep?.let { PrepareResult(it.kind, false, it.reenabledOurs, it.dspDuring, it.stoppedPlayback) }
+                render()
             }
         }
     }
@@ -2092,24 +2111,32 @@ class SessionActivity : Activity() {
         curves.openNode(curveId); render()
     }
 
-    /** The session's ⋯ menu (header): Export session (Downloads/RoomEQ), Export to…, and a red Delete session. */
+    /**
+     * The header's ⋯ menu. On the tree (and every other screen) it is the session's: Export session (Downloads/RoomEQ), Export to…, Compare presets and a red
+     * Delete session. While a curve is open it is ONE sheet: the curve's items, then these session items, then the red deletes last.
+     */
     internal fun sessionMenu(): Sheet {
+        val open = openCurveNode()
+        if (open != null) {
+            val sh = curves.menuSheet(open, sessionItems = { addSessionItems(it) }, sessionDanger = { addSessionDelete(it) }).show()
+            curves.lastSheet = sh
+            return sh
+        }
         val sh = ui.sheet().title("Session")
         sh.root.tag = "sheet-session-menu"
-        fun item(label: String, sub: String?, tag: String, color: Int = ui.pal.text, go: () -> Unit) {
-            sh.add(LinearLayout(this).apply {
-                orientation = LinearLayout.VERTICAL; this.tag = tag; minimumHeight = dp(48); gravity = android.view.Gravity.CENTER_VERTICAL; setPadding(dp(2), dp(4), dp(2), dp(4))
-                addView(TextView(context).apply { text = label; textSize = 15f; setTextColor(color) })
-                if (sub != null) addView(TextView(context).apply { text = sub; textSize = 12f; setTextColor(ui.pal.text2) })
-                isClickable = true; setOnClickListener { sh.dismiss(); go() }
-            }, top = 0)
-        }
-        item("Export session", "Saves to Downloads/RoomEQ on this phone", "menu-export") { export() }
-        item("Export to\u2026", "Choose another place", "menu-export-to") { exportTo() }
-        item("Compare presets", "Level-match the presets, compare them A/B or blind", "menu-compare") { openCompare() }
-        item("Delete session", "Removes it from this phone. The speaker's EQ is not changed.", "menu-delete-session", ui.pal.danger) { deleteSession() }
+        addSessionItems(sh); addSessionDelete(sh)
         sh.secondary("Close").tag = "close"
         return sh.show()
+    }
+
+    private fun addSessionItems(sh: Sheet) {
+        menuItem(this, ui.pal, sh, "Export session", "menu-export", "Saves to Downloads/RoomEQ on this phone") { export() }
+        menuItem(this, ui.pal, sh, "Export to\u2026", "menu-export-to", "Choose another place") { exportTo() }
+        menuItem(this, ui.pal, sh, "Compare presets", "menu-compare-presets", "Level-match the presets, compare them A/B or blind") { openCompare() }
+    }
+
+    private fun addSessionDelete(sh: Sheet) {
+        menuItem(this, ui.pal, sh, "Delete session", "menu-delete-session", "Removes it from this phone. The speaker's EQ is not changed.", ui.pal.danger) { deleteSession() }
     }
 
     /** v0.4: the Compare screen of this speaker (the mic is closed here first: the Compare screen opens its own). */
