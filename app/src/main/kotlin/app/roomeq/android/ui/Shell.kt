@@ -298,12 +298,22 @@ class RowCard(private val a: Activity, private val pal: Pal) : LinearLayout(a) {
     }
 }
 
-/** Single-select chips ("All spots", "Spot 1" ...), one line that scrolls sideways if it must. */
+/** The colour dot ahead of a chip's label: the colour its series has on the chart below (16 dp across; the label stays, the colour is never the only cue). */
+class ChipSwatch(val swatchColor: Int, sizePx: Int, ringColor: Int, ringPx: Int) : android.graphics.drawable.GradientDrawable() {
+    init { shape = OVAL; setColor(swatchColor); setStroke(ringPx, ringColor); setSize(sizePx, sizePx); setBounds(0, 0, sizePx, sizePx) }
+}
+
+/**
+ * Single-select chips ("All spots", "Spot 1" ...), one line that scrolls sideways if it must.
+ * [swatches] (same length as the labels, null = none for that chip) puts a colour dot ahead of a label; pass it only when the chart below is coloured by what the chips pick.
+ */
 class Chips(private val a: Activity, private val pal: Pal) : HorizontalScrollView(a) {
     private val line = LinearLayout(a).apply { orientation = LinearLayout.HORIZONTAL }
     init { isHorizontalScrollBarEnabled = false; addView(line) }
 
-    fun set(labels: List<String>, selected: Int, prefix: String = "chip", onSelect: (Int) -> Unit) {
+    companion object { const val SWATCH_DP = 16 }
+
+    fun set(labels: List<String>, selected: Int, prefix: String = "chip", swatches: List<Int?>? = null, onSelect: (Int) -> Unit) {
         line.removeAllViews()
         labels.forEachIndexed { i, l ->
             val on = i == selected
@@ -312,6 +322,10 @@ class Chips(private val a: Activity, private val pal: Pal) : HorizontalScrollVie
                 setTextColor(if (on) pal.accent else pal.text2); if (on) setTypeface(typeface, Typeface.BOLD)
                 background = rounded(if (on) pal.selBg else Color.TRANSPARENT, a.dpF(18), if (on) pal.selBg else pal.stroke, a.dp(1))
                 setPadding(a.dp(12), a.dp(6), a.dp(12), a.dp(6)); isClickable = true; setOnClickListener { onSelect(i) }
+                swatches?.getOrNull(i)?.let { c ->
+                    setCompoundDrawablesRelative(ChipSwatch(c, a.dp(SWATCH_DP), pal.text2, a.dp(1)), null, null, null)
+                    compoundDrawablePadding = a.dp(8)
+                }
             }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginEnd = a.dp(6) })
         }
     }

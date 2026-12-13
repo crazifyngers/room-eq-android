@@ -157,7 +157,9 @@ class ResultsScreen(private val a: Activity, private val ui: Ui) {
         val attn = attention()
         if (attn.isNotEmpty()) attentionBlock(attn)
         ui.tabs().also { if (attn.isNotEmpty()) (it.layoutParams as ViewGroup.MarginLayoutParams).topMargin = a.dp(12) }.set(tabNames, tab) { tab = it; draw() }
-        if (s.sideChips) ui.chips().set(listOf("Left", "Right", "Both"), s.sideSel, prefix = "side") { act.onSide?.invoke(it) }
+        // the side swatches only where the chart is coloured by side (Both on the Response tab); Left and Right colour the chart by spot
+        if (s.sideChips) ui.chips().set(listOf("Left", "Right", "Both"), s.sideSel, prefix = "side",
+            swatches = if (s.sideSel == 2 && tab == 0) listOf(pal.left, pal.right, null) else null) { act.onSide?.invoke(it) }
         if (s.topNotes.isNotEmpty() && (tab == 0 || tab == 1)) { val c = ui.rowCard(); s.topNotes.forEachIndexed { k, (t, title, line) -> c.finding(t, title, line, tag = "top-note-$k") } }
         if (s.sideChips && s.sideSel == 2) {
             if (tab == 0) {
@@ -166,7 +168,9 @@ class ResultsScreen(private val a: Activity, private val ui: Ui) {
             } else ui.caption("Choose Left or Right to see that side's ${tabNames[tab].lowercase()}.")
             return
         }
-        if (tab != 3 && n > 0) ui.chips().set(listOf("All spots") + (0 until n).map { label(it) }, spot) { spot = it; draw() }
+        // the spot swatches only where the chart is coloured by spot (Response); Distortion is coloured by harmonic, so a spot colour there would mislead
+        if (tab != 3 && n > 0) ui.chips().set(listOf("All spots") + (0 until n).map { label(it) }, spot,
+            swatches = if (tab == 0) listOf<Int?>(null) + (0 until n).map { pal.spot(it) } else null) { spot = it; draw() }
         if (n == 0 && tab != 3) { ui.caption("No spots yet. Measure the first spot on the Measure screen."); return }
         when (tab) { 0 -> response(); 1 -> quality(); 2 -> distortion(); else -> compression() }
     }
