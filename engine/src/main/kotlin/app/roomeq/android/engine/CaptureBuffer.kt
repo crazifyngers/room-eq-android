@@ -91,6 +91,16 @@ class CaptureHealth(
         return "$gapCount capture gap${if (gapCount == 1) "" else "s"}: ${parts.joinToString("; ")} ($samplesGot samples got, $samplesExpected expected)"
     }
 
+    /** The numbers of this check as a typed set, for the plain-words error. */
+    fun facts(sampleRate: Int): CaptureGapFacts = CaptureGapFacts(
+        lostSamples = gaps.sumOf { it.second }, gapCount = gaps.size,
+        firstGapAtSec = gaps.singleOrNull()?.let { it.first.toDouble() / sampleRate }, readErrors = readErrors,
+        samplesGot = samplesGot, samplesExpected = samplesExpected,
+    )
+
+    /** The exception for a failed check: [text] for the log, [facts] for the screen. */
+    fun toException(sampleRate: Int): CaptureGapException = CaptureGapException(text(sampleRate), facts(sampleRate))
+
     companion object {
         const val WINDOW_SEC = 1.0
         const val STEP_MIN_MS = 5.0

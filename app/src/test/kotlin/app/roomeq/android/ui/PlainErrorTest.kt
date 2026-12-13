@@ -4,6 +4,7 @@ import app.roomeq.android.core.fit.FitCancelled
 import app.roomeq.android.engine.ApplyRefused
 import app.roomeq.android.engine.CaptureDisturbedException
 import app.roomeq.android.engine.CaptureGapException
+import app.roomeq.android.engine.CaptureGapFacts
 import app.roomeq.android.engine.CaptureRateTooLowException
 import app.roomeq.android.engine.ComparisonInterruptedException
 import app.roomeq.android.engine.ConditionCheck
@@ -64,12 +65,15 @@ class PlainErrorTest {
 
     private class WeirdThing(msg: String) : RuntimeException(msg)
 
+    /** The numbers behind "1 capture gap: about 1824 samples lost at 3.2 s (402176 samples got, 404000 expected)". */
+    private val GAP_1824 = CaptureGapFacts(lostSamples = 1824, gapCount = 1, firstGapAtSec = 3.2, readErrors = 0, samplesGot = 402176, samplesExpected = 404000)
+
     private fun streamResult(verdict: StreamVerdict) =
         StreamCheckResult("https://phone/x.wav", verdict, listOf("normalization is on"), listOf("Turn normalization off."), emptyList(), emptyList(), emptyList(), JsonObject(emptyMap()), null)
 
     /** Every exception class the catalogue lists, with a message of the shape the engine really builds. */
     private fun catalogue(): List<Throwable> = listOf(
-        VolumeNotAppliedException("Living Room did not take 30${nb}%: Music Assistant now reports 25${nb}%. Check it in Music Assistant.", 25.0),
+        VolumeNotAppliedException("Living Room did not take 30${nb}%: Music Assistant now reports 25${nb}%. Check it in Music Assistant.", 25.0, "Living Room", 30),
         PreflightBlockedException("Living Room is muted in Music Assistant. Unmute it, then check again."),
         SessionVolumeChangedException("The volume changed from 30${nb}% to 25${nb}% since you confirmed it. Set it back to 30${nb}% and try again, or start a new session."),
         SessionHighPassChangedException("The speaker's high-pass is now 80 Hz 12 dB/octave, not 60 Hz 24 dB/octave."),
@@ -90,7 +94,7 @@ class PlainErrorTest {
         LevelMatchMicException("No microphone was picked for the level match. Pick one, then run the level match again. Nothing was played."),
         CaptureRateTooLowException(48000, 44100, 24000.0),
         NoSignalException("The microphone stopped delivering audio."),
-        CaptureGapException("1 capture gap: about 1824 samples lost at 3.2${nb}s (402176 samples got, 404000 expected)"),
+        CaptureGapException("1 capture gap: about 1824 samples lost at 3.2${nb}s (402176 samples got, 404000 expected)", GAP_1824),
         CaptureDisturbedException("the volume of Living Room changed from 30${nb}% to 25${nb}% (during the sweep)"),
         LevelMatchVolumeMovedException("Living Room was muted during the level match."),
         LevelMatchSetException("Two presets hold the same chain. Nothing was played or saved."),
@@ -153,10 +157,22 @@ class PlainErrorTest {
     }
 
     @Test fun `VolumeNotAppliedException reads as words and keeps the engine text in the details`() {
-        val e = VolumeNotAppliedException("Living Room did not take 30${nb}%: Music Assistant now reports 25${nb}%. Check it in Music Assistant.", 25.0)
+        val e = VolumeNotAppliedException("Living Room did not take 30${nb}%: Music Assistant now reports 25${nb}%. Check it in Music Assistant.", 25.0, "Living Room", 30)
         val s = PlainError.say(e)
         assertEquals("Living Room did not change to 30${nb}%. Music Assistant still reports 25${nb}%. Set the volume in Music Assistant, then try again.", s.plain)
         assertEquals("VolumeNotAppliedException: Living Room did not take 30${nb}%: Music Assistant now reports 25${nb}%. Check it in Music Assistant.", s.details)
+        // nothing reported
+        assertEquals("Living Room did not change to 30${nb}%, and Music Assistant does not report its volume. Set the volume in Music Assistant, then try again.",
+            PlainError.say(VolumeNotAppliedException("x", null, "Living Room", 30)).plain)
+        // no fields (a hand-made exception): the generic volume sentence
+        assertEquals("The speaker did not take the volume that was asked for. Set it in Music Assistant, then try again.", PlainError.say(VolumeNotAppliedException("x", 25.0)).plain)
+    }
+
+    @Test fun `rewording the engine message of a volume or capture-gap exception does not change the plain text`() {
+        val v = { msg: String -> PlainError.say(VolumeNotAppliedException(msg, 25.0, "Living Room", 30)).plain }
+        assertEquals(v("Living Room did not take 30${nb}%: Music Assistant now reports 25${nb}%. Check it in Music Assistant."), v("something else entirely, reworded"))
+        val g = { msg: String -> PlainError.say(CaptureGapException(msg, GAP_1824)).plain }
+        assertEquals(g("1 capture gap: about 1824 samples lost at 3.2${nb}s (402176 samples got, 404000 expected)"), g("the microphone dropped some audio"))
     }
 
     @Test fun `IllegalStateException could not open the mic reads as words`() {
@@ -167,40 +183,48 @@ class PlainErrorTest {
         assertEquals(s.plain, PlainError.say(IllegalStateException("The microphone could not be opened.")).plain)
     }
 
-    @Test fun `the dropped-samples text reads as words with the share of the recording, raw text under details`() {
-        val raw = "Discarding this capture: 1 capture gap: about 1824 samples lost at 3.2${nb}s (402176 samples got, 404000 expected)"
-        val s = PlainError.sayText(raw)
+    @Test fun `a capture gap reads as words with the share of the recording, raw text under details`() {
+        val raw = "1 capture gap: about 1824 samples lost at 3.2${nb}s (402176 samples got, 404000 expected)"
+        val s = PlainError.say(CaptureGapException(raw, GAP_1824))
         assertEquals(
-            "That recording was thrown away and measured again. The phone dropped about 1824 samples of the recording (about 0.45${nb}% of it), around 3.2${nb}s in. " +
+            "The phone dropped about 1824 samples of the recording (about 0.45${nb}% of it), around 3.2${nb}s in. " +
                 "Keep this app on screen while it measures and close other apps, then try again.",
             s.plain,
         )
-        assertEquals(raw, s.details)
+        assertEquals("CaptureGapException: $raw", s.details)
         assertFalse(s.plain.contains("402176"))
         assertFalse(s.plain.contains("expected"))
     }
 
-    @Test fun `the dropped-samples text without the totals leaves the percent out, and several gaps are summed`() {
-        val one = PlainError.sayText("1 capture gap: about 4096 samples lost at 3.2${nb}s")
+    @Test fun `a capture gap without the totals leaves the percent out, several gaps are summed, read errors are said`() {
+        val one = PlainError.say(CaptureGapException("x", CaptureGapFacts(4096, 1, 3.2, 0, null, null)))
         assertTrue(one.plain.startsWith("The phone dropped about 4096 samples of the recording, around 3.2${nb}s in."), one.plain)
         assertFalse(one.plain.contains("%"))
-        val two = PlainError.sayText("2 capture gaps: about 1000 samples lost at 1.0${nb}s; about 500 samples lost at 4.0${nb}s (98500 samples got, 100000 expected)")
+        val two = PlainError.say(CaptureGapException("x", CaptureGapFacts(1500, 2, null, 0, 98500, 100000)))
         assertTrue(two.plain.startsWith("The phone dropped about 1500 samples of the recording (about 1.5${nb}% of it), in 2 places."), two.plain)
-        val re = PlainError.sayText("1 read error from the microphone (read error -3) (1000 samples got, 1000 expected)")
+        val re = PlainError.say(CaptureGapException("x", CaptureGapFacts(0, 0, null, 1, 1000, 1000)))
         assertTrue(re.plain.startsWith("The microphone failed to hand over data once"), re.plain)
+        val both = PlainError.say(CaptureGapException("x", CaptureGapFacts(1000, 1, 1.0, 2, null, null)))
+        assertTrue(both.plain.contains("The microphone also failed to hand over data 2 times."), both.plain)
     }
 
-    @Test fun `a CaptureGapException carries the same plain words`() {
-        val e = CaptureGapException("1 capture gap: about 1824 samples lost at 3.2${nb}s (402176 samples got, 404000 expected). The microphone lost samples on two tries in a row: keep the app on screen while it measures, close other apps, and try again.")
-        val s = PlainError.say(e)
-        assertTrue(s.plain.startsWith("The phone dropped about 1824 samples of the recording (about 0.45${nb}% of it)"), s.plain)
-        assertTrue(s.details!!.contains("402176 samples got, 404000 expected"))
-        val ppm = PlainError.say(CaptureGapException("the timing references measured a clock offset of +900${nb}ppm, more than 500${nb}ppm: samples were probably lost"))
+    @Test fun `a capture gap with no numbers, and a clock offset, get their own plain sentences`() {
+        assertTrue(PlainError.say(CaptureGapException("x")).plain.startsWith("The recording lost part of the sound."))
+        val ppm = PlainError.say(CaptureGapException("the timing references measured a clock offset of +900${nb}ppm, more than 500${nb}ppm: samples were probably lost", CaptureGapFacts.CLOCK_OFFSET))
         assertTrue(ppm.plain.startsWith("The timing of the recording drifted"), ppm.plain)
     }
 
-    @Test fun `a clean capture check and an already plain note come through`() {
-        assertEquals("The phone recorded every sample of the sound.", PlainError.sayText("no samples lost (480000 got, 480000 expected)").plain)
+    @Test fun `CaptureHealth builds the exception with its numbers`() {
+        val h = app.roomeq.android.engine.CaptureHealth(402176, 404000, listOf(153600L to 1824L), 0.0)
+        val e = h.toException(48000)
+        val f = e.facts!!
+        assertEquals(1824L, f.lostSamples); assertEquals(1, f.gapCount); assertEquals(3.2, f.firstGapAtSec!!, 1e-9)
+        assertEquals(402176L, f.samplesGot); assertEquals(404000L, f.samplesExpected)
+        assertEquals(h.text(48000), e.message)
+        assertTrue(PlainError.say(e).plain.startsWith("The phone dropped about 1824 samples"))
+    }
+
+    @Test fun `a note that is already plain comes through, and the raw-class check is the only text rule left in sayText`() {
         val note = "Music Assistant dropped the connection once during \"Reading Living Room\". The app reconnected and the step finished."
         val s = PlainError.sayText(note)
         assertEquals(note, s.plain)

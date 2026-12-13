@@ -3,7 +3,9 @@ package app.roomeq.android.ui
 import app.roomeq.android.core.fit.FitCancelled
 import app.roomeq.android.engine.ApplyRefused
 import app.roomeq.android.engine.CaptureDisturbedException
+import app.roomeq.android.core.DisplayFmt
 import app.roomeq.android.engine.CaptureGapException
+import app.roomeq.android.engine.CaptureGapFacts
 import app.roomeq.android.engine.CaptureRateTooLowException
 import app.roomeq.android.engine.ComparisonInterruptedException
 import app.roomeq.android.engine.EventLog
@@ -93,7 +95,7 @@ object PlainError {
             is MeterCalCancelled -> "The meter calibration was stopped. Nothing was stored."
 
             // ---- volume, speaker state
-            is VolumeNotAppliedException -> volumeNotApplied(msg) ?: authored(msg, "The speaker did not take the volume that was asked for. Set it in Music Assistant, then try again.")
+            is VolumeNotAppliedException -> volumeNotApplied(e)
             is PreflightBlockedException -> authored(msg, "The speaker cannot play a test sound right now. Check that it is on, not muted and not at volume 0 in Music Assistant, then check again.")
             is SessionVolumeChangedException -> authored(msg, "The speaker's volume or mute is not what you confirmed for this session. Set it back, or start a new session.")
             is SessionHighPassChangedException -> "The speaker's high-pass filter is not the one this session was measured with. Set it back in Music Assistant, or start a new session. Nothing was played."
@@ -117,7 +119,7 @@ object PlainError {
             is LevelMatchMicException -> authored(msg, "The level match cannot use the microphone it was given. Check that it is plugged in and picked, then run the level match again. Nothing was played.")
             is CaptureRateTooLowException -> authored(msg, "The microphone's sample rate is too low for the test sound. Use a microphone that records at the speaker's sample rate or higher, or choose a lower sample rate for the test sounds.")
             is NoSignalException -> authored(msg, "No usable sound came in from the microphone. Check that the speaker is playing, the microphone faces it and the volume is up, then try again.")
-            is CaptureGapException -> gapPlain(msg) ?: "The recording lost part of the sound. $RETRY_HINT"
+            is CaptureGapException -> gapPlain(e.facts) ?: "The recording lost part of the sound. $RETRY_HINT"
             is CaptureDisturbedException -> "The speaker's volume or mute changed while the phone was recording, so that recording was thrown away. Leave the volume and mute alone while it measures, then try again."
 
             // ---- level match, comparison, apply
@@ -160,11 +162,14 @@ object PlainError {
         return if (msg.last() in ".!?") msg else "$msg."
     }
 
-    private val VOLUME_NOT_APPLIED = Regex("""^(.+?) did not take (.+?): Music Assistant now reports (.+?)\.""")
-    private fun volumeNotApplied(msg: String): String? = VOLUME_NOT_APPLIED.find(msg)?.let { m ->
-        val (name, asked, reported) = m.destructured
-        if (reported == "unknown") "$name did not change to $asked, and Music Assistant does not report its volume. Set the volume in Music Assistant, then try again."
-        else "$name did not change to $asked. Music Assistant still reports $reported. Set the volume in Music Assistant, then try again."
+    /** Built from the exception's own fields (speaker, asked level, reported level), so rewording the engine message cannot change it. */
+    private fun volumeNotApplied(e: VolumeNotAppliedException): String {
+        val name = e.speaker; val asked = e.asked
+        if (name == null || asked == null) return "The speaker did not take the volume that was asked for. Set it in Music Assistant, then try again."
+        val want = DisplayFmt.volume(asked.toString())
+        val now = e.reported
+        return if (now == null) "$name did not change to $want, and Music Assistant does not report its volume. Set the volume in Music Assistant, then try again."
+        else "$name did not change to $want. Music Assistant still reports ${DisplayFmt.volume(Math.round(now).toString())}. Set the volume in Music Assistant, then try again."
     }
 
     private fun connection(msg: String): String = when {
@@ -208,55 +213,44 @@ object PlainError {
 
     // ---------------------------------------------------------------- raw text
 
-    private val GAP_LOST = Regex("""about (\d+) samples? lost(?: at ([\d.]+)[\s\u00A0]s)?""")
-    private val GOT_EXPECTED = Regex("""\((\d+) (?:samples )?got, (\d+) expected\)""")
-    private val READ_ERRORS = Regex("""(\d+) read errors? from the microphone""")
-    private val CLOCK_OFFSET = Regex("""timing references measured a clock offset""")
-    private val NO_LOSS = Regex("""^(?:Capture check: )?no samples lost""")
     private val RAW_CLASS = Regex("""^[A-Za-z0-9_.]*(?:Exception|Error): """)
     private const val RETRY_HINT = "Keep this app on screen while it measures and close other apps, then try again."
 
     /**
-     * Plain words for a raw message string that is not a throwable (a capture-check line, a dropped-samples note, a connection-drop
-     * note). Text that is already plain comes back unchanged with no details; raw engine text gets plain words and the raw text as
-     * [Say.details].
+     * Plain words for a message string that is not a throwable (a saved-preset error, a connection-drop note). Text that is already
+     * plain comes back unchanged with no details; a string that starts with a raw "ClassName: " gets the generic sentence and the raw
+     * text as [Say.details]. Capture-gap numbers are not parsed from text: [CaptureGapException] carries them.
      */
     fun sayText(raw: String): Say {
         val t = raw.trim()
-        gapPlain(t)?.let { return Say(it, raw) }
-        if (NO_LOSS.containsMatchIn(t)) return Say("The phone recorded every sample of the sound.", raw)
         if (RAW_CLASS.containsMatchIn(t)) return Say(generic(), raw)
         return Say(raw, null)
     }
 
-    /** The plain sentence for a capture-gap text ("... about N samples lost ... (X samples got, Y expected)"), or null when [text] is not one. */
-    private fun gapPlain(text: String): String? {
-        val prefix = if (text.startsWith("Discarding this capture:")) "That recording was thrown away and measured again. " else ""
-        val gaps = GAP_LOST.findAll(text).toList()
-        val readErrors = READ_ERRORS.find(text)?.groupValues?.get(1)?.toIntOrNull() ?: 0
-        if (gaps.isEmpty() && readErrors == 0) {
-            return if (CLOCK_OFFSET.containsMatchIn(text)) "${prefix}The timing of the recording drifted from the timing of the test sound, so a few samples were probably lost or added along the way. $RETRY_HINT" else null
+    /** The plain sentence for a failed capture check, from its numbers; null when the exception carries none. */
+    private fun gapPlain(f: CaptureGapFacts?): String? {
+        f ?: return null
+        if (f.gapCount == 0 && f.readErrors == 0) {
+            return if (f.clockOffsetOnly) "The timing of the recording drifted from the timing of the test sound, so a few samples were probably lost or added along the way. $RETRY_HINT" else null
         }
-        val lost = gaps.sumOf { it.groupValues[1].toLong() }
-        val ge = GOT_EXPECTED.find(text)
-        val got = ge?.groupValues?.get(1)?.toLongOrNull()
-        val expected = ge?.groupValues?.get(2)?.toLongOrNull()
+        val lost = f.lostSamples
+        val got = f.samplesGot; val expected = f.samplesExpected
         val pct: Double? = when {
             expected == null || expected <= 0L -> null
             got != null && got < expected -> (expected - got) * 100.0 / expected
             lost > 0 -> lost * 100.0 / expected
             else -> null
         }
-        val times = if (readErrors == 1) "once" else "$readErrors times"
-        val sb = StringBuilder(prefix)
+        val times = if (f.readErrors == 1) "once" else "${f.readErrors} times"
+        val sb = StringBuilder()
         if (lost > 0) {
             sb.append("The phone dropped about ${plural(lost, "sample")} of the recording")
             if (pct != null) sb.append(" (about ${Fmt.pctU(pct)} of it)")
-            val at = gaps.singleOrNull()?.groupValues?.get(2)?.takeIf { it.isNotEmpty() }
-            if (gaps.size == 1 && at != null) sb.append(", around ${Fmt.withUnit(at, "s")} in")
-            else if (gaps.size > 1) sb.append(", in ${gaps.size} places")
+            val at = f.firstGapAtSec?.takeIf { f.gapCount == 1 }
+            if (at != null) sb.append(", around ${Fmt.withUnit(String.format(java.util.Locale.US, "%.1f", at), "s")} in")
+            else if (f.gapCount > 1) sb.append(", in ${f.gapCount} places")
             sb.append(".")
-            if (readErrors > 0) sb.append(" The microphone also failed to hand over data $times.")
+            if (f.readErrors > 0) sb.append(" The microphone also failed to hand over data $times.")
         } else {
             sb.append("The microphone failed to hand over data $times while recording, so part of the sound may be missing.")
         }

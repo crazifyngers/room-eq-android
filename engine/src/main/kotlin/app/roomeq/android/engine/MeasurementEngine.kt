@@ -67,7 +67,24 @@ class CaptureDisturbedException(message: String) : Exception(message)
  * blocks' arrival times), or its timing references measured a clock offset far from the rest of the session (samples dropped or
  * repeated between them). That sweep is measured again ("redo sweep"); the reason is logged and exported with the sweep.
  */
-class CaptureGapException(message: String) : Exception(message)
+class CaptureGapException(message: String, /** The numbers behind [message] (null: none known); the plain-words error is built from these. */ val facts: CaptureGapFacts? = null) : Exception(message)
+
+/**
+ * What a failed capture check found, as numbers: [lostSamples] over [gapCount] gaps seen in the blocks' arrival times (the first one at
+ * [firstGapAtSec] when there is exactly one), [readErrors] failed reads, and the samples got and expected. [clockOffsetOnly]: only the timing
+ * references' clock offset was off, the capture check itself saw no gap.
+ */
+class CaptureGapFacts(
+    val lostSamples: Long,
+    val gapCount: Int,
+    val firstGapAtSec: Double?,
+    val readErrors: Int,
+    val samplesGot: Long?,
+    val samplesExpected: Long?,
+    val clockOffsetOnly: Boolean = false,
+) {
+    companion object { val CLOCK_OFFSET = CaptureGapFacts(0, 0, null, 0, null, null, clockOffsetOnly = true) }
+}
 
 /** v0.2.8: the speaker's high-pass is not the one this session was measured with (changed, switched off or removed in Music Assistant): nothing is played; set it back or start a new session. */
 class SessionHighPassChangedException(message: String) : MaException(message)
@@ -444,7 +461,7 @@ class MeasurementEngine(
         if (fixed) sessionVolume = now.volumeLevel ?: sessionVolume
         progress(VolumeRules.logLine(before.name, change, fixed))
         if (!change.applied) throw VolumeNotAppliedException(
-            "${before.name} did not take ${DisplayFmt.volume(level.toString())}: Music Assistant now reports ${DisplayFmt.volume(now.volumeText)}. Check it in Music Assistant.", now.volumeLevel,
+            "${before.name} did not take ${DisplayFmt.volume(level.toString())}: Music Assistant now reports ${DisplayFmt.volume(now.volumeText)}. Check it in Music Assistant.", now.volumeLevel, before.name, level,
         )
         return change
     }
@@ -811,7 +828,7 @@ class MeasurementEngine(
         // v0.3.1: the capture check: no sweep is analysed from a recording that lost samples
         val health = buf.health(fs).withReadErrors(input.readErrors - errors0)
         progress("Capture check: ${health.text(fs)}" + (if (health.maxStallMs > 250) "; longest wait for the mic ${DisplayFmt.ms(health.maxStallMs)}" else ""))
-        if (!health.ok) throw CaptureGapException(health.text(fs))
+        if (!health.ok) throw health.toException(fs)
         rateLocked = true   // a capture at this rate is kept: the session stays at it
         // one float copy (the pre-roll is its first preEnd samples); the analysis makes the doubles when it starts
         val rec = buf.copyFloats()
@@ -892,7 +909,7 @@ class MeasurementEngine(
         whole = null   // with a timing reference only the aligned segment is analyzed: the whole recording can go now
         progress(if (label.isEmpty()) "Timing reference: ${timing.text()}" else "${prefix}timing of sweep $label: ${timing.text()}")
         // v0.3.1: a clock offset far from the rest of the session means samples were lost or added between the references: redo the sweep
-        timing.ppm?.let { ppm -> ppmOutlier(ppm, complete)?.let { why -> progress("${prefix}sweep $label: $why"); throw CaptureGapException(why) } }
+        timing.ppm?.let { ppm -> ppmOutlier(ppm, complete)?.let { why -> progress("${prefix}sweep $label: $why"); throw CaptureGapException(why, CaptureGapFacts.CLOCK_OFFSET) } }
         val a = Deconvolve.analyse(rec, raw.analysis.sweep, pre, cal)
         val grid = a.result.response.freqHz
         val floor = if (raw.hasSilentFloor) a.noiseSmoothedDb?.let { n -> DoubleArray(grid.size) { n[it] - (cal?.dbAt(grid[it]) ?: 0.0) } } else null
@@ -1279,7 +1296,7 @@ class MeasurementEngine(
                 throw CaptureDisturbedException("${again.message}. This happened on two tries in a row: leave the speaker's volume and mute alone while it measures.")
             } catch (again: CaptureGapException) {
                 progress("Discarding this capture again: ${again.message}")
-                throw CaptureGapException("${again.message}. The microphone lost samples on two tries in a row: keep the app on screen while it measures, close other apps, and try again.")
+                throw CaptureGapException("${again.message}. The microphone lost samples on two tries in a row: keep the app on screen while it measures, close other apps, and try again.", again.facts)
             } finally { redoReason = null }
         }
     }

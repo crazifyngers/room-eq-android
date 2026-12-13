@@ -452,7 +452,7 @@ class LevelMatchFlow(
             progress("Level match: $label: ${e.message}; measuring it once more")
             clock.sleep(2_000)
             try { capture(req, url, label) } catch (again: CaptureGapException) {
-                throw CaptureGapException("${again.message}. The microphone lost samples on two tries in a row: keep the app on screen while it measures, close other apps, and try again.")
+                throw CaptureGapException("${again.message}. The microphone lost samples on two tries in a row: keep the app on screen while it measures, close other apps, and try again.", again.facts)
             }
         }
 
@@ -494,7 +494,7 @@ class LevelMatchFlow(
             if (cleanupFailed != null) progress("Level match: could not stop and clear the queue: ${cleanupFailed.javaClass.simpleName}: ${cleanupFailed.message}")
         }
         val health = buf.health(fs).withReadErrors(input.readErrors - errors0)
-        if (!health.ok) throw CaptureGapException(health.text(fs))
+        if (!health.ok) throw health.toException(fs)
         checkVolume(req, "while the noise played")
         progress("Level match: $label: ${DisplayFmt.db(reading.levelDb)} (±${"%.2f".format(java.util.Locale.US, reading.halfWidth95Db)}\u00A0dB, ${DisplayFmt.sec(reading.durationSeconds)})")
         return Measure(reading.levelDb, reading.halfWidth95Db, signalDbfs, snrDb)

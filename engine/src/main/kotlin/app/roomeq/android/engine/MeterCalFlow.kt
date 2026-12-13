@@ -73,7 +73,7 @@ class MeterCalFlow(
             if (cleanupFailed != null) progress("Meter calibration: could not stop and clear the queue: ${cleanupFailed.javaClass.simpleName}: ${cleanupFailed.message}")
         }
         val health = buf.health(fs).withReadErrors(input.readErrors - errors0)
-        if (!health.ok) throw CaptureGapException(health.text(fs))
+        if (!health.ok) throw health.toException(fs)
         checkVolume(req, "while the noise played")
         progress("Meter calibration: the mic recorded ${DisplayFmt.dbfs(result.dbfs)} (steady within ${DisplayFmt.db(result.spreadDb)})")
         return result

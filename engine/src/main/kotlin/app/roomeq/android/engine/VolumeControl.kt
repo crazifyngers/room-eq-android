@@ -24,7 +24,14 @@ class DroppedSpot(val signalDbfs: Double, val side: Side?) {
 }
 
 /** Music Assistant took the command but the speaker's volume is not what was asked: the message says what it reports now. */
-class VolumeNotAppliedException(message: String, /** What Music Assistant reports now (null: nothing). */ val reported: Double?) : Exception(message)
+class VolumeNotAppliedException(
+    message: String,
+    /** What Music Assistant reports now (null: nothing). */
+    val reported: Double?,
+    /** The speaker's name and the level (0-100) that was asked for: the plain-words error is built from these, not from [message]. */
+    val speaker: String? = null,
+    val asked: Int? = null,
+) : Exception(message)
 
 /**
  * The rules of the volume control on the session screen (v0.2.8), kept free of Android so they are tested directly.
