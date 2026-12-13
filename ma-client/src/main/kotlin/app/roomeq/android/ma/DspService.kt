@@ -24,7 +24,7 @@ data class DspSnapshot(
     /**
      * The config this app last wrote under this entry (its edit as sent, kept as JSON and compared like [DspService]'s read-back check). Undo
      * compares the live config with it to notice changes made by someone else after the write. Null for an entry saved without it: undo then
-     * does not check.
+     * cannot tell its own write from a later change, so undo asks first ([DspService.undoChecked]).
      */
     val written: JsonObject? = null,
 )
@@ -243,11 +243,18 @@ class DspService(
 
     /**
      * [undo] that does not overwrite changes made after this app wrote: when the live config differs from the one the entry's write left
-     * ([DspSnapshot.written]) and [force] is false, nothing is saved and [UndoResult.LiveChanged] says so, for the caller to ask. [force] goes on.
+     * ([DspSnapshot.written]), or the entry has no such record, and [force] is false, nothing is saved and [UndoResult.LiveChanged] says so, for the caller to ask. [force] goes on.
      */
     fun undoChecked(playerId: String, force: Boolean = false): UndoResult {
         val snap = snapshots.last(playerId) ?: return UndoResult.NothingToUndo
         val before = conn.getDsp(playerId)
+        // An entry saved by 0.3.7rc5 or earlier has no record of what the app wrote, so the app cannot tell its own write from someone
+        // else's change: when the live config is not already the restored one, the caller asks first.
+        if (!force && snap.written == null && !same(snap.config, before)) {
+            val d = "this app has no record of what it wrote for this entry"
+            onEvent("DSP: undo of \"${snap.label}\" not done: $d")
+            return UndoResult.LiveChanged(d, snap.label)
+        }
         if (!force && snap.written != null && !same(snap.config, before) && !same(snap.written, before)) {
             val d = describeChange(snap.written, before)
             onEvent("DSP: undo of \"${snap.label}\" not done: the live config changed after this app wrote it ($d)")
