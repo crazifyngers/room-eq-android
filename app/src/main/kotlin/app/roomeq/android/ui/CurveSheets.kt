@@ -85,11 +85,12 @@ internal fun CurvesScreen.compareSheet(): Sheet {
 }
 
 /**
- * "Fit settings": FitForm (all its fields, Advanced closed) hosted in the sheet. A fitted node: primary "Fit again" (fits with these settings).
- * An unfitted one ([fitNow] false): "Save settings" (nothing is fitted until Fit this curve).
+ * "Fit settings": FitForm (all its fields, Advanced closed) hosted in the sheet. A fitted node: "Fit with these settings", filled only
+ * once a setting differs from the one the curve was fitted with (fitting again with nothing changed is a repeat, never the default; the
+ * button is quiet until then, and still works). An unfitted one ([fitNow] false): primary "Save settings" (nothing is fitted until Fit this curve).
  */
 internal fun CurvesScreen.fitSettingsSheet(nodeId: String, fitNow: Boolean = true): Sheet {
-    val sheet = ui.sheet().title("Fit settings").text(if (fitNow) "Changing any of these fits again. The fit starts when you tap Fit again." else "Saved with this curve.")
+    val sheet = ui.sheet().title("Fit settings").text(if (fitNow) "Changing any of these fits again. The fit starts when you tap Fit with these settings." else "Saved with this curve.")
     sheet.root.tag = "sheet-fit-settings"
     val base = settingsOf(nodeId)
     val kind = session.chosenFit(nodeId)?.kind ?: (if (session.pass(nodeId) != null) MeasureKind.REFINE else MeasureKind.RAW)
@@ -101,13 +102,20 @@ internal fun CurvesScreen.fitSettingsSheet(nodeId: String, fitNow: Boolean = tru
     val form = into(host.body) { FitForm(ui, kind, host, perSide = stereo) }
     form.show(base)
     val err = sheet.add(TextView(a).apply { textSize = 14f; setTextColor(pal.red); visibility = View.GONE; tag = "fit-error" })
-    sheet.primary(if (fitNow) "Fit again" else "Save settings") {
+    val baseline = runCatching { form.read(base) }.getOrNull()   // the form's own round trip of [base], so a change is a difference from this
+    val go = sheet.primary(if (fitNow) "Fit with these settings" else "Save settings") {
         try {
             val s = form.read(base)
             sheet.dismiss()
             if (fitNow) act.fitAgain(nodeId, s) else { drafts[nodeId] = s; act.settingsChanged(nodeId, s); openNode(nodeId) }
         } catch (e: IllegalArgumentException) { err.text = e.message; err.visibility = View.VISIBLE }
-    }.tag = "fit-again"
+    }
+    go.tag = "fit-again"
+    if (fitNow) {
+        // filled only when the settings differ from the ones the curve has; a field that cannot be read counts as changed (the tap says why)
+        fun refresh() { Buttons.style(go, pal, runCatching { form.read(base) != baseline }.getOrDefault(true)) }
+        refresh(); form.onChange { refresh() }
+    }
     sheet.secondary("Cancel").tag = "cancel"
     return sheet
 }

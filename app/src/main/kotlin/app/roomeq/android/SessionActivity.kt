@@ -1178,9 +1178,10 @@ class SessionActivity : Activity() {
         if (isFinishing || isDestroyed) return
         val sug = e.rate.suggested?.takeIf { engine?.rateLocked != true }
         val buttons = ArrayList<DialogButton>()
-        buttons += DialogButton("Stop", DialogRole.CANCEL) { log.add("Resampled: stopped, nothing kept") }
+        // with a rate to switch to, Use is the expected answer and Stop is the quiet way out; with none, Stop is the safe default (as in "Can't confirm the EQ")
+        buttons += DialogButton("Stop", if (sug != null) DialogRole.CANCEL else DialogRole.EXPECTED) { log.add("Resampled: stopped, nothing kept") }
         buttons += DialogButton("Measure anyway", DialogRole.ALTERNATIVE) { engine().acceptUnverifiedStream(e); log.add("Resampled: measured anyway"); again() }
-        // the safe fix is the expected answer when it is offered; without a rate to switch to there is no expected answer (no filled button)
+        // the safe fix is the expected answer when it is offered
         if (sug != null) buttons += DialogButton("Use ${app.roomeq.android.ma.NativeRate.khz(sug)}", DialogRole.EXPECTED) {
             runCatching { engine().choosePlaybackRate(sug) }.onSuccess { log.add("Resampled: switched the test sounds to ${app.roomeq.android.ma.NativeRate.khz(sug)}"); again() }
                 .onFailure { err -> PlainError.say(err).let { fail("Sample rate", it.plain, it.details) } }

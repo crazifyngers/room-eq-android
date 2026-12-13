@@ -136,7 +136,7 @@ Every dialog in the app is built from one function, `Ui.roleDialog`, and every b
 
 Left to right: `CANCEL`, `ALTERNATIVE`, `DESTRUCTIVE`, `EXPECTED`, so the answer the dialog expects is always on the right. A dialog has 1 to 3 buttons. Buttons with the same role keep the order you pass them in. `roleDialog` sorts them for you and puts the role on each platform button as its `tag`.
 
-Bottom sheets (`Sheet`) follow the same rule with stacked buttons: `sheet.danger("Delete")` is a red outline (never filled) above a quiet `sheet.secondary("Keep")`. `sheet.primary(...)` is the filled button of a sheet.
+Bottom sheets (`Sheet`) follow the same rule with stacked buttons: `sheet.danger("Delete")` is a red outline (never filled) above a quiet `sheet.secondary("Keep")`. `sheet.primary(...)` is the filled button of a sheet. A sheet button that repeats something (the Fit settings sheet's "Fit with these settings") is restyled with `Buttons.style(button, pal, filled)`: filled only while a setting differs from the one the curve has, quiet otherwise.
 
 ### Kind of action to role
 
@@ -144,13 +144,13 @@ Bottom sheets (`Sheet`) follow the same rule with stacked buttons: `sheet.danger
 | --- | --- |
 | Confirm a write (Apply, Save, Restore) | Action `EXPECTED`, Cancel `CANCEL` (`ui.confirm`) |
 | Repeat (Run again, Try again, Retry) | `ALTERNATIVE` next to the `EXPECTED` Done or Close |
-| "Anyway" on a warning | "Keep anyway", "Measure anyway", "Apply anyway" are `ALTERNATIVE`; the safe fix (drop the spot, measure again, use the suggested rate) is `EXPECTED` |
+| "Anyway" on a warning | "Keep anyway", "Measure anyway", "Apply anyway" are `ALTERNATIVE`; the safe fix (drop the spot, measure again, use the suggested rate) is `EXPECTED`. When there is no fix to offer, Stop is `EXPECTED` |
 | Delete, or stop and discard | Red `DESTRUCTIVE` plus a quiet Keep or Cancel, no filled button (`ui.confirmDestructive`, `Sheet.danger`) |
 | Result dialogs | Done `EXPECTED`, Run again `ALTERNATIVE` (`ui.resultDialog`) |
 | Overwrite | Cancel `EXPECTED`, Overwrite `ALTERNATIVE` (`ui.confirmOverwrite`) |
 | Error | Close `EXPECTED`, Retry `ALTERNATIVE` (`ui.showError`) |
 
-The wrappers `confirm`, `confirmFacts`, `confirmLong`, `pickMany`, `confirmOverwrite`, `confirmDestructive`, `showError`, `resultDialog` and `runningDialog` in `ui/Ui.kt` already pick these roles. Use them when one fits.
+The wrappers `confirm`, `confirmFacts`, `pickMany`, `confirmOverwrite`, `confirmDestructive`, `showError`, `resultDialog` and `runningDialog` in `ui/Ui.kt` already pick these roles. Use them when one fits.
 
 ### Adding a dialog
 
@@ -177,11 +177,13 @@ val say = PlainError.say(e, step = "the speaker check")
 ui.showError("Speaker check failed", say.plain, retry = { again() }, details = say.details)
 ```
 
-For a raw message string that is not a throwable, use `PlainError.sayText(raw)`. Keep class names, ids and personal data out of the plain text. The raw text also goes to the event log.
+An exception that carries numbers carries them as fields, and `PlainError` formats the fields; it never re-reads the message text, so rewording an engine message cannot change what the user sees. `CaptureGapException.facts` (`CaptureGapFacts`: samples lost, gaps, read errors, samples got and expected) and `VolumeNotAppliedException.speaker`, `.asked` and `.reported` are the two that do. Only `IllegalStateException` and `IOException`, which the code reuses for many causes, are told apart by their message (`byMessage`). For a message string that is not a throwable, use `PlainError.sayText(raw)`. Keep class names, ids and personal data out of the plain text. The raw text also goes to the event log.
 
-### The test that enforces it
+### The tests that enforce it
 
-`DialogRolesGalleryTest` (`app/src/test/kotlin/app/roomeq/android/ui/`) opens every dialog and sheet of the app and checks the rules: at most one filled button, never next to a red one, the expected button rightmost, at most 3 buttons, no `ExceptionClass:` text in the body. Add every new dialog to the gallery in the same change.
+- `DialogRolesGalleryTest` (`app/src/test/kotlin/app/roomeq/android/ui/`) opens every dialog (platform `AlertDialog`s built by `Ui.roleDialog`), light and dark, and checks the rules: at most one filled button, never next to a red one, the expected button rightmost, 1 to 3 buttons, no `ExceptionClass:` text in the body. It does not open bottom sheets.
+- `DialogSitesTest` reads the app source and fails when a dialog call site has no gallery step: a literal title must be in a gallery `Expect("...")`, a computed title must be listed with the step that opens it, and no dialog may be built outside `Ui.roleDialog`. Add the new dialog to the gallery in the same change. It is a guard on the list, not proof the dialog is right: the gallery step is.
+- Sheets: the Fit settings sheet's two states (changed, not changed) are asserted in `CurvesScreenTest`; the delete and apply sheets in the same file.
 
 ## Words the app uses
 

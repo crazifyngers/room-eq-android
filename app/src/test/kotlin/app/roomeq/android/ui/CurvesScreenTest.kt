@@ -383,7 +383,53 @@ class CurvesScreenTest {
         r.screen.bind(state(w, block = blk), actions(r.log)); r.screen.openNode("curve-2")
         val rs = r.screen.refineSheet("curve-2"); assertFalse(ShotKit.tagged(rs.root, "start-refine").isEnabled)
         clickIn(rs, "restore-VOLUME"); assertEquals("restore:VOLUME", r.log.last())
-        // fit settings: Fit again hands back the settings
-        val fs = r.screen.fitSettingsSheet("curve-2"); clickIn(fs, "fit-again"); assertEquals("fit:curve-2:10", r.log.last())
+        // fit settings: "Fit with these settings" is quiet while nothing differs (a repeat is never the default), filled once a setting
+        // changes, quiet again when it is put back; it fits either way
+        val fs = r.screen.fitSettingsSheet("curve-2")
+        val fit = ShotKit.tagged(fs.root, "fit-again") as android.widget.Button
+        assertEquals("Fit with these settings", fit.text.toString())
+        assertFalse("nothing changed: Fit with these settings is not filled", isFilled(fit, r.screen.pal.accent))
+        val maxFilters = ShotKit.find(fs.root) { it is android.widget.EditText && it.text.toString() == "10" } as android.widget.EditText
+        maxFilters.setText("11")
+        assertTrue("a setting changed: Fit with these settings is filled", isFilled(fit, r.screen.pal.accent))
+        maxFilters.setText("10")
+        assertFalse("put back: quiet again", isFilled(fit, r.screen.pal.accent))
+        clickIn(fs, "fit-again"); assertEquals("fit:curve-2:10", r.log.last())
+        // a field that cannot be read counts as changed: the tap then says why
+        val fs2 = r.screen.fitSettingsSheet("curve-2")
+        (ShotKit.find(fs2.root) { it is android.widget.EditText && it.text.toString() == "10" } as android.widget.EditText).setText("")
+        assertTrue(isFilled(ShotKit.tagged(fs2.root, "fit-again") as android.widget.Button, r.screen.pal.accent))
+        // an unfitted curve's sheet: "Save settings" is the expected step, filled
+        val unfitted = r.screen.fitSettingsSheet("curve-2", fitNow = false)
+        assertEquals("Save settings", (ShotKit.tagged(unfitted.root, "fit-again") as android.widget.Button).text.toString())
+        assertTrue(isFilled(ShotKit.tagged(unfitted.root, "fit-again") as android.widget.Button, r.screen.pal.accent))
+    }
+
+    /** The rounded rectangle a sheet button is drawn with (Buttons.style / Buttons.danger: a ripple over a state list, the enabled look is state 1). */
+    private fun shape(b: android.widget.Button): android.graphics.drawable.GradientDrawable =
+        (((b.background as android.graphics.drawable.RippleDrawable).getDrawable(0) as android.graphics.drawable.StateListDrawable).getStateDrawable(1)) as android.graphics.drawable.GradientDrawable
+
+    /** A sheet button is filled when its shape is the accent colour. */
+    private fun isFilled(b: android.widget.Button, accent: Int): Boolean = shape(b).color?.defaultColor == accent
+
+    /** A red outline button: not filled with the accent or the danger colour, its text the danger colour. */
+    private fun isRedOutline(b: android.widget.Button, pal: Pal): Boolean =
+        !isFilled(b, pal.accent) && shape(b).color?.defaultColor != pal.danger && b.textColors.defaultColor == pal.danger
+
+    @Test @Config(qualifiers = "w412dp-h915dp-notnight-420dpi") fun `the delete sheets show a red outline Delete and a quiet Keep, and no filled button`() {
+        val w = world(); val r = rig(); r.screen.bind(state(w), actions(r.log)); r.screen.openNode("curve-2")
+        val pal = r.screen.pal
+        listOf(r.screen.deleteCurveSheet("curve-2") to "delete", r.screen.deletePassesSheet("curve-2") to "delete-all", r.screen.deletePassSheet("curve-2-pass-1") to "delete").forEach { (sh, tag) ->
+            val del = ShotKit.tagged(sh.root, tag) as android.widget.Button; val keep = ShotKit.tagged(sh.root, "keep") as android.widget.Button
+            assertTrue("${del.text} is a red outline", isRedOutline(del, pal))
+            assertFalse("Keep is quiet", isFilled(keep, pal.accent)); assertFalse("Keep is not red", isRedOutline(keep, pal))
+        }
+    }
+
+    @Test @Config(qualifiers = "w412dp-h915dp-notnight-420dpi") fun `the apply sheet fills Apply and keeps Cancel quiet`() {
+        val w = world(); val r = rig(); r.screen.bind(state(w), actions(r.log)); r.screen.openNode("curve-2")
+        val sh = r.screen.applySheet("curve-2"); val pal = r.screen.pal
+        assertTrue(isFilled(ShotKit.tagged(sh.root, "apply-confirm") as android.widget.Button, pal.accent))
+        assertFalse(isFilled(ShotKit.tagged(sh.root, "apply-cancel") as android.widget.Button, pal.accent))
     }
 }

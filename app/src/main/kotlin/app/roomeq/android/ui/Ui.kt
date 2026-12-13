@@ -143,9 +143,6 @@ class Ui(private val a: Activity, private val log: EventLog = EventLog()) {
 
     fun btn(t: String, primary: Boolean = false, f: () -> Unit): Button = add(DimButton(a).apply { text = t; Buttons.style(this, pal, primary); setOnClickListener { f() } })
 
-    /** A destructive button (delete): red. Pair its handler with [confirmDestructive]. */
-    fun dangerButton(t: String, f: () -> Unit): Button = add(DimButton(a).apply { text = t; Buttons.danger(this, pal); setOnClickListener { f() } })
-
     private fun label(t: String) = add(TextView(a).apply { text = t; textSize = 12f; setTextColor(pal.text2) }, top = 12)
 
     /** A field with its label above it (the label stays visible when the field has a value). */
@@ -275,12 +272,6 @@ class Ui(private val a: Activity, private val log: EventLog = EventLog()) {
         }
         if (msg.isNotEmpty()) parts += textBlock(msg, pal.text2, top = 12)
         return roleDialog(title, parts, listOf(DialogButton("Cancel", DialogRole.CANCEL), DialogButton(ok, DialogRole.EXPECTED) { onOk() }))
-    }
-
-    /** A confirmation with a long, scrolling, selectable text; [onCancel] runs when the user presses [cancel] (the dialog cannot be dismissed any other way). */
-    fun confirmLong(title: String, msg: String, ok: String, cancel: String = "Cancel", onCancel: () -> Unit = {}, onOk: () -> Unit): AlertDialog? {
-        val scroll = ScrollView(a).apply { addView(textBlock(msg, pal.text).apply { setTextIsSelectable(true) }) }
-        return roleDialog(title, listOf(scroll), listOf(DialogButton(cancel, DialogRole.CANCEL) { onCancel() }, DialogButton(ok, DialogRole.EXPECTED) { onOk() }), cancelable = false)
     }
 
     /**

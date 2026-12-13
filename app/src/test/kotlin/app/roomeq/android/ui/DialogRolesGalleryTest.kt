@@ -631,7 +631,7 @@ class DialogRolesGalleryTest {
             opened { call(a, "askResampled", "Spot 1 (MLP)", resampled, noop) }
         }
         val noRate = StreamResampledException("resampled", StreamCheckResult.unread("test://sound", "resampled"), RateCheck(48000, 44100, null, null, null, null))
-        g.step("resampled-test-sound-no-rate", Expect("Music Assistant resampled the test sound", positive = "Measure anyway" to ALTERNATIVE, negative = "Stop" to CANCEL), make = ::session, via = "app: SessionActivity.askResampled (no rate to offer)") { a ->
+        g.step("resampled-test-sound-no-rate", Expect("Music Assistant resampled the test sound", positive = "Stop" to EXPECTED, negative = "Measure anyway" to ALTERNATIVE), make = ::session, via = "app: SessionActivity.askResampled (no rate to offer: Stop is the safe default)") { a ->
             opened { call(a, "askResampled", "Spot 1 (MLP)", noRate, noop) }
         }
         g.step("compression-found", Expect("$speaker compresses at this volume", positive = "Drop this spot" to EXPECTED, negative = "Turn down 6\u00A0dB and measure again" to ALTERNATIVE, neutral = "Keep anyway" to ALTERNATIVE), make = ::session, via = "app: SessionActivity.askCompression (volume known: three actions)") { a ->

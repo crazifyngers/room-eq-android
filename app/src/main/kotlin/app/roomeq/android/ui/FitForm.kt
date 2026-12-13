@@ -19,6 +19,7 @@ import app.roomeq.android.engine.SessionSettings
  */
 class FitForm(private val ui: Ui, private val kind: MeasureKind, card: Section, perSide: Boolean = false) {
     private val smoothing = FitText.SMOOTHING
+    private var changed: (() -> Unit)? = null
 
     private val combine: Spinner = ui.spinner("Weighting of spots", FitText.weightingOptions(2.0))
     private val mlp: EditText = ui.edit("Main spot weight (1 to 3)", "2")
@@ -81,7 +82,7 @@ class FitForm(private val ui: Ui, private val kind: MeasureKind, card: Section, 
             val secs = ui.edit("Time limit (seconds, 5 to 3600)", "30", number = true)
             ui.caption("Off: the fit takes as long as the search needs. On: after this long the fit stops searching, uses the fit found so far and says so.")
             secs.isEnabled = false; secs.alpha = 0.4f   // a switched-off field looks off, like the disabled buttons
-            on.setOnCheckedChangeListener { _, checked -> secs.isEnabled = checked && on.isEnabled; secs.alpha = if (secs.isEnabled) 1f else 0.4f }
+            on.setOnCheckedChangeListener { _, checked -> secs.isEnabled = checked && on.isEnabled; secs.alpha = if (secs.isEnabled) 1f else 0.4f; changed?.invoke() }
             timeLimitOn = on; timeLimit = secs
         } else { timeLimitOn = null; timeLimit = null }
         narrowBass = ui.check("Narrow filters below 200 Hz (Q up to 10)", true)
@@ -138,6 +139,23 @@ class FitForm(private val ui: Ui, private val kind: MeasureKind, card: Section, 
         val w = mlp.text.toString().trim().toDoubleOrNull() ?: return
         val sel = combine.selectedItemPosition.coerceAtLeast(0)
         with(ui) { combine.setItems(FitText.weightingOptions(w), sel) }
+    }
+
+    /** Runs [cb] whenever a field changes (typing, ticking, picking). A spinner also reports its first pick, so compare values, not events. */
+    fun onChange(cb: () -> Unit) {
+        changed = cb
+        val watcher = object : android.text.TextWatcher {
+            override fun afterTextChanged(s: android.text.Editable?) = cb()
+            override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+            override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+        }
+        listOfNotNull(mlp, maxFilters, newFilters, flatness, alignLow, alignHigh, offset, shelfCut, shelfBoost, tolerance, peakAllow, peakAllowGoal, timeLimit, distH2, distH3, distH45).forEach { it.addTextChangedListener(watcher) }
+        listOfNotNull(lowShelf, highShelf, narrowBass).forEach { it.setOnCheckedChangeListener { _, _ -> cb() } }
+        val pick = object : android.widget.AdapterView.OnItemSelectedListener {
+            override fun onItemSelected(p: android.widget.AdapterView<*>?, v: View?, pos: Int, id: Long) = cb()
+            override fun onNothingSelected(p: android.widget.AdapterView<*>?) {}
+        }
+        combine.onItemSelectedListener = pick; smooth.onItemSelectedListener = pick
     }
 
     fun setEnabled(on: Boolean) {
