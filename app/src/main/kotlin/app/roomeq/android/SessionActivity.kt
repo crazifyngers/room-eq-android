@@ -90,6 +90,7 @@ import app.roomeq.android.ma.DspEditor
 import app.roomeq.android.ma.HighPass
 import app.roomeq.android.ma.OtherEqMode
 import app.roomeq.android.ui.ApplyFacts
+import app.roomeq.android.ui.CompareBack
 import app.roomeq.android.ui.BarItem
 import app.roomeq.android.ui.Callouts
 import app.roomeq.android.ui.CurvesActions
@@ -2144,7 +2145,7 @@ class SessionActivity : Activity() {
         if (playerId.isEmpty()) { ui.toast("Open a speaker first."); return }
         val hp = runCatching { highPassView.value() }.getOrNull()?.frequencyHz
         input.close()
-        startActivity(CompareActivity.intent(this, playerId, speaker, volumeNow, hp, rematch, device()?.let { AudioInputs.key(it) }))
+        startActivity(CompareActivity.intent(this, playerId, speaker, volumeNow, hp, rematch, device()?.let { AudioInputs.key(it) }, CompareBack.ORIGIN_SESSION))
     }
 
     override fun onResume() {

@@ -17,6 +17,7 @@ import app.roomeq.android.engine.enabledChainBands
 import app.roomeq.android.engine.parametricBandsLenient
 import app.roomeq.android.ma.MaPlayer
 import app.roomeq.android.ui.Buttons
+import app.roomeq.android.ui.CompareBack
 import app.roomeq.android.ui.DialogButton
 import app.roomeq.android.ui.DialogRole
 import app.roomeq.android.ui.FitText
@@ -398,7 +399,7 @@ class HomeActivity : Activity() {
     private fun openCompare() {
         val p = selected() ?: return
         if (p.dspForcedOffByGroup) { ui.toast("${p.name} is grouped: ungroup it in Music Assistant first."); return }
-        startActivity(CompareActivity.intent(this, p.playerId, p.name, null, null))
+        startActivity(CompareActivity.intent(this, p.playerId, p.name, null, null, origin = CompareBack.ORIGIN_HOME))
     }
 
     private fun openMeterCal() {

@@ -52,6 +52,7 @@ import app.roomeq.android.engine.VolumeReader
 import app.roomeq.android.ma.PresetSetEntry
 import app.roomeq.android.ui.AbState
 import app.roomeq.android.ui.BlindState
+import app.roomeq.android.ui.CompareBack
 import app.roomeq.android.ui.CompareDialogs
 import app.roomeq.android.ui.CompareScreens
 import app.roomeq.android.ui.CompareText
@@ -60,8 +61,10 @@ import app.roomeq.android.ui.MusicPanel
 import app.roomeq.android.ui.PlainError
 import app.roomeq.android.ui.HubState
 import app.roomeq.android.ui.HubStatus
+import app.roomeq.android.ui.HubViews
 import app.roomeq.android.ui.MatchProgressState
 import app.roomeq.android.ui.MatchStartInfo
+import app.roomeq.android.ui.Shell
 import app.roomeq.android.ui.Tone
 import app.roomeq.android.ui.Ui
 import java.util.concurrent.Executor
@@ -77,6 +80,7 @@ import java.util.concurrent.Executors
  */
 class CompareActivity : Activity() {
     private lateinit var ui: Ui
+    private lateinit var shell: Shell
     private lateinit var am: AudioManager
     private lateinit var input: SessionAudioInput
     private var playerId = ""
@@ -96,6 +100,8 @@ class CompareActivity : Activity() {
 
     private val tick = Handler(Looper.getMainLooper())
     internal var screen = "hub"; private set
+    /** The hub's controls (its sheets), for tests and screenshots; null on every other screen. */
+    internal var hubViews: HubViews? = null; private set
     internal var hubState: HubState? = null; private set
     internal var entries: List<PresetSetEntry> = emptyList(); private set
     private var runner: ComparisonRunner? = null
@@ -107,6 +113,8 @@ class CompareActivity : Activity() {
     // level match
     internal var flow: LevelMatchFlow? = null
     private var micKey: String? = null
+    /** Where Compare was opened from ([CompareBack.ORIGIN_HOME], [CompareBack.ORIGIN_SESSION]; null when unknown): the header's back arrow names it. */
+    private var origin: String? = null
     private var matchStartedAt = 0L
     private val matchRows = ArrayList<List<String>>()
     private var matchLast: String? = null
@@ -144,10 +152,15 @@ class CompareActivity : Activity() {
         volume = if (intent.hasExtra(EXTRA_VOLUME)) intent.getDoubleExtra(EXTRA_VOLUME, 0.0) else null
         hpHz = if (intent.hasExtra(EXTRA_HP)) intent.getDoubleExtra(EXTRA_HP, 0.0) else null
         micKey = intent.getStringExtra(EXTRA_MIC)
+        origin = intent.getStringExtra(EXTRA_ORIGIN)
         am = getSystemService(AUDIO_SERVICE) as AudioManager
         input = SessionAudioInput(this)
         ui = Ui(this, AppState.connLog)
-        ui.show(); ui.status("")
+        shell = Shell(this, ui)
+        shell.bar(emptyList(), "") {}   // no bottom bar: Compare is not one of the session's steps
+        shell.onBack { goBack() }
+        head("Compare presets")
+        shell.show(); ui.status("")
         tick.postDelayed(ticker, 1000)
         if (!preview) openHub(rematch = intent.getBooleanExtra(EXTRA_REMATCH, false))
     }
@@ -187,13 +200,27 @@ class CompareActivity : Activity() {
     internal fun showHub() {
         screen = "hub"; lastKey = null
         val st = hubState ?: return
-        CompareScreens.hub(ui, st, HubActions(
+        hubViews = CompareScreens.hub(ui, st, HubActions(
             onMatch = { askMatch(auto = false) },
             onStartAb = { a, b -> beginComparison(a, b, ComparisonMode.SIGHTED, AbxPlan.DEFAULT_TRIALS) },
             onStartBlind = { a, b, n -> beginComparison(a, b, ComparisonMode.BLIND_ABX, n) },
-            onClose = { finish() },
-        ), pickA, pickB.coerceAtMost((st.presets.size - 1).coerceAtLeast(0)), trials)
+            onPick = { a, b -> pickA = a; pickB = b },
+            onTrials = { trials = it },
+        ), pickA, pickB.coerceAtMost((st.presets.size - 1).coerceAtLeast(0)), trials, head = ::head)
     }
+
+    /**
+     * The session header: the speaker's name, the screen's name under it, the back arrow (what it does depends on the screen: [CompareBack]) and,
+     * on the hub only, the one \u22ef menu. The other screens have nothing to put in a menu, so it is hidden there.
+     */
+    private fun head(sub: String) {
+        shell.header(speaker, null, sub)
+        shell.backDescription(CompareBack.target(screen, origin).description)
+        shell.onMenu(if (screen == "hub") ({ menu() }) else null)
+    }
+
+    /** The \u22ef menu: the notes about level matching and about the song restarting (once). */
+    internal fun menu() { CompareScreens.menuSheet(ui).show() }
 
     internal fun showSafetyNotice() {
         val msg = SafetyNotice.take() ?: return
@@ -347,7 +374,9 @@ class CompareActivity : Activity() {
         showMatchState(MatchProgressState(speaker, matchPresets, volumeText(), rows.takeLast(6), ((System.currentTimeMillis() - matchStartedAt) / 1000).toInt(), null))
     }
 
-    internal fun showMatchState(p: MatchProgressState) { screen = "match"; CompareScreens.matchProgress(ui, p) { dialog = CompareDialogs.matchStop(ui) { flow?.cancel() } } }
+    internal fun showMatchState(p: MatchProgressState) { screen = "match"; CompareScreens.matchProgress(ui, p, onStop = { askStopMatch() }, head = ::head) }
+
+    internal fun askStopMatch() { dialog = CompareDialogs.matchStop(ui) { flow?.cancel() } }
 
     private fun matchEnded(stopped: Boolean, message: String, then: (() -> Unit)?, rec: LevelMatchRecord? = null, details: String? = null) {
         matchStopped(); screen = "hub"
@@ -409,7 +438,7 @@ class CompareActivity : Activity() {
     internal fun showNoMusic(a: Int, b: Int, mode: ComparisonMode, n: Int) {
         screen = "noMusic"; ui.status("")
         CompareScreens.noMusic(ui, if (mode == ComparisonMode.BLIND_ABX) "Blind test" else "A/B comparison", speaker,
-            onCheckAgain = { beginComparison(a, b, mode, n) }, onBack = { screen = "hub"; showHub() })
+            onCheckAgain = { beginComparison(a, b, mode, n) }, onBack = { screen = "hub"; showHub() }, head = ::head)
     }
 
     private fun panel(v: ComparisonView): MusicPanel? = v.music?.let { MusicPanel(it.kind, speaker, it.label) }
@@ -429,12 +458,12 @@ class CompareActivity : Activity() {
             screen = "blind"
             CompareScreens.blind(ui, BlindState(v.trial ?: 1, v.trials ?: trials, v.answered ?: 0, v.canPressA, v.canPressB, v.canPressX, v.canAnswer, v.statusText.startsWith("Switching"), panel(v)),
                 CompareScreens.BlindActions(onA = { press { it.pressA() } }, onB = { press { it.pressB() } }, onX = { press { it.pressX() } },
-                    onAnswer = { xIsA -> press { it.answer(xIsA) } }, onStop = { askStopBlind() }, onPlay = { press { it.playMusic() } }))
+                    onAnswer = { xIsA -> press { it.answer(xIsA) } }, onStop = { askStopBlind() }, onPlay = { press { it.playMusic() } }), ::head)
         } else {
             if (!v.running) { runner = null; screen = "hub"; loadHub(); showHub(); return }
             screen = "ab"
             CompareScreens.ab(ui, AbState(speaker, nameA, nameB, v.liveLabel, busy = v.statusText.startsWith("Switching"), music = panel(v)),
-                CompareScreens.AbActions(onA = { press { it.pressA() } }, onB = { press { it.pressB() } }, onStop = { stopAb() }, onPlay = { press { it.playMusic() } }))
+                CompareScreens.AbActions(onA = { press { it.pressA() } }, onB = { press { it.pressB() } }, onStop = { stopAb() }, onPlay = { press { it.playMusic() } }), ::head)
         }
     }
 
@@ -472,31 +501,34 @@ class CompareActivity : Activity() {
         CompareScreens.blindResult(ui, CompareText.blindResult(o, nameA, nameB), CompareScreens.ResultActions(
             onDone = { runner = null; screen = "hub"; loadHub(); showHub() },
             onAgain = { runner = null; beginComparison(pickA, pickB, ComparisonMode.BLIND_ABX, trials) },
-        ))
+        ), ::head)
     }
 
-    internal fun previewBlindResult(r: app.roomeq.android.ui.BlindResultState) { screen = "blindResult"; CompareScreens.blindResult(ui, r, CompareScreens.ResultActions({}, {})) }
-    internal fun previewBlind(s: BlindState) { screen = "blind"; CompareScreens.blind(ui, s, CompareScreens.BlindActions({}, {}, {}, {}, { askStopBlind() })) }
+    internal fun previewBlindResult(r: app.roomeq.android.ui.BlindResultState) { screen = "blindResult"; CompareScreens.blindResult(ui, r, CompareScreens.ResultActions({}, {}), ::head) }
+    internal fun previewBlind(s: BlindState) { screen = "blind"; CompareScreens.blind(ui, s, CompareScreens.BlindActions({}, {}, {}, {}, { askStopBlind() }), ::head) }
     internal fun previewNoMusic() { showNoMusicPreview() }
-    private fun showNoMusicPreview() { screen = "noMusic"; CompareScreens.noMusic(ui, "A/B comparison", speaker, {}, {}) }
-    internal fun previewAb(s: AbState) { screen = "ab"; CompareScreens.ab(ui, s, CompareScreens.AbActions({}, {}, {})) }
+    private fun showNoMusicPreview() { screen = "noMusic"; CompareScreens.noMusic(ui, "A/B comparison", speaker, {}, {}, ::head) }
+    internal fun previewAb(s: AbState) { screen = "ab"; CompareScreens.ab(ui, s, CompareScreens.AbActions({}, {}, {}), ::head) }
     internal val uiView: Ui get() = ui
+    internal val shellView: Shell get() = shell
 
     private fun recordRun(rec: ComparisonRunRecord) { CompareBridge.add(rec) }
 
     // ---------------------------------------------------------------- leaving
 
-    @Deprecated("Activity back")
-    override fun onBackPressed() {
-        when (screen) {
-            "ab" -> stopAb()
-            "noMusic" -> { screen = "hub"; showHub() }
-            "blind" -> askStopBlind()
-            "match" -> dialog = CompareDialogs.matchStop(ui) { flow?.cancel() }
-            "blindResult" -> { runner = null; screen = "hub"; loadHub(); showHub() }
-            else -> { @Suppress("DEPRECATION") super.onBackPressed() }
+    /** The system back key and the header's arrow: one function, so both do what [CompareBack.target] says for the screen. */
+    internal fun goBack() {
+        when (CompareBack.target(screen, origin).action) {
+            CompareBack.Action.STOP_AB -> stopAb()
+            CompareBack.Action.TO_HUB -> { if (screen == "blindResult") { runner = null; loadHub() }; screen = "hub"; showHub() }
+            CompareBack.Action.ASK_STOP_BLIND -> askStopBlind()
+            CompareBack.Action.ASK_STOP_MATCH -> askStopMatch()
+            CompareBack.Action.LEAVE -> finish()
         }
     }
+
+    @Deprecated("Activity back")
+    override fun onBackPressed() { goBack() }
 
     /** The screen went to the background (home, another app): a running comparison must not go on with the gain on. */
     override fun onStop() {
@@ -527,11 +559,14 @@ class CompareActivity : Activity() {
         const val EXTRA_VOLUME = "volume"
         const val EXTRA_HP = "hp_hz"
         const val EXTRA_REMATCH = "rematch"
+        /** Where Compare was opened from: [CompareBack.ORIGIN_HOME] or [CompareBack.ORIGIN_SESSION]. */
+        const val EXTRA_ORIGIN = "origin"
         /** The key ("name|type") of the USB microphone the session uses; the level match records from this input only. */
         const val EXTRA_MIC = "mic_key"
 
-        fun intent(ctx: android.content.Context, playerId: String, speaker: String, volume: Double?, hpHz: Double?, rematch: Boolean = false, micKey: String? = null): Intent =
+        fun intent(ctx: android.content.Context, playerId: String, speaker: String, volume: Double?, hpHz: Double?, rematch: Boolean = false, micKey: String? = null, origin: String? = null): Intent =
             Intent(ctx, CompareActivity::class.java).putExtra(EXTRA_PLAYER, playerId).putExtra(EXTRA_NAME, speaker).putExtra(EXTRA_REMATCH, rematch).also { i ->
+                origin?.let { i.putExtra(EXTRA_ORIGIN, it) }
                 micKey?.let { i.putExtra(EXTRA_MIC, it) }
                 volume?.let { i.putExtra(EXTRA_VOLUME, it) }; hpHz?.let { i.putExtra(EXTRA_HP, it) }
             }

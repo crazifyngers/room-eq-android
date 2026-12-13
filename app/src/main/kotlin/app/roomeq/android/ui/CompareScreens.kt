@@ -9,26 +9,33 @@ import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.ScrollView
-import android.widget.Spinner
 import android.widget.TextView
 import app.roomeq.android.core.loudness.AbxPlan
 import app.roomeq.android.engine.ComparisonMusicText
 import app.roomeq.android.engine.MusicKind
 
-/** What the Compare hub's buttons do. [aIdx] and [bIdx] index [HubState.presets]. */
+/** What the Compare hub's buttons do. [aIdx] and [bIdx] index [HubState.presets]; [onPick] and [onTrials] report a changed choice so a redraw keeps it. */
 class HubActions(
     val onMatch: () -> Unit,
     val onStartAb: (aIdx: Int, bIdx: Int) -> Unit,
     val onStartBlind: (aIdx: Int, bIdx: Int, trials: Int) -> Unit,
-    val onClose: () -> Unit,
+    val onPick: (aIdx: Int, bIdx: Int) -> Unit = { _, _ -> },
+    val onTrials: (Int) -> Unit = {},
 )
 
-/** The controls of the hub the caller may read (tests and the activity). */
-class HubViews(val abA: Spinner, val abB: Spinner, val blindA: Spinner, val blindB: Spinner, val trialsValue: TextView, val trials: () -> Int)
+/**
+ * The controls of the hub the caller may read (tests and the activity). [picks] is the chosen (A, B) pair of indexes into [HubState.presets];
+ * [presetsSheet] and [levelSheet] build the two sheets the summary rows open (not shown until [Sheet.show]).
+ */
+class HubViews(
+    val presetsRow: View, val trialsValue: TextView, val trials: () -> Int, val picks: () -> Pair<Int, Int>,
+    val presetsSheet: () -> Sheet, val levelSheet: () -> Sheet,
+)
 
 /**
  * v0.4 Compare screens: the hub (level match, A/B, blind test), the sighted A/B screen, the blind ABX screen with its result, and the
- * level-match progress view. Pure views over the [Ui] column: state in, callbacks out.
+ * level-match progress view. Pure views over the [Ui] column: state in, callbacks out. The title of a screen is the session header's
+ * (speaker, with the screen's name under it): each screen reports its name through [head].
  */
 object CompareScreens {
     private val NB = Fmt.NB
@@ -40,65 +47,104 @@ object CompareScreens {
 
     // ------------------------------------------------------------------ hub
 
-    fun hub(ui: Ui, st: HubState, a: HubActions, selA: Int = 0, selB: Int = 1, trials: Int = AbxPlan.DEFAULT_TRIALS): HubViews {
+    /** The \u22ef menu of the hub: the notes about level matching and about the song restarting (shown here and nowhere else on the hub). */
+    fun menuSheet(ui: Ui): Sheet {
+        val sh = ui.sheet().title("Details")
+        sh.root.tag = "sheet-menu"
+        fun note(t: String, tag: String) = sh.add(TextView(ui.col.context).apply { text = t; this.tag = tag; textSize = 14f; setTextColor(ui.pal.text) }, top = 12)
+        note(CompareText.LEVEL_NOTE, "menu-level-note")
+        note(CompareText.RESTART_NOTE, "menu-restart-note")
+        sh.secondary("Close").tag = "close"
+        return sh
+    }
+
+    fun hub(ui: Ui, st: HubState, a: HubActions, selA: Int = 0, selB: Int = 1, trials: Int = AbxPlan.DEFAULT_TRIALS, head: (String) -> Unit = {}): HubViews {
         ui.reset()
-        ui.title("Compare presets", st.speaker)
+        head("Compare presets")
+        val ctx = ui.col.context
         val names = st.presets.map { it.curve }
         val matched = st.status == HubStatus.MATCHED
+        val last = (names.size - 1).coerceAtLeast(0)
+        var pa = selA.coerceIn(0, last); var pb = selB.coerceIn(0, last)
+        var n = trials.coerceIn(AbxPlan.MIN_TRIALS, AbxPlan.MAX_TRIALS)
+
+        // the sheet of the level-match row: the set with its gains, why a match is due, and the notes about the set
+        fun levelSheet(): Sheet {
+            val sh = ui.sheet().title("Level match")
+            sh.root.tag = "sheet-level"
+            sh.add(TableView(ctx, ui.pal).apply {
+                tag = "hub-set"
+                set(listOf("Preset", "Level-match gain"), st.presets.map { listOf(it.curve, it.gainText) }, numeric = setOf(1), empty = "No presets of this speaker yet.")
+            }, top = 0)
+            if (st.willCreateUncorrected && st.canMatch) sh.note("Uncorrected is not saved on this speaker yet; Match levels saves it as part of the set.", top = 12).tag = "hub-uncorrected-note"
+            st.repairsUncorrected?.let { sh.note(CompareText.REPAIR_NOTE, top = 12).tag = "hub-uncorrected-repair" }
+            st.setProblem?.let { sh.note(it, top = 12).tag = "hub-set-problem" }
+            sh.secondary("Close").tag = "close"
+            return sh
+        }
 
         // 1. level match
         ui.section("1. Level match", "So that presets are judged by sound, not by loudness")
         val (tone, mark) = when (st.status) { HubStatus.MATCHED -> Tone.OK to "\u2713 "; HubStatus.NEEDS_REMATCH -> Tone.WARN to "! "; HubStatus.TOO_SMALL -> Tone.NEUTRAL to "" }
-        ui.body(mark + st.statusText).apply {
-            tag = "hub-status"; textSize = 16f; setTypeface(typeface, Typeface.BOLD)
-            setTextColor(when (tone) { Tone.OK -> ui.pal.okFg; Tone.WARN -> ui.pal.warnFg; else -> ui.pal.text })
-        }
-        st.reason?.takeIf { st.status == HubStatus.NEEDS_REMATCH }?.let { ui.caption("Because $it.").tag = "hub-reason" }
-        ui.table().apply { tag = "hub-set" }.set(
-            listOf("Preset", "Level-match gain"),
-            st.presets.map { listOf(it.curve, it.gainText) }, numeric = setOf(1), empty = "No presets of this speaker yet.",
-        )
-        if (st.willCreateUncorrected && st.canMatch) ui.caption("Uncorrected is not saved on this speaker yet; Match levels saves it as part of the set.").tag = "hub-uncorrected-note"
-        st.repairsUncorrected?.let { ui.caption(CompareText.REPAIR_NOTE).tag = "hub-uncorrected-repair" }
-        st.setProblem?.let { ui.caption(it).tag = "hub-set-problem" }
-        if (!st.canMatch) ui.caption(CompareText.APPLY_FIRST).tag = "hub-small-note"
+        ui.rowCard().row(
+            title = mark + st.statusText, sub = st.reason?.takeIf { st.status == HubStatus.NEEDS_REMATCH }?.let { "Because $it." },
+            titleColor = when (tone) { Tone.OK -> ui.pal.okFg; Tone.WARN -> ui.pal.warnFg; else -> ui.pal.text },
+            tag = "hub-status",
+        ) { levelSheet().show() }
         ui.btn("Match levels", primary = st.status == HubStatus.NEEDS_REMATCH && st.canMatch) { a.onMatch() }.apply { tag = "match-levels"; isEnabled = st.canMatch }
+
+        // the two presets of A/B and of the blind test: one row, one sheet with two lists (A and B are never the same preset)
+        lateinit var presetsCard: RowCard
+        ui.within(ui.col) { presetsCard = ui.rowCard() }
+        lateinit var presetsRow: View
+        var openPresets: () -> Unit = {}
+        fun drawPresets() {
+            presetsCard.removeAllViews()
+            presetsRow = presetsCard.row(
+                title = "Presets", sub = "Used by A/B and the blind test", value = if (names.isEmpty()) "" else "A${NB}${names[pa]} \u00b7 B${NB}${names[pb]}", tag = "hub-presets", enabled = names.size >= 2,
+            ) { openPresets() }
+        }
+        fun presetsSheet(): Sheet {
+            val sh = ui.sheet().title("Presets")
+            sh.root.tag = "sheet-presets"
+            fun build() {
+                sh.body.removeAllViews()
+                sh.note("Preset A", top = 0)
+                names.forEachIndexed { i, nm -> sh.option(nm, on = i == pa, tag = "pick-a-$i") { if (i == pb) pb = pa; pa = i; build(); drawPresets(); a.onPick(pa, pb) } }
+                sh.note("Preset B", top = 12)
+                names.forEachIndexed { i, nm -> sh.option(nm, on = i == pb, tag = "pick-b-$i") { if (i == pa) pa = pb; pb = i; build(); drawPresets(); a.onPick(pa, pb) } }
+            }
+            build()
+            sh.secondary("Close").tag = "close"
+            return sh
+        }
+        openPresets = { presetsSheet().show() }
+        drawPresets()
 
         // 2. A/B
         ui.section("2. A/B", "You see which preset plays")
         ui.body("Pick two presets of the set and switch between them while your own music plays.")
-        val abA = ui.spinner("A", names, selA).apply { tag = "spin-ab-a"; contentDescription = "Preset A" }
-        val abB = ui.spinner("B", names, selB).apply { tag = "spin-ab-b"; contentDescription = "Preset B" }
-        ui.btn("Start A/B", primary = matched && st.canCompare) { a.onStartAb(abA.selectedItemPosition, abB.selectedItemPosition) }.apply { tag = "start-ab"; isEnabled = st.canCompare }
+        ui.btn("Start A/B", primary = matched && st.canCompare) { a.onStartAb(pa, pb) }.apply { tag = "start-ab"; isEnabled = st.canCompare }
         if (!matched && st.canCompare) ui.caption("Levels are matched first, so the comparison is fair.")
 
         // 3. blind test
         ui.section("3. Blind test", "ABX: you do not see which preset plays")
         ui.body("X is one of the two presets, chosen at random. For each trial you say which one X is. The score is shown at the end.")
-        val bA = ui.spinner("A", names, selA).apply { tag = "spin-blind-a"; contentDescription = "Preset A" }
-        val bB = ui.spinner("B", names, selB).apply { tag = "spin-blind-b"; contentDescription = "Preset B" }
-        var n = trials.coerceIn(AbxPlan.MIN_TRIALS, AbxPlan.MAX_TRIALS)
-        val value = TextView(ui.col.context).apply { tag = "trials-value"; textSize = 16f; setTextColor(ui.pal.text); gravity = Gravity.CENTER; minWidth = ui.col.context.dp(96) }
+        val value = TextView(ctx).apply { tag = "trials-value"; textSize = 16f; setTextColor(ui.pal.text); gravity = Gravity.CENTER; minWidth = ctx.dp(96) }
         fun showN() { value.text = "$n${NB}trials" }
-        fun stepBtn(label: String, tag: String, desc: String, delta: Int) = Button(ui.col.context).apply {
+        fun stepBtn(label: String, tag: String, desc: String, delta: Int) = Button(ctx).apply {
             text = label; this.tag = tag; contentDescription = desc; Buttons.style(this, ui.pal, false); textSize = 20f
             minWidth = context.dp(56); minimumWidth = context.dp(56)
-            setOnClickListener { n = (n + delta).coerceIn(AbxPlan.MIN_TRIALS, AbxPlan.MAX_TRIALS); showN() }
+            setOnClickListener { n = (n + delta).coerceIn(AbxPlan.MIN_TRIALS, AbxPlan.MAX_TRIALS); showN(); a.onTrials(n) }
         }
-        ui.cap("Number of trials (${AbxPlan.MIN_TRIALS} to ${AbxPlan.MAX_TRIALS})")
-        ui.add(LinearLayout(ui.col.context).apply {
+        ui.add(LinearLayout(ctx).apply {
             orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+            addView(TextView(ctx).apply { text = "Number of trials (${AbxPlan.MIN_TRIALS} to ${AbxPlan.MAX_TRIALS})"; textSize = 14f; setTextColor(ui.pal.text) }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
             addView(stepBtn("\u2212", "trials-minus", "Fewer trials", -1)); addView(value); addView(stepBtn("+", "trials-plus", "More trials", 1))
-        }, top = 4)
+        }, top = 12)
         showN()
-        ui.btn("Start blind test", primary = false) { a.onStartBlind(bA.selectedItemPosition, bB.selectedItemPosition, n) }.apply { tag = "start-blind"; isEnabled = st.canCompare }
-        ui.caption(CompareText.RESTART_NOTE)
-
-        ui.collapsible("Details")
-        ui.body(CompareText.LEVEL_NOTE)
-        ui.body(CompareText.RESTART_NOTE)
-        ui.within(ui.col) { ui.btn("Back to the speaker") { a.onClose() }.tag = "hub-close" }
-        return HubViews(abA, abB, bA, bB, value) { n }
+        ui.btn("Start blind test", primary = false) { a.onStartBlind(pa, pb, n) }.apply { tag = "start-blind"; isEnabled = st.canCompare }
+        return HubViews(presetsRow, value, { n }, { pa to pb }, ::presetsSheet, ::levelSheet)
     }
 
     // ------------------------------------------------------------------ sighted A/B
@@ -120,9 +166,9 @@ object CompareScreens {
     }
 
     /** The queue is empty: say so in plain words, no Play button, and nothing was changed on the speaker. */
-    fun noMusic(ui: Ui, title: String, speaker: String, onCheckAgain: () -> Unit, onBack: () -> Unit) {
+    fun noMusic(ui: Ui, title: String, speaker: String, onCheckAgain: () -> Unit, onBack: () -> Unit, head: (String) -> Unit = {}) {
         ui.reset()
-        ui.title(title, speaker)
+        head(title)
         ui.status(ComparisonMusicText.startSomeMusic(speaker), Tone.WARN)
         ui.section("Music", "Nothing is queued")
         ui.body(ComparisonMusicText.startSomeMusic(speaker) + ". Nothing was changed on the speaker.")
@@ -130,9 +176,9 @@ object CompareScreens {
         ui.btn("Back") { onBack() }.tag = "music-back"
     }
 
-    fun ab(ui: Ui, s: AbState, a: AbActions) {
+    fun ab(ui: Ui, s: AbState, a: AbActions, head: (String) -> Unit = {}) {
         ui.reset()
-        ui.title("A/B comparison", s.speaker)
+        head("A/B comparison")
         val waiting = s.music?.canPlay == true
         ui.status(if (waiting) "Press Play to start your music" else if (s.busy) "Switching\u2026" else s.liveName?.let { "Now playing: $it" } ?: "Starting\u2026", if (s.busy || waiting) Tone.NEUTRAL else Tone.OK)
         ui.body(CompareText.OWN_MUSIC_NOTE)
@@ -150,9 +196,9 @@ object CompareScreens {
 
     class BlindActions(val onA: () -> Unit, val onB: () -> Unit, val onX: () -> Unit, val onAnswer: (xIsA: Boolean) -> Unit, val onStop: () -> Unit, val onPlay: () -> Unit = {})
 
-    fun blind(ui: Ui, s: BlindState, a: BlindActions) {
+    fun blind(ui: Ui, s: BlindState, a: BlindActions, head: (String) -> Unit = {}) {
         ui.reset()
-        ui.title("Blind test", "Which preset is X?")
+        head("Blind test \u00b7 Which preset is X?")
         ui.status(if (s.music?.canPlay == true) "Press Play to start your music" else if (s.switching) "Switching\u2026" else "Trial ${s.trial} of ${s.trials}")
         musicPanel(ui, s.music, a.onPlay)
         ui.section("Trial ${s.trial} of ${s.trials}", "${s.answered}${NB}of${NB}${s.trials}${NB}trials answered")
@@ -169,9 +215,9 @@ object CompareScreens {
 
     class ResultActions(val onDone: () -> Unit, val onAgain: () -> Unit)
 
-    fun blindResult(ui: Ui, r: BlindResultState, a: ResultActions) {
+    fun blindResult(ui: Ui, r: BlindResultState, a: ResultActions, head: (String) -> Unit = {}) {
         ui.reset()
-        ui.title(if (r.stoppedEarly) "Blind test stopped" else "Blind test finished", "A is ${r.presetA}; B is ${r.presetB}")
+        head((if (r.stoppedEarly) "Blind test stopped" else "Blind test finished") + " \u00b7 A is ${r.presetA}; B is ${r.presetB}")
         ui.section("Score")
         if (r.answered == 0) ui.body("No trial was answered, so there is no score.").tag = "blind-score"
         else {
@@ -188,9 +234,9 @@ object CompareScreens {
 
     // ------------------------------------------------------------------ level match progress
 
-    fun matchProgress(ui: Ui, p: MatchProgressState, onStop: () -> Unit) {
+    fun matchProgress(ui: Ui, p: MatchProgressState, onStop: () -> Unit, head: (String) -> Unit = {}) {
         ui.reset()
-        ui.title("Matching levels", p.speaker)
+        head("Matching levels")
         ui.status("Pink noise is playing at ${p.volumeText}. Keep the room quiet.", Tone.NEUTRAL)
         ui.section("Progress", "${p.presetCount}${NB}presets, each measured more than once")
         ui.add(ProgressBar(ui.col.context).apply { isIndeterminate = true; tag = "match-bar" })

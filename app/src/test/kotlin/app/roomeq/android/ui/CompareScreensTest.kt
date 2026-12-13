@@ -52,6 +52,12 @@ class CompareScreensTest {
 
     private fun texts(v: View): List<String> = ShotKit.findAll(v, { it is TextView }).map { (it as TextView).text.toString() }
     private fun allText(v: View) = texts(v).joinToString("\n")
+    /** The texts of the shell's header (title, then the line under it), without the arrow and the ⋯. */
+    private fun headerTexts(a: CompareActivity): List<String> =
+        ShotKit.findAll((a.shellView.root as android.view.ViewGroup).getChildAt(0), { it is TextView && it.visibility == View.VISIBLE && it.tag != "header-back" && it.tag != "header-menu" }).map { (it as TextView).text.toString() }
+    private fun pickNames(sheetRoot: View, prefix: String): List<String> =
+        ShotKit.findAll(sheetRoot, { (it.tag as? String)?.startsWith(prefix) == true }).sortedBy { (it.tag as String).removePrefix(prefix).toInt() }
+            .map { row -> texts(row).first() }
     private fun buttons(v: View): List<Button> = ShotKit.findAll(v, { it is Button }).map { it as Button }
     private fun button(v: View, text: String) = buttons(v).first { it.text.toString() == text }
     private fun filled(b: Button) = b.background != null && b.typeface.isBold
@@ -63,10 +69,14 @@ class CompareScreensTest {
         val a = compare(); a.previewHub(fx.matched(), fx.entries); settle()
         val root = a.uiView.root; val t = allText(root)
         assertTrue(t, "Matched at 3:41\u00A0PM" in t)
-        assertTrue(t, "Preset" in texts(root) && "Level-match gain" in texts(root))
-        assertTrue(t, "-3.1\u00A0dB" in t && "-1.8\u00A0dB" in t && "0.0\u00A0dB" in t)
-        assertTrue(t, "Uncorrected" in t && "B&K" in t && "Harman" in t)
+        // the set with its gains is in the sheet of the level-match row, not on the page
+        assertFalse(t, "Level-match gain" in texts(root))
+        val sheet = allText(a.hubViews!!.levelSheet().root); val sheetTexts = texts(a.hubViews!!.levelSheet().root)
+        assertTrue(sheet, "Preset" in sheetTexts && "Level-match gain" in sheetTexts)
+        assertTrue(sheet, "-3.1\u00A0dB" in sheet && "-1.8\u00A0dB" in sheet && "0.0\u00A0dB" in sheet)
+        assertTrue(sheet, "Uncorrected" in sheet && "B&K" in sheet && "Harman" in sheet)
         assertTrue(t, listOf("1. Level match", "2. A/B", "3. Blind test").all { it in t })
+        assertTrue(t, "A\u00A0Uncorrected \u00b7 B\u00A0B&K" in t)
         assertTrue(button(root, "Match levels").isEnabled); assertFalse(filled(button(root, "Match levels")))
         assertTrue(filled(button(root, "Start A/B")))
         assertEquals("16\u00A0trials", (ShotKit.tagged(root, "trials-value") as TextView).text.toString())
@@ -76,7 +86,7 @@ class CompareScreensTest {
         val a = compare(); a.previewHub(fx.needsRematch(), fx.entries); settle()
         val root = a.uiView.root; val t = allText(root)
         assertTrue(t, "Needs re-match" in t)
-        assertTrue(t, "a preset was added to the set (Harman)" in t)
+        assertTrue(t, "Because a preset was added to the set (Harman)." in t)
         assertTrue(filled(button(root, "Match levels")))
         assertFalse(filled(button(root, "Start A/B")))
     }
@@ -87,18 +97,14 @@ class CompareScreensTest {
         assertTrue(t, "Uncorrected" in t && "Harman" in t && "Apply a curve first" !in t)
         assertTrue(button(root, "Match levels").isEnabled)
         assertTrue(button(root, "Start A/B").isEnabled); assertTrue(button(root, "Start blind test").isEnabled)
-        val names = (ShotKit.tagged(root, "spin-ab-a") as android.widget.Spinner).adapter.let { ad -> (0 until ad.count).map { ad.getItem(it).toString() } }
-        assertEquals(listOf("Uncorrected", "Harman"), names)
+        assertEquals(listOf("Uncorrected", "Harman"), pickNames(a.hubViews!!.presetsSheet().root, "pick-a-"))
         assertFalse(t, "only one curve" in t.lowercase())
     }
 
     @Test fun `hub with one applied curve and Uncorrected saved offers both in the pickers`() {
         val a = compare(); a.previewHub(fx.oneCurveMatchedHub(), fx.oneCurveSaved); settle()
         val root = a.uiView.root
-        for (tag in listOf("spin-ab-a", "spin-blind-b")) {
-            val ad = (ShotKit.tagged(root, tag) as android.widget.Spinner).adapter
-            assertEquals(listOf("Uncorrected", "Harman"), (0 until ad.count).map { ad.getItem(it).toString() })
-        }
+        for (prefix in listOf("pick-a-", "pick-b-")) assertEquals(listOf("Uncorrected", "Harman"), pickNames(a.hubViews!!.presetsSheet().root, prefix))
         assertTrue(button(root, "Start A/B").isEnabled)
     }
 
@@ -106,6 +112,7 @@ class CompareScreensTest {
         val a = compare(); a.previewHub(fx.tooSmall(), listOf(fx.entries[0])); settle()
         val root = a.uiView.root; val t = allText(root)
         assertTrue(t, "Apply a curve first to compare it with Uncorrected." in t)
+        assertFalse("the presets row is dead with one preset", ShotKit.tagged(root, "hub-presets")!!.isClickable)
         assertFalse(button(root, "Match levels").isEnabled)
         assertFalse(button(root, "Start A/B").isEnabled); assertFalse(button(root, "Start blind test").isEnabled)
     }
@@ -132,10 +139,66 @@ class CompareScreensTest {
     @Test fun `two different presets are needed`() {
         val a = compare(); val r = CompareFixtures.FakeRunner(fx.view(ComparisonMode.SIGHTED, live = "A")); a.runnerFactory = { r }
         a.previewHub(fx.matched(), fx.entries); settle()
-        val root = a.uiView.root
-        (ShotKit.tagged(root, "spin-ab-b") as android.widget.Spinner).setSelection(0)
-        button(root, "Start A/B").performClick(); settle()
+        a.beginComparison(1, 1, ComparisonMode.SIGHTED, 16); settle()
         assertFalse(r.calls.contains("start"))
+    }
+
+    @Test fun `the presets sheet keeps A and B different and the row shows both`() {
+        val a = compare(); a.previewHub(fx.matched(), fx.entries); settle()
+        val v = a.hubViews!!
+        assertEquals(0 to 1, v.picks())
+        val sh = v.presetsSheet()
+        ShotKit.tagged(sh.root, "pick-b-0")!!.performClick(); settle()   // B takes A's preset: A moves to the one B had
+        assertEquals(1 to 0, v.picks())
+        assertTrue(allText(a.uiView.root), "A\u00A0B&K \u00b7 B\u00A0Uncorrected" in allText(a.uiView.root))
+        ShotKit.tagged(sh.root, "pick-a-2")!!.performClick(); settle()
+        assertEquals(2 to 0, v.picks())
+        assertTrue(v.picks().let { it.first != it.second })
+        // the redrawn hub (after a run) keeps the pair
+        a.showHub(); settle()
+        assertEquals(2 to 0, a.hubViews!!.picks())
+    }
+
+    @Test fun `A-B starts with the presets picked in the sheet`() {
+        val a = compare(); val r = CompareFixtures.FakeRunner(fx.view(ComparisonMode.SIGHTED, live = "A")); a.runnerFactory = { r }
+        a.previewHub(fx.matched(), fx.entries); settle()
+        ShotKit.tagged(a.hubViews!!.presetsSheet().root, "pick-b-2")!!.performClick(); settle()
+        button(a.uiView.root, "Start A/B").performClick(); settle()
+        assertTrue(r.calls.toString(), r.calls.contains("start"))
+    }
+
+    @Test fun `the hub has no Back to the speaker button and its header carries the back arrow, the speaker and one menu`() {
+        val a = compare(); a.previewHub(fx.matched(), fx.entries); settle()
+        val root = a.shellView.root
+        assertNull("hub-close is gone", ShotKit.find(root) { it.tag == "hub-close" })
+        assertTrue(buttons(root).none { it.text.toString().startsWith("Back to the speaker") })
+        assertEquals(1, ShotKit.findAll(root, { it.tag == "header-menu" }).size)
+        assertEquals(View.VISIBLE, ShotKit.tagged(root, "header-back").visibility)
+        assertEquals(listOf("Living Room", "Compare presets"), headerTexts(a))
+        assertFalse("the title is not repeated in the column", texts(a.uiView.root).any { it == "Compare presets" || it == "Living Room" })
+    }
+
+    @Test fun `the menu holds the level-match note and the restart note, once each, and the page holds neither`() {
+        val a = compare(); a.previewHub(fx.matched(), fx.entries); settle()
+        val page = allText(a.uiView.root)
+        assertFalse(page, CompareText.LEVEL_NOTE in page || CompareText.RESTART_NOTE in page)
+        ShotKit.tagged(a.shellView.root, "header-menu")!!.performClick(); settle()
+        val d = ShadowDialog.getLatestDialog()!!.window!!.decorView
+        val t = allText(d)
+        assertEquals(t, 1, Regex(Regex.escape(CompareText.LEVEL_NOTE)).findAll(t).count())
+        assertEquals(t, 1, Regex(Regex.escape(CompareText.RESTART_NOTE)).findAll(t).count())
+        assertEquals(1, ShotKit.findAll(d, { it.tag == "menu-level-note" }).size)
+    }
+
+    @Test fun `the hub is at most two screens long`() {
+        for ((name, st) in listOf("matched" to fx.matched(), "needs re-match" to fx.needsRematch(), "one curve" to fx.oneCurveHub())) {
+            val a = compare(); a.previewHub(st, fx.entries); settle()
+            val dm = a.resources.displayMetrics
+            val col = a.uiView.col
+            col.measure(View.MeasureSpec.makeMeasureSpec(dm.widthPixels, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED))
+            val dp = col.measuredHeight / dm.density
+            assertTrue("hub '$name' is ${dp.toInt()} dp tall, over two screens of 915 dp", col.measuredHeight <= 2 * 915 * dm.density)
+        }
     }
 
     // ---------------------------------------------------------------- level-match dialogs
@@ -331,7 +394,7 @@ class CompareScreensTest {
         assertTrue(buttons(root).any { it.text.toString() == "Check again" })
         assertEquals(listOf("start"), r.calls)
         button(root, "Back").performClick(); settle()
-        assertTrue(allText(a.uiView.root), "Compare presets" in allText(a.uiView.root))
+        assertEquals(listOf("Living Room", "Compare presets"), headerTexts(a))
     }
 
     // ---------------------------------------------------------------- safety notice
