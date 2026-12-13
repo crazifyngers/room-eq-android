@@ -1,12 +1,15 @@
 package app.roomeq.android.core.analysis
 
+private val strongSeparators = Regex("[;\\t|\\s]+")
+private val weakSeparators = Regex("[,\\s]+")
+
 /**
- * Splits one line of a numeric text table: when the line has `;`, tab or `|` those separate the columns and a comma is a decimal comma;
- * otherwise commas and whitespace separate them.
+ * Splits one line of a numeric text table: when the line has `;`, tab or `|` those and any spaces separate the columns and a comma is a
+ * decimal comma; otherwise commas and whitespace separate them.
  */
 internal fun splitNumberColumns(line: String): List<String> =
     if (line.contains(';') || line.contains('\t') || line.contains('|')) {
-        line.split(Regex("[;\t|]+")).map { it.trim().replace(',', '.') }.filter { it.isNotEmpty() }
+        line.trim().split(strongSeparators).map { it.replace(',', '.') }.filter { it.isNotEmpty() }
     } else {
-        line.split(Regex("[,\\s]+")).filter { it.isNotEmpty() }
+        line.split(weakSeparators).filter { it.isNotEmpty() }
     }

@@ -38,6 +38,14 @@ class MicCalTest {
         assertArrayEquals(doubleArrayOf(100.5, 200.5), s.freqHz, 1e-12); assertArrayEquals(doubleArrayOf(-0.3, 0.25), s.db, 1e-12)
     }
 
+    @Test fun linesThatMixTabsAndSpacesAreRead() {
+        val t = MicCal.parse("100 -0.3\t0.0\n200\t0.25 0.0\n300,5 -0,5\t0\n")
+        assertArrayEquals(doubleArrayOf(100.0, 200.0, 300.5), t.freqHz, 1e-12)
+        assertArrayEquals(doubleArrayOf(-0.3, 0.25, -0.5), t.db, 1e-12)
+        // the same through the shared splitter, which CurveImporter also uses
+        assertEquals(listOf("100", "-0.3", "0.0"), splitNumberColumns("100 -0.3\t0.0"))
+    }
+
     @Test fun nonFiniteLinesAreSkipped() {
         val c = MicCal.parse("100 1\nNaN 2\n150 NaN\nInfinity 3\n160 -Infinity\n200 2\n")
         assertArrayEquals(doubleArrayOf(100.0, 200.0), c.freqHz, 0.0)
