@@ -102,9 +102,11 @@ class RefineFlow(
      * Nothing is sent when [appliedNodeId] already is that node AND the speaker's own filter holds those bands and is on.
      * The caller records [PutResult.event] in the session when [PutResult.written] (a live session through [SessionRecorder.event] would end the
      * session, so use `session.events += ...` + save instead).
+     * With the speaker's DSP off and other filters in its chain, putting the EQ on switches those on too: that is the chain question
+     * ([HighPassChainNeedsConfirmException], nothing written) unless [chainConfirmed].
      * @throws IllegalStateException "no fit" when the curve has no EQ; the [ApplyFlow.check] refusal (summed EQ above 0 dB) or a read-back failure.
      */
-    fun putCurveOnSpeaker(session: SavedSession, curveId: String): PutResult {
+    fun putCurveOnSpeaker(session: SavedSession, curveId: String, chainConfirmed: Boolean = false): PutResult {
         session.syncTree()
         val curve = session.curve(curveId) ?: throw IllegalArgumentException("no curve $curveId in this session")
         val node = session.latestNode(curveId)!!
@@ -115,6 +117,7 @@ class RefineFlow(
         val option = node.chosenOption ?: fit?.option?.ifEmpty { null }
         if (session.appliedNodeId == node.id && speakerHolds(session.playerId, eq)) return PutResult(curveId, node.id, fit?.id, option, bands, false, null, eq)
         ApplyFlow.check(eq, session.settings.eqRateHz)?.let { throw IllegalStateException(it) }
+        if (!chainConfirmed) ApplyFlow.wakePlan(dsp, session.playerId, eq)?.let { throw HighPassChainNeedsConfirmException(it, session.speakerName) }
         val rb = ApplyFlow.apply(conn, dsp, editor, session.playerId, session.speakerName, eq, "refine ${curve.name}: fit on for the measurement", session.settings.eqRateHz)
         return PutResult(curveId, node.id, fit?.id, option, bands, true, rb, eq)
     }
@@ -148,7 +151,7 @@ class RefineFlow(
         val c = check(session, readLive(playerId))
         if (!c.ok) throw ConditionsDifferException(c)
         require(spots.isNotEmpty()) { "A refine pass needs at least one spot." }
-        val put = putCurveOnSpeaker(session, curveId)
+        val put = putCurveOnSpeaker(session, curveId, chainConfirmed)
         val s = session.settings
         // the same checks as before the first spot of a session: playable, ungrouped, repeat off; the first confirmed volume stays the reference
         val pf = engine.preflight(playerId)

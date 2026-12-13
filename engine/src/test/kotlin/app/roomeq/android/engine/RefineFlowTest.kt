@@ -285,6 +285,46 @@ class RefineFlowTest {
         assertEquals(0, saves())
     }
 
+    // ------------------------------------------------------------------ a refine never wakes the other filters without the chain question
+
+    private fun dspOff() {
+        val live = fake.dsp.getValue(pid)
+        fake.dsp[pid] = JsonObject(live.toMutableMap().apply { put("enabled", kotlinx.serialization.json.JsonPrimitive(false)) })
+    }
+    private fun dspIsOn() = fake.dsp.getValue(pid)["enabled"]!!.jsonPrimitive.booleanOrNull == true
+
+    @Test fun `putting a curve on a speaker whose DSP is off asks first, names what else would start, and writes nothing until confirmed`(@TempDir dir: File) {
+        val session = savedSession(FileSessionStore(dir), settings(OtherEqMode.KEEP))
+        val c2 = session.curves[1]
+        dspOff(); val savesBefore = saves()
+        val e = assertThrows(HighPassChainNeedsConfirmException::class.java) { flow.putCurveOnSpeaker(session, c2.id) }
+        assertTrue(e.plan.dspWasOff && e.plan.needsConfirm)
+        assertTrue(e.plan.others.any { it.contains("safety limiter") }, e.plan.others.toString())
+        assertTrue(e.plan.chain.isNotEmpty(), "the chain that would run is shown")
+        assertEquals(savesBefore, saves()); assertFalse(dspIsOn())
+        // measurePass goes through the same question
+        assertThrows(HighPassChainNeedsConfirmException::class.java) { flow.measurePass(session, c2.id, settleMs = 0) }
+        assertEquals(savesBefore, saves()); assertFalse(dspIsOn())
+        // confirmed: it is written and the DSP is on
+        val put = flow.putCurveOnSpeaker(session, c2.id, chainConfirmed = true)
+        assertTrue(put.written); assertTrue(dspIsOn()); assertEquals(savesBefore + 1, saves())
+    }
+
+    @Test fun `a refine measurement that finds the DSP off asks before this app's fit switches the other filters on`(@TempDir dir: File) {
+        val session = savedSession(FileSessionStore(dir), settings(OtherEqMode.KEEP))
+        val c2 = session.curves[1]
+        flow.putCurveOnSpeaker(session, c2.id, chainConfirmed = true)
+        engine.confirmSession(engine.preflight(pid))
+        dspOff(); val savesBefore = saves()
+        val e = assertThrows(HighPassChainNeedsConfirmException::class.java) {
+            engine.prepare(pid, MeasureKind.REFINE, 0, otherEq = OtherEqMode.KEEP, recordedOtherEq = session.otherEqState)
+        }
+        assertTrue(e.plan.others.any { it.contains("safety limiter") }, e.plan.others.toString())
+        assertEquals(savesBefore, saves(), "nothing was written"); assertFalse(dspIsOn())
+        engine.prepare(pid, MeasureKind.REFINE, 0, chainConfirmed = true, otherEq = OtherEqMode.KEEP, recordedOtherEq = session.otherEqState)
+        assertTrue(dspIsOn())
+    }
+
     private object Json {
         fun parseObject(text: String): JsonObject = kotlinx.serialization.json.Json.parseToJsonElement(text).jsonObject
     }

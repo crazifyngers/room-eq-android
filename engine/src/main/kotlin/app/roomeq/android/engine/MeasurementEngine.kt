@@ -523,6 +523,8 @@ class MeasurementEngine(
                     progress("Reading the DSP config of ${p.name}")
                     // the high-pass of the session first (a write of its own; nothing of the correction filter changes), then the EQ must be on
                     val plan = requireChainConfirmed(playerId, p.name, highPass, switchOursOff = false, chainConfirmed, otherEq, adoptHighPass, recordedOtherEq)
+                    // switching this app's fit back on below also switches the whole DSP on when it is off, and with it every other filter in the chain
+                    if (!chainConfirmed) refineWakePlan(playerId)?.let { throw HighPassChainNeedsConfirmException(it, p.name) }
                     val hpWrite = dsp.setup(playerId, highPass, switchOursOff = false, label = setupLabel(highPass, plan, "refine measurement"), otherEq = otherEq, adoptIndex = adoptIndexFor(playerId, highPass, adoptHighPass))
                     switchedOff = hpWrite.edit.switchedOff
                     if (hpWrite.edit.changed) progress("${if (highPass != null) "High-pass ${highPass.text()}" else "High-pass removed"}${if (switchedOff.isNotEmpty()) ", other EQ switched off" else ""} written to ${p.name} and read back")
@@ -571,6 +573,15 @@ class MeasurementEngine(
             }
             throw e
         }
+    }
+
+    /** The chain question for a refine measurement on a speaker whose DSP is off, with this app's fit in it; null when the DSP is on or nothing else would start. */
+    private fun refineWakePlan(playerId: String): app.roomeq.android.ma.SetupPlan? {
+        val live = conn.getDsp(playerId)
+        if ((live["enabled"] as? JsonPrimitive)?.booleanOrNull == true) return null
+        val idx = editor.locate(playerId, live) ?: return null
+        val eq = runCatching { AppEq.fromFilter(editor.filters(live)[idx] as JsonObject) }.getOrNull() ?: return null
+        return ApplyFlow.wakePlan(dsp, playerId, eq)
     }
 
     private fun setupLabel(hp: HighPass?, plan: app.roomeq.android.ma.SetupPlan, what: String): String {

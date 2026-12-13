@@ -30,7 +30,7 @@ data class DspSnapshot(
 )
 
 /** What an Apply would do to the speaker's DSP switch ([DspService.planApply]). */
-class ApplyPlan(val dspWasOff: Boolean, val othersSwitchedOn: List<String>)
+class ApplyPlan(val dspWasOff: Boolean, val othersSwitchedOn: List<String>, val chain: List<String> = emptyList())
 
 /** What [DspService.undoChecked] did. */
 sealed class UndoResult {
@@ -151,7 +151,7 @@ class DspService(
         val live = conn.getDsp(playerId)
         val (base, _) = editor.withoutFilters(playerId, live, remove)
         val edit = if (conditions == null) editor.withOurs(playerId, base, ours) else editor.withOursAndSetup(playerId, base, ours, conditions.first, conditions.second)
-        return ApplyPlan(edit.dspWasDisabled, editor.othersSwitchedOn(playerId, edit))
+        return ApplyPlan(edit.dspWasDisabled, editor.othersSwitchedOn(playerId, edit), editor.chainAfter(playerId, edit.updated, edit.hpFingerprint?.filterIndex, markOtherEq = true))
     }
 
     /** What Apply would delete from the speaker now: the filters of [wanted] that are still there and still switched off. Read-only. */

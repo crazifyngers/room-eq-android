@@ -10,6 +10,7 @@ import app.roomeq.android.ma.MaConnection
 import app.roomeq.android.ma.MaDspPreset
 import app.roomeq.android.ma.NativeRate
 import app.roomeq.android.ma.PlayerRates
+import app.roomeq.android.ma.SetupPlan
 import app.roomeq.android.ma.SwitchedOffFilter
 import app.roomeq.android.ma.OtherEqMode
 import kotlinx.serialization.json.JsonObject
@@ -86,6 +87,16 @@ object ApplyFlow {
     /** Read-only look before [apply]: whether the speaker's DSP is off (Apply turns it on) and which other filters then start running. */
     fun planDsp(dsp: DspService, playerId: String, eq: AppEq, conditions: ApplyConditions? = null, remove: List<SwitchedOffFilter> = emptyList()): ApplyPlan =
         dsp.planApply(playerId, eq.toOurEq(), conditions?.let { it.highPass to it.otherEq }, remove)
+
+    /**
+     * The chain question for a write of [eq] that would switch a DSP on that is off, with other filters in its chain that then start running
+     * (Music Assistant has one switch for the whole chain); null when it wakes nothing. Read-only. Every write path that is not the Apply
+     * screen itself (a refine pass) shows this to the user first ([HighPassChainNeedsConfirmException]) and writes only after the confirm.
+     */
+    fun wakePlan(dsp: DspService, playerId: String, eq: AppEq): SetupPlan? {
+        val p = planDsp(dsp, playerId, eq)
+        return if (p.dspWasOff && p.othersSwitchedOn.isNotEmpty()) SetupPlan(changed = true, dspWasOff = true, chain = p.chain, others = p.othersSwitchedOn) else null
+    }
 
     /** Writes only this app's filter (ownership fingerprint, undo entry), reads the chain back and checks the bands. */
     fun apply(conn: MaConnection, dsp: DspService, editor: DspEditor, playerId: String, speaker: String, bands: List<Band>, label: String, rateHz: Double): ApplyReadback =
