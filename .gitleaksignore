@@ -1,0 +1,8 @@
+# Fake test token in engine/src/test/kotlin/app/roomeq/android/engine/ExportRedactorTest.kt (line 14, commit e649cc3aef)
+e649cc3aef44bcdea539f666289bad4757b84e9c:engine/src/test/kotlin/app/roomeq/android/engine/ExportRedactorTest.kt:generic-api-key:14
+# Fake test token in engine/src/test/kotlin/app/roomeq/android/engine/CrashStoreTest.kt (line 24, commit 1f04043ffb)
+1f04043ffbd55a43bf93139373d1c21cca62163c:engine/src/test/kotlin/app/roomeq/android/engine/CrashStoreTest.kt:generic-api-key:24
+# Fake test tokens in the privacy fixes (HeapEvidenceSaveTest lines 53-54, HeapScrubberTest line 165); the next push builds them at run time
+d6c8661c27d6de9204ff78d166b4f526cd0a84df:app/src/test/kotlin/app/roomeq/android/HeapEvidenceSaveTest.kt:jwt:53
+d6c8661c27d6de9204ff78d166b4f526cd0a84df:app/src/test/kotlin/app/roomeq/android/HeapEvidenceSaveTest.kt:jwt:54
+704e54192b09bff5ff36e0c58f91f917596705db:engine/src/test/kotlin/app/roomeq/android/engine/HeapScrubberTest.kt:jwt:165
