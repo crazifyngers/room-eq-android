@@ -113,6 +113,76 @@ Almost all logic is in the three JVM modules so it can be tested on a computer. 
 
 Some serving tests use ffmpeg/ffprobe 7.x from `$ROOMEQ_FF_DIR` and need a private (RFC 1918) address on the host; they skip with a message without them.
 
+## Dialog button roles
+
+Every dialog in the app is built from one function, `Ui.roleDialog`, and every button in it has a role. The roles decide the look and the position of the button, so the dialogs behave the same everywhere.
+
+### The one rule
+
+**The filled button marks the default or expected next action.** A repeat, a "do it anyway" or a destructive action is never the filled default.
+
+### The four roles
+
+`DialogRole` (in `app/src/main/kotlin/app/roomeq/android/ui/DialogRoles.kt`):
+
+| Role | Look | Use for |
+| --- | --- | --- |
+| `EXPECTED` | Filled, accent color. At most one per dialog; always the rightmost button. | The default next step: Save, Apply, Done, Close, the safe fix. |
+| `ALTERNATIVE` | Quiet (plain text). | Another way forward: Run again, Try again, Retry, "Keep anyway", "Measure anyway", "Apply anyway", Overwrite, extra actions such as Export details. |
+| `DESTRUCTIVE` | Red text and red outline, **not filled**. At most one. | Stop measuring, every delete, clear the calibration, stop the level match or the blind test. A dialog with a destructive button has no filled button. |
+| `CANCEL` | Quiet. | Cancel, Keep, Discard, Close when something else is expected, Stop on a progress dialog. |
+
+### Placement
+
+Left to right: `CANCEL`, `ALTERNATIVE`, `DESTRUCTIVE`, `EXPECTED`, so the answer the dialog expects is always on the right. A dialog has 1 to 3 buttons. Buttons with the same role keep the order you pass them in. `roleDialog` sorts them for you and puts the role on each platform button as its `tag`.
+
+Bottom sheets (`Sheet`) follow the same rule with stacked buttons: `sheet.danger("Delete")` is a red outline (never filled) above a quiet `sheet.secondary("Keep")`. `sheet.primary(...)` is the filled button of a sheet.
+
+### Kind of action to role
+
+| Kind of action | Buttons |
+| --- | --- |
+| Confirm a write (Apply, Save, Restore) | Action `EXPECTED`, Cancel `CANCEL` (`ui.confirm`) |
+| Repeat (Run again, Try again, Retry) | `ALTERNATIVE` next to the `EXPECTED` Done or Close |
+| "Anyway" on a warning | "Keep anyway", "Measure anyway", "Apply anyway" are `ALTERNATIVE`; the safe fix (drop the spot, measure again, use the suggested rate) is `EXPECTED` |
+| Delete, or stop and discard | Red `DESTRUCTIVE` plus a quiet Keep or Cancel, no filled button (`ui.confirmDestructive`, `Sheet.danger`) |
+| Result dialogs | Done `EXPECTED`, Run again `ALTERNATIVE` (`ui.resultDialog`) |
+| Overwrite | Cancel `EXPECTED`, Overwrite `ALTERNATIVE` (`ui.confirmOverwrite`) |
+| Error | Close `EXPECTED`, Retry `ALTERNATIVE` (`ui.showError`) |
+
+The wrappers `confirm`, `confirmFacts`, `confirmLong`, `pickMany`, `confirmOverwrite`, `confirmDestructive`, `showError`, `resultDialog` and `runningDialog` in `ui/Ui.kt` already pick these roles. Use them when one fits.
+
+### Adding a dialog
+
+```kotlin
+ui.roleDialog(
+    "Keep this spot?",
+    listOf(ui.dialogText("The measurement is complete.")),
+    listOf(
+        DialogButton("Discard", DialogRole.CANCEL) { drop() },
+        DialogButton("Keep", DialogRole.EXPECTED) { keep() },
+    ),
+    details = raw,   // optional raw text, shown under "Details"
+)
+```
+
+`DialogButton.check` throws at once when a dialog breaks a rule: more than 3 buttons, two `EXPECTED`, two `DESTRUCTIVE`, or `EXPECTED` next to `DESTRUCTIVE`.
+
+### Plain words for errors
+
+Never show `ExceptionClass: message` to the user. Turn the throwable into plain words with `PlainError.say(e)` (`ui/PlainError.kt`), show `say.plain`, and pass the raw text as `details`. It appears under a closed "Details" expander, selectable so it can be copied into a bug report:
+
+```kotlin
+val say = PlainError.say(e, step = "the speaker check")
+ui.showError("Speaker check failed", say.plain, retry = { again() }, details = say.details)
+```
+
+For a raw message string that is not a throwable, use `PlainError.sayText(raw)`. Keep class names, ids and personal data out of the plain text. The raw text also goes to the event log.
+
+### The test that enforces it
+
+`DialogRolesGalleryTest` (`app/src/test/kotlin/app/roomeq/android/ui/`) opens every dialog and sheet of the app and checks the rules: at most one filled button, never next to a red one, the expected button rightmost, at most 3 buttons, no `ExceptionClass:` text in the body. Add every new dialog to the gallery in the same change.
+
 ## Licence
 
 Apache License 2.0, see `LICENSE`. Third-party code and references: `THIRD_PARTY_NOTICES.md`.
