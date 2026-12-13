@@ -19,6 +19,7 @@ import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.RadioButton
 import android.widget.TextView
+import app.roomeq.android.engine.Side
 
 /** Colours of the light and dark theme (the theme follows the system's dark mode). */
 class Pal(val dark: Boolean) {
@@ -69,14 +70,60 @@ class Pal(val dark: Boolean) {
     /** Destructive button (delete): fill and the text on it. */
     val danger = if (dark) Color.rgb(240, 100, 100) else Color.rgb(198, 40, 40)
     val onDanger = if (dark) Color.rgb(40, 6, 6) else Color.WHITE
-    val series = intArrayOf(
-        if (dark) Color.rgb(90, 160, 230) else Color.rgb(31, 119, 180),
-        Color.rgb(255, 127, 14),
-        if (dark) Color.rgb(80, 200, 80) else Color.rgb(44, 160, 44),
-        if (dark) Color.rgb(208, 178, 248) else Color.rgb(148, 103, 189),
-        if (dark) Color.rgb(200, 140, 120) else Color.rgb(140, 86, 75),
-        Color.rgb(227, 119, 194),
+    /**
+     * Chart line colours: one named mapping per series kind, defined here and nowhere else (chart code never writes a colour).
+     * Every colour is at least 3:1 against [plotBg] in both themes (WCAG 1.4.11, graphical objects; see ChartColorsTest).
+     * Kinds that share a chart never share a colour (ChartColorsTest): Response = spots + [text2] (noise floor) + [ink] (combined),
+     * Distortion = harmonics, Left/Right/Both = sides, Compression = [accent] + [limitLine], curve detail = [measured] + [target] + one curve colour.
+     */
+    private val spotColors = intArrayOf(
+        if (dark) Color.rgb(90, 160, 230) else Color.rgb(31, 119, 180),    // blue
+        if (dark) Color.rgb(255, 140, 40) else Color.rgb(200, 95, 0),      // orange
+        if (dark) Color.rgb(80, 200, 80) else Color.rgb(44, 140, 44),      // green
+        if (dark) Color.rgb(208, 178, 248) else Color.rgb(140, 95, 185),   // purple
+        if (dark) Color.rgb(200, 140, 120) else Color.rgb(140, 86, 75),    // brown
+        if (dark) Color.rgb(240, 130, 200) else Color.rgb(205, 60, 150),   // pink
     )
+    /** The colour of the spot at zero-based position [index] (Spot 1 is 0). Past the sixth spot the colours repeat in the same order. */
+    fun spot(index: Int): Int = spotColors[Math.floorMod(index, spotColors.size)]
+    val spotCount get() = spotColors.size
+
+    /** Harmonic lines of the distortion chart; the dashed limit of a harmonic uses the same colour. */
+    val h2 = if (dark) Color.rgb(255, 120, 100) else Color.rgb(200, 55, 35)         // red
+    val h3 = if (dark) Color.rgb(235, 190, 60) else Color.rgb(150, 105, 0)          // amber
+    val h45 = if (dark) Color.rgb(130, 160, 255) else Color.rgb(60, 90, 200)        // indigo
+    /** The harmonic colour for H[order]: 2, 3, and 4 or more (H4 and H5 share one line). */
+    fun harmonic(order: Int): Int = when { order <= 2 -> h2; order == 3 -> h3; else -> h45 }
+
+    /** The two sides on a chart that shows both at once (Results Left/Right/Both). */
+    val left = if (dark) Color.rgb(60, 200, 190) else Color.rgb(0, 122, 122)        // teal
+    val right = if (dark) Color.rgb(240, 110, 150) else Color.rgb(190, 40, 100)     // raspberry
+    fun side(side: Side): Int = if (side == Side.L) left else right
+
+    private val curveColors = intArrayOf(
+        if (dark) Color.rgb(90, 160, 230) else Color.rgb(31, 119, 180),    // blue
+        if (dark) Color.rgb(255, 140, 40) else Color.rgb(200, 95, 0),      // orange
+        if (dark) Color.rgb(208, 178, 248) else Color.rgb(140, 95, 185),   // purple
+        if (dark) Color.rgb(240, 110, 150) else Color.rgb(190, 40, 100),   // raspberry
+        if (dark) Color.rgb(60, 200, 190) else Color.rgb(0, 122, 122),     // teal
+        if (dark) Color.rgb(200, 140, 120) else Color.rgb(140, 86, 75),    // brown
+        if (dark) Color.rgb(235, 190, 60) else Color.rgb(150, 105, 0),     // gold
+    )
+    /** The colour of a curve by its stable slot (see [CurveSlots]); never green (the target) or grey (the measured trace). */
+    fun curve(slot: Int): Int = curveColors[Math.floorMod(slot, curveColors.size)]
+    val curveSlotCount get() = curveColors.size
+    /** The dashed limit line of the compression chart (the warning amber, dark enough on the plot). */
+    val limitLine = if (dark) Color.rgb(235, 190, 60) else Color.rgb(150, 105, 0)
+
+    /** Every colour a chart line can have, by name (the contrast and distinctness tests walk this). */
+    fun chartLines(): Map<String, Int> = buildMap {
+        for (i in 0 until spotCount) put("Spot ${i + 1}", spot(i))
+        put("H2", h2); put("H3", h3); put("H4 and H5", h45)
+        put("Left", left); put("Right", right)
+        for (i in 0 until curveSlotCount) put("Curve slot ${i + 1}", curve(i))
+        put("Combined (ink)", ink); put("Noise floor (text2)", text2); put("Measured", measured); put("Target", target)
+        put("Compression difference (accent)", accent); put("Compression limit", limitLine)
+    }
     val red = if (dark) Color.rgb(240, 100, 100) else Color.rgb(214, 39, 40)
 
     companion object {

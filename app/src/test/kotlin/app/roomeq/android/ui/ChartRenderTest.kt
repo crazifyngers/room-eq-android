@@ -23,7 +23,7 @@ class ChartRenderTest {
         val f = DoubleArray(200) { 20.0 * Math.pow(1000.0, it / 199.0) }
         val v = CurveView(a).apply {
             title = "Hatch check"
-            series = listOf(CurveView.Series("Measured", f, DoubleArray(f.size) { -30.0 + 3 * Math.sin(it / 9.0) }, Pal.of(a).series[0]))
+            series = listOf(CurveView.Series("Measured", f, DoubleArray(f.size) { -30.0 + 3 * Math.sin(it / 9.0) }, Pal.of(a).spot(0)))
             goal = CurveView.Goal(f, DoubleArray(f.size) { -30.0 }, 1.5, "± 1.5 dB goal band")
             fitRange = 30.0 to 5000.0
             excluded = listOf(25.0 to 40.0, 300.0 to 420.0)

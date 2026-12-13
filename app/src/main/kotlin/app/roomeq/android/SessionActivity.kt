@@ -730,7 +730,7 @@ class SessionActivity : Activity() {
         val both = if (resultsSide != 2) emptyList() else Side.entries.mapNotNull { sd ->
             val c = combinedOf(sd); val one = s.positionsOf(sd).singleOrNull()
             val (f, db) = when { c != null -> c.freqHz to c.levelDb; one != null -> one.response.freqHz to one.response.levelDb; else -> return@mapNotNull null }
-            app.roomeq.android.ui.CurveView.Series(sd.word, f, SessionMath.smoother.smooth(f, db), ui.pal.series[if (sd == Side.L) 0 else 1], 2.5f)
+            app.roomeq.android.ui.CurveView.Series(sd.word, f, SessionMath.smoother.smooth(f, db), ui.pal.side(sd), 2.5f)
         }
         return ResultsState(ps, st, SessionMath.rangeHz(cal), speaker, combinedOf(side), null, comp, choice, streamNotes() + splNotes(), sideChips = true, sideSel = resultsSide, topNotes = top + driftTop(), both = both, sideName = side.word, spl = splScale())
     }

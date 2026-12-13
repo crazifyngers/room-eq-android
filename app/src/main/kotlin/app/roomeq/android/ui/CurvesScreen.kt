@@ -372,7 +372,7 @@ class CurvesScreen(internal val a: Activity, internal val ui: Ui, internal val s
             spotCounts(id).getOrNull(if (pair && side == Side.R) 1 else 0)?.takeIf { it < FEW_SPOTS }?.let {
                 ui.add(Callouts.callout(a, pal, Tone.WARN, FEW_SPOTS_WARNING, plain = true).apply { tag = "few-spots-warning"; setTextIsSelectable(false) }, top = 10)
             }
-            chart(o, if (pair) side else null)
+            chart(o, if (pair) side else null, curve.id)
             filterTable(o)
             summary(id, pair)
         }
@@ -497,21 +497,24 @@ class CurvesScreen(internal val a: Activity, internal val ui: Ui, internal val s
         addView(TextView(a).apply { text = "Cancel stops the fit and keeps your measurement. \"Use the best fit so far\" stops searching and picks from the fits already done."; textSize = 12f; setTextColor(pal.text2); setPadding(0, a.dp(8), 0, 0) })
     }
 
-    private fun chart(o: FitOutcome, side: Side?) {
+    /** The colour of a curve on every chart: its slot (from its id, stable across deletes) in [Pal.curve]. */
+    internal fun curveColor(curveId: String): Int = pal.curve(CurveSlots.slot(curveId, session.curves.indexOfFirst { it.id == curveId }.coerceAtLeast(0)))
+
+    private fun chart(o: FitOutcome, side: Side?, curveId: String) {
         val g = ui.graph()
         g.tag = "chart"
         val range = if (o.fitLowHz.isFinite() && o.fitHighHz.isFinite()) o.fitLowHz to o.fitHighHz else null
         val who = side?.let { "${it.word}: " } ?: ""
         g.series = listOf(
             CurveView.Series("${who}measured", o.freqHz, o.smoothedDb, pal.measured, 2f, dashed = true),
-            CurveView.Series("${who}predicted with this EQ", o.freqHz, o.predictedDb, pal.series[if (side == Side.R) 1 else 0], 3f),
+            CurveView.Series("${who}predicted with this EQ", o.freqHz, o.predictedDb, curveColor(curveId), 3f),
             CurveView.Series("${who}target", o.freqHz, o.targetDb, pal.target, 2f, dashed = true),
         )
         g.fitRange = range
         g.goal = CurveView.Goal(o.freqHz, o.targetDb, o.flatnessDb, "Goal band (± ${Fmt.dbU(o.flatnessDb)})")
         g.excluded = o.excludedSpans().filter { (x, y) -> y >= o.fitLowHz && x <= o.fitHighHz }
         val hp = state.highPassNote?.let { FitText.nbUnits(it).replace("/", "\u2060/\u2060") }
-        ui.caption("Gray dashed: measured · ${if (side == Side.R) "orange" else "blue"}: predicted with this EQ${if (hp != null) " and the $hp" else ""} · green dashed: target · green band: goal (± ${Fmt.dbU(o.flatnessDb)}).")
+        ui.caption("Measured (dashed) · predicted with this EQ${if (hp != null) " and the $hp" else ""} (solid) · target (dashed) · goal band (± ${Fmt.dbU(o.flatnessDb)}).")
     }
 
     private fun filterTable(o: FitOutcome) {

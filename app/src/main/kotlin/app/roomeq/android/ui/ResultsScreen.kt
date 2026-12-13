@@ -254,7 +254,7 @@ class ResultsScreen(private val a: Activity, private val ui: Ui) {
         val whole = ix.size == s.positions.size
         var anyNoiseFloor = false   // v0.3.5.5: the noise floor (a second smoothing of the response) is computed once per spot, not again for the key
         for (i in ix) {
-            val p = s.positions[i]; val col = pal.series[i % pal.series.size]
+            val p = s.positions[i]; val col = pal.spot(i)
             val out = i in s.excluded
             series += CurveView.Series(label(i) + if (out) " (excluded)" else "", p.response.freqHz, SessionMath.smoother.smooth(p.response.freqHz, p.response.levelDb), col, if (out) 1.2f else 2f)
             p.response.noiseFloorDb()?.let { series += CurveView.Series("", p.response.freqHz, it, pal.text2, 1.2f, dashed = true); anyNoiseFloor = true }
@@ -557,12 +557,12 @@ class ResultsScreen(private val a: Activity, private val ui: Ui) {
         }
         val h2 = DistortionResult.db(s.distH2Pct); val h3 = DistortionResult.db(s.distH3Pct); val h45 = DistortionResult.db(s.distH45Pct)
         return buildList {
-            add(CurveView.Series("H2 (2nd harmonic)", f, env(listOf(2)), pal.series[0], 2.5f))
-            add(CurveView.Series("H3 (3rd harmonic)", f, env(listOf(3)), pal.series[1], 2.5f))
-            if (ds.any { it.maxHarmonic >= 4 }) add(CurveView.Series("H4 and H5", f, env(listOf(4, 5)), pal.series[2], 1.5f))
-            add(CurveView.Series(ResultsView.limitLabel("H2 limit", s.distH2Pct), f, DoubleArray(f.size) { h2 }, pal.series[0], 1.5f, dashed = true))
-            add(CurveView.Series(ResultsView.limitLabel("H3 limit", s.distH3Pct), f, DoubleArray(f.size) { h3 }, pal.series[1], 1.5f, dashed = true))
-            if (ds.any { it.maxHarmonic >= 4 }) add(CurveView.Series(ResultsView.limitLabel("H4/H5 limit", s.distH45Pct), f, DoubleArray(f.size) { h45 }, pal.series[2], 1.5f, dashed = true))
+            add(CurveView.Series("H2 (2nd harmonic)", f, env(listOf(2)), pal.h2, 2.5f))
+            add(CurveView.Series("H3 (3rd harmonic)", f, env(listOf(3)), pal.h3, 2.5f))
+            if (ds.any { it.maxHarmonic >= 4 }) add(CurveView.Series("H4 and H5", f, env(listOf(4, 5)), pal.h45, 1.5f))
+            add(CurveView.Series(ResultsView.limitLabel("H2 limit", s.distH2Pct), f, DoubleArray(f.size) { h2 }, pal.h2, 1.5f, dashed = true))
+            add(CurveView.Series(ResultsView.limitLabel("H3 limit", s.distH3Pct), f, DoubleArray(f.size) { h3 }, pal.h3, 1.5f, dashed = true))
+            if (ds.any { it.maxHarmonic >= 4 }) add(CurveView.Series(ResultsView.limitLabel("H4/H5 limit", s.distH45Pct), f, DoubleArray(f.size) { h45 }, pal.h45, 1.5f, dashed = true))
         }
     }
 
@@ -594,7 +594,7 @@ class ResultsScreen(private val a: Activity, private val ui: Ui) {
                 chart = { g ->
                   g.series = listOf(
                     CurveView.Series("Full sweep minus quiet sweep (+${stepText(r.stepDb)})", r.freqHz, r.diffDb, pal.accent, 2.5f),
-                    CurveView.Series("Limit -${Fmt.dbU(r.limitDb)}", r.freqHz, DoubleArray(r.freqHz.size) { -r.limitDb }, pal.warnLine, 1.5f, dashed = true),
+                    CurveView.Series("Limit -${Fmt.dbU(r.limitDb)}", r.freqHz, DoubleArray(r.freqHz.size) { -r.limitDb }, pal.limitLine, 1.5f, dashed = true),
                 )
                 if (r.judgedLoHz.isFinite() && r.judgedHiHz > r.judgedLoHz) { g.fitRange = r.judgedLoHz to r.judgedHiHz; g.rangeLabels = "Judged range (speaker's usable range)" to "Not judged (below the low-end roll-off)" }
                 }

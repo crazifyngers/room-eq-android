@@ -57,19 +57,19 @@ internal fun CurvesScreen.addCurveSheet(selected: String? = null): Sheet {
 internal fun CurvesScreen.compareSheet(): Sheet {
     val sheet = ui.sheet().title("Compare curves").text("Predicted response of each curve's latest pass on one chart, with filter count and error.")
     sheet.root.tag = "sheet-compare"
-    class Row(val label: String, val id: String)
+    class Row(val label: String, val id: String, val curveId: String)
     val rows = session.curves.mapNotNull { c ->
         val passes = session.passesOf(c.id)
         val lastPass = passes.lastOrNull { shownStored(it.id) != null }
         when {
-            lastPass != null -> Row("${curveName(c)} · pass ${passes.indexOf(lastPass) + 1}", lastPass.id)
-            shownStored(c.id) != null -> Row(curveName(c), c.id)
+            lastPass != null -> Row("${curveName(c)} · pass ${passes.indexOf(lastPass) + 1}", lastPass.id, c.id)
+            shownStored(c.id) != null -> Row(curveName(c), c.id, c.id)
             else -> null
         }
     }
-    val series = rows.mapIndexedNotNull { i, r ->
-        val o = outcomeOf(r.id)?.second ?: return@mapIndexedNotNull null
-        CurveView.Series(r.label, o.freqHz, DoubleArray(o.freqHz.size) { k -> o.predictedDb[k] - o.targetDb[k] }, pal.series[i % pal.series.size], 2.5f)
+    val series = rows.mapNotNull { r ->
+        val o = outcomeOf(r.id)?.second ?: return@mapNotNull null
+        CurveView.Series(r.label, o.freqHz, DoubleArray(o.freqHz.size) { k -> o.predictedDb[k] - o.targetDb[k] }, curveColor(r.curveId), 2.5f)
     }
     if (series.isNotEmpty()) {
         val g = into(sheet.body) { ui.graph() }

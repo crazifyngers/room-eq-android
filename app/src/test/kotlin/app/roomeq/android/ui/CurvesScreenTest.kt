@@ -222,8 +222,8 @@ class CurvesScreenTest {
         // mono curve and a refine pass of it
         val w = world()
         var r = rig(); r.screen.bind(state(w), actions(r.log)); r.screen.openNode("curve-2"); assertTargetAndGoal(chartOf(r), w.outcomes["curve-2"]!!)
-        val cap = texts(r.shell.root).map { it.replace('\u00A0', ' ') }.single { it.startsWith("Gray dashed: measured") }
-        assertTrue(cap, cap.contains("green dashed: target") && cap.contains("green band: goal (± "))
+        val cap = texts(r.shell.root).map { it.replace('\u00A0', ' ') }.single { it.startsWith("Measured (dashed)") }
+        assertTrue(cap, cap.contains("target (dashed)") && cap.contains("goal band (± ") && listOf("gray", "grey", "green", "blue", "orange").none { cap.lowercase().contains(it) })
         r = rig(); r.screen.bind(state(w), actions(r.log)); r.screen.openNode("curve-2-pass-1"); assertTargetAndGoal(chartOf(r), w.outcomes["curve-2-pass-1"]!!)
         // a saved session read back from its file: the curve is rebuilt from the stored fit
         val back = app.roomeq.android.engine.SessionFile.decode(app.roomeq.android.engine.SessionFile.encode(w.s)); back.syncTree()
@@ -256,7 +256,7 @@ class CurvesScreenTest {
         click(r, "node-curve-2"); assertEquals("curve-2", r.screen.openNodeId); assertEquals("node:curve-2", r.log.last())
         assertEquals("Harman", r.screen.nodeName("curve-2")); assertTrue("the name is in the header now", tags(r.shell.root) { it == "node-name" || it == "back" || it == "menu" }.isEmpty())
         assertTrue(texts(r.shell.root).contains("Other EQ: switched off (1 filter) · limiter kept"))
-        assertTrue(texts(r.shell.root).any { it.replace('\u00A0', ' ').startsWith("Gray dashed: measured · blue: predicted with this EQ and the 30 Hz high-pass") })
+        assertTrue(texts(r.shell.root).any { it.replace('\u00A0', ' ').startsWith("Measured (dashed) · predicted with this EQ and the 30 Hz high-pass (solid)") })
         assertTrue(texts(r.shell.root).map { it.replace('\u00A0', ' ') }.any { Regex("\\d+ filters? · boost up to 3 dB per filter · combined never above 0 dB · listed low to high").matches(it) })
         assertTrue(texts(r.shell.root).contains("Apply to Living Room"))
         r.screen.showTree(); assertNull(r.screen.openNodeId); assertEquals("node:null", r.log.last())

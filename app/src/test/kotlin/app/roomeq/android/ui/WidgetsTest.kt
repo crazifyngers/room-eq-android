@@ -92,8 +92,8 @@ class WidgetsTest {
         assertEquals("2.35\u00A0kHz", Fmt.hzCell(2350.0)); assertEquals("9\u00A0kHz", Fmt.hzCell(9000.0)); assertEquals("120", Fmt.hzCell(120.0)); assertEquals("45.3", Fmt.hzCell(45.3))
     }
 
-    @Test fun `dark legend line colors have 4_5 to 1 on the plot background`() {
+    @Test fun `dark legend text has 4_5 to 1 on the plot background`() {
         val p = Pal(true)
-        for (c in p.series + intArrayOf(p.text, p.measured, p.target)) assertTrue(ratio(c, p.plotBg) >= 4.5)
+        assertTrue(ratio(p.text, p.plotBg) >= 4.5)   // chart line colours: ChartColorsTest (3:1, both themes)
     }
 }
