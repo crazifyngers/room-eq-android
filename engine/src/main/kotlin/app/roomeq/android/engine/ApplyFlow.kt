@@ -49,12 +49,15 @@ object ApplyFlow {
 
     /**
      * The sample rates Music Assistant may stream to this player now: what it lists as supported plus the rate it would pick for a stream at
-     * [eqRateHz] ([NativeRate.outputRate]), read from the player's current config. Empty when it reports nothing or cannot be read.
+     * [eqRateHz] ([NativeRate.outputRate]), read from the player's current config. Empty when the player reports nothing. Null when the config
+     * could not be read; [onFailure] then gets the reason, so the caller can say that the check was skipped.
      */
-    fun speakerRates(conn: MaConnection, playerId: String, eqRateHz: Double): List<Int> {
-        val reported = try { PlayerRates.fromConfig(conn.playerConfig(playerId)) } catch (e: Exception) { return emptyList() }
-        val all = (reported.rates.orEmpty() + listOfNotNull(NativeRate.outputRate(eqRateHz.toInt(), reported))).distinct().sorted()
-        return all
+    fun speakerRates(conn: MaConnection, playerId: String, eqRateHz: Double, onFailure: (String) -> Unit = {}): List<Int>? {
+        val reported = try { PlayerRates.fromConfig(conn.playerConfig(playerId)) } catch (e: Exception) {
+            onFailure("${EventLog.className(e)}: ${e.message}")
+            return null
+        }
+        return (reported.rates.orEmpty() + listOfNotNull(NativeRate.outputRate(eqRateHz.toInt(), reported))).distinct().sorted()
     }
 
     /**
@@ -95,13 +98,21 @@ object ApplyFlow {
      */
     fun apply(conn: MaConnection, dsp: DspService, editor: DspEditor, playerId: String, speaker: String, eq: AppEq, label: String, rateHz: Double, conditions: ApplyConditions? = null,
         remove: List<SwitchedOffFilter> = emptyList(), presetCurve: String? = null,
-        speakerRates: () -> List<Int> = { speakerRates(conn, playerId, rateHz) }): ApplyReadback {
+        speakerRates: (() -> List<Int>?)? = null): ApplyReadback {
         if (eq.stereo) check(eq, rateHz)?.let { throw ApplyRefused(it) }
         // the speaker's rate is read again now, not taken from the session: MA may stream it at another rate than the one measured at
-        val rates = speakerRates()
-        checkRates(eq, rateHz, rates)?.let { throw ApplyRefused(it) }
-        val ratesNote = if (rates.isNotEmpty() && rates.any { it.toDouble() != rateHz })
-            "the speaker's rates now are ${rates.joinToString(", ") { "${it}\u00A0Hz" }}, the session's fit rate is ${rateHz.toInt()}\u00A0Hz; the fit stays within 0\u00A0dB at each" else null
+        // A read that fails is never silent: the Apply goes on at the session's rate only, and the note says so (it reaches the event log).
+        var failure: String? = null
+        val rates: List<Int>? = try {
+            if (speakerRates != null) speakerRates() else this@ApplyFlow.speakerRates(conn, playerId, rateHz) { failure = it }
+        } catch (e: Exception) { failure = "${EventLog.className(e)}: ${e.message}"; null }
+        if (rates != null) checkRates(eq, rateHz, rates)?.let { throw ApplyRefused(it) }
+        val ratesNote = when {
+            rates == null -> "could not re-read the speaker's rates (${failure ?: "no reason given"}); the fit was checked at ${rateHz.toInt()}\u00A0Hz only"
+            rates.any { it.toDouble() != rateHz } ->
+                "the speaker's rates now are ${rates.joinToString(", ") { "${it}\u00A0Hz" }}, the session's fit rate is ${rateHz.toInt()}\u00A0Hz; the fit stays within 0\u00A0dB at each"
+            else -> null
+        }
         val ours = eq.toOurEq()
         val w = if (conditions == null) dsp.applyCorrection(playerId, ours, label, remove)
         else dsp.applyCorrectionWithConditions(playerId, ours, conditions.highPass, conditions.otherEq, label, remove)

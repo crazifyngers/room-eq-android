@@ -69,8 +69,22 @@ class ApplyGuardTest {
         assertNull(none.ratesNote)
     }
 
-    @Test fun `the default rates input reads the player config and gives none when it reports nothing`() {
+    @Test fun `the default rates input reads the player config, gives none when it reports nothing and null with a reason when it cannot read`() {
         assertEquals(emptyList<Int>(), ApplyFlow.speakerRates(conn, "no_such_player", 48_000.0))
+        fake.stop()
+        var why: String? = null
+        assertNull(ApplyFlow.speakerRates(conn, pid, 48_000.0) { why = it })
+        assertFalse(why.isNullOrBlank(), "a reason is given")
+    }
+
+    @Test fun `a rate re-read that fails does not pass silently - the Apply goes on and its note says the check was skipped`() {
+        val failed = ApplyFlow.apply(conn, dsp, editor, pid, "Living Room", AppEq(cut), "apply", 48_000.0, speakerRates = { null })
+        assertNotNull(failed.ratesNote)
+        assertTrue(failed.ratesNote!!.contains("could not re-read the speaker's rates"), failed.ratesNote)
+        assertTrue(failed.ratesNote!!.contains("48000\u00A0Hz only"), failed.ratesNote)
+        val thrown = ApplyFlow.apply(conn, dsp, editor, pid, "Living Room", AppEq(cut), "apply", 48_000.0,
+            speakerRates = { throw java.io.IOException("socket closed") })
+        assertTrue(thrown.ratesNote!!.contains("IOException: socket closed"), thrown.ratesNote)
     }
 
     @Test fun `the plan names the filters a switched-off DSP would turn on, and nothing when it is already on`() {
