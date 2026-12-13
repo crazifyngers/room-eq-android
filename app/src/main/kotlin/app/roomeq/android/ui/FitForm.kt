@@ -21,7 +21,7 @@ class FitForm(private val ui: Ui, private val kind: MeasureKind, card: Section, 
     private val smoothing = FitText.SMOOTHING
 
     private val combine: Spinner = ui.spinner("Weighting of spots", FitText.weightingOptions(2.0))
-    private val mlp: EditText = ui.edit("Main spot (MLP) weight (1 to 3)", "2")
+    private val mlp: EditText = ui.edit("Main spot weight (1 to 3)", "2")
     private val maxFilters: EditText = ui.edit("Maximum filters ${if (perSide) "per side" else "per channel"} (1 to 20; the fit may use fewer)", "10", number = true)
     private val newFilters: EditText? = if (kind == MeasureKind.REFINE) ui.edit("New filters the refine may add (0 to 5)", "0", number = true) else null
 
@@ -63,7 +63,7 @@ class FitForm(private val ui: Ui, private val kind: MeasureKind, card: Section, 
         smooth = ui.spinner("Smoothing before the fit", smoothing.map { it.first })
         ui.caption("Standard smoothing is 1/48 octave in the bass, widening to 1/3 octave in the treble. Smoother and Finer scale that width.")
         maxBoost = ui.edit("Largest boost of one filter (dB, above 0)", "3", number = true)
-        ui.caption("The combined EQ never goes above 0 dB, and a boost is still kept broad enough not to ring. A larger boost needs the room to give the data for it.")
+        ui.caption("The combined fit never goes above 0 dB, and a boost is still kept broad enough not to ring. A larger boost needs the room to give the data for it.")
         if (kind == MeasureKind.RAW) {
             lowShelf = ui.check("Allow a low shelf", true)
             highShelf = ui.check("Allow a high shelf", true)
@@ -74,12 +74,12 @@ class FitForm(private val ui: Ui, private val kind: MeasureKind, card: Section, 
             ui.caption("How much higher than the most accurate fit's bass-weighted error (average error, with the bass counting most) the two fewest-filters fits may be. Each of their filters is then widened as far as the data allows.")
             peakAllow = ui.edit("Peak limit, first choice (dB, 0 to 6)", "1", number = true)
             peakAllowGoal = ui.edit("Peak limit, second choice (dB, 0 to 6, or empty)", "", number = true)
-            ui.caption("How much higher than the most accurate fit's peak left after EQ a fewest-filters fit may leave. The second limit follows the flatness goal until you type a value.")
+            ui.caption("How much higher than the most accurate fit's peak left after the fit a fewest-filters fit may leave. The second limit follows the flatness goal until you type a value.")
         } else { lowShelf = null; highShelf = null; shelfCut = null; shelfBoost = null; tolerance = null; peakAllow = null; peakAllowGoal = null }
         if (kind == MeasureKind.RAW) {
             val on = ui.check("Time limit for fitting", false)
             val secs = ui.edit("Time limit (seconds, 5 to 3600)", "30", number = true)
-            ui.caption("Off: the fit takes as long as the search needs. On: after this long the fit stops searching, uses the best fit found so far and says so.")
+            ui.caption("Off: the fit takes as long as the search needs. On: after this long the fit stops searching, uses the fit found so far and says so.")
             secs.isEnabled = false; secs.alpha = 0.4f   // a switched-off field looks off, like the disabled buttons
             on.setOnCheckedChangeListener { _, checked -> secs.isEnabled = checked && on.isEnabled; secs.alpha = if (secs.isEnabled) 1f else 0.4f }
             timeLimitOn = on; timeLimit = secs
@@ -98,7 +98,7 @@ class FitForm(private val ui: Ui, private val kind: MeasureKind, card: Section, 
         fun d(e: EditText, what: String) = e.text.toString().trim().toDoubleOrNull() ?: throw IllegalArgumentException("$what: enter a number")
         return base.copy(
             combineMode = if (combine.selectedItemPosition == 0) CombineMode.SEAT else CombineMode.ROOM,
-            mlpWeight = d(mlp, "Main spot (MLP) weight"),
+            mlpWeight = d(mlp, "Main spot weight"),
             maxFilters = maxFilters.text.toString().trim().toIntOrNull()?.also { require(it in 1..20) { "Maximum filters: 1 to 20" } } ?: throw IllegalArgumentException("Maximum filters: enter a whole number, 1 to 20"),
             maxBoostDb = d(maxBoost, "Largest boost of one filter"),
             refineMaxNewFilters = newFilters?.text?.toString()?.trim()?.toIntOrNull() ?: base.refineMaxNewFilters,
@@ -152,11 +152,11 @@ class FitForm(private val ui: Ui, private val kind: MeasureKind, card: Section, 
 /** Wording shared by the fit screens (live fit and saved session): host-testable, no Android classes. */
 object FitText {
     /** The one definition of MLP, shown wherever the term appears. */
-    const val MLP_DEFINITION = "MLP = main listening position: the spot where you usually sit. \"Favor the main spot\" counts it more than the other spots; \"Whole room\" counts every spot equally."
+    const val MLP_DEFINITION = "The main spot is where you usually listen. \"Favor the main spot\" counts it more than the other spots; \"Whole room\" counts every spot equally."
 
     val SMOOTHING = listOf("Standard" to 1.0, "Smoother (2× as wide)" to 2.0, "Finer (half as wide)" to 0.5)
 
-    fun weightingOptions(mlpWeight: Double): List<String> = listOf("Favor the main spot (MLP counts ×${Fmt.plain(mlpWeight)})", "Whole room (all spots equal)")
+    fun weightingOptions(mlpWeight: Double): List<String> = listOf("Favor the main spot (counts ×${Fmt.plain(mlpWeight)})", "Whole room (all spots equal)")
 
     /** The weighting of [s] as the options above name it. */
     fun weighting(s: SessionSettings): String = if (s.combineMode == CombineMode.SEAT) weightingOptions(s.mlpWeight)[0] else weightingOptions(s.mlpWeight)[1]
@@ -207,11 +207,11 @@ object FitText {
         else -> "Exactly the number of filters you picked in the table."
     }
 
-    private fun fewest(rms: Double, peak: Double) = "As few filters as possible, while the bass-weighted error stays within ${Fmt.withUnit(Fmt.plainDb(rms), "dB")} of Most accurate and no peak left after EQ is more than ${Fmt.withUnit(Fmt.plainDb(peak), "dB")} higher than Most accurate leaves."
+    private fun fewest(rms: Double, peak: Double) = "As few filters as possible, while the bass-weighted error stays within ${Fmt.withUnit(Fmt.plainDb(rms), "dB")} of Most accurate and no peak left after the fit is more than ${Fmt.withUnit(Fmt.plainDb(peak), "dB")} higher than Most accurate leaves."
 
     /** The body of the Apply dialog (both call sites): short, no parenthetical. */
     fun applyBody(speaker: String): String =
-        "Replaces this app's EQ on $speaker and restarts the music playing now; other filters stay as they are. Undo restores the previous setup."
+        "Replaces this app's fit on $speaker and restarts the music playing now; other filters stay as they are. Undo restores the previous setup."
 
     /** Engine notes that use search jargon, in plain words. */
     fun plainNote(n: String): String = when {

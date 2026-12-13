@@ -202,7 +202,7 @@ class Ui(private val a: Activity, private val log: EventLog = EventLog()) {
             onFailure = { e ->
                 always?.invoke(); failed?.invoke(e)
                 if (handled?.invoke(e) == true) { if (banner.text.toString() == busyText) status("") }   // the caller shows its own ending dialog
-                else if (e is app.roomeq.android.core.fit.FitCancelled) status("Fit canceled. Your measurement is kept.", Tone.WARN)
+                else if (e is app.roomeq.android.core.fit.FitCancelled) status("Fit stopped. Your measurement is kept.", Tone.WARN)
                 else if (e is MeasurementCancelled) status("$label: stopped.", Tone.WARN)
                 else {
                     // plain words for the banner and the dialog; the raw exception text (and the raw dropped-samples / connection note) goes
@@ -280,6 +280,23 @@ class Ui(private val a: Activity, private val log: EventLog = EventLog()) {
     /** A confirmation with a long, scrolling, selectable text; [onCancel] runs when the user presses [cancel] (the dialog cannot be dismissed any other way). */
     fun confirmLong(title: String, msg: String, ok: String, cancel: String = "Cancel", onCancel: () -> Unit = {}, onOk: () -> Unit): AlertDialog? {
         val scroll = ScrollView(a).apply { addView(textBlock(msg, pal.text).apply { setTextIsSelectable(true) }) }
+        return roleDialog(title, listOf(scroll), listOf(DialogButton(cancel, DialogRole.CANCEL) { onCancel() }, DialogButton(ok, DialogRole.EXPECTED) { onOk() }), cancelable = false)
+    }
+
+    /**
+     * The chain question as a list: [c]'s notes first, then each group as a bold title, an optional one-line note and one line per filter,
+     * then what the [ok] button does. Scrolls when it does not fit; [onCancel] runs when the user presses [cancel].
+     */
+    fun confirmChain(title: String, c: OtherEqText.ChainConfirm, ok: String, cancel: String = "Cancel", onCancel: () -> Unit = {}, onOk: () -> Unit): AlertDialog? {
+        val col = LinearLayout(a).apply { orientation = LinearLayout.VERTICAL }
+        c.notes.forEach { col.addView(textBlock(it, pal.text, top = 8).apply { setTextIsSelectable(true) }) }
+        for (g in c.groups) {
+            col.addView(textBlock(g.title, pal.text, top = 16).apply { setTypeface(typeface, Typeface.BOLD) })
+            g.note?.let { col.addView(textBlock(it, pal.text2).apply { textSize = 12f }) }
+            g.items.forEachIndexed { i, t -> col.addView(textBlock(if (g.numbered) "${i + 1}. $t" else "• $t", pal.text, top = 4).apply { setTextIsSelectable(true) }) }
+        }
+        col.addView(textBlock(c.closing, pal.text2, top = 16))
+        val scroll = ScrollView(a).apply { addView(col) }
         return roleDialog(title, listOf(scroll), listOf(DialogButton(cancel, DialogRole.CANCEL) { onCancel() }, DialogButton(ok, DialogRole.EXPECTED) { onOk() }), cancelable = false)
     }
 

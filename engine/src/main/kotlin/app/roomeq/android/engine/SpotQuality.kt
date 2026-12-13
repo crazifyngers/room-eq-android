@@ -208,7 +208,7 @@ object SpotQuality {
         comp?.let { lines += it }
         // v0.2.7: two sweeps at one level with the mic held still differed by more than 1 dB, so the check says nothing either way
         val shaky = p.compression?.takeIf { it.status == CompressionStatus.NOT_RELIABLE }
-        if (shaky != null) lines += "${CompressionResult.NOT_RELIABLE_TEXT}. Hold the mic still for the first three sweeps and measure the first spot again if you want compression checked."
+        if (shaky != null) lines += "${CompressionResult.NOT_RELIABLE_TEXT}."
         val adv = advice(p, f, snr, lo, hi, head, comp != null)
         val summary = ArrayList<String>()
         if (runs.isNotEmpty()) summary += "Room noise is close to the signal at ${area(runs.map { it.fromHz to it.toHz })} (see the SNR table)."

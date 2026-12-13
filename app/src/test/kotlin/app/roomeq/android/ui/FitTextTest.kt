@@ -18,8 +18,8 @@ class FitTextTest {
     private val NB = "\u00A0"
 
     @Test fun `weighting options use the decided names`() {
-        assertEquals(listOf("Favor the main spot (MLP counts ×2)", "Whole room (all spots equal)"), FitText.weightingOptions(2.0))
-        assertEquals("Favor the main spot (MLP counts ×1.5)", FitText.weighting(settings(mlpWeight = 1.5)))
+        assertEquals(listOf("Favor the main spot (counts ×2)", "Whole room (all spots equal)"), FitText.weightingOptions(2.0))
+        assertEquals("Favor the main spot (counts ×1.5)", FitText.weighting(settings(mlpWeight = 1.5)))
         assertEquals("Whole room (all spots equal)", FitText.weighting(settings(combineMode = CombineMode.ROOM)))
     }
 
@@ -49,7 +49,7 @@ class FitTextTest {
 
     @Test fun `apply dialog body is short and has no parenthetical`() {
         val b = FitText.applyBody("Speaker 1")
-        assertEquals("Replaces this app's EQ on Speaker 1 and restarts the music playing now; other filters stay as they are. Undo restores the previous setup.", b)
+        assertEquals("Replaces this app's fit on Speaker 1 and restarts the music playing now; other filters stay as they are. Undo restores the previous setup.", b)
         assertTrue(b.split(". ").size <= 2)
         assertFalse(b.contains("("))
         assertFalse(b.contains("Write"))
@@ -57,7 +57,7 @@ class FitTextTest {
 
     @Test fun `explanations do not repeat the choice name and use the new words`() {
         val t = FitText.explanation("peaks_tight", 0.3, 1.0, 1.5)
-        assertTrue(t.contains("no peak left after EQ is more than 1.0${NB}dB higher than Most accurate"))
+        assertTrue(t.contains("no peak left after the fit is more than 1.0${NB}dB higher than Most accurate"))
         assertFalse(t.contains("highest leftover"))
         assertTrue(FitText.explanation("accurate", 0.3, 1.0, 1.5).startsWith("The lowest bass-weighted error"))
     }

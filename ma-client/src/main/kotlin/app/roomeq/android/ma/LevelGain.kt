@@ -32,9 +32,9 @@ object LevelGain {
 
     /** [db] as the value to store: refuses NaN/infinity, a boost (above 0 dB) and anything below [MIN_DB]; -0.0 and rounding dust become 0.0. */
     fun checked(db: Double): Double {
-        require(!db.isNaN() && !db.isInfinite()) { "The level-match gain must be a number." }
-        require(db <= MAX_DB + 1e-9) { "The level-match gain only cuts: it must be 0 dB or lower (got $db dB)." }
-        require(db >= MIN_DB) { "The level-match gain must be at least $MIN_DB dB (got $db dB)." }
+        require(!db.isNaN() && !db.isInfinite()) { "The level match gain must be a number." }
+        require(db <= MAX_DB + 1e-9) { "The level match gain only cuts: it must be 0 dB or lower (got $db dB)." }
+        require(db >= MIN_DB) { "The level match gain must be at least $MIN_DB dB (got $db dB)." }
         return if (db > MAX_DB || kotlin.math.abs(db) < 1e-12) 0.0 else db
     }
 

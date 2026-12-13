@@ -153,7 +153,7 @@ class StepChecklist(val plan: StepPlan) {
         if (plan.prepares) rows += Row(Kind.EQ, run {
             val parts = listOfNotNull(
                 plan.highPass?.let { "switch on the high-pass (${it.text().replace('\u00A0', ' ')})" },
-                if (plan.kind == MeasureKind.RAW) "switch off this app's EQ (raw measurements only)" else "check this app's EQ is on (refine measures with it on)",
+                if (plan.kind == MeasureKind.RAW) "switch off this app's fit (raw measurements only)" else "check this app's fit is on (refine measures with it on)",
                 OtherEqRules.checklistText(plan.otherEq, plan.otherEqFilters)?.replaceFirstChar { it.lowercase() },
             )
             parts.joinToString("; ").replaceFirstChar { it.uppercase() }
@@ -244,14 +244,14 @@ class StepChecklist(val plan: StepPlan) {
         fun run() { if (eq.state == StepState.PENDING) eq.state = StepState.RUNNING }
         when {
             m.startsWith("Reading the DSP config of ") -> run()
-            m.startsWith("Switched this app's EQ off on ") -> { run(); eq.detail = "switched off (the speaker's other filters kept)" }
-            m.startsWith("No EQ of this app is switched on for ") -> { run(); eq.detail = "none on the speaker, nothing to switch off" }
-            m.startsWith("This app's EQ is on for ") -> { run(); eq.detail = "on" }
-            m.startsWith("Switched this app's EQ back on for the refine") -> { run(); eq.detail = "was off, switched back on" }
+            m.startsWith("Switched this app's fit off on ") || m.startsWith("Switched this app's EQ off on ") -> { run(); eq.detail = "switched off" }
+            m.startsWith("No fit of this app is switched on for ") || m.startsWith("No EQ of this app is switched on for ") -> { run(); eq.detail = "none on the speaker, nothing to switch off" }
+            m.startsWith("This app's fit is on for ") || m.startsWith("This app's EQ is on for ") -> { run(); eq.detail = "on" }
+            m.startsWith("Switched this app's fit back on for the refine") || m.startsWith("Switched this app's EQ back on for the refine") -> { run(); eq.detail = "was off, switched back on" }
             m.startsWith("High-pass ") -> { run(); eq.detail = (eq.detail?.let { "$it; " } ?: "") + if (m.contains("is on for")) "high-pass on, read back" else "high-pass written" }
             m.startsWith("Chain that will run") -> run()
             m.startsWith("Settling for ") -> { run(); Regex("""^Settling for (\S+) s""").find(m)?.let { eq.endsAtMs = now + ((it.groupValues[1].toDoubleOrNull() ?: 0.0) * 1000).toLong() } }
-            m.startsWith("Switching this app's EQ off failed (") || m.startsWith("Preparing failed (") -> { eq.state = StepState.FAILED; eq.detail = m; eq.endsAtMs = null }
+            m.startsWith("Switching this app's fit off failed (") || m.startsWith("Switching this app's EQ off failed (") || m.startsWith("Preparing failed (") -> { eq.state = StepState.FAILED; eq.detail = m; eq.endsAtMs = null }
             else -> return false
         }
         return true

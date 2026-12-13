@@ -82,7 +82,7 @@ class CompressionJudgeTest {
         val a = CompressionResult.notRun(CompressionStatus.NOT_JUDGED)
         assertFalse(a.fired); assertEquals("No repeat sweep, so compression was not judged", a.decisionText())
         val b = CompressionResult.notRun(CompressionStatus.SKIPPED)
-        assertEquals("Compression check skipped in Refine because this app's EQ is on; a raw measurement checks it", b.decisionText())
+        assertEquals("Compression check skipped in Refine because this app's fit is on; a raw measurement checks it", b.decisionText())
         assertEquals(CompressionStatus.SKIPPED, CompressionStatus.of("skipped"))
     }
 

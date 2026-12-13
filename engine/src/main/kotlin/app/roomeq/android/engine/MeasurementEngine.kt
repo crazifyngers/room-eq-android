@@ -51,7 +51,7 @@ import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.log10
 
 class NoSignalException(msg: String) : Exception(msg)
-class MeasurementCancelled : Exception("measurement canceled")
+class MeasurementCancelled : Exception("measurement stopped")
 
 /**
  * Music Assistant accepted play_media but the test sound is not what plays: its queue did not take the command (for example while
@@ -485,7 +485,7 @@ class MeasurementEngine(
                         // A failed write may still have landed (answer lost, read-back failed). DspService keeps its undo entry only in
                         // that case, so a new entry means: switch this app's EQ back on before the error goes to the user.
                         if (dsp.lastSnapshot(playerId) != snapBefore) {
-                            progress("Switching this app's EQ off failed (${e.javaClass.simpleName}: ${e.message}); it may have been switched off: putting it back")
+                            progress("Switching this app's fit off failed (${e.javaClass.simpleName}: ${e.message}); it may have been switched off: putting it back")
                             rollBackDisable(playerId, p.name, e)
                         }
                         throw e
@@ -493,8 +493,8 @@ class MeasurementEngine(
                     disabled = r.edit.changed
                     switchedOff = r.edit.switchedOff
                     progress(
-                        if (disabled) "Switched this app's EQ off on ${p.name} for the raw measurement (other filters ${if (switchedOff.isEmpty()) "kept" else "kept, except the other EQ switched off"})"
-                        else "No EQ of this app is switched on for ${p.name}: nothing to switch off",
+                        if (disabled) "Switched this app's fit off on ${p.name} for the raw measurement (other filters ${if (switchedOff.isEmpty()) "kept" else "kept, except the other EQ switched off"})"
+                        else "No fit of this app is switched on for ${p.name}: nothing to switch off",
                     )
                 }
                 MeasureKind.REFINE -> {
@@ -506,18 +506,18 @@ class MeasurementEngine(
                     if (hpWrite.edit.changed) progress("${if (highPass != null) "High-pass ${highPass.text()}" else "High-pass removed"}${if (switchedOff.isNotEmpty()) ", other EQ switched off" else ""} written to ${p.name} and read back")
                     val live = conn.getDsp(playerId)
                     val idx = editor.locate(playerId, live)
-                        ?: throw MaException("No EQ from this app is stored on ${p.name} (or it was edited in Music Assistant). Run a new measurement and Apply first.")
+                        ?: throw MaException("No fit from this app is stored on ${p.name} (or it was edited in Music Assistant). Run a new measurement and Apply first.")
                     val f = editor.filters(live)[idx] as JsonObject
                     val on = (f["enabled"] as? JsonPrimitive)?.booleanOrNull != false && (live["enabled"] as? JsonPrimitive)?.booleanOrNull == true
                     if (!on) {
                         // our filter is found by its fingerprint, so it only holds bands this app wrote; if it does not, it was edited
                         val bands = try { parametricBands(f) } catch (e: UnknownBandException) {
-                            throw MaException("This app's EQ on ${p.name} holds ${e.message}: it was edited in Music Assistant, so it is treated as yours and left alone. Run a new measurement and Apply to add a new one.")
+                            throw MaException("This app's fit on ${p.name} holds ${e.message}: it was edited in Music Assistant, so it is treated as yours and left alone. Run a new measurement and Apply to add a new one.")
                         }
                         dsp.applyCorrection(playerId, bands.toOurEq(), "re-enable ours (refine measurement)")
                         reenabled = true
-                        progress("Switched this app's EQ back on for the refine measurement")
-                    } else progress("This app's EQ is on for ${p.name}")
+                        progress("Switched this app's fit back on for the refine measurement")
+                    } else progress("This app's fit is on for ${p.name}")
                 }
             }
             if (settleMs > 0) { progress("Settling for ${DisplayFmt.sec(settleMs / 1000.0)} (a DSP change restarts playback)"); clock.sleep(settleMs) }
@@ -544,7 +544,7 @@ class MeasurementEngine(
             return PrepareResult(kind, disabled, reenabled, during, wasPlaying)
         } catch (e: Exception) {
             if (disabled) {
-                progress("Preparing failed (${e.javaClass.simpleName}: ${e.message}) after this app's EQ was switched off on ${p.name}: switching it back on")
+                progress("Preparing failed (${e.javaClass.simpleName}: ${e.message}) after this app's fit was switched off on ${p.name}: switching it back on")
                 rollBackDisable(playerId, p.name, e)
             }
             throw e
@@ -598,11 +598,11 @@ class MeasurementEngine(
     private fun rollBackDisable(playerId: String, name: String, cause: Exception) {
         try {
             dsp.undo(playerId)
-            progress("This app's EQ is switched back on")
+            progress("This app's fit is switched back on")
         } catch (u: Exception) {
-            progress("Could not switch this app's EQ back on: ${u.javaClass.simpleName}: ${u.message}")
+            progress("Could not switch this app's fit back on: ${u.javaClass.simpleName}: ${u.message}")
             throw MaException(
-                "Preparing failed (${cause.message}) and this app's EQ on $name may still be switched off. " +
+                "Preparing failed (${cause.message}) and this app's fit on $name may still be switched off. " +
                     "Use \"Undo this app's last change\" to put it back.",
                 cause = cause,
             ).also { it.addSuppressed(u) }

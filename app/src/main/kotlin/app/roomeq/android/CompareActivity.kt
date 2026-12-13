@@ -170,7 +170,7 @@ class CompareActivity : Activity() {
     private fun openHub(rematch: Boolean = false) {
         ui.status("Reading the presets of $speaker\u2026")
         exec.execute {
-            runCatching { AppState.safetyCheck(listOf(playerId)) }.onFailure { log.error("Level-match gain check", it) }
+            runCatching { AppState.safetyCheck(listOf(playerId)) }.onFailure { log.error("Level match gain check", it) }
             if (volume == null) volume = runCatching { AppState.connection.player(playerId).volumeLevel }.getOrNull()
             ui.main.post { showSafetyNotice() }
             loadHub { ui.status(""); if (rematch) hubState?.let { if (it.status == HubStatus.NEEDS_REMATCH) askMatch(auto = true, reason = it.reason) } }
@@ -242,7 +242,7 @@ class CompareActivity : Activity() {
         val count = st.presets.size + if (st.willCreateUncorrected) 1 else 0
         dialog = CompareDialogs.matchStart(ui, MatchStartInfo(speaker, count, startVolumeText(), st.willCreateUncorrected, auto, reason, st.repairsUncorrected),
             onStart = { chooseMic(then) },
-            onLater = { if (auto) ui.status("Needs re-match: the new curve is not level-matched yet.", Tone.WARN) })
+            onLater = { if (auto) ui.status("Needs a level match: the new curve has no level match yet.", Tone.WARN) })
     }
 
     /** The inputs offered on the microphone step: the same list and names as the mic check, each with its calibration state. Tests replace it. */
@@ -336,7 +336,7 @@ class CompareActivity : Activity() {
     internal fun micRemoved(id: Int) {
         val m = matchMic ?: return
         if (!matching || m.id != id) return
-        flow?.micLost("The microphone ${m.shortName} was disconnected during the level match. The level match was stopped and nothing was saved.")
+        flow?.micLost("The microphone ${m.shortName} was disconnected during the level match. The level match was stopped.")
     }
 
     private fun watchMic(mic: InputDeviceId) {
@@ -357,10 +357,10 @@ class CompareActivity : Activity() {
             BuildConfigCompat.version(this), "${Build.MANUFACTURER} ${Build.MODEL}, Android ${Build.VERSION.RELEASE} (SDK ${Build.VERSION.SDK_INT})", speaker, all, log.lines.takeLast(400),
             AppState.connection.serverInfo?.let { "Music Assistant ${it.serverVersion} schema ${it.schemaVersion}" } ?: "")
         val name = ExportNaming.fileName("$speaker level match", System.currentTimeMillis())
-        val saved = runCatching { ExportSaver.saveToDownloads(this, name, txt) }.onFailure { log.error("Saving the level-match details", it) }.getOrNull()
-        ui.copy("Level-match details", txt)
-        if (saved != null) { log.add("level-match details saved: ${saved.path}"); ui.status("Level-match details saved to ${saved.path} and copied (${txt.length} characters).", Tone.OK) }
-        else ui.status("Level-match details copied (${txt.length} characters). They could NOT be saved to Downloads.", Tone.WARN)
+        val saved = runCatching { ExportSaver.saveToDownloads(this, name, txt) }.onFailure { log.error("Saving the level match details", it) }.getOrNull()
+        ui.copy("Level match details", txt)
+        if (saved != null) { log.add("level match details saved: ${saved.path}"); ui.status("Level match details saved to ${saved.path} and copied (${txt.length} characters).", Tone.OK) }
+        else ui.status("Level match details copied (${txt.length} characters). They could NOT be saved to Downloads.", Tone.WARN)
     }
 
     private fun matchLine(msg: String) {
@@ -397,7 +397,7 @@ class CompareActivity : Activity() {
             try {
                 val saved = f.save(result, AppState.presetWatcher)
                 storeAttempt(result.toRecord(saved = true, savedAtMs = saved.atMs))
-                ui.main.post { ui.status("Saved the level-match gains of ${saved.presetNames.size} presets.", Tone.OK); loadHub(then) }
+                ui.main.post { ui.status("Saved the level match gains of ${saved.presetNames.size} presets.", Tone.OK); loadHub(then) }
             } catch (e: Throwable) {
                 log.error("Saving the level match", e)
                 val say = PlainError.say(e)
@@ -486,7 +486,7 @@ class CompareActivity : Activity() {
 
     internal fun stopAb() {
         val r = runner ?: return
-        exec.execute { runCatching { r.stop() }.onFailure { log.error("Stopping the comparison", it) }; ui.main.post { runner = null; screen = "hub"; loadHub(); showHub(); ui.status("The speaker is back as it was; the level-match gain is off.", Tone.OK) } }
+        exec.execute { runCatching { r.stop() }.onFailure { log.error("Stopping the comparison", it) }; ui.main.post { runner = null; screen = "hub"; loadHub(); showHub(); ui.status("The speaker is back as it was; the level match gain is off.", Tone.OK) } }
     }
 
     internal fun askStopBlind() {

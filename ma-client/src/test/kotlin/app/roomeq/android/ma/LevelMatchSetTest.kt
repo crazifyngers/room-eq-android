@@ -220,7 +220,7 @@ class LevelMatchSetTest {
         assertEquals(listOf(-2.0, -2.0, 0.0, -2.0), saves.map { gainOf(gainFilters(it).single()) })
         assertEquals(saves[0], saves[1])
         // no undo snapshot per switch
-        assertEquals(snapshots.last(pid)?.label, "apply correction")
+        assertEquals(snapshots.last(pid)?.label, "apply fit")
     }
 
     @Test fun switchEventsNeverNameThePresetOrTheGain() {
@@ -330,7 +330,7 @@ class LevelMatchSetTest {
         assertEquals(false, on(gainFilters(after).single())); assertEquals(-2.75, gainOf(gainFilters(after).single()))
         assertEquals(filters(live).filter { type(it) != "gain" }, filters(after).filter { type(it) != "gain" })
         assertEquals(live.filterKeys { it != "filters" }, after.filterKeys { it != "filters" })
-        assertTrue(events.any { it.contains("level-match gain") })
+        assertTrue(events.any { it.contains("level match gain") })
         // already off: nothing is written, not even a save request
         fake.resetCounters()
         assertFalse(s2.recoverLevelGain(pid))

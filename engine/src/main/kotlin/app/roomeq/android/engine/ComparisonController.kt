@@ -150,7 +150,7 @@ class ComparisonController(
         startedAt = now()
         marker.begin(playerId, startedAt)
         phase = Phase.RUNNING
-        progress("Comparison started (${if (mode == ComparisonMode.BLIND_ABX) "blind ABX" else "A/B"})")
+        progress("Comparison started (${if (mode == ComparisonMode.BLIND_ABX) "blind test" else "A/B"})")
         guarded { switchTo(a); live = "A" }
     }
 
@@ -264,8 +264,8 @@ class ComparisonController(
             progress("Comparison: a step failed (${e.javaClass.simpleName}: ${e.message}); putting the speaker back")
             val ok = finishQuietly()
             throw ComparisonInterruptedException(
-                "The comparison stopped: ${e.message ?: e.javaClass.simpleName}. " + if (ok) "The speaker's DSP is back as it was and the level-match gain is off."
-                else "The speaker's DSP could not be put back; the app switches the level-match gain off the next time it connects.", ok, e,
+                "The comparison stopped: ${e.message ?: e.javaClass.simpleName}. " + if (ok) "The speaker's DSP is back as it was and the level match gain is off."
+                else "The speaker's DSP could not be put back; the app switches the level match gain off the next time it connects.", ok, e,
             )
         }
     }

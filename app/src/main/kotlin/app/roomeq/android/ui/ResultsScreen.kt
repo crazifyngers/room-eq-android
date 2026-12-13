@@ -144,7 +144,7 @@ class ResultsScreen(private val a: Activity, private val ui: Ui) {
     private val tabNames = listOf("Response", "Quality", "Distortion", "Compression")
     private val H2_NAME = "2nd harmonic"
 
-    private fun label(i: Int) = st!!.positions[i].name.replace(" (MLP)", "")
+    private fun label(i: Int) = app.roomeq.android.engine.SpotNames.plain(st!!.positions[i].name)
     private fun sel(): List<Int> { val n = st!!.positions.size; return if (spot in 1..n) listOf(spot - 1) else (0 until n).toList() }
     private fun who(ix: List<Int>): String {
         val n = st!!.positions.size
@@ -401,7 +401,7 @@ class ResultsScreen(private val a: Activity, private val ui: Ui) {
             val outliers = ix.filter { ps[it].name in c.outlierPositions }
             if (outliers.isNotEmpty()) out += F(Tone.WARN, "Spots disagree", "${who(outliers)} differ${if (outliers.size == 1) "s" else ""} from the rest and ${if (outliers.size == 1) "was" else "were"} left out of the combined response", "Differs from the others", outliers)
             val mlp = ix.filter { ps[it].isMlp }
-            if (c.remeasureMlp && mlp.isNotEmpty()) out += F(Tone.WARN, "Measure the main spot again", c.remeasureReasons.joinToString("; ").replaceFirstChar { it.uppercase() }, "Measure again", mlp)
+            if (c.remeasureMlp && mlp.isNotEmpty()) out += F(Tone.WARN, "Measure the main spot again", c.remeasureReasons.joinToString("; ") { app.roomeq.android.engine.SpotNames.plain(it) }.replaceFirstChar { it.uppercase() }, "Measure again", mlp)
             if (ix.size == ps.size) c.warnings.forEach { out += F(Tone.WARN, "Combining the spots", it, "Combine warning") }
             if (outliers.isEmpty() && !(c.remeasureMlp && mlp.isNotEmpty()) && (ix.size != ps.size || c.warnings.isEmpty())) {
                 val med = c.spreadDb.filterIndexed { k, _ -> c.freqHz[k] in 100.0..10000.0 }.sorted().let { it.getOrNull(it.size / 2) }
@@ -681,7 +681,7 @@ class ResultsScreen(private val a: Activity, private val ui: Ui) {
     private fun sentences(vararg parts: String) = parts.filter { it.isNotEmpty() }.joinToString(" ") { it.trimEnd('.') + "." }
     private fun stepText(db: Double) = Fmt.withUnit(Fmt.plainDb(db).removeSuffix(".0"), "dB")
     private fun rangeCell(r: SpotQuality.QualityRange) = DisplayFmt.hzSpan(r.loHz, r.hiHz)
-    private fun short(name: String) = name.removePrefix("Spot ").replace(" (", "${Fmt.NB}(")
+    private fun short(name: String) = Fmt.spot(name).removePrefix("Spot ").replace(" (", "${Fmt.NB}(")
     private fun sweepsUsed(p: PositionResult): String {
         val sp = p.spot ?: return if (p.mode == MeasureMode.MOVING_MIC) "Moving mic" else "-"
         return "${sp.usedIndices.size} of ${p.sweeps.size}"

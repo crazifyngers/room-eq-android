@@ -284,7 +284,7 @@ object Retune {
             MeasureKind.RAW -> SessionMath.fit(c, p.settings, s.micCal, control, progress)
             MeasureKind.REFINE -> SessionMath.refine(
                 c, p.settings, s.micCal,
-                s.currentBands ?: throw IllegalStateException("This refine session has no record of the EQ that was on during the measurement, so it cannot be re-fitted."),
+                s.currentBands ?: throw IllegalStateException("This refine session has no record of the fit that was on during the measurement, so it cannot be re-fitted."),
             )
         }
     }
@@ -314,7 +314,7 @@ object Retune {
     fun fitSides(s: SavedSession, p: FitParams, control: FitControl? = null, progress: ((SideFitProgress) -> Unit)? = null): StereoOutcome {
         val pl = sideParams(s, p, Side.L); val pr = sideParams(s, p, Side.R)
         val l = fit(s, pl, control, progress?.let { cb -> { fp: FitProgress -> cb(SideFitProgress(Side.L, 1, 2, fp)) } })
-        if (control?.cancelled == true) throw java.util.concurrent.CancellationException("fit canceled")
+        if (control?.cancelled == true) throw java.util.concurrent.CancellationException("fit stopped")
         val r = fit(s, pr, control, progress?.let { cb -> { fp: FitProgress -> cb(SideFitProgress(Side.R, 2, 2, fp)) } })
         // a refine pass keeps the per-side gain that was on while it was measured (it adjusts bands only)
         val gain = if (p.passId != null) s.pass(p.passId)!!.appliedGainDb else if (!p.settings.matchSideLevels) emptyMap() else {

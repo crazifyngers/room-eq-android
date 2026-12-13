@@ -101,7 +101,7 @@ object ApplyFlow {
         val rates = speakerRates()
         checkRates(eq, rateHz, rates)?.let { throw ApplyRefused(it) }
         val ratesNote = if (rates.isNotEmpty() && rates.any { it.toDouble() != rateHz })
-            "the speaker's rates now are ${rates.joinToString(", ") { "${it}\u00A0Hz" }}, the session's EQ rate is ${rateHz.toInt()}\u00A0Hz; the fit stays within 0\u00A0dB at each" else null
+            "the speaker's rates now are ${rates.joinToString(", ") { "${it}\u00A0Hz" }}, the session's fit rate is ${rateHz.toInt()}\u00A0Hz; the fit stays within 0\u00A0dB at each" else null
         val ours = eq.toOurEq()
         val w = if (conditions == null) dsp.applyCorrection(playerId, ours, label, remove)
         else dsp.applyCorrectionWithConditions(playerId, ours, conditions.highPass, conditions.otherEq, label, remove)

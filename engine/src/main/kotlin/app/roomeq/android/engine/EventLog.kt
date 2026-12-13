@@ -72,7 +72,7 @@ class EventLog(
         private val EXCEPTION_NAME = Regex("\\b[A-Z][A-Za-z]*(?:Exception|Error): ")
         private val WHOLE_HZ = Regex("\\b(\\d{4,6})[ \\u00A0]Hz\\b")
         private val NUMBER_UNIT = Regex("(\\d) (Hz|kHz|dBFS|dB|ms|s|%)(?![A-Za-z])")
-        private val ONE_POSITION = Regex("\\b1 position\\(s\\)")
+        private val ONE_POSITION = Regex("\\b1 (?:position|spot)\\(s\\)")
 
         /**
          * The event as the screen shows it: the same facts without developer wording. The raw line (as stored and exported) is
@@ -91,7 +91,7 @@ class EventLog(
             t = t.replace(Regex("^Reading player \\S+"), "Reading the speaker")
                 .replace(Regex(" \\(code \\d+\\)"), "")
                 .replace(EXCEPTION_NAME, "")
-                .replace(ONE_POSITION, "1 spot").replace("position(s)", "spots")
+                .replace(ONE_POSITION, "1 spot").replace("position(s)", "spots").replace("spot(s)", "spots")
                 .replace("positions", "spots").replace("position", "spot").replace("Positions", "Spots").replace("Position", "Spot")
                 .replace("+-", "±")
                 .replace("play_media", "play command").replace("player_updated event", "Music Assistant update")
@@ -101,7 +101,7 @@ class EventLog(
             return if (stamp != null) "$stamp $t" else t
         }
 
-        private val FIT_BODY = Regex("^(\\d+ filters?)(?: \\((.*?)\\))?(.*?), goal \\+-([^,]+), target level ([^,]+), (\\d+) position(?:\\(s\\)|s)?$")
+        private val FIT_BODY = Regex("^(\\d+ filters?)(?: \\((.*?)\\))?(.*?), goal \\+-([^,]+), target level ([^,]+), (\\d+) (?:position|spot)(?:\\(s\\)|s)?$")
         private val CHOICE_SPLIT = Regex(", (?=Most accurate|Fewest filters)")
 
         /** The fit entry as label/value lines instead of one run-on: "Fit ready: 8 filters (3 peaks)", goal, target level, spots, other choices. */

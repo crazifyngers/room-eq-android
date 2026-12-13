@@ -65,7 +65,7 @@ class UndoOwnershipTest {
         assertNotNull(idxA, "the restored filter is found as ours again")
         assertEquals(1, appFilters(live(), eqA))
         assertEquals(DspEditor.hashOf(eqA.toFilterJson()), DspEditor.hashOf(filters(live())[idxA!!].jsonObject))
-        assertTrue(events.any { it.contains("this app's EQ is filter ${idxA + 1} of the restored config again") }, events.toString())
+        assertTrue(events.any { it.contains("this app's fit is filter ${idxA + 1} of the restored config again") }, events.toString())
 
         // a raw measurement switches it off (it is found), the next Apply replaces it in place
         val raw = s.disableOurs(pid)

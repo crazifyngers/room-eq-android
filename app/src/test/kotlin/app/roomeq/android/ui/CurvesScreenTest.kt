@@ -248,7 +248,7 @@ class CurvesScreenTest {
         val t = cv.series.singleOrNull { it.name == "${who}target" }
         assertNotNull("target series", t)
         assertTrue(t!!.dashed); assertTrue(o.targetDb.contentEquals(t.db)); assertTrue(o.freqHz.contentEquals(t.f))
-        assertNotNull(cv.series.singleOrNull { it.name == "${who}measured" }); assertNotNull(cv.series.singleOrNull { it.name == "${who}predicted with this EQ" })
+        assertNotNull(cv.series.singleOrNull { it.name == "${who}measured" }); assertNotNull(cv.series.singleOrNull { it.name == "${who}predicted with this fit" })
     }
 
     private fun targetAndGoal() {
@@ -282,14 +282,14 @@ class CurvesScreenTest {
         assertTrue(t.toString(), t.contains("Raw sweeps")); assertTrue(t.any { it.endsWith("shared by every curve below") && !it.contains("spot") })
         assertTrue(t.any { it.startsWith("Fit: ") && it.contains(" filter") && it.contains("dB") })
         assertTrue(t.contains("Not fitted yet · set up the fit"))
-        assertFalse("no On speaker pill in the tree", t.contains("On speaker")); assertTrue("the tree row still says what is on the speaker: $t", t.any { (it.contains("Applied ") || it.contains("On speaker: ")) && it.contains(" filter") })
-        assertTrue(t.contains("└ Refine pass 1")); assertTrue(t.any { it.startsWith("with this EQ on · ") })
+        assertFalse("no On speaker pill in the tree", t.contains("On speaker")); assertTrue("the tree row still says what is on the speaker: $t", t.any { (it.contains("Applied ") || it.contains("Applied: ")) && it.contains(" filter") })
+        assertTrue(t.contains("└ Refine pass 1")); assertTrue(t.any { it.startsWith("with this fit on · ") })
         assertTrue(t.contains("Compare curves")); assertTrue(t.contains("+ Add a curve"))
         // row -> node -> tree (the way back is the header's ‹, wired by the activity: SessionActivity tests)
         click(r, "node-curve-2"); assertEquals("curve-2", r.screen.openNodeId); assertEquals("node:curve-2", r.log.last())
         assertEquals("Harman", r.screen.nodeName("curve-2")); assertTrue("the name is in the header now", tags(r.shell.root) { it == "node-name" || it == "back" || it == "menu" }.isEmpty())
         assertTrue(texts(r.shell.root).contains("Other EQ: switched off (1 filter) · limiter kept"))
-        assertTrue(texts(r.shell.root).any { it.replace('\u00A0', ' ').startsWith("Measured (dashed) · predicted with this EQ and the 30 Hz high-pass (solid)") })
+        assertTrue(texts(r.shell.root).any { it.replace('\u00A0', ' ').startsWith("Measured (dashed) · predicted with this fit and the 30 Hz high-pass (solid)") })
         assertTrue(texts(r.shell.root).map { it.replace('\u00A0', ' ') }.any { Regex("\\d+ filters? · boost up to 3 dB per filter · combined never above 0 dB · listed low to high").matches(it) })
         assertTrue(texts(r.shell.root).contains("Apply to Living Room"))
         r.screen.showTree(); assertNull(r.screen.openNodeId); assertEquals("node:null", r.log.last())
@@ -337,7 +337,7 @@ class CurvesScreenTest {
         // apply sheet (speaker not read): says so, lists what the curve writes and the rows that stay
         click(r, "apply"); sh = r.screen.lastSheet!!
         val f = texts(ShotKit.tagged(sh.root, "apply-diff")).map { it.replace('\u00A0', ' ') }
-        assertTrue(f.toString(), f.contains("Room EQ") && f.contains("High-pass") && f.contains("Safety limiter") && f.any { it.startsWith("+ added ") })
+        assertTrue(f.toString(), f.contains("Fit") && f.contains("High-pass") && f.contains("Safety limiter") && f.any { it.startsWith("+ added ") })
         assertTrue(texts(sh.root).any { it.startsWith("The speaker could not be read just now") })
         clickIn(sh, "apply-confirm"); assertTrue(r.log.last(), r.log.last().startsWith("apply:curve-2:"))
         val before = r.log.size; click(r, "apply"); clickIn(r.screen.lastSheet!!, "apply-cancel"); assertEquals(before, r.log.size)   // Cancel calls nothing

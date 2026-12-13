@@ -62,12 +62,12 @@ class FitRun(
         return if (sideTotal > 1 && sideIndex >= 1) ((sideIndex - 1) + f.coerceIn(0.0, 1.0)) / sideTotal else f.coerceIn(0.0, 1.0)
     }
 
-    fun cancel() { event("fit canceled at ${FitProgress.clock(control.elapsedMs())}: Cancel pressed; the measurement is kept"); control.cancel() }
+    fun cancel() { event("fit stopped at ${FitProgress.clock(control.elapsedMs())}: Stop pressed; the measurement is kept"); control.cancel() }
 
     fun useBestSoFar() {
         if (finishRequested) return
         finishRequested = true
-        event("fit: Use the best fit so far pressed at ${FitProgress.clock(control.elapsedMs())}")
+        event("fit: Use the fit so far pressed at ${FitProgress.clock(control.elapsedMs())}")
         control.finishNow()
     }
 

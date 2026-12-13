@@ -89,7 +89,7 @@ class SpotCard(private val a: Activity, private val pal: Pal, private val onStop
     fun update(m: StepChecklist, instr: String?, nowMs: Long = System.currentTimeMillis()) {
         ended = m.ended
         title.text = m.plan.title
-        subtitle.text = if (m.plan.kind == MeasureKind.REFINE) "Measured with the curve's EQ on" else ""
+        subtitle.text = if (m.plan.kind == MeasureKind.REFINE) "Measured with the curve's fit on" else ""
         subtitle.visibility = if (subtitle.text.isEmpty()) View.GONE else View.VISIBLE
         lines = m.lines()
         val top = topLine()

@@ -19,9 +19,9 @@ class FitProgressView(private val ui: Ui, onCancel: () -> Unit, onBest: () -> Un
         val pal = ui.pal
         ui.within(box) {
             line = ui.add(Callouts.callout(box.context, pal, Tone.NEUTRAL, "Fitting…").apply { setTextIsSelectable(false) })
-            best = ui.btn("Use the best fit so far", primary = true) { onBest() }
-            cancel = ui.btn("Cancel") { onCancel() }
-            ui.caption("Cancel stops the fit and keeps your measurement. \"Use the best fit so far\" stops searching and picks from the fits already done.")
+            best = ui.btn("Use the fit so far", primary = true) { onBest() }
+            cancel = ui.btn("Stop") { onCancel() }
+            ui.caption("Stop ends the fit and keeps your measurement. \"Use the fit so far\" stops searching and picks from the fits already done.")
         }
         box.visibility = View.GONE
     }
@@ -34,9 +34,9 @@ class FitProgressView(private val ui: Ui, onCancel: () -> Unit, onBest: () -> Un
     fun update(text: String) { line.text = text }
 
     /** After "Use the best fit so far" was pressed: finishing the step in progress. */
-    fun finishing() { best.isEnabled = false; best.text = "Finishing with the best fit so far…" }
+    fun finishing() { best.isEnabled = false; best.text = "Finishing with the fit so far…" }
 
     fun hide() { box.visibility = View.GONE }
 
-    companion object { const val BEST = "Use the best fit so far" }
+    companion object { const val BEST = "Use the fit so far" }
 }

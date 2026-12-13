@@ -3,7 +3,7 @@ package app.roomeq.android.core.fit
 import java.util.Locale
 
 /** Thrown out of [PeqFitter.search] when the fit was cancelled ([FitControl.cancel]); the measurement is untouched. */
-class FitCancelled : RuntimeException("The fit was canceled") {
+class FitCancelled : RuntimeException("The fit was stopped") {
     override fun fillInStackTrace(): Throwable = this
 }
 

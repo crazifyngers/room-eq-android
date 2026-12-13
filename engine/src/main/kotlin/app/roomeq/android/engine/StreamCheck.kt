@@ -379,10 +379,10 @@ object StreamCheck {
     fun unconfirmedMessage(speaker: String, keptFilters: Int, kind: MeasureKind?, why: String?): String {
         val without = when (kind) {
             MeasureKind.RAW -> "a raw measurement would then be of $speaker without its own filters"
-            MeasureKind.REFINE -> "a refine measurement would then be of $speaker without this app's EQ"
-            null -> "this measurement would then be of $speaker without its EQ"
+            MeasureKind.REFINE -> "a refine measurement would then be of $speaker without this app's fit"
+            null -> "this measurement would then be of $speaker without its fit"
         }
-        return "Music Assistant didn't report how it processed the test sound, so I can't confirm $speaker's EQ was applied" +
+        return "Music Assistant didn't report how it processed the test sound, so I can't confirm $speaker's fit was applied" +
             (if (why != null) " ($why)" else "") + ". " +
             "When Music Assistant cannot build a speaker's DSP plan it plays without any DSP and says nothing (its log may show a DSP error), " +
             "and $without ($keptFilters enabled filter${if (keptFilters == 1) "" else "s"} would be missing). Nothing was measured."
@@ -452,12 +452,12 @@ object StreamCheck {
         }
         when (exp.kind) {
             MeasureKind.RAW -> {
-                if (oursOn) probs += "this app's EQ is switched on in $speaker's DSP while a raw measurement runs" to "Switch it off again (or end the session and start a new measurement)."
-                if (reported.any { isOurs(it) }) probs += "Music Assistant is still applying this app's EQ on $speaker during a raw measurement" to fix
+                if (oursOn) probs += "this app's fit is switched on in $speaker's DSP while a raw measurement runs" to "Switch it off again (or end the session and start a new measurement)."
+                if (reported.any { isOurs(it) }) probs += "Music Assistant is still applying this app's fit on $speaker during a raw measurement" to fix
             }
             MeasureKind.REFINE -> {
-                if (!oursOn) probs += "this app's EQ is not switched on in $speaker's DSP while a refine measurement runs" to "Start the refine again (it switches the EQ on first)."
-                else if (reported.none { isOurs(it) }) probs += "Music Assistant is not applying this app's EQ on $speaker during a refine measurement" to fix
+                if (!oursOn) probs += "this app's fit is not switched on in $speaker's DSP while a refine measurement runs" to "Start the refine again (it switches the fit on first)."
+                else if (reported.none { isOurs(it) }) probs += "Music Assistant is not applying this app's fit on $speaker during a refine measurement" to fix
             }
             null -> {}
         }

@@ -24,8 +24,8 @@ data class LevelNoiseSpec(
 ) {
     init {
         require(rate in 8_000..768_000) { "sample rate $rate Hz is out of range" }
-        require(loHz > 0 && hiHz > loHz) { "The level-match band must satisfy 0 < low < high." }
-        require(hiHz < rate / 2.0) { "The top of the level-match band ($hiHz Hz) must be below half the speaker's sample rate ($rate Hz)." }
+        require(loHz > 0 && hiHz > loHz) { "The level match band must satisfy 0 < low < high." }
+        require(hiHz < rate / 2.0) { "The top of the level match band ($hiHz Hz) must be below half the speaker's sample rate ($rate Hz)." }
         require(fileSeconds in 5.0..120.0) { "file length out of range" }
     }
 

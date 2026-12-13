@@ -219,11 +219,11 @@ class OtherEqEngineTest {
 
     @Test fun stepChecklistPreparationRow() {
         fun row(mode: OtherEqMode, list: List<String>, hp: HighPass? = null) =
-            StepChecklist(StepPlan("Spot 1", MeasureMode.SWEEP_SPOTS, MeasureKind.RAW, prepares = true, highPass = hp, otherEq = mode, otherEqFilters = list)).lines().first { it.title.contains("EQ") }.title
-        assertEquals("Switch off this app's EQ (raw measurements only); switch off other EQ on the speaker: parametric EQ with 4 bands; tone control (they stay in the DSP list, switched off)",
+            StepChecklist(StepPlan("Spot 1", MeasureMode.SWEEP_SPOTS, MeasureKind.RAW, prepares = true, highPass = hp, otherEq = mode, otherEqFilters = list)).lines().first { it.title.contains("fit") || it.title.contains("EQ") }.title
+        assertEquals("Switch off this app's fit (raw measurements only); switch off other EQ on the speaker: parametric EQ with 4 bands; tone control (they stay in the DSP list, switched off)",
             row(OtherEqMode.OFF, listOf("parametric EQ with 4 bands", "tone control")))
-        assertEquals("Switch off this app's EQ (raw measurements only); keep other EQ: tone control", row(OtherEqMode.KEEP, listOf("tone control")))
-        assertEquals("Switch off this app's EQ (raw measurements only)", row(OtherEqMode.OFF, emptyList()))
+        assertEquals("Switch off this app's fit (raw measurements only); keep other EQ: tone control", row(OtherEqMode.KEEP, listOf("tone control")))
+        assertEquals("Switch off this app's fit (raw measurements only)", row(OtherEqMode.OFF, emptyList()))
         val withHp = row(OtherEqMode.OFF, listOf("x"), HighPass(12, 60.0)).replace('\u00A0', ' ')
         assertTrue(withHp.startsWith("Switch on the high-pass (12 dB/oct Butterworth at 60"), withHp)
     }

@@ -74,15 +74,15 @@ object CombinePositions {
         /** Range the MLP's low-SNR re-measure check covers: the fit range (default 20 Hz-20 kHz). */
         snrScopeHz: ClosedFloatingPointRange<Double> = DEFAULT_SNR_SCOPE,
     ): CombineResult {
-        require(positions.isNotEmpty()) { "no positions" }
-        require(mlpWeight in 1.0..3.0) { "MLP weight must be 1-3" }
-        require(positions.count { it.isMlp } <= 1) { "at most one MLP" }
+        require(positions.isNotEmpty()) { "no spots" }
+        require(mlpWeight in 1.0..3.0) { "Main spot weight must be 1-3" }
+        require(positions.count { it.isMlp } <= 1) { "at most one main spot" }
         val f = positions[0].response.freqHz
         val n = f.size
-        for (p in positions) require(p.response.freqHz.size == n) { "positions must share one grid" }
+        for (p in positions) require(p.response.freqHz.size == n) { "spots must share one grid" }
         val warnings = ArrayList<String>()
-        if (mode == CombineMode.SEAT && mlpWeight > DEFAULT_MLP_WEIGHT) warnings.add("The main spot (MLP) counts ×$mlpWeight: no published source for that value (2 is Music Assistant's)")
-        if (mode == CombineMode.SEAT && positions.none { it.isMlp }) warnings.add("No spot is marked as the main spot (MLP), so all spots count equally.")
+        if (mode == CombineMode.SEAT && mlpWeight > DEFAULT_MLP_WEIGHT) warnings.add("The main spot counts ×$mlpWeight: no published source for that value (2 is Music Assistant's)")
+        if (mode == CombineMode.SEAT && positions.none { it.isMlp }) warnings.add("No spot is marked as the main spot, so all spots count equally.")
         val m = positions.size
         val mlp = positions.indexOfFirst { it.isMlp }
 

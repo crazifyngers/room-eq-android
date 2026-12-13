@@ -356,7 +356,7 @@ class LevelMatchFlow(
                 when (val step = plan.submit(measured)) {
                     is MatchStep.Matched -> { gains = step.gains; break }
                     is MatchStep.GaveUp -> { gains = step.gains; progress("Level match: not within tolerance after ${plan.adjustmentPasses} adjustments"); break }
-                    is MatchStep.Retry -> { gains = step.gains; progress("Level match: adjusting (pass ${plan.adjustmentPasses}), spread was ${DisplayFmt.db(plan.finalWorstDeviationDb)}") }
+                    is MatchStep.Retry -> { gains = step.gains; progress("Level match: adjusting (round ${plan.adjustmentPasses}), spread was ${DisplayFmt.db(plan.finalWorstDeviationDb)}") }
                 }
             }
             val rows = work.map { w ->
@@ -484,7 +484,7 @@ class LevelMatchFlow(
             signalDbfs = signal; snrDb = signal - noiseDb
             track?.active?.let { a -> a.noiseDb = if (a.noiseDb.isFinite()) maxOf(a.noiseDb, noiseDb) else noiseDb; a.lastSignal = signal; a.lastSnr = snrDb }
             if (signal < noiseDb + MIN_SNR_DB) throw NoSignalException(
-                "The noise of the level match is not loud enough at the microphone (${DisplayFmt.dbfs(signal)} against ${DisplayFmt.dbfs(noiseDb)} of room noise; it must be at least ${DisplayFmt.db(MIN_SNR_DB)} above). Check the speaker and the microphone position, then run it again. Nothing was saved.",
+                "The noise of the level match is not loud enough at the microphone (${DisplayFmt.dbfs(signal)} against ${DisplayFmt.dbfs(noiseDb)} of room noise; it must be at least ${DisplayFmt.db(MIN_SNR_DB)} above). Check the speaker and where the microphone is, then run it again. Nothing was saved.",
             )
             if (buf.clipped > 0) throw NoSignalException("The microphone clipped (${buf.clipped} samples) during the level match: lower the microphone gain, then run it again.")
             r
@@ -523,7 +523,7 @@ class LevelMatchFlow(
         } catch (e: Throwable) {
             progress("Level match: could not put the speaker's DSP back: ${e.javaClass.simpleName}: ${e.message}")
             if (failure != null) failure.addSuppressed(e) else throw IllegalStateException(
-                "The level match finished, but putting ${req.speaker}'s DSP back failed (${e.message ?: e.javaClass.simpleName}). Check the DSP in Music Assistant; the app switches its level-match gain off again when it next connects.", e,
+                "The level match finished, but putting ${req.speaker}'s DSP back failed (${e.message ?: e.javaClass.simpleName}). Check the DSP in Music Assistant; the app switches its level match gain off again when it next connects.", e,
             )
             false
         }

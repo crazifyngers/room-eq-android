@@ -165,7 +165,7 @@ class DryRunTest {
         assertEquals(3, room.plays - playsBefore)
         assertEquals(app.roomeq.android.core.analysis.CompressionStatus.SKIPPED, p.compression!!.status)
         assertFalse(p.compression!!.fired); assertNull(p.quietSweep); assertNull(p.repeatSweep)
-        assertTrue(events.drop(eventsBefore).any { "Compression check skipped in Refine because this app's EQ is on; a raw measurement checks it" in it })
+        assertTrue(events.drop(eventsBefore).any { "Compression check skipped in Refine because this app's fit is on; a raw measurement checks it" in it })
         assertTrue(room.dspAtPlay.last().contains("\"enabled\":true"))
         val live = client.getDsp(pid)
         val current = parametricBands(editor.filters(live)[editor.locate(pid, live)!!].jsonObject)

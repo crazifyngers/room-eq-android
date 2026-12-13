@@ -83,28 +83,28 @@ class StepChecklistTest {
     @Test fun `a refine spot says this app's EQ is checked on and the compression check is skipped, nothing is played for it`() {
         val c = spot(kind = MeasureKind.REFINE, prepares = true, n = 2, name = "Spot 1")
         assertEquals(
-            listOf("Check the speaker and volume", "Check this app's EQ is on (refine measures with it on)", "Sweep 1 of 2", "Pause between sweeps", "Sweep 2 of 2", "Analyze the spot (response, noise, distortion)", "Compression check", "Result"),
+            listOf("Check the speaker and volume", "Check this app's fit is on (refine measures with it on)", "Sweep 1 of 2", "Pause between sweeps", "Sweep 2 of 2", "Analyze the spot (response, noise, distortion)", "Compression check", "Result"),
             c.lines().map { it.title },
         )
-        c.ev("Reading the DSP config of Living Room").ev("This app's EQ is on for Living Room").ev("Settling for 2${NB}s (a DSP change restarts playback)")
-        assertEquals(StepState.RUNNING, c.row("Check this app's EQ").state)
-        assertEquals(2, c.row("Check this app's EQ").countdownSec(t))   // the settling counts down
+        c.ev("Reading the DSP config of Living Room").ev("This app's fit is on for Living Room").ev("Settling for 2${NB}s (a DSP change restarts playback)")
+        assertEquals(StepState.RUNNING, c.row("Check this app's fit").state)
+        assertEquals(2, c.row("Check this app's fit").countdownSec(t))   // the settling counts down
         c.ev("Reading the DSP config after settling")
         c.ev("Spot 1: ${app.roomeq.android.core.analysis.CompressionResult.SKIPPED_TEXT}")
         assertEquals(StepState.SKIPPED, c.row("Compression check").state)
         assertTrue(c.row("Compression check").detail!!.startsWith("Compression check skipped in Refine"))
         c.ev("Spot 1: sweep 1 of 2")
-        assertEquals(StepState.DONE, c.row("Check this app's EQ").state); assertEquals("on", c.row("Check this app's EQ").detail)
+        assertEquals(StepState.DONE, c.row("Check this app's fit").state); assertEquals("on", c.row("Check this app's fit").detail)
     }
 
     @Test fun `the EQ step says none on the speaker when there is none, or that it was switched off`() {
         val a = spot(prepares = true)
-        a.ev("Reading the DSP config of Living Room").ev("No EQ of this app is switched on for Living Room: nothing to switch off")
-        assertEquals("none on the speaker, nothing to switch off", a.row("Switch off this app's EQ").detail)
+        a.ev("Reading the DSP config of Living Room").ev("No fit of this app is switched on for Living Room: nothing to switch off")
+        assertEquals("none on the speaker, nothing to switch off", a.row("Switch off this app's fit").detail)
         val b = spot(prepares = true)
-        b.ev("Reading the DSP config of Living Room").ev("Switched this app's EQ off on Living Room for the raw measurement (other filters kept)")
-        assertTrue(b.row("Switch off this app's EQ").detail!!.startsWith("switched off"))
-        assertEquals(StepState.RUNNING, b.row("Switch off this app's EQ").state)
+        b.ev("Reading the DSP config of Living Room").ev("Switched this app's fit off on Living Room for the raw measurement (other filters kept)")
+        assertTrue(b.row("Switch off this app's fit").detail!!.startsWith("switched off"))
+        assertEquals(StepState.RUNNING, b.row("Switch off this app's fit").state)
     }
 
     @Test fun `a sweep shows its sub-steps while it runs, with a countdown, and folds to one line when it is over`() {
@@ -315,12 +315,12 @@ class StepChecklistTest {
         val c = StepChecklist(StepPlan("Moving mic 1", MeasureMode.MOVING_MIC, MeasureKind.RAW, movingSeconds = 45.0, prepares = true, title = "Moving mic 1 of 3"))
         c.speakerChecked("32$NB%")
         assertEquals(
-            listOf("Check the speaker and volume", "Switch off this app's EQ (raw measurements only)", "Pink noise with the mic moving", "Analyze the capture (response, noise)", "Result"),
+            listOf("Check the speaker and volume", "Switch off this app's fit (raw measurements only)", "Pink noise with the mic moving", "Analyze the capture (response, noise)", "Result"),
             c.lines().map { it.title },
         )
-        c.ev("Reading the DSP config of Living Room").ev("No EQ of this app is switched on for Living Room: nothing to switch off").ev("Settling for 2${NB}s (a DSP change restarts playback)")
+        c.ev("Reading the DSP config of Living Room").ev("No fit of this app is switched on for Living Room: nothing to switch off").ev("Settling for 2${NB}s (a DSP change restarts playback)")
         c.ev("Mic started (48${NB}kHz); recording 3${NB}s of room noise before the sound")
-        assertEquals(StepState.DONE, c.row("Switch off this app's EQ").state)
+        assertEquals(StepState.DONE, c.row("Switch off this app's fit").state)
         assertEquals(StepState.RUNNING, c.row("Pink noise").state)
         assertEquals(listOf("Listen to the room for 3${NB}s", "Play the pink noise", "Sound detected", "Move the mic slowly around the listening area", "Stop and clear the queue"), c.lines().filter { it.depth == 1 }.map { it.title })
         c.ev("Starting the test sound: pink", 3000).ev("Music Assistant reports Living Room playing after 0.9${NB}s")
@@ -478,9 +478,9 @@ class StepChecklistTest {
         for (k in listOf("Sweep 1 of 3", "Sweep 1b", "Sweep 1c", "Sweep 2 of 3", "Sweep 3 of 3")) assertTrue(c.row(k).detail!!.contains("analyzed in"), c.row(k).toString() + " / " + c.row(k).detail)
         assertEquals(StepState.DONE, c.row("Compression check").state)
         assertEquals("OK: no compression found", c.row("Compression check").detail)
-        assertEquals(StepState.DONE, c.row("Switch off this app's EQ").state)
+        assertEquals(StepState.DONE, c.row("Switch off this app's fit").state)
         // the simulated speaker has no EQ of this app: the engine said so, and the step says so
-        assertEquals("none on the speaker, nothing to switch off", c.row("Switch off this app's EQ").detail)
+        assertEquals("none on the speaker, nothing to switch off", c.row("Switch off this app's fit").detail)
     }
 
     @Test fun `a later spot on the real engine has just its sweeps, a nudge between them and no compression row`() {
@@ -516,7 +516,7 @@ class StepChecklistTest {
             c.finish(emptyList())
             println(c.dump())
             assertEquals(2, room.plays)
-            assertEquals(StepState.DONE, c.row("Check this app's EQ").state)
+            assertEquals(StepState.DONE, c.row("Check this app's fit").state)
             assertEquals(StepState.SKIPPED, c.row("Compression check").state)
             assertTrue(c.row("Compression check").detail!!.startsWith("Compression check skipped in Refine"))
             assertTrue(c.lines().none { it.title.contains("1b") || it.title.contains("1c") })

@@ -44,7 +44,7 @@ import java.util.Locale
 
 /** A fit from fewer spots than this gets the warning below (it never blocks Apply). */
 internal const val FEW_SPOTS = 3
-internal const val FEW_SPOTS_WARNING = "A fit from fewer than $FEW_SPOTS spots corrects one seat's bass modes and may not suit other seats."
+internal const val FEW_SPOTS_WARNING = "A fit from fewer than $FEW_SPOTS spots fits the bass modes of one spot and may not suit other spots."
 
 /** One "put this setting back" button of the refine condition check (kind = the [app.roomeq.android.engine.ConditionMismatch.Kind] name). */
 data class RestoreAction(val kind: String, val label: String)
@@ -305,13 +305,13 @@ class CurvesScreen(internal val a: Activity, internal val ui: Ui, internal val s
             card.row(curveName(c), treeLine(c.id, "Fit: ").let { if (c.legacy && shownStored(c.id) != null) "$it · from the old Refine" else it }, tag = "node-${c.id}") { openNode(c.id) }
             s.passesOf(c.id).forEach { p ->
                 val f = shownStored(p.id)
-                val sub = "with this EQ on · ${if (f == null) treeLine(p.id, "") else treeLine(p.id, "")}"
+                val sub = "with this fit on · ${if (f == null) treeLine(p.id, "") else treeLine(p.id, "")}"
                 card.row("Refine pass ${passNo(p)}", sub, indent = 1, tag = "node-${p.id}") { openNode(p.id) }
             }
         }
-        if (!s.rootIsLegacyRefine) card.row("+ Add a curve", "Fits the same sweeps to another target, when you tap Fit", titleColor = pal.accent, tag = "add-curve") { showAddCurve() }
+        if (!s.rootIsLegacyRefine) card.row("+ Add a curve", "Fits the same sweeps to another target", titleColor = pal.accent, tag = "add-curve") { showAddCurve() }
         if (s.rootIsLegacyRefine) ui.caption(SessionTree.LEGACY_BRANCH_MESSAGE).tag = "legacy-note"
-        else ui.cap("One curve is on the speaker at a time. Two curves with the same name show the setting that differs. Refining a curve puts it on the speaker first, then measures with it on.")
+        else ui.cap("One curve is applied at a time. Two curves with the same name show the setting that differs.")
         if (s.curves.any { shownStored(it.id) != null }) ui.btn("Compare curves") { showCompare() }.tag = "compare"
     }
 
@@ -327,7 +327,7 @@ class CurvesScreen(internal val a: Activity, internal val ui: Ui, internal val s
         val onN = onOpt?.let { o -> session.chosenFit(id)?.optionFit(o)?.bands?.size }
         return when {
             at != null && onN != null && picked != null && app.roomeq.android.engine.SessionMath.normaliseOption(onOpt) != app.roomeq.android.engine.SessionMath.normaliseOption(picked.option) && session.chosenFit(id)?.right == null ->
-                "On speaker: ${Fmt.count(onN, "filter")} · picked fit has ${picked.bands.size}"
+                "Applied: ${Fmt.count(onN, "filter")} · picked fit has ${picked.bands.size}"
             at != null && av?.applied != false -> "Applied ${FitText.timeShort(at)} · $counts"
             else -> prefix + counts
         }
@@ -377,7 +377,7 @@ class CurvesScreen(internal val a: Activity, internal val ui: Ui, internal val s
             summary(id, pair)
         }
         if (!curve.legacy && !session.rootIsLegacyRefine) {
-            ui.rowCard().row("Refine this curve", "Opens its settings first. Nothing starts until you tap Start refine.", titleColor = pal.accent, tag = "refine") { lastSheet = refineSheet(curve.id).show() }
+            ui.rowCard().row("Refine this curve", "Opens its settings first.", titleColor = pal.accent, tag = "refine") { lastSheet = refineSheet(curve.id).show() }
         }
         applyFooter(id)
     }
@@ -406,7 +406,7 @@ class CurvesScreen(internal val a: Activity, internal val ui: Ui, internal val s
         }
         val gain = session.chosenFit(id)?.sideGainDb?.filterValues { it != 0.0 }.orEmpty()
         ui.caption((lines + listOfNotNull(gain.entries.firstOrNull()?.let { (sd, g) -> "${sd.word} side lowered by ${Fmt.dbU(-g)} to match the other side" }) +
-            "Boost up to ${Fmt.plain(s.maxBoostDb)}${Fmt.NB}dB per filter · each side's combined EQ never above 0${Fmt.NB}dB · listed low to high").joinToString("\n")).tag = "fit-summary"
+            "Boost up to ${Fmt.plain(s.maxBoostDb)}${Fmt.NB}dB per filter · each side's combined fit never above 0${Fmt.NB}dB · listed low to high").joinToString("\n")).tag = "fit-summary"
     }
 
     /**
@@ -453,7 +453,7 @@ class CurvesScreen(internal val a: Activity, internal val ui: Ui, internal val s
             minus = if (fl - 0.5 >= SessionSettings.MIN_FLATNESS_DB - 1e-9) ({ change(base.copy(flatnessDb = fl - 0.5)) }) else null,
             plus = if (fl + 0.5 <= SessionSettings.MAX_FLATNESS_DB + 1e-9) ({ change(base.copy(flatnessDb = fl + 0.5)) }) else null)
         val mb = base.maxBoostDb
-        c.stepper("Max boost per filter", "Combined EQ still never above 0${Fmt.NB}dB · default 3${Fmt.NB}dB", "${Fmt.plain(mb)}${Fmt.NB}dB", "set-max-boost",
+        c.stepper("Max boost per filter", "Combined fit still never above 0${Fmt.NB}dB · default 3${Fmt.NB}dB", "${Fmt.plain(mb)}${Fmt.NB}dB", "set-max-boost",
             minus = if (mb > 1.0) ({ change(base.copy(maxBoostDb = mb - 1.0, shelfMaxBoostDb = minOf(base.shelfMaxBoostDb, maxOf(SessionSettings.DEFAULT_MAX_BOOST_DB, mb - 1.0)))) }) else null,
             plus = if (mb < 12.0) ({ change(base.copy(maxBoostDb = mb + 1.0)) }) else null)
         val c2 = ui.rowCard()
@@ -469,7 +469,7 @@ class CurvesScreen(internal val a: Activity, internal val ui: Ui, internal val s
         rangeText()?.let { c2.row("Fit range", "Set by the mic calibration's range", it, chevron = false, tag = "set-fit-range") }
         c2.row("More fit settings", "Weighting of spots, level, smoothing, shelf limits, peak limits, time limit", tag = "set-more") { lastSheet = fitSettingsSheet(id, fitNow = false).show() }
         ui.caption(summaryLine(if (isPass) (session.pass(id)?.appliedBands?.size ?: 0) + base.refineMaxNewFilters else base.maxFilters, base, upTo = true) + if (stereo) " · each side" else "").tag = "fit-summary-planned"
-        val go = shell.footerButton(if (isPass) "Fit this pass" else "Fit this curve") { act.fitAgain(id, settingsOf(id)) }.also { it.tag = "fit-now"; it.isEnabled = !state.busy }
+        val go = shell.footerButton(if (isPass) "Fit this refine pass" else "Fit this curve") { act.fitAgain(id, settingsOf(id)) }.also { it.tag = "fit-now"; it.isEnabled = !state.busy }
         val note = TextView(a).apply { text = "The time left shows while it runs${if (stereo) " (left, then right)" else ""}."; textSize = 12f; setTextColor(pal.text2); gravity = Gravity.CENTER }
         shell.footer(go, note)
     }
@@ -477,9 +477,9 @@ class CurvesScreen(internal val a: Activity, internal val ui: Ui, internal val s
     private fun fittingView(id: String) {
         ui.add(progressPanel(id), top = 12)
         val s = settingsOf(id)
-        ui.cap("The fit uses these settings. Cancel keeps the curve unfitted.")
-        ui.rowCard().row(summaryLine(s.maxFilters, s, upTo = true), (if (stereo) "Each side on its own" else "One correction") + " · flat within ±${Fmt.plainDb(s.flatnessDb)}${Fmt.NB}dB" + (rangeText()?.let { " · fit $it" } ?: ""), chevron = false, tag = "fit-running-settings")
-        shell.footer(shell.footerButton("Cancel fit", primary = false) { act.cancelFit() }.also { it.tag = "cancel-fit" })
+        ui.cap("The fit uses these settings. Stop fit keeps the curve unfitted.")
+        ui.rowCard().row(summaryLine(s.maxFilters, s, upTo = true), (if (stereo) "Each side on its own" else "One fit") + " · flat within ±${Fmt.plainDb(s.flatnessDb)}${Fmt.NB}dB" + (rangeText()?.let { " · fit $it" } ?: ""), chevron = false, tag = "fit-running-settings")
+        shell.footer(shell.footerButton("Stop fit", primary = false) { act.cancelFit() }.also { it.tag = "cancel-fit" })
     }
 
     private fun progressPanel(id: String): View = LinearLayout(a).apply {
@@ -492,9 +492,9 @@ class CurvesScreen(internal val a: Activity, internal val ui: Ui, internal val s
             progressTintList = ColorStateList.valueOf(pal.accent); progressBackgroundTintList = ColorStateList.valueOf(pal.stroke); indeterminateTintList = ColorStateList.valueOf(pal.accent)
         }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, a.dp(12)).apply { topMargin = a.dp(10) })
         addView(TextView(a).apply { text = state.fitProgressText ?: "Fitting…"; tag = "fit-progress-text"; textSize = 14f; setTextColor(pal.text2) }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = a.dp(8) })
-        addView(android.widget.Button(a).apply { text = "Use the best fit so far"; tag = "best-so-far"; Buttons.style(this, pal, false); setOnClickListener { act.useBestSoFar() } },
+        addView(android.widget.Button(a).apply { text = "Use the fit so far"; tag = "best-so-far"; Buttons.style(this, pal, false); setOnClickListener { act.useBestSoFar() } },
             LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = a.dp(10) })
-        addView(TextView(a).apply { text = "Cancel stops the fit and keeps your measurement. \"Use the best fit so far\" stops searching and picks from the fits already done."; textSize = 12f; setTextColor(pal.text2); setPadding(0, a.dp(8), 0, 0) })
+        addView(TextView(a).apply { text = "Stop fit ends the fit and keeps your measurement. \"Use the fit so far\" stops searching and picks from the fits already done."; textSize = 12f; setTextColor(pal.text2); setPadding(0, a.dp(8), 0, 0) })
     }
 
     /** The colour of a curve on every chart: its slot (from its id, stable across deletes) in [Pal.curve]. */
@@ -521,14 +521,14 @@ class CurvesScreen(internal val a: Activity, internal val ui: Ui, internal val s
         val who = side?.let { "${it.word}: " } ?: ""
         g.series = listOf(
             CurveView.Series("${who}measured", o.freqHz, o.smoothedDb, pal.measured, 2f, dashed = true),
-            CurveView.Series("${who}predicted with this EQ", o.freqHz, o.predictedDb, curveColor(curveId), 3f),
+            CurveView.Series("${who}predicted with this fit", o.freqHz, o.predictedDb, curveColor(curveId), 3f),
             CurveView.Series("${who}target", o.freqHz, o.targetDb, pal.target, 2f, dashed = true),
         )
         g.fitRange = range
         g.goal = CurveView.Goal(o.freqHz, o.targetDb, o.flatnessDb, "Goal band (± ${Fmt.dbU(o.flatnessDb)})")
         g.excluded = o.excludedSpans().filter { (x, y) -> y >= o.fitLowHz && x <= o.fitHighHz }
         val hp = state.highPassNote?.let { FitText.nbUnits(it).replace("/", "\u2060/\u2060") }
-        ui.caption("Measured (dashed) · predicted with this EQ${if (hp != null) " and the $hp" else ""} (solid) · target (dashed) · goal band (± ${Fmt.dbU(o.flatnessDb)}).")
+        ui.caption("Measured (dashed) · predicted with this fit${if (hp != null) " and the $hp" else ""} (solid) · target (dashed) · goal band (± ${Fmt.dbU(o.flatnessDb)}).")
     }
 
     private fun filterTable(o: FitOutcome) {

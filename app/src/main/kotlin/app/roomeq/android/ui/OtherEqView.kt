@@ -19,7 +19,7 @@ class OtherEqView(private val ui: Ui, private val onChange: () -> Unit) {
     // the adoption tick box sits right under the high-pass it is about, the setting and what the speaker has follow
     val adoptCheck: CheckBox = ui.check("", true)
     private val adoptNote = ui.caption()
-    val spinner: Spinner = ui.spinner(OtherEqRules.TITLE, OtherEqText.ITEMS)
+    val spinner: Spinner = ui.spinner(SETTING_LABEL, OtherEqText.ITEMS)
     private val live = ui.caption()
     private val help = ui.caption(OtherEqRules.HELP)
     private var lock: String? = null
@@ -80,5 +80,10 @@ class OtherEqView(private val ui: Ui, private val onChange: () -> Unit) {
             else OtherEqText.liveLines(mode, liveList, gains, if (adopt) adoptableIndex else null)
         live.visibility = if (text.isEmpty()) View.GONE else View.VISIBLE
         live.text = text.joinToString("\n")
+    }
+
+    companion object {
+        /** The spinner's label: the sheet title already says "Other EQ on this speaker". */
+        const val SETTING_LABEL = "What to do with it"
     }
 }

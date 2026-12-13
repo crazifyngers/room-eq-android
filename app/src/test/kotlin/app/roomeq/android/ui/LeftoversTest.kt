@@ -68,7 +68,7 @@ class LeftoversTest {
     }
 
     @Test fun `MLP has one definition`() {
-        assertTrue(FitText.MLP_DEFINITION.startsWith("MLP = main listening position"))
+        assertTrue(FitText.MLP_DEFINITION.startsWith("The main spot is where you usually listen"))
         assertTrue(FitText.MLP_DEFINITION.contains("Favor the main spot"))
     }
 }

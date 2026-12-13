@@ -437,7 +437,7 @@ class DialogRolesGalleryTest {
 
         // ---- 1. the Ui helpers
         g.step("mic-check-running", Expect("Checking the mic", positive = "Stop" to CANCEL), make = ::plain, via = "app: Ui.runningDialog (call site copied)") { a ->
-            Ui(a).runningDialog("Checking the mic", "Listening for ${Fmt.withUnit("3", "s")}. No sound is played. Stay quiet until this finishes.") {}
+            Ui(a).runningDialog("Checking the mic", "Listening for ${Fmt.withUnit("3", "s")}. Stay quiet until this finishes.") {}
         }
         g.step("error-with-retry", Expect("Setting the volume of $speaker failed", positive = "Close" to EXPECTED, negative = "Retry" to ALTERNATIVE), make = ::plain, via = "app: Ui.showError") { a ->
             opened { Ui(a).showError("Setting the volume of $speaker failed", "$speaker did not change to 40\u00A0%. Music Assistant still reports 32\u00A0%. Set the volume in Music Assistant, then try again.", retry = noop) }
@@ -457,8 +457,8 @@ class DialogRolesGalleryTest {
             ui.shutdown()
             latestDialog()?.takeIf { it !== before }
         }
-        g.step("confirm-facts-with-filters", Expect("Apply this EQ to $speaker?", positive = "Apply" to EXPECTED, negative = "Cancel" to CANCEL), make = ::plain, via = "app: Ui.confirmFacts") { a ->
-            Ui(a).confirmFacts("Apply this EQ to $speaker?", listOf("Curve" to "Harman", "Filters" to "3", "Highest boost" to "+3.0\u00A0dB"),
+        g.step("confirm-facts-with-filters", Expect("Apply this fit to $speaker?", positive = "Apply" to EXPECTED, negative = "Cancel" to CANCEL), make = ::plain, via = "app: Ui.confirmFacts") { a ->
+            Ui(a).confirmFacts("Apply this fit to $speaker?", listOf("Curve" to "Harman", "Filters" to "3", "Highest boost" to "+3.0\u00A0dB"),
                 "Nothing plays. The filters replace this app's earlier EQ on $speaker.", "Apply", listOf("Peak 63 Hz, +3.0 dB, Q 4.2", "Peak 120 Hz, -4.5 dB, Q 3.1", "High shelf 9000 Hz, -1.5 dB")) {}
         }
 
@@ -492,7 +492,7 @@ class DialogRolesGalleryTest {
             opened { (a as SessionActivity).uiView.confirm(PlayConfirm.title(speaker), PlayConfirm.message(speaker, preflight(), whatText(), true), "Play test sounds") {} }
         }
         g.step("play-test-sounds-refine", Expect(PlayConfirm.title(speaker), positive = "Play test sounds" to EXPECTED, negative = "Cancel" to CANCEL), make = ::session, via = "REPLICA: Ui.confirm as in preflightThenRefine") { a ->
-            val what = "this curve's EQ (Harman) is put on $speaker first, then every spot is measured again with it on: 3 sweeps per spot, no compression check"
+            val what = "this curve's fit (Harman) is put on $speaker first, then every spot is measured again with it on: 3 sweeps per spot, no compression check"
             opened { (a as SessionActivity).uiView.confirm(PlayConfirm.title(speaker), PlayConfirm.message(speaker, preflight(), what, false), "Play test sounds") {} }
         }
         g.step("chain-other-eq-switch-off", Expect(OtherEqText.chainTitle(Fake.otherEqPlan, speaker), positive = OtherEqText.chainButton(Fake.otherEqPlan) to EXPECTED, negative = "Cancel" to CANCEL), make = ::session, via = "app: SessionActivity.askChain") { a ->
@@ -518,7 +518,7 @@ class DialogRolesGalleryTest {
         fun seedSnapshot() = AppState.snapshots.push(DspSnapshot("up_living", "apply Harman (raw)", Fake031.at(9, 14), Fake.dsp()))
         // SessionActivity.undo has no plain 'Undo?' question any more: the Undo button says what it restores, only the changed-speaker question below remains
         g.step("undo-live-changed", Expect("Undo?", positive = "Keep current settings" to EXPECTED, negative = "Undo anyway" to ALTERNATIVE), make = ::session, via = "REPLICA: Ui.confirmOverwrite as in runUndo (LiveChanged)") { a ->
-            opened { (a as SessionActivity).uiView.confirmOverwrite("Undo?", "The speaker's DSP changed after this app applied its EQ. Undo will replace those later changes with the settings from before Apply.",
+            opened { (a as SessionActivity).uiView.confirmOverwrite("Undo?", "The speaker's DSP changed after this app applied its fit. Undo will replace those later changes with the settings from before Apply.",
                 ok = "Undo anyway", cancel = "Keep current settings") {} }
         }
         g.step("undo-home", Expect("Undo the last change on $speaker?", positive = "Undo" to EXPECTED, negative = "Cancel" to CANCEL), replica = { a ->
@@ -532,7 +532,7 @@ class DialogRolesGalleryTest {
             opened { call(h, "undo") }
         }
         g.step("save-preset", Expect("Save preset?", positive = "Save" to EXPECTED, negative = "Cancel" to CANCEL), make = ::session, via = "REPLICA: Ui.confirm as in savePreset") { a ->
-            opened { (a as SessionActivity).uiView.confirm("Save preset?", "Saves $speaker's whole current sound-processing chain (with this app's EQ on) as the Music Assistant preset \"${DspEditor.presetName(speaker, "Harman")}\".", "Save") {} }
+            opened { (a as SessionActivity).uiView.confirm("Save preset?", "Saves $speaker's whole current sound-processing chain (with this app's fit on) as the Music Assistant preset \"${DspEditor.presetName(speaker, "Harman")}\".", "Save") {} }
         }
         g.step("switch-other-eq-back-on", Expect(OtherEqText.REENABLE_TITLE, positive = "Switch on" to EXPECTED, negative = "Cancel" to CANCEL), make = ::session, via = "app: SessionActivity.reenableDialog") { a ->
             (a as SessionActivity).reenableDialog(Fake.otherEqState.switchedOff)
@@ -593,7 +593,7 @@ class DialogRolesGalleryTest {
         g.step("level-match-first", Expect("Match levels first?", positive = "Match levels" to EXPECTED, negative = "Cancel" to CANCEL), make = ::compare, via = "app: CompareDialogs.matchFirst") { a ->
             CompareDialogs.matchFirst((a as CompareActivity).uiView, {})
         }
-        g.step("blind-test-stop-confirm", Expect("Stop the test?", positive = "Stop" to DESTRUCTIVE, negative = "Keep going" to CANCEL), make = ::compare, via = "app: CompareDialogs.blindStop") { a ->
+        g.step("blind-test-stop-confirm", Expect("Stop the blind test?", positive = "Stop" to DESTRUCTIVE, negative = "Keep going" to CANCEL), make = ::compare, via = "app: CompareDialogs.blindStop") { a ->
             CompareDialogs.blindStop((a as CompareActivity).uiView, {})
         }
         listOf(

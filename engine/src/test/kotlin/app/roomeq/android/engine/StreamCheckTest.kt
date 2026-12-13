@@ -245,7 +245,7 @@ class StreamCheckTest {
         val c = chains()
         val r = eval(queue(dsp = c.on), raw(c))
         assertEquals(StreamVerdict.STOP, r.verdict)
-        assertTrue(r.problems.any { it.contains("still applying this app's EQ") }, r.problems.toString())
+        assertTrue(r.problems.any { it.contains("still applying this app's fit") }, r.problems.toString())
     }
 
     @Test fun aRawCaptureStopsIfOurFilterIsOnInTheSavedConfig() {
@@ -260,7 +260,7 @@ class StreamCheckTest {
         assertEquals(StreamVerdict.OK, eval(queue(dsp = c.on), refine(c)).verdict)
         val missing = eval(queue(dsp = c.off), refine(c))
         assertEquals(StreamVerdict.STOP, missing.verdict)
-        assertTrue(missing.problems.any { it.contains("not applying this app's EQ") }, missing.problems.toString())
+        assertTrue(missing.problems.any { it.contains("not applying this app's fit") }, missing.problems.toString())
         val off = eval(queue(dsp = c.off), DspExpectation(c.off, c.ours, MeasureKind.REFINE))
         assertEquals(StreamVerdict.STOP, off.verdict)
         assertTrue(off.problems.any { it.contains("not switched on in Living Room's DSP while a refine measurement runs") }, off.problems.toString())
@@ -418,6 +418,6 @@ class StreamCheckTest {
         )
         val refine = StreamCheck.unconfirmedMessage("Living Room", 1, MeasureKind.REFINE, "could not read the queue: MaCommandException: queue broke")
         assertTrue(refine.startsWith("Music Assistant didn't report how it processed the test sound, so I can't confirm Living Room's EQ was applied (could not read the queue: MaCommandException: queue broke). "), refine)
-        assertTrue(refine.contains("a refine measurement would then be of Living Room without this app's EQ (1 enabled filter would be missing)"), refine)
+        assertTrue(refine.contains("a refine measurement would then be of Living Room without this app's fit (1 enabled filter would be missing)"), refine)
     }
 }

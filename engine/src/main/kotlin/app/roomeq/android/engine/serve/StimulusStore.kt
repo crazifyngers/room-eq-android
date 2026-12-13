@@ -164,7 +164,7 @@ class StimulusStore(
         val tmp = File(rd, "$MANIFEST.tmp")
         tmp.writeText((head + "${e.sha256}  ${e.bytes.size}  $name").joinToString("\n", postfix = "\n"))
         File(rd, MANIFEST).delete(); tmp.renameTo(File(rd, MANIFEST))
-        log("Test sounds: made the level-match noise (${khz(spec.rate)}, ${spec.loHz.toInt()}-${spec.hiHz.toInt()}\u00A0Hz) in ${"%.1f".format((nanoTime() - t) / 1e9)}\u00A0s (sha256 ${e.sha256.take(12)})")
+        log("Test sounds: made the level match noise (${khz(spec.rate)}, ${spec.loHz.toInt()}-${spec.hiHz.toInt()}\u00A0Hz) in ${"%.1f".format((nanoTime() - t) / 1e9)}\u00A0s (sha256 ${e.sha256.take(12)})")
         return e
     }
 

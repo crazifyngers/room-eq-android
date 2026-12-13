@@ -26,7 +26,8 @@ class ResultsWordingTest {
 
     @Test fun `spots with the same warnings are named as a group`() {
         assertEquals("Spot 2", ResultsView.groupName(listOf("Spot 2")))
-        assertEquals("Spots 1 (MLP) and 2", ResultsView.groupName(listOf("Spot 1 (MLP)", "Spot 2")))
+        assertEquals("Spots 1 (main spot) and 2", ResultsView.groupName(listOf("Spot 1 (MLP)", "Spot 2")))   // a name saved before the rename reads like a new one
+        assertEquals("Spots 1 (main spot) and 2", ResultsView.groupName(listOf("Spot 1 (main spot)", "Spot 2")))
         assertEquals("Spots 1 to 3", ResultsView.groupName(listOf("Spot 1 (MLP)", "Spot 2", "Spot 3").map { it }))
         assertEquals("Spots 1, 3 and 4", ResultsView.groupName(listOf("Spot 1", "Spot 3", "Spot 4")))
     }

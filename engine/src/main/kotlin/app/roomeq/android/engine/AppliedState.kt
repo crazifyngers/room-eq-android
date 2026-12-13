@@ -44,10 +44,10 @@ class AppliedState(val applied: Boolean, val atMs: Long?, val changes: List<Appl
             val ours = idx?.let { fl[it] as? JsonObject }
             val have = ours?.let { AppEq.fromFilter(it) }
             if (ours == null || have == null) {
-                out += ApplyChange(ApplyChange.Kind.NOT_ON_SPEAKER, null, "This app's EQ is not on the speaker: Apply adds ${describe(wanted)}.")
+                out += ApplyChange(ApplyChange.Kind.NOT_ON_SPEAKER, null, "This app's fit is not applied: Apply adds ${describe(wanted)}.")
             } else {
                 out += bandChanges(have, wanted)
-                if ((ours["enabled"] as? JsonPrimitive)?.booleanOrNull == false) out += ApplyChange(ApplyChange.Kind.EQ_OFF, null, "This app's EQ is switched off on the speaker: Apply switches it on.")
+                if ((ours["enabled"] as? JsonPrimitive)?.booleanOrNull == false) out += ApplyChange(ApplyChange.Kind.EQ_OFF, null, "This app's fit is switched off on the speaker: Apply switches it on.")
             }
             if ((live["enabled"] as? JsonPrimitive)?.booleanOrNull != true) out += ApplyChange(ApplyChange.Kind.DSP_OFF, null, "The speaker's DSP is off: Apply switches it on.")
             val hpNow = editor.ourHighPass(playerId, live)
@@ -70,8 +70,8 @@ class AppliedState(val applied: Boolean, val atMs: Long?, val changes: List<Appl
             val out = ArrayList<ApplyChange>()
             if (have.stereo != want.stereo) {
                 out += ApplyChange(ApplyChange.Kind.BANDS, null,
-                    if (want.stereo) "Now one correction for both sides (${count(have.bands.size)}) \u2192 left ${count(want.bands.size)}, right ${count(want.right!!.size)}."
-                    else "Now left ${count(have.bands.size)}, right ${count(have.right!!.size)} \u2192 one correction for both sides (${count(want.bands.size)}).")
+                    if (want.stereo) "Now one fit for both sides (${count(have.bands.size)}) \u2192 left ${count(want.bands.size)}, right ${count(want.right!!.size)}."
+                    else "Now left ${count(have.bands.size)}, right ${count(have.right!!.size)} \u2192 one fit for both sides (${count(want.bands.size)}).")
                 return out
             }
             val sides: List<Side?> = if (want.stereo) Side.entries else listOf(null)

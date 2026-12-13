@@ -99,8 +99,8 @@ class ChannelPlan(
     companion object {
         const val INDIVIDUAL_NAME = "Individual (left, then right)"
         const val COMBINED_NAME = "Combined (both at once)"
-        const val INDIVIDUAL_TEXT = "Each spot measures the left side, then the right, with the other side silent. Gives a separate correction for each side. Takes twice as long."
-        const val COMBINED_TEXT = "One sweep on both sides. One correction for both, measured as the sum at the mic."
+        const val INDIVIDUAL_TEXT = "Each spot measures the left side, then the right, with the other side silent. Gives a separate fit for each side. Takes twice as long."
+        const val COMBINED_TEXT = "One sweep on both sides. One fit for both, measured as the sum at the mic."
         const val LAYOUT_QUESTION = "Is this one speaker or a left and right pair?"
 
         /** [chosen]: the Sweeps answer (only used for a pair). */
@@ -116,7 +116,7 @@ class ChannelPlan(
 }
 
 /** The Results note of a Combined session (design section 6). */
-const val COMBINED_RESULTS_NOTE = "Combined: both sides played together. The result is their sum at the mic; a correction applies the same to both sides."
+const val COMBINED_RESULTS_NOTE = "Combined: both sides played together. The result is their sum at the mic; the fit applies the same to both sides."
 
 // ---------------------------------------------------------------------------------------------------------------------- side check (section 3)
 

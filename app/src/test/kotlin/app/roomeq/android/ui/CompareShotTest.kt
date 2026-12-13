@@ -146,7 +146,7 @@ class CompareShotTest {
             val problem = fix.dsp.setProblem(fix.pid, fix.set())!!
             val hub = HubState(fix.speaker, fix.set().map { HubPreset(it.curve, CompareText.gain(it.gainDb)) }, HubStatus.NEEDS_REMATCH, "Needs a level match", problem.short, repairsUncorrected = problem.text)
             val a0 = compare(); a0.previewHub(hub, fix.set()); settle()
-            org.junit.Assert.assertEquals("Because the preset Uncorrected holds the correction of Harman.", (ShotKit.find(ShotKit.tagged(a0.uiView.root, "hub-status")) { it is android.widget.TextView && (it as android.widget.TextView).text.startsWith("Because") } as android.widget.TextView).text.toString())
+            org.junit.Assert.assertEquals("Because the preset Uncorrected holds the fit of Harman.", (ShotKit.find(ShotKit.tagged(a0.uiView.root, "hub-status")) { it is android.widget.TextView && (it as android.widget.TextView).text.startsWith("Because") } as android.widget.TextView).text.toString())
             org.junit.Assert.assertEquals(CompareText.REPAIR_NOTE, (ShotKit.tagged(a0.hubViews!!.levelSheet().root, "hub-uncorrected-repair") as android.widget.TextView).text.toString())
             screen(a0, a0.shellView.root, 26, "compare-hub-uncorrected-repair", tag); done(a0)
             fix.dsp.saveUncorrectedPreset(fix.pid, fix.speaker)

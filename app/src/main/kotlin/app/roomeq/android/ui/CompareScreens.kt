@@ -74,7 +74,7 @@ object CompareScreens {
             sh.root.tag = "sheet-level"
             sh.add(TableView(ctx, ui.pal).apply {
                 tag = "hub-set"
-                set(listOf("Preset", "Level-match gain"), st.presets.map { listOf(it.curve, it.gainText) }, numeric = setOf(1), empty = "No presets of this speaker yet.")
+                set(listOf("Preset", "Level match gain"), st.presets.map { listOf(it.curve, it.gainText) }, numeric = setOf(1), empty = "No presets of this speaker yet.")
             }, top = 0)
             if (st.willCreateUncorrected && st.canMatch) sh.note("Uncorrected is not saved on this speaker yet; Match levels saves it as part of the set.", top = 12).tag = "hub-uncorrected-note"
             st.repairsUncorrected?.let { sh.note(CompareText.REPAIR_NOTE, top = 12).tag = "hub-uncorrected-repair" }
@@ -125,11 +125,10 @@ object CompareScreens {
         ui.section("2. A/B", "You see which preset plays")
         ui.body("Pick two presets of the set and switch between them while your own music plays.")
         ui.btn("Start A/B", primary = matched && st.canCompare) { a.onStartAb(pa, pb) }.apply { tag = "start-ab"; isEnabled = st.canCompare }
-        if (!matched && st.canCompare) ui.caption("Levels are matched first, so the comparison is fair.")
 
         // 3. blind test
-        ui.section("3. Blind test", "ABX: you do not see which preset plays")
-        ui.body("X is one of the two presets, chosen at random. For each trial you say which one X is. The score is shown at the end.")
+        ui.section("3. Blind test", "You do not see which preset plays")
+        ui.body("X is one of the two presets, chosen at random. For each trial you say which one X is.")
         val value = TextView(ctx).apply { tag = "trials-value"; textSize = 16f; setTextColor(ui.pal.text); gravity = Gravity.CENTER; minWidth = ctx.dp(96) }
         fun showN() { value.text = "$n${NB}trials" }
         fun stepBtn(label: String, tag: String, desc: String, delta: Int) = Button(ctx).apply {
@@ -169,7 +168,6 @@ object CompareScreens {
     fun noMusic(ui: Ui, title: String, speaker: String, onCheckAgain: () -> Unit, onBack: () -> Unit, head: (String) -> Unit = {}) {
         ui.reset()
         head(title)
-        ui.status(ComparisonMusicText.startSomeMusic(speaker), Tone.WARN)
         ui.section("Music", "Nothing is queued")
         ui.body(ComparisonMusicText.startSomeMusic(speaker) + ". Nothing was changed on the speaker.")
         ui.btn("Check again", primary = true) { onCheckAgain() }.tag = "music-recheck"
@@ -180,7 +178,7 @@ object CompareScreens {
         ui.reset()
         head("A/B comparison")
         val waiting = s.music?.canPlay == true
-        ui.status(if (waiting) "Press Play to start your music" else if (s.busy) "Switching\u2026" else s.liveName?.let { "Now playing: $it" } ?: "Starting\u2026", if (s.busy || waiting) Tone.NEUTRAL else Tone.OK)
+        ui.status(if (waiting) "Paused" else if (s.busy) "Switching\u2026" else s.liveName?.let { "Now playing: $it" } ?: "Starting\u2026", if (s.busy || waiting) Tone.NEUTRAL else Tone.OK)
         ui.body(CompareText.OWN_MUSIC_NOTE)
         musicPanel(ui, s.music, a.onPlay)
         ui.section("Listen", "Press A or B to switch")
@@ -188,7 +186,7 @@ object CompareScreens {
         big(ui, "B: ${s.presetB}", s.live == "B", "ab-b", !s.busy && !waiting) { a.onB() }
         ui.caption(CompareText.RESTART_NOTE)
         ui.section("When you are done")
-        ui.body("Stop and restore puts the speaker back as it was and switches the level-match gain off.")
+        ui.body("Stop and restore puts the speaker back as it was and switches the level match gain off.")
         ui.btn("Stop and restore") { a.onStop() }.tag = "ab-stop"
     }
 
@@ -199,7 +197,7 @@ object CompareScreens {
     fun blind(ui: Ui, s: BlindState, a: BlindActions, head: (String) -> Unit = {}) {
         ui.reset()
         head("Blind test \u00b7 Which preset is X?")
-        ui.status(if (s.music?.canPlay == true) "Press Play to start your music" else if (s.switching) "Switching\u2026" else "Trial ${s.trial} of ${s.trials}")
+        ui.status(if (s.music?.canPlay == true) "Paused" else if (s.switching) "Switching\u2026" else "")
         musicPanel(ui, s.music, a.onPlay)
         ui.section("Trial ${s.trial} of ${s.trials}", "${s.answered}${NB}of${NB}${s.trials}${NB}trials answered")
         ui.body("Play A, B and X as often as you like. X is the same sound as A or as B. Then say which one X is. Nothing tells you whether you were right until the end.")
@@ -210,7 +208,7 @@ object CompareScreens {
         ui.section("Your answer", "Press X at least once first")
         ui.btn("X is A", primary = s.canAnswer) { a.onAnswer(true) }.apply { tag = "answer-a"; isEnabled = s.canAnswer; textSize = 18f }
         ui.btn("X is B", primary = s.canAnswer) { a.onAnswer(false) }.apply { tag = "answer-b"; isEnabled = s.canAnswer; textSize = 18f }
-        ui.btn("Stop the test") { a.onStop() }.tag = "blind-stop"
+        ui.btn("Stop the blind test") { a.onStop() }.tag = "blind-stop"
     }
 
     class ResultActions(val onDone: () -> Unit, val onAgain: () -> Unit)
@@ -241,7 +239,7 @@ object CompareScreens {
         ui.section("Progress", "${p.presetCount}${NB}presets, each measured more than once")
         ui.add(ProgressBar(ui.col.context).apply { isIndeterminate = true; tag = "match-bar" })
         ui.body("Time so far: ${p.elapsedSeconds}${NB}s").tag = "match-elapsed"
-        ui.table().apply { tag = "match-table" }.set(listOf("Preset", "Pass", "Last reading"), p.rows, empty = "The first measurement is running.")
+        ui.table().apply { tag = "match-table" }.set(listOf("Preset", "Round", "Last reading"), p.rows, empty = "The first measurement is running.")
         p.lastLine?.let { ui.caption(it) }
         ui.section("Stop")
         ui.btn("Stop the level match") { onStop() }.tag = "match-stop"
@@ -324,9 +322,9 @@ object CompareDialogs {
         ui.roleDialog("Stop the level match?", listOf(ui.dialogText("Nothing is saved and the speaker is put back as it was.")),
             listOf(DialogButton("Keep going", DialogRole.CANCEL), DialogButton("Stop", DialogRole.DESTRUCTIVE) { onStop() }))
 
-    /** "Stop the test?": Stop ends the run, so it is red and not filled; Keep going is quiet. No button is filled. */
+    /** "Stop the blind test?": Stop ends the run, so it is red and not filled; Keep going is quiet. No button is filled. */
     fun blindStop(ui: Ui, onStop: () -> Unit, onKeep: () -> Unit = {}): AlertDialog? =
-        ui.roleDialog("Stop the test?", listOf(ui.dialogText("The answers so far are kept on this phone with this speaker, and are added to its next saved session.")),
+        ui.roleDialog("Stop the blind test?", listOf(ui.dialogText("The answers so far are kept on this phone with this speaker, and are added to its next saved session.")),
             listOf(DialogButton("Keep going", DialogRole.CANCEL) { onKeep() }, DialogButton("Stop", DialogRole.DESTRUCTIVE) { onStop() }))
 
     /** The level-match gain was found on and switched off: shown once. */
@@ -340,7 +338,7 @@ object CompareDialogs {
 
     /** A match is due before the comparison can start: Match levels is filled. */
     fun matchFirst(ui: Ui, onMatch: () -> Unit): AlertDialog? =
-        ui.roleDialog("Match levels first?", listOf(ui.dialogText("The set needs a level match before presets are compared, so that a louder preset does not win. Match the levels now, then the comparison starts.")),
+        ui.roleDialog("Match levels first?", listOf(ui.dialogText("The presets need a level match before they are compared. Match levels now, then the comparison starts.")),
             listOf(DialogButton("Cancel", DialogRole.CANCEL), DialogButton("Match levels", DialogRole.EXPECTED) { onMatch() }))
 
     private fun scroll(ui: Ui, v: View): View = ScrollView(ui.col.context).apply { addView(v) }

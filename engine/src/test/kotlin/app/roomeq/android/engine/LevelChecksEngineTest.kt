@@ -208,7 +208,7 @@ class LevelChecksEngineTest {
             base.noiseRmsDbfs, base.signalRmsDbfs, base.latencyMs, distortion = base.distortion, compression = shaky, preRollSec = 3.0)
         val q = SpotQuality.report(p, settings, 20.0 to 20_000.0, "Living Room")
         assertNull(q.compressionWarning)
-        assertTrue(q.lines.any { it.startsWith("The mic moved or the room changed between sweeps; the compression result is not reliable. Hold the mic still") }, q.lines.toString())
+        assertTrue(q.lines.any { it.startsWith("The mic moved or the room changed between sweeps; the compression result is not reliable.") }, q.lines.toString())
         assertTrue(q.summary.any { it == "The mic moved or the room changed between sweeps; the compression result is not reliable (see the compression table)." }, q.summary.toString())
         // skipped and not judged are no warnings
         for (st in listOf(CompressionStatus.SKIPPED, CompressionStatus.NOT_JUDGED)) {

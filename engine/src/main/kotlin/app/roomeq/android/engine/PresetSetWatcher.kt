@@ -102,7 +102,7 @@ class PresetSetWatcher(private val port: KeyValuePort, private val zone: TimeZon
     fun statusText(s: MatchStatus): String = when (s) {
         MatchStatus.NotNeeded -> "Only one preset: nothing to match"
         is MatchStatus.Matched -> "Matched at " + SimpleDateFormat("h:mm a", Locale.US).apply { timeZone = zone }.format(s.atMs).replace(' ', '\u00A0')
-        is MatchStatus.NeedsRematch -> "Needs re-match"
+        is MatchStatus.NeedsRematch -> "Needs a level match"
     }
 
     private fun changeReason(was: SetSnapshot, now: SetSnapshot): String? {

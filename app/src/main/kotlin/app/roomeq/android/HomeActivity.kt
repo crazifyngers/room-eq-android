@@ -66,7 +66,7 @@ class HomeActivity : Activity() {
         AppState.init(this)
         ui = Ui(this, AppState.connLog)
         shell = Shell(this, ui)
-        shell.header("Room EQ", BuildConfigCompat.version(this).ifEmpty { null }, "Measure a speaker and fit its EQ")
+        shell.header("Room EQ", BuildConfigCompat.version(this).ifEmpty { null }, "Measure a speaker and fit a curve to it")
         shell.bar(emptyList(), "") {}
         shell.show()
         AppState.connLog.addListener(connListener)
@@ -101,7 +101,7 @@ class HomeActivity : Activity() {
         val top = ui.rowCard()
         top.row("Music Assistant", null, maText, valueTone = maTone, tag = "row-ma") { maSheet() }
         val p = selected()
-        top.row("Speaker", "Where the EQ is applied", p?.name ?: if (players.isEmpty()) "None yet" else "Choose", valueTone = if (p == null) Tone.WARN else Tone.NEUTRAL, tag = "row-speaker") { speakerSheet() }
+        top.row("Speaker", "Where the fit is applied", p?.name ?: if (players.isEmpty()) "None yet" else "Choose", valueTone = if (p == null) Tone.WARN else Tone.NEUTRAL, tag = "row-speaker") { speakerSheet() }
         ui.btn("New measurement", primary = true) { openSession() }.tag = "new-measurement"
 
         ui.cap("Recent sessions")
@@ -122,7 +122,7 @@ class HomeActivity : Activity() {
             if (snap == null) "Nothing to undo" else "Restores the setup from before ${FitText.timeShort(snap.takenAtMillis)}: ${FitText.nbUnits(snap.label)}",
             enabled = snap != null, tag = "row-undo",
         ) { undo() }
-        tools.row("Compare presets", "Level-match, A/B and blind test", enabled = p != null, tag = "row-compare") { openCompare() }
+        tools.row("Compare presets", "Match levels, A/B and blind test", enabled = p != null, tag = "row-compare") { openCompare() }
         tools.row("Calibrate dB SPL", "Optional: set the dB SPL numbers against an SPL meter", enabled = p != null, tag = "row-spl-cal") { openMeterCal() }
         tools.row("Test sounds", "Check them on this phone", if (soundsResult != null) "\u2713 Checked" else null, valueTone = if (soundsResult != null) Tone.OK else Tone.NEUTRAL, tag = "row-sounds") { soundsSheet() }
         tools.row("Details", "Server, speaker type, connection events", tag = "row-details") { detailsSheet() }
@@ -130,7 +130,7 @@ class HomeActivity : Activity() {
     }
 
     private fun sessionRow(card: RowCard, s: SessionSummary, onSpeaker: Boolean) {
-        card.row(s.speakerName, HomeText.sessionLine(s, nowMs()), pill = if (onSpeaker) "On speaker" else null, tag = "session-${s.id}",
+        card.row(s.speakerName, HomeText.sessionLine(s, nowMs()), pill = if (onSpeaker) "Applied" else null, tag = "session-${s.id}",
             more = { sessionMenu(s) }, onLongClick = { sessionMenu(s) }) { openSaved(s.id) }
     }
 
@@ -250,8 +250,8 @@ class HomeActivity : Activity() {
         val notes = ArrayList<Pair<Tone, String>>()
         if (p.dspForcedOffByGroup) notes += Tone.WARN to "Grouped: Music Assistant turns DSP off for grouped players. Ungroup it to measure."
         if (oursIdx == null) notes += Tone.INFO to (
-            if (AppState.editor.hasFingerprint(p.playerId)) "This app's EQ on this speaker was changed or removed in Music Assistant, so it is treated as yours and left alone. The next Apply adds a new one."
-            else "No EQ from this app on this speaker yet.")
+            if (AppState.editor.hasFingerprint(p.playerId)) "This app's fit on this speaker was changed or removed in Music Assistant, so it is treated as yours and left alone. The next Apply adds a new one."
+            else "No fit from this app on this speaker yet.")
         ui.callouts().set(notes)
         val filters = AppState.editor.filters(d)
         val rows = filters.mapIndexed { i, f ->
@@ -265,7 +265,7 @@ class HomeActivity : Activity() {
         ui.table().set(listOf("#", "Filter", "State", "Bands"), rows, numeric = setOf(0, 3), highlight = setOfNotNull(oursIdx), empty = "No filters.")
         val ourBands = oursIdx?.let { parametricBandsLenient(filters[it] as JsonObject).bands } ?: emptyList()
         if (ourBands.isNotEmpty()) {
-            ui.caption("This app's EQ").apply { textSize = 14f; setTextColor(ui.pal.text) }
+            ui.caption("This app's fit").apply { textSize = 14f; setTextColor(ui.pal.text) }
             ui.table().set(listOf("#", "Type", "Frequency", "Gain (dB)", "Q"),
                 ourBands.mapIndexed { i, b -> listOf("${i + 1}", ResultsView.typeName(b.type), Fmt.hzU(b.frequency), Fmt.dbSigned(b.gain), Fmt.q(b.q)) }, numeric = setOf(0, 2, 3, 4))
         }
@@ -340,7 +340,7 @@ class HomeActivity : Activity() {
 
     private fun delete(id: String) {
         val existed = AppState.sessionStore.delete(id)
-        ui.toast(if (existed) "Session deleted. The speaker's EQ is not changed." else "That session was already gone.")
+        ui.toast(if (existed) "Session deleted." else "That session was already gone.")
         sessions = sessions.filter { it.id != id }
         render()
         if (!preview) loadSessions()
@@ -366,7 +366,7 @@ class HomeActivity : Activity() {
             val info = AppState.connect()
             val list = AppState.connection.players().sortedBy { it.name.lowercase() }
             // v0.4: on every connect, a level-match gain a comparison left on is switched off (once, with a notice)
-            runCatching { AppState.safetyCheck(list.filter { it.available && !it.dspForcedOffByGroup }.map { it.playerId }) }.onFailure { AppState.connLog.error("Level-match gain check", it) }
+            runCatching { AppState.safetyCheck(list.filter { it.available && !it.dspForcedOffByGroup }.map { it.playerId }) }.onFailure { AppState.connLog.error("Level match gain check", it) }
             info to list
         }, always = { connecting = false }, failed = { connectError = true; render() }, retry = { connect() }) { (info, list) ->
             showPlayers(info.serverVersion.toString(), info.schemaVersion.toString(), list)
@@ -424,7 +424,7 @@ class HomeActivity : Activity() {
         ui.run("Undoing", { AppState.dspService().undoChecked(playerId, force) }) { res ->
             when (res) {
                 is app.roomeq.android.ma.UndoResult.LiveChanged ->
-                    ui.confirmOverwrite("Undo?", "The speaker's DSP changed after this app applied its EQ. Undo will replace those later changes with the settings from before Apply.",
+                    ui.confirmOverwrite("Undo?", "The speaker's DSP changed after this app applied its fit. Undo will replace those later changes with the settings from before Apply.",
                         ok = "Undo anyway", cancel = "Keep current settings") { runUndo(playerId, name, label, force = true) }
                 is app.roomeq.android.ma.UndoResult.NothingToUndo -> { ui.status("Nothing was restored: no undo entry was left for $name.", Tone.WARN); render() }
                 is app.roomeq.android.ma.UndoResult.Restored -> { ui.status("Restored $name's setup from before \"$label\".", Tone.OK); render(); readSpeaker() }

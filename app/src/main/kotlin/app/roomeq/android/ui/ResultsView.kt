@@ -6,7 +6,8 @@ import app.roomeq.android.core.fit.BandType
 /** Wording helpers shared by the Results screens (the drawing lives in ResultsScreen). */
 object ResultsView {
     /** "Spot 2", "Spots 1 (MLP) and 2", "Spots 1 to 3" (consecutive numbers), "Spots 1, 3 and 4". */
-    fun groupName(names: List<String>): String {
+    fun groupName(raw: List<String>): String {
+        val names = raw.map { Fmt.spot(it) }
         if (names.size == 1) return names[0]
         if (!names.all { it.startsWith("Spot ") }) return names.joinToString()
         val nums = names.map { it.removePrefix("Spot ") }

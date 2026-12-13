@@ -558,7 +558,7 @@ object SessionFile {
         }
         val f = num("f"); val gain = num("gain"); val q = num("q")
         val on = (b["on"] as? JsonPrimitive)?.booleanOrNull ?: throw SessionFileException("Band ${i + 1} (${type.maName}) has no \"on\" flag.")
-        if (rateHz != null && f >= rateHz / 2) throw SessionFileException("Band ${i + 1} (${type.maName}) is at ${f.toInt()}\u00A0Hz, at or above half the EQ rate (${rateHz.toInt()}\u00A0Hz).")
+        if (rateHz != null && f >= rateHz / 2) throw SessionFileException("Band ${i + 1} (${type.maName}) is at ${f.toInt()}\u00A0Hz, at or above half the fit rate (${rateHz.toInt()}\u00A0Hz).")
         try { Band(type, f, gain, q, on) } catch (e: IllegalArgumentException) { throw SessionFileException("Band ${i + 1} (${type.maName}) is out of range: ${e.message}") }
     }.sortedByFrequency()
 

@@ -55,7 +55,7 @@ class UncorrectedSetTest {
         val saves0 = fix.fake.dspSaveCount(fix.pid)
         val f = flow()
         val e = assertThrows(LevelMatchSetException::class.java) { f.run(req()) }
-        assertTrue(e.message!!.contains("The preset Uncorrected holds the correction of Harman"), e.message)
+        assertTrue(e.message!!.contains("The preset Uncorrected holds the fit of Harman"), e.message)
         assertTrue(e.message!!.contains("Nothing was played or saved"), e.message)
         assertEquals(0, room.plays); assertEquals(saves0, fix.fake.dspSaveCount(fix.pid))
         assertEquals(LevelMatchOutcome.REFUSED, f.attempt!!.outcome)
@@ -120,7 +120,7 @@ class UncorrectedSetTest {
         fix.fake.dsp[fix.pid] = configOf("Harman")
         val before = fix.fake.presets.toMap()
         val e = assertThrows(MaException::class.java) { fix.dsp.saveUncorrectedPreset(fix.pid, fix.speaker) }
-        assertTrue(e.message!!.contains("cannot tell which filter is the correction of Harman"), e.message)
+        assertTrue(e.message!!.contains("cannot tell which filter is the fit of Harman"), e.message)
         assertEquals(before, fix.fake.presets.toMap())
     }
 

@@ -30,7 +30,7 @@ private fun <T> CurvesScreen.into(box: LinearLayout, f: () -> T): T { var r: T? 
 
 /** "Add a curve": built-in targets, curves imported before, "Import a curve file…"; primary "Add curve" (it is NOT fitted until Fit is tapped). */
 internal fun CurvesScreen.addCurveSheet(selected: String? = null): Sheet {
-    val sheet = ui.sheet().title("Add a curve").text("Adds a curve for the session's raw sweeps. No new measurement. It is not fitted until you tap Fit this curve.")
+    val sheet = ui.sheet().title("Add a curve").text("Adds a curve for the session's raw sweeps. No new measurement.")
     sheet.root.tag = "sheet-add-curve"
     val names = BuiltInTargets.NAMES
     val importedHere = LinkedHashMap<String, String>()
@@ -55,14 +55,14 @@ internal fun CurvesScreen.addCurveSheet(selected: String? = null): Sheet {
 
 /** "Compare curves": each fitted curve's latest pass, predicted deviation from its target on one chart, and a Curve / Filters / Error table. */
 internal fun CurvesScreen.compareSheet(): Sheet {
-    val sheet = ui.sheet().title("Compare curves").text("Predicted response of each curve's latest pass on one chart, with filter count and error.")
+    val sheet = ui.sheet().title("Compare curves").text("Predicted response of each curve's latest fit on one chart, with filter count and error.")
     sheet.root.tag = "sheet-compare"
     class Row(val label: String, val id: String, val curveId: String)
     val rows = session.curves.mapNotNull { c ->
         val passes = session.passesOf(c.id)
         val lastPass = passes.lastOrNull { shownStored(it.id) != null }
         when {
-            lastPass != null -> Row("${curveName(c)} · pass ${passes.indexOf(lastPass) + 1}", lastPass.id, c.id)
+            lastPass != null -> Row("${curveName(c)} · refine pass ${passes.indexOf(lastPass) + 1}", lastPass.id, c.id)
             shownStored(c.id) != null -> Row(curveName(c), c.id, c.id)
             else -> null
         }
@@ -89,7 +89,7 @@ internal fun CurvesScreen.compareSheet(): Sheet {
  * An unfitted one ([fitNow] false): "Save settings" (nothing is fitted until Fit this curve).
  */
 internal fun CurvesScreen.fitSettingsSheet(nodeId: String, fitNow: Boolean = true): Sheet {
-    val sheet = ui.sheet().title("Fit settings").text(if (fitNow) "Changing any of these fits again. The fit starts when you tap Fit again." else "Nothing is fitted until you tap Fit this curve.")
+    val sheet = ui.sheet().title("Fit settings").text(if (fitNow) "Changing any of these fits again. The fit starts when you tap Fit again." else "Saved with this curve.")
     sheet.root.tag = "sheet-fit-settings"
     val base = settingsOf(nodeId)
     val kind = session.chosenFit(nodeId)?.kind ?: (if (session.pass(nodeId) != null) MeasureKind.REFINE else MeasureKind.RAW)
@@ -138,15 +138,15 @@ internal fun CurvesScreen.refineSheet(curveId: String): Sheet {
             val c = ui.rowCard()
             c.stepper("Max new filters", "Added on top of the ${Fmt.count(has, "filter").replace(' ', Fmt.NB[0])} it has · 0${Fmt.NB}to${Fmt.NB}5", n.toString(), "refine-new-filters",
                 minus = if (n > 0) ({ n--; draw() }) else null, plus = if (n < 5) ({ n++; draw() }) else null)
-            c.row("Spots to measure", "Measured again with this EQ on", chevron = false, tag = "refine-spots")
+            c.row("Spots to measure", "Measured again with this fit on", chevron = false, tag = "refine-spots")
         }
         sheet.option("All spots of this session", null, on = !mainOnly, tag = "refine-all") { mainOnly = false; draw() }
-        if (mlp >= 0) sheet.option("Main spot only (${spotNames[mlp].first.replace(" (MLP)", "")})", null, on = mainOnly, tag = "refine-main") { mainOnly = true; draw() }
+        if (mlp >= 0) sheet.option("Main spot only", null, on = mainOnly, tag = "refine-main") { mainOnly = true; draw() }
         into(sheet.body) {
             ui.cap("Measured with (same as this session)")
             val f = ui.rowCard()
             state.measuredWith.forEach { (k, v) -> f.row(k, value = v, chevron = false, tag = "refine-fact-$k") }
-            ui.caption(if (onSpeaker) "This EQ is already on the speaker, so refine goes straight to measuring." else "Start refine puts this EQ (${Fmt.count(has, "filter")}) on ${state.speaker} first, then asks you to measure.")
+            ui.caption(if (onSpeaker) "This fit is already applied, so refine goes straight to measuring." else "Start refine puts this fit (${Fmt.count(has, "filter")}) on ${state.speaker} first, then asks you to measure.")
                 .apply { textSize = 14f; setTextColor(pal.text) }
         }
         if (block != null) {
@@ -172,7 +172,7 @@ internal fun CurvesScreen.applySheet(nodeId: String): Sheet {
     val want = av?.want ?: session.eqOf(nodeId, key)
     val facts = state.applyFacts(nodeId)
     val st = av?.state
-    sheet.text(if (st != null) "What changes on the speaker. Grayed rows stay as they are." else "The speaker could not be read just now${av?.readError?.let { " ($it)" } ?: ""}, so this lists what Apply writes.")
+    sheet.text(if (st != null) "What changes on the speaker." else "The speaker could not be read just now${av?.readError?.let { " ($it)" } ?: ""}, so this lists what Apply writes.")
     // how many spots the curve was fitted from; under 3 a warning, and Apply stays enabled
     val spots = spotCounts(nodeId)
     if (spots.isNotEmpty()) {
@@ -186,7 +186,7 @@ internal fun CurvesScreen.applySheet(nodeId: String): Sheet {
         val changes = st?.changes ?: emptyList()
         val curve = session.chosenFit(nodeId)?.let { nodeName(nodeId) } ?: ""
         val onNow = session.appliedNodeId
-        if (onNow != null && onNow != nodeId) ui.rowCard().row("Curve", "On the speaker now: ${nodeName(onNow)}", curve, chevron = false, tag = "apply-row-curve")
+        if (onNow != null && onNow != nodeId) ui.rowCard().row("Curve", "Applied: ${nodeName(onNow)}", curve, chevron = false, tag = "apply-row-curve")
         val rows = ui.rowCard()
         val notOn = changes.any { it.kind == ApplyChange.Kind.NOT_ON_SPEAKER }
         changes.filter { it.kind != ApplyChange.Kind.NOT_ON_SPEAKER && (it.kind != ApplyChange.Kind.BANDS || (it.side == null && want?.stereo == true && av?.have?.stereo == false)) }.forEach { ch ->
@@ -199,14 +199,14 @@ internal fun CurvesScreen.applySheet(nodeId: String): Sheet {
                 val hasEq = av?.have
                 val haveN = hasEq?.let { h -> if (sd == null) (if (h.stereo) null else h.bands.size) else (if (h.stereo) h.side(sd).size else null) }
                 val bandChange = changes.firstOrNull { it.kind == ApplyChange.Kind.BANDS && it.side == sd }
-                val title = if (sd == null) "Room EQ" else "Room EQ, ${sd.word.lowercase()}"
+                val title = if (sd == null) "Fit" else "Fit, ${sd.word.lowercase()}"
                 val value = if (haveN != null) "${Fmt.count(haveN, "filter")} \u2192 ${Fmt.count(wantN, "filter")}" else Fmt.count(wantN, "filter")
                 val changed = st == null || bandChange != null || notOn || (want.stereo && av?.have?.stereo == false)
                 val sub = when {
                     st == null -> null
-                    notOn -> "Not on the speaker now; Apply adds it"
+                    notOn -> "Not applied; Apply adds it"
                     bandChange != null -> null
-                    changed -> "Changes from one correction for both sides"
+                    changed -> "Changes from one fit for both sides"
                     else -> "Stays as it is"
                 }
                 rows.row(title, sub, value, chevron = false, enabled = changed, tag = "apply-row-eq${sd?.let { "-" + it.key } ?: ""}")
@@ -221,7 +221,7 @@ internal fun CurvesScreen.applySheet(nodeId: String): Sheet {
             val lines = ApplyDiff.lines(av?.have, want)
             val same = if (want.stereo) Side.entries.sumOf { s -> ApplyDiff.sameCount(av?.have?.takeIf { it.stereo }?.side(s) ?: emptyList(), want.side(s)) }
                 else ApplyDiff.sameCount(av?.have?.takeIf { !it.stereo }?.bands ?: emptyList(), want.bands)
-            ui.cap("Room EQ filters" + (if (same > 0) " · ${same} unchanged" else ""))
+            ui.cap("Fit filters" + (if (same > 0) " · ${same} unchanged" else ""))
             val card = ui.rowCard()
             card.tag = "apply-bands"
             if (lines.isEmpty()) card.row("No filter differs", null, chevron = false)
@@ -241,10 +241,10 @@ internal fun CurvesScreen.applySheet(nodeId: String): Sheet {
 }
 
 private fun kindLabel(k: ApplyChange.Kind, side: Side?): String = when (k) {
-    ApplyChange.Kind.NOT_ON_SPEAKER -> "Room EQ"
-    ApplyChange.Kind.BANDS -> "Room EQ"
+    ApplyChange.Kind.NOT_ON_SPEAKER -> "Fit"
+    ApplyChange.Kind.BANDS -> "Fit"
     ApplyChange.Kind.GAIN -> "${side?.word ?: "Side"} level"
-    ApplyChange.Kind.EQ_OFF -> "Room EQ switched off"
+    ApplyChange.Kind.EQ_OFF -> "Fit switched off"
     ApplyChange.Kind.DSP_OFF -> "DSP off"
     ApplyChange.Kind.HIGH_PASS -> "High-pass"
     ApplyChange.Kind.OTHER_EQ -> "Other EQ"
@@ -276,7 +276,7 @@ internal fun CurvesScreen.menuSheet(nodeId: String, sessionItems: ((Sheet) -> Un
     fun item(label: String, tag: String, sub: String? = null, color: Int = pal.text, enabled: Boolean = true, go: () -> Unit) = menuItem(a, pal, sheet, label, tag, sub, color, enabled, go)
     val isPass = session.pass(nodeId) != null
     val grouped = sessionItems != null
-    if (grouped) menuGroup(a, pal, sheet, if (isPass) "This pass" else "This curve")
+    if (grouped) menuGroup(a, pal, sheet, if (isPass) "This refine pass" else "This curve")
     item("Compare curves", "menu-compare") { showCompare() }
     if (outcomeOf(nodeId)?.first?.searchTable?.isNotEmpty() == true) item("All filter counts", "menu-counts") { lastSheet = countsSheet(nodeId).show() }
     if (state.reenableOffered) item("Re-enable other EQ", "menu-reenable") { act.reenableOtherEq() }
@@ -289,7 +289,7 @@ internal fun CurvesScreen.menuSheet(nodeId: String, sessionItems: ((Sheet) -> Un
         if (!c.legacy) item("Delete curve", "menu-delete-curve", color = pal.danger) { lastSheet = deleteCurveSheet(nodeId).show() }
     } else if (isPass) {
         val newest = session.isNewestPass(nodeId)
-        item("Delete this pass", "menu-delete-pass", if (newest) null else "Only the newest pass can be deleted (passes build on each other)", color = pal.danger, enabled = newest) { lastSheet = deletePassSheet(nodeId).show() }
+        item("Delete this refine pass", "menu-delete-pass", if (newest) null else "Only the newest refine pass can be deleted (refine passes build on each other)", color = pal.danger, enabled = newest) { lastSheet = deletePassSheet(nodeId).show() }
     }
     sessionDanger?.invoke(sheet)
     sheet.secondary("Close").tag = "close"
@@ -317,7 +317,7 @@ internal fun CurvesScreen.deleteCurveSheet(curveId: String): Sheet {
     val on = session.appliedNodeId
     val onSpeaker = on == curveId || passes.any { it.id == on }
     val sheet = ui.sheet().title("Delete this curve?")
-        .text(if (onSpeaker) "This curve is on the speaker now; deleting it does not change the speaker. This can't be undone." else "This can't be undone. The speaker's EQ is not changed.")
+        .text(if (onSpeaker) "This curve is applied; deleting it does not change the speaker. This can't be undone." else "This can't be undone. The speaker's EQ is not changed.")
     sheet.root.tag = "sheet-delete-curve"
     sheet.danger("Delete") {
         sheet.dismiss()
@@ -335,7 +335,7 @@ internal fun CurvesScreen.deletePassesSheet(curveId: String): Sheet {
     val sheet = ui.sheet().title("Delete its refine ${if (n == 1) "pass" else "passes"} too?")
         .text("$name has ${Fmt.count(n, "refine pass", "refine passes")} (measured ${passes.joinToString(", ") { FitText.timeShort(it.atMs) }}). Deleting the curve deletes ${if (n == 1) "it and its measurement" else "them and their measurements"} too.")
     sheet.root.tag = "sheet-delete-passes"
-    sheet.danger("Delete curve and ${Fmt.count(n, "pass", "passes")}") { sheet.dismiss(); act.deleteCurve(curveId) }.tag = "delete-all"
+    sheet.danger("Delete curve and ${Fmt.count(n, "refine pass", "refine passes")}") { sheet.dismiss(); act.deleteCurve(curveId) }.tag = "delete-all"
     sheet.secondary("Keep").tag = "keep"
     return sheet
 }
@@ -345,10 +345,10 @@ internal fun CurvesScreen.deletePassSheet(passId: String): Sheet {
     val p = session.pass(passId)!!
     val onSpeaker = session.appliedNodeId == passId
     val sheet = ui.sheet().title("Delete this refine pass?")
-        .text((if (onSpeaker) "This pass is on the speaker now; deleting it does not change the speaker. " else "") +
+        .text((if (onSpeaker) "This refine pass is applied; deleting it does not change the speaker. " else "") +
             "Its measurement (${FitText.timeShort(p.atMs)}) and its fits are deleted. This can't be undone." + if (onSpeaker) "" else " The speaker's EQ is not changed.")
     sheet.root.tag = "sheet-delete-pass"
-    sheet.danger("Delete pass") { sheet.dismiss(); act.deletePass(passId) }.tag = "delete"
+    sheet.danger("Delete refine pass") { sheet.dismiss(); act.deletePass(passId) }.tag = "delete"
     sheet.secondary("Keep").tag = "keep"
     return sheet
 }

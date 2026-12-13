@@ -63,15 +63,38 @@ class OtherEqTextTest {
         assertEquals("Other EQ on Den", OtherEqText.chainTitle(plan(off = listOf("peq")), "Den"))
     }
 
-    @Test fun chainBodyShowsTheNumberedChainAndTheEnginesLines() {
-        val p = plan(off = listOf("peq"), dspWasOff = true, others = listOf("peq"), kept = listOf("tone"))
-        val b = OtherEqText.chainBody(p, "Den")
-        assertTrue(b.startsWith("DSP is switched off for Den"))
-        assertTrue(b.contains("1. a (this app)\n2. b"))
-        assertTrue(b.contains("Switched off: peq") && b.contains("can be switched back on"))
-        assertTrue(b.contains("Left running (other EQ, kept): tone"))
-        assertTrue(b.contains("Nothing has been written or played yet"))
-        assertEquals(1, Regex("hain that will run").findAll(b).count())
+    @Test fun chainQuestionIsFourListsOneLinePerFilter() {
+        val p = SetupPlan(true, true, listOf("a (this app)", "b"), listOf("peq"), switchedOff = listOf("peq", "convolution (room correction)"),
+            keptOther = listOf("tone"), gainsReported = listOf("input gain +3 dB"), adopted = "your high-pass 24 dB/oct at 30 Hz (filter 2)",
+            userHighPasses = listOf("your high-pass 12 dB/oct at 20 Hz"), notes = listOf("The speaker's other EQ changed since this session recorded it."))
+        val c = OtherEqText.chainConfirm(p, "Den")
+        assertEquals(listOf("Will run", "Switched off", "Taken over by this app", "Unchanged"), c.groups.map { it.title })
+        assertEquals(listOf("a (this app)", "b"), c.groups[0].items); assertTrue(c.groups[0].numbered)
+        assertEquals(listOf("peq", "convolution (room correction)"), c.groups[1].items)
+        assertEquals(listOf("your high-pass 24 dB/oct at 30 Hz (filter 2)"), c.groups[2].items)
+        assertEquals(listOf("tone (other EQ, kept)", "High-pass of yours: your high-pass 12 dB/oct at 20 Hz", "input gain +3 dB (reported, not changed)"), c.groups[3].items)
+        assertTrue(c.notes.toString(), c.notes[0].startsWith("Confirming turns DSP on, which also turns on: peq"))
+        assertEquals("The speaker's other EQ changed since this session recorded it.", c.notes[1])
+        assertTrue("one line per filter", c.groups.all { g -> g.items.all { '\n' !in it } })
+    }
+
+    @Test fun chainQuestionSaysWhatTheButtonDoesAndNeverThatNothingWasWritten() {
+        val changed = OtherEqText.chainConfirm(plan(off = listOf("peq")), "Den")
+        assertEquals("Switch off and measure writes this to Den's DSP, then plays test sounds. \"Undo this app's last change\" puts the chain back as it was.", changed.closing)
+        val same = OtherEqText.chainConfirm(SetupPlan(false, false, listOf("a (this app)"), emptyList(), notes = listOf("n")), "Den")
+        assertEquals("Measure plays test sounds with this chain. Nothing in Den's DSP is changed.", same.closing)
+        assertEquals(listOf("Will run"), same.groups.map { it.title })   // empty groups are left out
+        assertFalse(OtherEqText.chainBody(plan(off = listOf("peq")), "Den").contains("Nothing has been written"))
+        assertEquals(listOf("Nothing: DSP stays off"), OtherEqText.chainConfirm(SetupPlan(true, true, emptyList(), listOf("x")), "Den").groups[0].items)
+    }
+
+    @Test fun chainBodyIsTheSameQuestionAsText() {
+        val b = OtherEqText.chainBody(plan(off = listOf("peq"), dspWasOff = true, others = listOf("peq"), kept = listOf("tone")), "Den")
+        assertTrue(b.startsWith("Confirming turns DSP on"))
+        assertTrue(b.contains("Will run:\n1. a (this app)\n2. b\n"))
+        assertTrue(b.contains("Switched off (Stay in the DSP list, not deleted. Undo switches them back on.):\n- peq\n"))
+        assertTrue(b.contains("Unchanged:\n- tone (other EQ, kept)\n"))
+        assertEquals(1, Regex("Will run").findAll(b).count())
     }
 
     @Test fun recordedRowsForNewAndOldSessions() {
@@ -88,6 +111,6 @@ class OtherEqTextTest {
         assertFalse(OtherEqText.reenableOffered(null))
         assertFalse(OtherEqText.reenableOffered(OtherEqState(OtherEqMode.KEEP)))
         assertTrue(OtherEqText.reenableOffered(OtherEqState(OtherEqMode.OFF, switchedOff = listOf(SwitchedOffFilter(1, "t", "h", "x")))))
-        assertTrue(OtherEqText.reenableIntro("Den").contains("high-pass and correction filter stay"))
+        assertTrue(OtherEqText.reenableIntro("Den").contains("high-pass and fit stay"))
     }
 }

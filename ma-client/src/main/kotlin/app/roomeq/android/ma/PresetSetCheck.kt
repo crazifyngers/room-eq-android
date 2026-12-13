@@ -62,8 +62,8 @@ object PresetSetCheck {
             val holders = curves.filter { c -> peqs(c.config).any { DspEditor.hashOf(it) in held } || sameChain(c.config, u.config) }.map { it.curve }
             val who = holders.ifEmpty { listOf("a curve") }.joinToString(" and ")
             if (held.isNotEmpty() || holders.isNotEmpty()) return SetProblem(
-                "The preset Uncorrected holds the correction of $who, so it is not uncorrected and the level match would measure that curve twice.",
-                uncorrectedHoldsCorrection = true, curves = holders, short = "the preset Uncorrected holds the correction of $who",
+                "The preset Uncorrected holds the fit of $who, so it is not uncorrected and the level match would measure that curve twice.",
+                uncorrectedHoldsCorrection = true, curves = holders, short = "the preset Uncorrected holds the fit of $who",
             )
         }
         for (i in curves.indices) for (j in i + 1 until curves.size) if (sameChain(curves[i].config, curves[j].config)) return SetProblem(

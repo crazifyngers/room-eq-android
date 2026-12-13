@@ -245,7 +245,7 @@ object SessionMath {
         // files saved by 0.2.8-0.3.0.1 that already hold a repeated note.
         val notes = r.notes.distinct().toMutableList()
         fun note(t: String) { if (t !in notes) notes += t }
-        if (!calibrated) note("No mic calibration file loaded: this EQ is relative to the mic's own response.")
+        if (!calibrated) note("No mic calibration file loaded: this fit is relative to the mic's own response.")
         s.highPass?.let { note("The speaker's high-pass (${it.text()}) was on for every sweep: the target includes its roll-off and no filter is placed below ${it.frequencyText()}.") }
         // v0.3.3: what lies below the fit range is outside it by design (not a measurement fault); say so once
         val micLow = fitRange(cal).lowHz

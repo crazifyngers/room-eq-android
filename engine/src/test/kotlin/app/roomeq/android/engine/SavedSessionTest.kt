@@ -234,7 +234,7 @@ class SavedSessionTest {
         assertTrue(got.summedEqMaxDb <= 0.0)
         // a refine session without that record cannot be re-fitted (and says so)
         val broken = newSession(MeasureKind.REFINE, withEq)
-        assertTrue(assertThrows(IllegalStateException::class.java) { Retune.fit(broken, p) }.message!!.contains("EQ that was on"))
+        assertTrue(assertThrows(IllegalStateException::class.java) { Retune.fit(broken, p) }.message!!.contains("fit that was on"))
     }
 
     @Test fun `a session stops partway and is still saved, nothing is written before the first position`(@TempDir dir: File) {
@@ -297,8 +297,8 @@ class SavedSessionTest {
         run.started(); run.useBestSoFar(); run.useBestSoFar(); run.cancel()
         val t = log.lines.joinToString("\n")
         assertTrue(t.contains("time limit 30\u00A0s"), t)
-        assertEquals(1, Regex("Use the best fit so far pressed").findAll(t).count(), "pressing twice logs once")
-        assertTrue(t.contains("fit canceled at 0:0") && t.contains("measurement is kept"), t)
+        assertEquals(1, Regex("Use the fit so far pressed").findAll(t).count(), "pressing twice logs once")
+        assertTrue(t.contains("fit stopped at 0:0") && t.contains("measurement is kept"), t)
         assertTrue(run.control.cancelled)
     }
 

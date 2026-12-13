@@ -129,7 +129,7 @@ class MeterCalActivity : Activity() {
         }
         ui.section("What you need")
         ui.body("An SPL meter (or a phone meter app you trust). Set it to C or Z weighting and Slow.")
-        ui.body("Put the meter right next to the mic, at the listening spot, pointing at the speaker.")
+        ui.body("Put the meter right next to the mic, at the main spot, pointing at the speaker.")
         ui.body("The phone plays pink noise from 100\u00A0Hz to 5\u00A0kHz on $speaker for about 15\u00A0seconds, at the volume the speaker has now. It is a steady, loud hiss. It plays only after you press Start.")
         ui.section("Speaker")
         ui.kv().set(listOf("Speaker" to speaker, "Volume now" to volumeText))

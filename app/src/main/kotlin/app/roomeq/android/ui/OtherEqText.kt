@@ -101,18 +101,51 @@ object OtherEqText {
         else -> "Measure"
     }
 
-    /** The body: the engine's confirm lines, numbered chain, a closing sentence. */
+    /** One titled group of the chain question: [note] is one short line under the title, each item names one filter. */
+    class ChainGroup(val title: String, val note: String?, val items: List<String>, val numbered: Boolean = false)
+
+    /** The chain question as data: [notes] are the lines to read first, [groups] the four lists, [closing] what the button does. */
+    class ChainConfirm(val notes: List<String>, val groups: List<ChainGroup>, val closing: String)
+
+    const val GROUP_WILL_RUN = "Will run"
+    const val GROUP_SWITCHED_OFF = "Switched off"
+    const val GROUP_TAKEN_OVER = "Taken over by this app"
+    const val GROUP_UNCHANGED = "Unchanged"
+
+    /**
+     * The exact chain the measurement runs with, as four lists: will run, switched off, taken over by this app, unchanged (an empty list after
+     * the first is left out). The closing line says what the button does, because the dialog sits above a button that writes to the speaker
+     * and plays test sounds.
+     */
+    fun chainConfirm(plan: SetupPlan, speaker: String): ChainConfirm {
+        val notes = ArrayList<String>()
+        if (plan.dspWasOff && plan.others.isNotEmpty()) notes += "Confirming turns DSP on, which also turns on: ${plan.others.joinToString("; ")}."
+        notes += plan.notes
+        val groups = ArrayList<ChainGroup>()
+        groups += if (plan.chain.isEmpty()) ChainGroup(GROUP_WILL_RUN, null, listOf("Nothing: DSP stays off"))
+        else ChainGroup(GROUP_WILL_RUN, null, plan.chain, numbered = true)
+        if (plan.switchedOff.isNotEmpty()) groups += ChainGroup(GROUP_SWITCHED_OFF, "Stay in the DSP list, not deleted. Undo switches them back on.", plan.switchedOff)
+        plan.adopted?.let { groups += ChainGroup(GROUP_TAKEN_OVER, "Stays where it is. No second high-pass is added.", listOf(it)) }
+        val unchanged = plan.keptOther.map { "$it (other EQ, kept)" } + plan.userHighPasses.map { "High-pass of yours: $it" } +
+            plan.gainsReported.map { "$it (reported, not changed)" }
+        if (unchanged.isNotEmpty()) groups += ChainGroup(GROUP_UNCHANGED, null, unchanged)
+        val button = chainButton(plan)
+        val closing = if (plan.changed) "$button writes this to $speaker's DSP, then plays test sounds. \"Undo this app's last change\" puts the chain back as it was."
+        else "$button plays test sounds with this chain. Nothing in $speaker's DSP is changed."
+        return ChainConfirm(notes, groups, closing)
+    }
+
+    /** The same question as plain text (event log and tests): notes, then each group's title and items, then the closing line. */
     fun chainBody(plan: SetupPlan, speaker: String): String {
-        val lines = OtherEqRules.confirmLines(plan, speaker)
-        val chain = plan.chain.mapIndexed { i, t -> "${i + 1}. $t" }.joinToString("\n")
-        val rest = lines.filterNot { it.startsWith("The chain that will run") }
-        val head = rest.takeWhile { it.startsWith("DSP is switched off") }
-        val tail = rest.drop(head.size)
+        val c = chainConfirm(plan, speaker)
         return buildString {
-            head.forEach { append(it).append("\n\n") }
-            append("Chain that will run during the measurement:\n").append(if (chain.isEmpty()) "(nothing: DSP stays off)" else chain)
-            tail.forEach { append("\n\n").append(it) }
-            append("\n\nNothing has been written or played yet. \"Undo this app's last change\" puts the chain back exactly as it was.")
+            c.notes.forEach { append(it).append("\n\n") }
+            for (g in c.groups) {
+                append(g.title).append(if (g.note != null) " (${g.note})" else "").append(":\n")
+                g.items.forEachIndexed { i, t -> append(if (g.numbered) "${i + 1}. " else "- ").append(t).append("\n") }
+                append("\n")
+            }
+            append(c.closing)
         }
     }
 
@@ -122,7 +155,7 @@ object OtherEqText {
     const val REENABLE_TITLE = "Switch other EQ back on?"
 
     fun reenableIntro(speaker: String) = "These filters in $speaker's DSP list were switched off by this app for the measurement. Tick the ones to switch back on. " +
-        "The app's high-pass and correction filter stay as they are, and nothing else changes. A filter that was edited or removed in Music Assistant since is not found and is left alone. " +
+        "The app's high-pass and fit stay as they are, and nothing else changes. A filter that was edited or removed in Music Assistant since is not found and is left alone. " +
         "\"Undo this app's last change\" can put it back."
 
     const val REENABLE_FOOTER = "Switching them back on changes the sound: measure again with the setting you want."

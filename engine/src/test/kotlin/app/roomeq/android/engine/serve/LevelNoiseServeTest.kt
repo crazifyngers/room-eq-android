@@ -53,7 +53,7 @@ class LevelNoiseServeTest {
         assertEquals(e1.sha256, manifest[spec.fileName()])
         log.clear()
         val e2 = store().ensureLevelNoise(spec)
-        assertEquals(e1.sha256, e2.sha256); assertTrue(log.none { it.contains("made the level-match noise") }, "reused, not made again")
+        assertEquals(e1.sha256, e2.sha256); assertTrue(log.none { it.contains("made the level match noise") }, "reused, not made again")
         // the same parameters always give the same bytes (deterministic generator)
         assertArrayEquals(e1.bytes, spec.generateWav())
         // a damaged file is replaced

@@ -78,8 +78,8 @@ object SessionTree {
     /** Parent id of curves: the raw sweeps. */
     const val ROOT = "root"
 
-    const val REFINE_BRANCH_MESSAGE = "A new curve can only be fitted to the session's raw sweeps. A refine pass was measured with a curve's EQ on, so another target fitted to it would be wrong."
-    const val LEGACY_BRANCH_MESSAGE = "This session was made by the old Refine and its measurement already has an EQ in it, so no new curve can be fitted to it. Measure a new session to try another target."
+    const val REFINE_BRANCH_MESSAGE = "A new curve can only be fitted to the session's raw sweeps. A refine pass was measured with a curve's fit on, so another target fitted to it would be wrong."
+    const val LEGACY_BRANCH_MESSAGE = "This session was made by the old Refine and its measurement already has a fit in it, so no new curve can be fitted to it. Measure a new session to try another target."
     const val LEGACY_REFINE_MESSAGE = "This is a legacy refine session: it can be refitted, applied and undone, but not refined again. Refine a curve of a new session instead."
 
     /** v0.3.1: an event of a deleted curve / pass keeps its place with its fit id prefixed by this (\"deleted:fit-3\"). */
@@ -300,7 +300,7 @@ fun SavedSession.addRefinePass(
     val c = curve(curveId) ?: throw IllegalArgumentException("no curve $curveId in this session")
     if (c.legacy || rootIsLegacyRefine) throw IllegalStateException(SessionTree.LEGACY_REFINE_MESSAGE)
     // v0.3.1: an Individual curve's EQ is both sides ([appliedEq]); [appliedBands] alone is the mono form of before
-    val eq = appliedEq ?: appliedBands?.let { AppEq(it) } ?: currentEqOf(curveId) ?: throw IllegalStateException("Curve \"${c.name}\" has no fit yet, so there is no EQ to refine.")
+    val eq = appliedEq ?: appliedBands?.let { AppEq(it) } ?: currentEqOf(curveId) ?: throw IllegalStateException("Curve \"${c.name}\" has no fit yet, so there is nothing to refine.")
     require(positions.isNotEmpty()) { "A refine pass needs at least one spot." }
     val p = RefinePass("${curveId}-pass-${passesOf(curveId).size + 1}", curveId, nowMs, positions.toMutableList(), eq.bands, conditions, eq.right, eq.gainDb)
     passes += p

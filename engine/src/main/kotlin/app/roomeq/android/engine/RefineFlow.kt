@@ -109,13 +109,13 @@ class RefineFlow(
         val curve = session.curve(curveId) ?: throw IllegalArgumentException("no curve $curveId in this session")
         val node = session.latestNode(curveId)!!
         val eq = session.currentEqOf(curveId)
-            ?: throw IllegalStateException("Curve \"${curve.name}\" has no fit yet, so there is no EQ to put on the speaker.")
+            ?: throw IllegalStateException("Curve \"${curve.name}\" has no fit yet, so there is no fit to put on the speaker.")
         val bands = eq.bands
         val fit = session.chosenFit(node.id)
         val option = node.chosenOption ?: fit?.option?.ifEmpty { null }
         if (session.appliedNodeId == node.id && speakerHolds(session.playerId, eq)) return PutResult(curveId, node.id, fit?.id, option, bands, false, null, eq)
         ApplyFlow.check(eq, session.settings.eqRateHz)?.let { throw IllegalStateException(it) }
-        val rb = ApplyFlow.apply(conn, dsp, editor, session.playerId, session.speakerName, eq, "refine ${curve.name}: EQ on for the measurement", session.settings.eqRateHz)
+        val rb = ApplyFlow.apply(conn, dsp, editor, session.playerId, session.speakerName, eq, "refine ${curve.name}: fit on for the measurement", session.settings.eqRateHz)
         return PutResult(curveId, node.id, fit?.id, option, bands, true, rb, eq)
     }
 

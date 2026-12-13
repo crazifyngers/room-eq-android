@@ -183,6 +183,25 @@ For a raw message string that is not a throwable, use `PlainError.sayText(raw)`.
 
 `DialogRolesGalleryTest` (`app/src/test/kotlin/app/roomeq/android/ui/`) opens every dialog and sheet of the app and checks the rules: at most one filled button, never next to a red one, the expected button rightmost, at most 3 buttons, no `ExceptionClass:` text in the body. Add every new dialog to the gallery in the same change.
 
+## Words the app uses
+
+One word for one thing, on every screen, dialog, export and event line. A source test (`GlossaryTest` in `app/src/test/kotlin/app/roomeq/android/ui/`) fails on each retired variant in a string the user can read.
+
+| Word | Means | Not |
+| --- | --- | --- |
+| **main spot** | The listening position: where you usually sit. Stored as `Spot 1 (main spot)`; sessions saved before the rename hold `Spot 1 (MLP)` and still open (`SpotNames`). | MLP, main seat, main listening position, listening spot, "1 (MLP)", "Main seat only (Spot 1)" |
+| **spot** | One mic position with its sweeps. | position, seat |
+| **curve** | A target, plus the fit to it, in the session tree. | |
+| **fit** | The filter set fitted to a curve. | "correction" for the app's own filters |
+| **refine pass** | A measurement with the fit on, used to adjust that fit. Always "refine pass", never "pass" alone. A level-match adjustment is a "round". | "pass 1", "Pass" |
+| **preset** | A Music Assistant DSP preset, and nothing else. "Compare presets" works on presets; "Compare curves" overlays the predicted responses of curves and touches no preset. | |
+| **Applied** | The curve is on the speaker. Shown as `Applied · <time>`, greyed, never "new". | "On speaker", "plays now" |
+| **level match** | One spelling. The verb is "match levels", the progress is "Matching levels", the missing state is "Needs a level match". | "Level-match", "re-match" |
+| **A/B**, **blind test** | One spelling each. | "ABX", "A-B" |
+| **Stop** | Stopping a running spot, fit or run. "Cancel" only backs out of a dialog before anything started. | "Cancel" on a running thing |
+
+Kept as they are: the REW terms (Overall Max Boost, RMS, shelf, Q), "other EQ" for the speaker's filters that are not this app's, and "Uncorrected" for the Music Assistant preset of that name. "Strict", "Relaxed" and "Best" are never used.
+
 ## Licence
 
 Apache License 2.0, see `LICENSE`. Third-party code and references: `THIRD_PARTY_NOTICES.md`.

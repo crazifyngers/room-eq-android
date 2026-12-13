@@ -130,9 +130,9 @@ class RefusalInfo(val title: String, val message: String, val rows: List<List<St
 
 object CompareText {
     const val RESTART_NOTE = "Each switch restarts the song for a moment; this is how Music Assistant applies a sound change."
-    const val OWN_MUSIC_NOTE = "This listens to your own music: whatever is playing on the speaker in Music Assistant, or its queue when paused. No test sound is played. The level-match gain is on while you compare, so A and B are equally loud."
+    const val OWN_MUSIC_NOTE = "This listens to your own music: whatever is playing on the speaker in Music Assistant, or its queue when paused. No test sound is played. The level match gain is on while you compare, so A and B are equally loud."
     const val LEVEL_NOTE = "Level matching plays pink noise through each preset, measures it with the microphone and stores a gain (0 dB or lower) in the preset, so the presets sound equally loud. The quietest preset is the reference (0 dB)."
-    const val SAFETY_TITLE = "Level-match gain switched off"
+    const val SAFETY_TITLE = "Level match gain switched off"
 
     fun gain(db: Double): String = DisplayFmt.db(db)
 
@@ -143,7 +143,7 @@ object CompareText {
     /** Under "Because <curves> hold the same filters." on the hub. */
     const val SAME_FILTERS_ADVICE = "Apply the curve again or delete one of the two presets, then match levels."
     /** Under "Because the preset Uncorrected holds the correction of <curve>." on the hub. */
-    const val REPAIR_NOTE = "Match levels saves Uncorrected again first, with the correction left out."
+    const val REPAIR_NOTE = "Match levels saves Uncorrected again first, with the fit left out."
 
     fun hub(speaker: String, entries: List<PresetSetEntry>, status: MatchStatus, watcher: PresetSetWatcher, problem: SetProblem? = null): HubState {
         val noUncorrected = entries.none { it.isUncorrected }
@@ -165,6 +165,7 @@ object CompareText {
             !canMatch -> APPLY_FIRST
             problem != null -> "Needs a level match"
             status is MatchStatus.NotNeeded -> "Needs a level match"
+            status is MatchStatus.NeedsRematch -> "Needs a level match"
             else -> watcher.statusText(status)
         }
         return HubState(speaker, rows, kind, text, reason, canMatch = canMatch, willCreateUncorrected = noUncorrected,
@@ -194,10 +195,10 @@ object CompareText {
 
     fun startText(i: MatchStartInfo): String = buildString {
         if (i.auto) append(i.reason?.let { "The set of ${i.speaker} changed (${it}), so the levels need to be matched again.\n\n" } ?: "The set of ${i.speaker} changed, so the levels need to be matched again.\n\n")
-        append("This plays pink noise on ${i.speaker} ${if (i.volumeText.isBlank()) "at the speaker's current volume" else "at the current volume, ${i.volumeText}"}. It is audible, and every preset is measured with the microphone you pick next: keep the room quiet and the microphone at the listening spot.")
+        append("This plays pink noise on ${i.speaker} ${if (i.volumeText.isBlank()) "at the speaker's current volume" else "at the current volume, ${i.volumeText}"}. It is audible, and every preset is measured with the microphone you pick next: keep the room quiet and the microphone at the main spot.")
         append("\n\nThe ${i.presetCount} presets of the set are played one after another, each more than once; this takes a few minutes.")
-        if (i.createsUncorrected) append("\n\nThe set has no Uncorrected preset yet: it is created first from the speaker's current setup (this app's correction left out).")
-        i.repairsUncorrected?.let { append("\n\n$it It is saved again first, with the correction left out.") }
+        if (i.createsUncorrected) append("\n\nThe set has no Uncorrected preset yet: it is created first from the speaker's current setup (this app's fit left out).")
+        i.repairsUncorrected?.let { append("\n\n$it It is saved again first, with the fit left out.") }
         append("\n\nNothing is saved until you confirm the result. The speaker's setup is put back afterwards.")
     }
 
@@ -214,6 +215,6 @@ object CompareText {
     }
 
     fun blindResult(o: ComparisonOutcome, presetA: String, presetB: String): BlindResultState = BlindResultState(
-        presetA, presetB, o.record.trialsAnswered, o.record.trialsPlanned, o.record.correct, o.scoreText, o.verdict, blindRows(o.trialLog),
+        presetA, presetB, o.record.trialsAnswered, o.record.trialsPlanned, o.record.correct, o.scoreText, o.verdict?.substringAfter(": "), blindRows(o.trialLog),
     )
 }

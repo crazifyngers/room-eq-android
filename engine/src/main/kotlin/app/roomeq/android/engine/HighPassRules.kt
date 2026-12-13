@@ -41,8 +41,8 @@ object HighPassRules {
 
     /** The help under the setting. */
     const val HELP = "Protects the amplifier and the speaker below the frequency you enter: 12\u00A0dB/oct is one Butterworth section, 24\u00A0dB/oct two. " +
-        "It is switched on from the first test sound, so the SNR, distortion and compression of every spot are measured with it, and the fit " +
-        "treats its roll-off as part of the target (nothing is boosted or cut to undo it). It stays in the speaker's DSP when the EQ is fitted again."
+        "Every spot's SNR, distortion and compression are measured with it, and the fit " +
+        "treats its roll-off as part of the target (nothing is boosted or cut to undo it). It stays in the speaker's DSP when a curve is fitted again."
 
     /**
      * When the speaker's measured low-frequency -6 dB point ([lfMinus6Hz]) is where the app's high-pass puts it rather than the speaker's own

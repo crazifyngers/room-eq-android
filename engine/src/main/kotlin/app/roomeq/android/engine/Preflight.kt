@@ -36,7 +36,7 @@ object PlayConfirm {
         append("This will play test sounds on $speaker at its current volume (${DisplayFmt.volume(pf.volumeText)}): $what. ")
         append("It replaces whatever is queued on $speaker and clears the queue afterwards. ")
         append("This volume is the one for the whole session: if it changes, the measurement stops and asks you to set it back.")
-        if (rawKind) append("\n\nThis app's EQ on $speaker (if present) is switched off first; the other filters stay on.")
+        if (rawKind) append("\n\nThis app's fit on $speaker (if present) is switched off first. Other EQ is switched off too unless you chose Keep in Setup; the next dialog lists the exact chain.")
         pf.notes.forEach { append("\n\n").append(it) }
         append("\n\nStart only when the room is ready.")
     }

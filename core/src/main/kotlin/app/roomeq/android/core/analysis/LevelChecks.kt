@@ -162,7 +162,7 @@ class CompressionResult(
         const val NOT_RELIABLE_TEXT = "The mic moved or the room changed between sweeps; the compression result is not reliable"
         const val BEFORE_RANGE_RULE_TEXT = "measured before the range rule (v0.2.8): the whole fit range was compared, including where the speaker rolls off"
         const val NO_REPEAT_TEXT = "No repeat sweep, so compression was not judged"
-        const val SKIPPED_TEXT = "Compression check skipped in Refine because this app's EQ is on; a raw measurement checks it"
+        const val SKIPPED_TEXT = "Compression check skipped in Refine because this app's fit is on; a raw measurement checks it"
 
         /** Placeholder for a check that did not run ([status] NOT_JUDGED or SKIPPED). */
         fun notRun(status: CompressionStatus, note: String? = null) =

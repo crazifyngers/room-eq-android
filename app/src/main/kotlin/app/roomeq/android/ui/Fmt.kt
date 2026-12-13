@@ -19,6 +19,10 @@ object Fmt {
     /** Non-breaking space: goes between every number and its unit so a line wrap never splits them. */
     const val NB = "\u00A0"
 
+    /** A stored spot name as shown: one saved before the rename ("Spot 1 (MLP)") reads "Spot 1 (main spot)", like a new one. */
+    fun spot(name: String): String =
+        if (app.roomeq.android.engine.SpotNames.isMain(name)) app.roomeq.android.engine.SpotNames.plain(name) + app.roomeq.android.engine.SpotNames.MAIN_SUFFIX else name
+
     /** Hz without the unit, plain numbers only (column cells): one decimal below 100, whole numbers from 100 ("45.3", "120", "2400"). "-" when not finite. */
     fun hz(v: Double): String = if (!v.isFinite()) "—" else if (abs(v) >= 99.95) f("%.0f", v) else f("%.1f", v)
     /** Hz with its unit: below 100 Hz one decimal ("45.3 Hz"), 100-999 whole ("120 Hz"), 1 kHz and up as kHz with 2 decimals ("2.35 kHz", "20 kHz"). */

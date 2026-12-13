@@ -116,7 +116,7 @@ class DspService(
     ) : this(MaConnection.fixed(client), editor, snapshots, clock, {})
 
     /** Insert or replace our filter, leave the rest. Refuses grouped players. */
-    fun applyCorrection(playerId: String, ours: OurEq, label: String = "apply correction", remove: List<SwitchedOffFilter> = emptyList()): ApplyResult {
+    fun applyCorrection(playerId: String, ours: OurEq, label: String = "apply fit", remove: List<SwitchedOffFilter> = emptyList()): ApplyResult {
         conn.player(playerId).requireUngrouped()
         val live = conn.getDsp(playerId)
         val (base, gone) = editor.withoutFilters(playerId, live, remove)
@@ -131,7 +131,7 @@ class DspService(
      * v0.3.1: [applyCorrection] that also sets the app's high-pass to [hp] and the speaker's other EQ to [otherEq] (the session's
      * conditions), in ONE write with one undo entry ([DspEditor.withOursAndSetup]).
      */
-    fun applyCorrectionWithConditions(playerId: String, ours: OurEq, hp: HighPass?, otherEq: OtherEqMode, label: String = "apply correction", remove: List<SwitchedOffFilter> = emptyList()): ApplyResult {
+    fun applyCorrectionWithConditions(playerId: String, ours: OurEq, hp: HighPass?, otherEq: OtherEqMode, label: String = "apply fit", remove: List<SwitchedOffFilter> = emptyList()): ApplyResult {
         conn.player(playerId).requireUngrouped()
         val live = conn.getDsp(playerId)
         val (base, gone) = editor.withoutFilters(playerId, live, remove)
@@ -349,7 +349,7 @@ class DspService(
         val cfg = if (asCurve != null) editor.uncorrectedFromPreset(playerId, asCurve.config, corrections, storedGainDb(existing))
             else editor.uncorrectedConfig(playerId, live, storedGainDb(existing), corrections)
         PresetSetCheck.problem(curves + SetMember(UNCORRECTED, cfg), known)?.let { p ->
-            throw MaException("Uncorrected cannot be made from the current setup of $speaker: the app cannot tell which filter is the correction of " +
+            throw MaException("Uncorrected cannot be made from the current setup of $speaker: the app cannot tell which filter is the fit of " +
                 "${p.curves.joinToString(" and ")}. Apply a curve with this app once, then run the level match again. Nothing was saved.")
         }
         return savePresetChecked(name, cfg, existing)
@@ -442,7 +442,7 @@ class DspService(
     fun setLevelGain(playerId: String, enabled: Boolean, gainDb: Double): JsonObject {
         conn.player(playerId).requireUngrouped()
         val live = conn.getDsp(playerId)
-        return writeGain(playerId, live, editor.withLevelGain(playerId, live, enabled, gainDb), "level-match gain ${if (enabled) "on" else "off"} at $gainDb dB")
+        return writeGain(playerId, live, editor.withLevelGain(playerId, live, enabled, gainDb), "level match gain ${if (enabled) "on" else "off"} at $gainDb dB")
     }
 
     /**
@@ -454,8 +454,8 @@ class DspService(
         val live = conn.getDsp(playerId)
         val state = editor.locateGain(playerId, live)?.let { LevelGain.stateOf(it, editor.filters(live)[it] as JsonObject) }
         if (state == null || !state.enabled) return false
-        onEvent("DSP: the level-match gain on $playerId was left switched on (${state.gainDb} dB); switching it off")
-        writeGain(playerId, live, editor.withLevelGain(playerId, live, false, LevelGain.clampDb(state.gainDb)), "level-match gain off (recovery)")
+        onEvent("DSP: the level match gain on $playerId was left switched on (${state.gainDb} dB); switching it off")
+        writeGain(playerId, live, editor.withLevelGain(playerId, live, false, LevelGain.clampDb(state.gainDb)), "level match gain off (recovery)")
         return true
     }
 

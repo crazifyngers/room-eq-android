@@ -261,7 +261,7 @@ class PlainErrorTest {
     }
 
     @Test fun `stops by the user read as a stop, not as a failure`() {
-        assertEquals("The fit was canceled. Your measurement is kept.", PlainError.say(FitCancelled()).plain)
+        assertEquals("The fit was stopped. Your measurement is kept.", PlainError.say(FitCancelled()).plain)
         assertEquals("The measurement was stopped.", PlainError.say(MeasurementCancelled()).plain)
     }
 }

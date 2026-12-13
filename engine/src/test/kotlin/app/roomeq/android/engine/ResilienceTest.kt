@@ -212,7 +212,7 @@ class ResilienceTest {
         has("Reading the speaker")
         has("Living Room: available, powered on, idle, volume 50\u00A0%")
         has("Reading the DSP config of Living Room")
-        has("No EQ of this app is switched on for Living Room")
+        has("No fit of this app is switched on for Living Room")
         has("Settling for 0.5\u00A0s")
         has("Mic started (48\u00A0kHz)")
         has("Starting the test sound: https://ha.example.invalid/local/room-eq/roomeq-sweep-48k-5s-ref-v2.wav?v=c370a5a9cf2c")
@@ -230,7 +230,7 @@ class ResilienceTest {
         dsp.applyCorrection(pid, OurEq(listOf(EqBand(63.0, 4.0, -4.5)), preamp = 0.0))
         val prep = engine.prepare(pid, MeasureKind.RAW, 0, otherEq = app.roomeq.android.ma.OtherEqMode.KEEP)
         assertTrue(prep.disabledOurs)
-        assertTrue(lines().any { it.contains("Switched this app's EQ off on Living Room") }, lines().toString())
+        assertTrue(lines().any { it.contains("Switched this app's fit off on Living Room") }, lines().toString())
         assertTrue(lines().any { it.contains("DSP: saving \"disable ours (raw measurement)\"") }, lines().toString())
         assertTrue(lines().any { it.contains("saved and read back OK") }, lines().toString())
     }
@@ -254,7 +254,7 @@ class ResilienceTest {
         val msg = PlayConfirm.message("Living Room", pf, "3 sweeps of about 7 s per position", rawKind = true)
         assertTrue(msg.contains("at its current volume (50\u00A0%)"), msg)
         assertFalse(msg.contains("volume (?)"))
-        assertTrue(msg.contains("This app's EQ on Living Room (if present) is switched off first"))
+        assertTrue(msg.contains("This app's fit on Living Room (if present) is switched off first"))
     }
 
     @Test fun theConfirmationSaysTheVolumeIsTheOneForTheWholeSession() {
@@ -312,7 +312,7 @@ class ResilienceTest {
         assertEquals(7, e.errorCode)
         assertEquals(live.toString(), fake.dsp.getValue(pid).toString(), "this app's EQ is on again, exactly as before")
         assertTrue(lines().any { it.contains("switching it back on") }, lines().toString())
-        assertTrue(lines().any { it.contains("This app's EQ is switched back on") }, lines().toString())
+        assertTrue(lines().any { it.contains("This app's fit is switched back on") }, lines().toString())
     }
 
     // ------------------------------------------------------------------ failures are visible in the export
@@ -423,7 +423,7 @@ class ResilienceTest {
         assertEquals(7, e.errorCode)
         assertEquals(live.toString(), fake.dsp.getValue(pid).toString(), "this app's EQ is on again, exactly as before")
         assertTrue(lines().any { it.contains("it may have been switched off: putting it back") }, lines().toString())
-        assertTrue(lines().any { it.contains("This app's EQ is switched back on") }, lines().toString())
+        assertTrue(lines().any { it.contains("This app's fit is switched back on") }, lines().toString())
     }
 
     @Test fun aStopPressedDuringAnEarlierMeasurementDoesNotAbortTheNextOne() {

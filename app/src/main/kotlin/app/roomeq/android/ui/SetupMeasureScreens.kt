@@ -48,7 +48,7 @@ class SetupScreen(private val a: Activity, private val ui: Ui, private val shell
         if (s.locked) {
             val c2 = ui.rowCard()
             s.measuredWith.forEach { (k, v) -> c2.row(k, value = v, chevron = false, tag = "fact-$k") }
-            ui.caption("Every spot and pass in this session uses these. Different conditions are a different session.")
+            ui.caption("Every spot and refine pass in this session uses these. Different conditions are a different session.")
             ui.btn("New session with other conditions") { act.onNewSession() }.tag = "new-session"
         } else {
             val c2 = ui.rowCard()

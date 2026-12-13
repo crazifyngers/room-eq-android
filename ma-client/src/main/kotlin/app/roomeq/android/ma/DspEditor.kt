@@ -209,16 +209,16 @@ class DspEditor(private val store: FingerprintStore = InMemoryFingerprintStore()
         if (hpFp == null) store.remove(hpKey(playerId)) else store.put(hpFp)
         if (snap.ownershipKnown) {
             val fp = snap.fingerprint
-            if (fp == null) { store.remove(playerId); return "the restored config has no EQ of this app" }
+            if (fp == null) { store.remove(playerId); return "the restored config has no fit of this app" }
             store.put(fp)
-            return "this app's EQ is filter ${fp.filterIndex + 1} of the restored config again"
+            return "this app's fit is filter ${fp.filterIndex + 1} of the restored config again"
         }
         val fl = filters(restored)
         for (h in store.history(playerId).asReversed()) {
             val i = fl.indexOfFirst { isParametric(it) && hashMatches(it as JsonObject, h) }
             if (i >= 0) {
                 store.put(OurFingerprint(playerId, i, hashOf(fl[i] as JsonObject)))
-                return "this app's EQ was recognized as filter ${i + 1} of the restored config (older undo entry without a record of it)"
+                return "this app's fit was recognized as filter ${i + 1} of the restored config (older undo entry without a record of it)"
             }
         }
         return "an undo entry from an older version has no record of which filter is this app's: none of the restored config's filters is one this app wrote"
@@ -266,7 +266,7 @@ class DspEditor(private val store: FingerprintStore = InMemoryFingerprintStore()
         // the index is not part of the identity (the filter is found again by its hash): a move alone needs no pending record
         if (fp.hash == store.get(fp.playerId)?.hash) return
         store.getPending(fp.playerId)?.let {
-            check(it == fp) { "An earlier save of this app's EQ on ${fp.playerId} is not confirmed yet: read the speaker's DSP again first." }
+            check(it == fp) { "An earlier save of this app's fit on ${fp.playerId} is not confirmed yet: read the speaker's DSP again first." }
         }
         store.putPending(fp)
     }

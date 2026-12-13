@@ -228,7 +228,7 @@ class CurveScreenPushedTest {
         a.undoResult(snap, UndoResult.LiveChanged("settings changed: input_gain", snap.label), force = false); settle()
         val dlg = ShadowDialog.getLatestDialog() as AlertDialog
         val t = plain(text(dialogRoot()))
-        assertTrue(t, t.contains("Undo?") && t.contains("The speaker's DSP changed after this app applied its EQ"))
+        assertTrue(t, t.contains("Undo?") && t.contains("The speaker's DSP changed after this app applied its fit"))
         assertEquals("Keep current settings", dlg.getButton(AlertDialog.BUTTON_POSITIVE).text.toString())
         assertEquals(DialogRole.EXPECTED, dlg.getButton(AlertDialog.BUTTON_POSITIVE).tag)
         val any = listOf(AlertDialog.BUTTON_NEGATIVE, AlertDialog.BUTTON_NEUTRAL).map { dlg.getButton(it) }.single { it.text.toString() == "Undo anyway" }
@@ -240,7 +240,7 @@ class CurveScreenPushedTest {
 
     @Test fun `the fit screen says From N spots first, with the fit range, and the warning before the chart at 1 and 2 spots but not at 3`() {
         val (s, out) = world(oneSpot = true); val a = saved(s, out)
-        val warning = "A fit from fewer than 3 spots corrects one seat's bass modes and may not suit other seats."
+        val warning = "A fit from fewer than 3 spots fits the bass modes of one spot and may not suit other spots."
         for ((id, n, text) in listOf(Triple("curve-3", 1, "From 1 spot"), Triple("curve-2", 2, "From 2 spots"), Triple("curve-1", 3, "From 3 spots"))) {
             openCurve(a, id)
             val from = plain((ShotKit.tagged(a.shellView.root, "from-spots") as TextView).text.toString())
@@ -265,7 +265,7 @@ class CurveScreenPushedTest {
 
     @Test fun `the Apply sheet says From N spots and the warning under it, and Apply stays enabled`() {
         val (s, out) = world(oneSpot = true); val a = saved(s, out, applied = false)
-        val warning = "A fit from fewer than 3 spots corrects one seat's bass modes and may not suit other seats."
+        val warning = "A fit from fewer than 3 spots fits the bass modes of one spot and may not suit other spots."
         for ((id, text) in listOf("curve-3" to "From 1 spot", "curve-2" to "From 2 spots", "curve-1" to "From 3 spots")) {
             openCurve(a, id); tap(a, "apply")
             val root = dialogRoot()

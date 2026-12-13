@@ -87,7 +87,7 @@ object PlainError {
         val msg = e.message?.trim().orEmpty()
         return when (e) {
             // ---- stops by the user: not failures
-            is FitCancelled -> "The fit was canceled. Your measurement is kept."
+            is FitCancelled -> "The fit was stopped. Your measurement is kept."
             is MeasurementCancelled -> "The measurement was stopped."
             is LevelMatchCancelled -> "The level match was stopped. Nothing was saved."
             is MeterCalCancelled -> "The meter calibration was stopped. Nothing was stored."
@@ -129,7 +129,7 @@ object PlainError {
             is NoMusicException -> authored(msg, "The speaker's queue is empty. Start some music on it in Music Assistant, then come back.")
             is MusicNotPlayingException -> authored(msg, "The music is not playing. Press Play to resume the queue, then switch.")
             is ComparisonInterruptedException -> comparison(e, step)
-            is ApplyRefused -> authored(msg, "The EQ was not applied, and the speaker was not changed. Check the EQ and the speaker's sample rate, then try again.")
+            is ApplyRefused -> authored(msg, "The fit was not applied, and the speaker was not changed. Check the fit and the speaker's sample rate, then try again.")
             is RefineFlow.ConditionsDifferException -> authored(msg, "The speaker's conditions differ from the ones this session was measured under. Set them back, or start a new session.")
 
             // ---- files

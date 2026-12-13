@@ -6,7 +6,7 @@ import app.roomeq.android.ma.DspService
 class SafetyResult(val switchedOff: Boolean, val message: String?, val failed: Boolean = false) {
     companion object {
         val NOTHING = SafetyResult(false, null)
-        const val LEFT_ON_MESSAGE = "Level-match gain was left on after an interrupted comparison; switched it off"
+        const val LEFT_ON_MESSAGE = "Level match gain was left on after an interrupted comparison; switched it off"
     }
 }
 
@@ -30,13 +30,13 @@ class LevelGainSafety(
             val had = marker.read(playerId)
             if (had != null) marker.clearStale(playerId)
             if (off) {
-                log.add("Level-match gain on $playerId was left on" + (had?.let { " by an earlier run of the app (comparison started ${it.startedAtMs})" } ?: "") + "; switched it off")
+                log.add("Level match gain on $playerId was left on" + (had?.let { " by an earlier run of the app (comparison started ${it.startedAtMs})" } ?: "") + "; switched it off")
                 SafetyResult(true, SafetyResult.LEFT_ON_MESSAGE)
             } else SafetyResult.NOTHING
         } catch (e: Exception) {
             // never take the app down over a check; say so in the log and to the UI
-            log.error("Level-match gain check on $playerId", e)
-            SafetyResult(false, "Could not check whether the level-match gain is off: ${e.message ?: e.javaClass.simpleName}", failed = true)
+            log.error("Level match gain check on $playerId", e)
+            SafetyResult(false, "Could not check whether the level match gain is off: ${e.message ?: e.javaClass.simpleName}", failed = true)
         }
     }
 }

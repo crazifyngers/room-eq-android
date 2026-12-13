@@ -315,7 +315,7 @@ class GuardsTest {
         val before = clears()
         val e = assertThrows(StreamUnconfirmedException::class.java) { engine.measureSweep(pid, null) }
         assertTrue(
-            e.message!!.startsWith("Music Assistant didn't report how it processed the test sound, so I can't confirm Living Room's EQ was applied"),
+            e.message!!.startsWith("Music Assistant didn't report how it processed the test sound, so I can't confirm Living Room's fit was applied"),
             e.message,
         )
         assertTrue(e.message!!.contains("a raw measurement would then be of Living Room without its own filters (2 enabled filters would be missing)"), e.message)
@@ -350,7 +350,7 @@ class GuardsTest {
         val o = Json.parseToJsonElement(SessionExport.build(ctx, SessionSettings(pid, "Living Room", BuiltInTargets.FLAT), null, null, emptyList(), null, emptyList())).jsonObject
         val m = o["measure_anyway"]!!.jsonObject
         assertEquals("true", m["chosen"]!!.jsonPrimitive.content)
-        assertTrue(m["not_confirmed"]!!.jsonPrimitive.content.contains("can't confirm Living Room's EQ was applied"), m.toString())
+        assertTrue(m["not_confirmed"]!!.jsonPrimitive.content.contains("can't confirm Living Room's fit was applied"), m.toString())
     }
 
     @Test fun aRefineCaptureWhoseDspPlanIsNeverReportedAsksAndCountsOurFilter() {
@@ -358,7 +358,7 @@ class GuardsTest {
         engine.prepare(pid, MeasureKind.REFINE, 0, otherEq = app.roomeq.android.ma.OtherEqMode.KEEP)
         fake.queueProvider = { queue(apPresent = false) }
         val e = assertThrows(StreamUnconfirmedException::class.java) { engine.measureSweep(pid, null) }
-        assertTrue(e.message!!.contains("a refine measurement would then be of Living Room without this app's EQ (3 enabled filters would be missing)"), e.message)
+        assertTrue(e.message!!.contains("a refine measurement would then be of Living Room without this app's fit (3 enabled filters would be missing)"), e.message)
         // a raw measurement of the same speaker with ours off: the speaker's own filters are what would be missing
         engine.prepare(pid, MeasureKind.RAW, 0, otherEq = app.roomeq.android.ma.OtherEqMode.KEEP)
         val e2 = assertThrows(StreamUnconfirmedException::class.java) { engine.measureSweep(pid, null) }
@@ -432,7 +432,7 @@ class GuardsTest {
         engine.prepare(pid, MeasureKind.RAW, 0, otherEq = app.roomeq.android.ma.OtherEqMode.KEEP)
         fake.queueProvider = { queue(dsp = onConfig) }                  // MA keeps applying the plan that has ours in it
         val e = assertThrows(StreamCheckException::class.java) { engine.measureSweep(pid, null) }
-        assertTrue(e.message!!.contains("still applying this app's EQ on Living Room during a raw measurement"), e.message)
+        assertTrue(e.message!!.contains("still applying this app's fit on Living Room during a raw measurement"), e.message)
         assertEquals(1, playMedia().size)
     }
 
@@ -442,7 +442,7 @@ class GuardsTest {
         engine.measureSweep(pid, null)                                  // fine: ours is off
         dsp.applyCorrection(pid, ours, "apply")                         // the user pressed Apply, then measures another raw position
         val e = assertThrows(StreamCheckException::class.java) { engine.measureSweep(pid, null) }
-        assertTrue(e.message!!.contains("this app's EQ is switched on in Living Room's DSP while a raw measurement runs"), e.message)
+        assertTrue(e.message!!.contains("this app's fit is switched on in Living Room's DSP while a raw measurement runs"), e.message)
     }
 
     @Test fun aRefineCaptureIsCheckedAgainstOursBeingOn() {
@@ -459,7 +459,7 @@ class GuardsTest {
         val withoutOurs = FakeMaServer.obj(FakeMaServer.LIVING_ROOM_DSP)
         fake.queueProvider = { queue(dsp = withoutOurs) }
         val e = assertThrows(StreamCheckException::class.java) { engine.measureSweep(pid, null) }
-        assertTrue(e.message!!.contains("not applying this app's EQ on Living Room during a refine measurement"), e.message)
+        assertTrue(e.message!!.contains("not applying this app's fit on Living Room during a refine measurement"), e.message)
     }
 
     @Test fun crossfadeRepeatAndMediaTypeStopTheSessionAtTheFirstStimulus() {
