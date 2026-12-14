@@ -9,8 +9,14 @@ import android.widget.Button
 import android.widget.TextView
 import app.roomeq.android.HomeActivity
 import app.roomeq.android.SessionActivity
+import app.roomeq.android.engine.ChannelMode
+import app.roomeq.android.engine.FitOutcome
 import app.roomeq.android.engine.MeasureKind
 import app.roomeq.android.engine.MeasureMode
+import app.roomeq.android.engine.SavedSession
+import app.roomeq.android.engine.Side
+import app.roomeq.android.engine.SideCheck
+import app.roomeq.android.engine.SpeakerLayout
 import app.roomeq.android.engine.StepChecklist
 import app.roomeq.android.engine.StepPlan
 import org.junit.Assert.assertEquals
@@ -104,12 +110,9 @@ class MeasuringLoopTest {
         mf.failed("The microphone stopped delivering sound"); cf.update(mf, inf)
         reflectSet(f, "previewBusy", false); endProgress(f, keepCard = true)
         ShotKit.screen(f, f.shellView, "11-spot-failed-card-kept", tag)
+        ShotKit.full(f, f.shellView, "11-spot-failed-card-kept", tag)
         // Individual side check: the side-check button is the filled one, Done measuring is quiet
-        val (s, out) = Fake031.stereoSession(withFit = false)
-        val first = app.roomeq.android.engine.SavedSession(s.id, s.createdAtMs, s.updatedAtMs, s.appVersion, s.appVersionCode, s.playerId, s.speakerName, s.volumeText, s.kind, s.status, s.settings, cal = s.cal, levelCheck = s.levelCheck)
-        first.channelMode = app.roomeq.android.engine.ChannelMode.INDIVIDUAL; first.outputChannels = "stereo"; first.speakerLayout = app.roomeq.android.engine.SpeakerLayout.TWO_SIDES
-        first.positions += s.positions.take(2); first.compressionBySide.putAll(s.compressionBySide)
-        first.sideCheck = app.roomeq.android.engine.SideCheck(app.roomeq.android.engine.SideCheck.Kind.SILENT_SIDE, app.roomeq.android.engine.Side.R, -31.0, 2.0, 1.0, 200.0, 5_000.0)
+        val (first, out) = sideCheckSession()
         val g = live(); g.previewSession(first, out); g.showScreen("measure"); settle()
         ShotKit.screen(g, g.shellView, "12-side-check-done-quiet", tag)
         assertTrue(java.io.File("build/screenshots-0.2.9/$tag/03-between-spots-done-measuring.png").exists())
@@ -272,13 +275,19 @@ class MeasuringLoopTest {
         assertNull(a.spotCardView); assertNull(tag(a, "spot-card"))
     }
 
+    /** The Individual side-check session of the Done-measuring test and the shots: two spots, the right side quiet, the side check asking. */
+    private fun sideCheckSession(): Pair<SavedSession, Map<String, FitOutcome>> {
+        val (s, out) = Fake031.stereoSession(withFit = false)
+        val first = SavedSession(s.id, s.createdAtMs, s.updatedAtMs, s.appVersion, s.appVersionCode, s.playerId, s.speakerName, s.volumeText, s.kind, s.status, s.settings, cal = s.cal, levelCheck = s.levelCheck)
+        first.channelMode = ChannelMode.INDIVIDUAL; first.outputChannels = "stereo"; first.speakerLayout = SpeakerLayout.TWO_SIDES
+        first.positions += s.positions.take(2); first.compressionBySide.putAll(s.compressionBySide)
+        first.sideCheck = SideCheck(SideCheck.Kind.SILENT_SIDE, Side.R, -31.0, 2.0, 1.0, 200.0, 5_000.0)
+        return first to out
+    }
+
     @Test @Config(qualifiers = "w412dp-h915dp-notnight-420dpi") fun `Done measuring is the only filled button, and it is quiet while the side check asks something`() {
         fun filled(b: Button) = b.typeface.isBold
-        val (s, out) = Fake031.stereoSession(withFit = false)
-        val first = app.roomeq.android.engine.SavedSession(s.id, s.createdAtMs, s.updatedAtMs, s.appVersion, s.appVersionCode, s.playerId, s.speakerName, s.volumeText, s.kind, s.status, s.settings, cal = s.cal, levelCheck = s.levelCheck)
-        first.channelMode = app.roomeq.android.engine.ChannelMode.INDIVIDUAL; first.outputChannels = "stereo"; first.speakerLayout = app.roomeq.android.engine.SpeakerLayout.TWO_SIDES
-        first.positions += s.positions.take(2); first.compressionBySide.putAll(s.compressionBySide)
-        first.sideCheck = app.roomeq.android.engine.SideCheck(app.roomeq.android.engine.SideCheck.Kind.SILENT_SIDE, app.roomeq.android.engine.Side.R, -31.0, 2.0, 1.0, 200.0, 5_000.0)
+        val (first, out) = sideCheckSession()
         val a = live(); a.previewSession(first, out); a.showScreen("measure"); settle()
         val actions = ShotKit.findAll(a.shellView.root, { (it.tag as? String)?.startsWith("side-action-") == true }).map { it as Button }
         assertTrue("the side check offers actions", actions.isNotEmpty())
