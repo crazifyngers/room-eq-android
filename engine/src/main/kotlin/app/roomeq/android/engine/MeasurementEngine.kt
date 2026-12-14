@@ -530,7 +530,7 @@ class MeasurementEngine(
                         // A failed write may still have landed (answer lost, read-back failed). DspService keeps its undo entry only in
                         // that case, so a new entry means: switch this app's EQ back on before the error goes to the user.
                         if (dsp.lastSnapshot(playerId) != snapBefore) {
-                            progress("Switching this app's fit off failed (${e.javaClass.simpleName}: ${e.message}); it may have been switched off: putting it back")
+                            progress("${PrepMessages.SWITCH_OFF_FAILED}${e.javaClass.simpleName}: ${e.message}); it may have been switched off: putting it back")
                             rollBackDisable(playerId, p.name, e)
                         }
                         throw e
@@ -538,8 +538,8 @@ class MeasurementEngine(
                     disabled = r.edit.changed
                     switchedOff = r.edit.switchedOff
                     progress(
-                        if (disabled) "Switched this app's fit off on ${p.name} for the raw measurement (other filters ${if (switchedOff.isEmpty()) "kept" else "kept, except the other EQ switched off"})"
-                        else "No fit of this app is switched on for ${p.name}: nothing to switch off",
+                        if (disabled) "${PrepMessages.SWITCHED_OFF}${p.name} for the raw measurement (other filters ${if (switchedOff.isEmpty()) "kept" else "kept, except the other EQ switched off"})"
+                        else "${PrepMessages.NONE_ON}${p.name}: nothing to switch off",
                     )
                 }
                 MeasureKind.REFINE -> {
@@ -563,8 +563,8 @@ class MeasurementEngine(
                         }
                         dsp.applyCorrection(playerId, bands.toOurEq(), "re-enable ours (refine measurement)")
                         reenabled = true
-                        progress("Switched this app's fit back on for the refine measurement")
-                    } else progress("This app's fit is on for ${p.name}")
+                        progress("${PrepMessages.BACK_ON} measurement")
+                    } else progress("${PrepMessages.IS_ON}${p.name}")
                 }
             }
             if (settleMs > 0) { progress("Settling for ${DisplayFmt.sec(settleMs / 1000.0)} (a DSP change restarts playback)"); clock.sleep(settleMs) }
@@ -591,7 +591,7 @@ class MeasurementEngine(
             return PrepareResult(kind, disabled, reenabled, during, wasPlaying)
         } catch (e: Exception) {
             if (disabled) {
-                progress("Preparing failed (${e.javaClass.simpleName}: ${e.message}) after this app's fit was switched off on ${p.name}: switching it back on")
+                progress("${PrepMessages.PREPARING_FAILED}${e.javaClass.simpleName}: ${e.message}) after this app's fit was switched off on ${p.name}: switching it back on")
                 rollBackDisable(playerId, p.name, e)
             }
             throw e

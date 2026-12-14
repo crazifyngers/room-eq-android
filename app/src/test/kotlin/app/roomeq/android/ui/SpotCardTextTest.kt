@@ -97,7 +97,7 @@ class SpotCardTextTest {
 
     private val prepare = listOf(
         "Reading the DSP config of Living Room",
-        "Switched this app's EQ off on Living Room for the raw measurement (other filters kept)",
+        "Switched this app's fit off on Living Room for the raw measurement (other filters kept)",
         "Settling for 2${NB}s (a DSP change restarts playback)",
         "Reading the DSP config after settling",
     )
@@ -155,7 +155,7 @@ class SpotCardTextTest {
 
     @Test fun `the refine spot says each thing once too`() {
         val s = "Spot 1 (MLP)"
-        val msgs = listOf("Reading the DSP config of Living Room", "This app's EQ is on for Living Room", "Settling for 2${NB}s (a DSP change restarts playback)", "Reading the DSP config after settling",
+        val msgs = listOf("Reading the DSP config of Living Room", "This app's fit is on for Living Room", "Settling for 2${NB}s (a DSP change restarts playback)", "Reading the DSP config after settling",
             "$s: sweep 1 of 3") + capture() + listOf("$s: analyzing sweep 1", "$s: nudge the mic a few inches now (next sweep in 4${NB}s)", "$s: sweep 2 of 3") + capture() +
             listOf("$s: analyzing spot\u2026")
         val seen = replay(plan(kind = MeasureKind.REFINE), msgs) { it.finish(listOf("A warning that is long enough to be a sentence of its own, with a number 4.2${NB}dB."), 1000) }

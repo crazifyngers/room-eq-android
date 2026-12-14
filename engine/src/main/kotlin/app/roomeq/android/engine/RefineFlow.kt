@@ -140,7 +140,7 @@ class RefineFlow(
     /**
      * One refine pass: the conditions are checked again (a difference throws [ConditionsDifferException], nothing written), the curve's EQ is put on
      * the speaker ([putCurveOnSpeaker]), [MeasurementEngine.prepare] REFINE with the session's high-pass / other-EQ setting, then the spots with the
-     * root's mode, sweeps and nudge pause and NO compression check. The spots are the root's (names, which is the MLP) unless [spots] says otherwise.
+     * root's mode, sweeps and nudge pause and NO compression check. The spots are the root's (names, which is the main spot) unless [spots] says otherwise.
      * The engine may be the live session's (same instance; the volume the test sounds were confirmed at stays the reference) or a fresh one for a
      * saved session (then the volume now, which [check] matched with the session's, becomes the reference).
      * [chainConfirmed]: the user saw the chain prompt ([HighPassChainNeedsConfirmException] says when it is needed). [onSpot] is called after each spot

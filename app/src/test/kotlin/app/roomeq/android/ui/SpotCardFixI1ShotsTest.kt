@@ -56,7 +56,7 @@ class SpotCardFixI1ShotsTest {
             highPass = HighPass(24, 30.0), otherEq = OtherEqMode.OFF, otherEqFilters = listOf("parametric EQ with 5 bands", "convolution (room correction, DRC-living.wav)"))
         val s = "Spot 1 (MLP)"
         val dsp = listOf("Reading the DSP config of Living Room")
-        val ready = dsp + listOf("Switched this app's EQ off on Living Room for the raw measurement (other filters kept)", "Settling for 2${NB}s (a DSP change restarts playback)", "Reading the DSP config after settling",
+        val ready = dsp + listOf("Switched this app's fit off on Living Room for the raw measurement (other filters kept)", "Settling for 2${NB}s (a DSP change restarts playback)", "Reading the DSP config after settling",
             "$s: hold the mic still for the next 3 sweeps (about 40${NB}s)")
         val cap = listOf("Mic started (48${NB}kHz); recording 3${NB}s of room noise before the sound", "Starting the test sound: https://ha.example.invalid/local/room-eq/sweep.flac",
             "Music Assistant reports Living Room playing after 0.9${NB}s", "Sound detected 1.4${NB}s after the play command (-30.0${NB}dBFS; room noise -72.0${NB}dBFS)",

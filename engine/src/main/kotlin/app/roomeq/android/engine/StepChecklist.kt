@@ -25,7 +25,7 @@ enum class StepKind { SPEAKER, EQ, CAPTURE, NUDGE, ANALYSE, COMPRESSION, RESULT 
 
 /** What is measured: [mode] sweeps (n per spot) or moving mic ([movingSeconds] of pink noise). */
 class StepPlan(
-    /** The name the engine puts in front of its messages: "Spot 2 (MLP)", "Moving mic 1". */
+    /** The name the engine puts in front of its messages: "Spot 2 (main spot)", "Moving mic 1". */
     val name: String,
     val mode: MeasureMode,
     val kind: MeasureKind,
@@ -249,14 +249,14 @@ class StepChecklist(val plan: StepPlan) {
         fun run() { if (eq.state == StepState.PENDING) eq.state = StepState.RUNNING }
         when {
             m.startsWith("Reading the DSP config of ") -> run()
-            m.startsWith("Switched this app's fit off on ") || m.startsWith("Switched this app's EQ off on ") -> { run(); eq.detail = "switched off" }
-            m.startsWith("No fit of this app is switched on for ") || m.startsWith("No EQ of this app is switched on for ") -> { run(); eq.detail = "none on the speaker, nothing to switch off" }
-            m.startsWith("This app's fit is on for ") || m.startsWith("This app's EQ is on for ") -> { run(); eq.detail = "on" }
-            m.startsWith("Switched this app's fit back on for the refine") || m.startsWith("Switched this app's EQ back on for the refine") -> { run(); eq.detail = "was off, switched back on" }
+            m.startsWith(PrepMessages.SWITCHED_OFF) -> { run(); eq.detail = "switched off" }
+            m.startsWith(PrepMessages.NONE_ON) -> { run(); eq.detail = "none on the speaker, nothing to switch off" }
+            m.startsWith(PrepMessages.IS_ON) -> { run(); eq.detail = "on" }
+            m.startsWith(PrepMessages.BACK_ON) -> { run(); eq.detail = "was off, switched back on" }
             m.startsWith("High-pass ") -> { run(); eq.detail = (eq.detail?.let { "$it; " } ?: "") + if (m.contains("is on for")) "high-pass on, read back" else "high-pass written" }
             m.startsWith("Chain that will run") -> run()
             m.startsWith("Settling for ") -> { run(); Regex("""^Settling for (\S+) s""").find(m)?.let { eq.endsAtMs = now + ((it.groupValues[1].toDoubleOrNull() ?: 0.0) * 1000).toLong() } }
-            m.startsWith("Switching this app's fit off failed (") || m.startsWith("Switching this app's EQ off failed (") || m.startsWith("Preparing failed (") -> { eq.state = StepState.FAILED; eq.detail = m; eq.endsAtMs = null }
+            m.startsWith(PrepMessages.SWITCH_OFF_FAILED) || m.startsWith(PrepMessages.PREPARING_FAILED) -> { eq.state = StepState.FAILED; eq.detail = m; eq.endsAtMs = null }
             else -> return false
         }
         return true

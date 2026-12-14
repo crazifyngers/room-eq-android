@@ -46,8 +46,6 @@ class GlossaryTest {
         .map { File(it) }.filter { it.exists() }.flatMap { d -> d.walkTopDown().filter { it.isFile && it.extension == "kt" }.toList() }
 
     private fun isData(f: File, lit: String) = (f.name to lit.trim('"')) in allowed ||
-        // the readers of older builds' step texts keep the old words next to the new ones
-        (f.name == "StepChecklist.kt" && "EQ" in lit && lit.contains("this app's EQ", ignoreCase = true)) ||
         // the reader of event lines written before the rename keeps the old words
         (f.name == "EventLog.kt" && "position" in lit.lowercase()) ||
         // JSON keys, format ids and view tags: one lowercase token

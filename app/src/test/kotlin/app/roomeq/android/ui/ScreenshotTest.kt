@@ -205,7 +205,7 @@ class ScreenshotTest {
 
     private fun prepare(r: Run, none: Boolean = true): Run {
         r.ev("Reading the DSP config of Living Room")
-        r.ev(if (none) "No EQ of this app is switched on for Living Room: nothing to switch off" else "Switched this app's EQ off on Living Room for the raw measurement (other filters kept)")
+        r.ev(if (none) "No fit of this app is switched on for Living Room: nothing to switch off" else "Switched this app's fit off on Living Room for the raw measurement (other filters kept)")
         return r.ev("Settling for 2${NBSP}s (a DSP change restarts playback)").ev("Reading the DSP config after settling", 2000)
     }
 
@@ -319,7 +319,7 @@ class ScreenshotTest {
         // 7: refine, the compression check skipped
         scenario {
             val r = newRun(StepPlan("Spot 1", MeasureMode.SWEEP_SPOTS, MeasureKind.REFINE, 3, firstSpot = true, prepares = true, title = "Spot 1 (main spot)"))
-            r.ev("Reading the DSP config of Living Room").ev("This app's EQ is on for Living Room").ev("Settling for 2${NBSP}s (a DSP change restarts playback)").ev("Reading the DSP config after settling", 2000)
+            r.ev("Reading the DSP config of Living Room").ev("This app's fit is on for Living Room").ev("Settling for 2${NBSP}s (a DSP change restarts playback)").ev("Reading the DSP config after settling", 2000)
             r.ev("Spot 1: ${app.roomeq.android.core.analysis.CompressionResult.SKIPPED_TEXT}")
             r.ev("Spot 1: sweep 1 of 3"); capture(r); r.ev("Spot 1: analyzing sweep 1").ev("Spot 1: nudge the mic a few inches now (next sweep in 4${NBSP}s)").ev("Spot 1: analyzed sweep 1 in 1.0${NBSP}s")
             r.ev("Spot 1: sweep 2 of 3", 4000); capture(r, upTo = "listen")

@@ -9,7 +9,7 @@ It is a personal-scale tool and not affiliated with Music Assistant or any micro
 - **Measures** with logarithmic sweeps (several sweeps per spot, with a pause to nudge the mic) or a moving microphone (periodic pink noise). Every sweep carries an acoustic timing reference, so the capture lines up with playback and the clock drift between phone and speaker is measured and corrected.
 - **Checks itself:** per-frequency signal-to-noise ratio, harmonic distortion, a compression check (the same sweep at two levels), lost or late microphone data, clock outliers and a usable-range rule are reported next to the result, and a bad sweep is asked for again.
 - **Applies the microphone's calibration file** (REW/miniDSP style text file).
-- **Combines spots** into one room response: a main listening spot counts more, or the whole room counts equally.
+- **Combines spots** into one room response: the main spot counts more, or the whole room counts equally.
 - **Fits** up to 20 parametric filters per side to a target curve (flat, Harman-style, B&K, Olive/Toole slope, a REW-style room curve, or an imported curve file), following REW's automatic-EQ rules. The sum of all filters never goes above 0 dB. Three fits are offered (most accurate; fewest filters with peaks within 1.0 dB or 1.5 dB) and a table shows filters against error.
 - **Applies** only this app's own `parametric_eq` filter in the speaker's Music Assistant DSP chain (other filters stay), reads the configuration back and checks it. If the speaker's DSP is off, Apply also turns it on, after asking when that would switch other filters on. **Undo** restores the previous configuration exactly, and asks first when the DSP was changed after the Apply. A protective high-pass can be added as a separate filter.
 - **Stereo:** for a left/right pair it measures both sides together (Combined) or one side at a time (Individual) and writes a per-side correction.
@@ -39,9 +39,9 @@ The certificate's SHA-256 digest is `f147f312d7f91920600cd00f4f1fb7be68eaceade52
 ## First run
 
 1. Open **Music Assistant** on the main screen: enter the server address (https only) and the token. Nothing is pre-filled.
-2. Pick the **Speaker**. The DSP chain is listed with this app's EQ marked.
+2. Pick the **Speaker**. The DSP chain is listed with this app's fit marked.
 3. Plug in the microphone, load its calibration file, and run the silent **Mic check**.
-4. **New measurement:** pick the target, the sweep mode and the weighting, then measure three to five spots (one of them the main listening spot). The first press asks you to confirm that test sounds will play on the speaker at its current volume.
+4. **New measurement:** pick the target, the sweep mode and the weighting, then measure three to five spots (one of them the main spot). The first press asks you to confirm that test sounds will play on the speaker at its current volume.
 5. Look at the result, fit a curve, and **Apply**. The sheet shows exactly which bands change. **Undo** is on the main screen.
 
 Test sounds are loud. Start with a low volume and raise it only as far as the level check asks.
@@ -201,6 +201,8 @@ One word for one thing, on every screen, dialog, export and event line. A source
 | **level match** | One spelling. The verb is "match levels", the progress is "Matching levels", the missing state is "Needs a level match". | "Level-match", "re-match" |
 | **A/B**, **blind test** | One spelling each. | "ABX", "A-B" |
 | **Stop** | Stopping a running spot, fit or run. "Cancel" only backs out of a dialog before anything started. | "Cancel" on a running thing |
+
+**Reading an export:** the JSON file marks the main spot with the boolean `mlp` on `positions[]`; do not match on the spot name. `positions[].name` is `Spot N (main spot)` in files written by this version and `Spot N (MLP)` in older files, and the event and log lines changed with the words above (for example "N spot(s)" was "N position(s)", "fit stopped" was "fit canceled"). Scripts that read exports must key on `mlp` and not on text.
 
 Kept as they are: the REW terms (Overall Max Boost, RMS, shelf, Q), "other EQ" for the speaker's filters that are not this app's, and "Uncorrected" for the Music Assistant preset of that name. "Strict", "Relaxed" and "Best" are never used.
 
