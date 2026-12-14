@@ -54,7 +54,7 @@ class StimulusServer(
     @Volatile private var running = false
     private var acceptor: Thread? = null
     private var pool: ExecutorService? = null
-    private val open = ConcurrentHashMap.newKeySet<Socket>()
+    private val open: MutableSet<Socket> = ConcurrentHashMap.newKeySet()
     private val servingThread = ThreadLocal<String>()
     private var enabledProtocols: Array<String> = emptyArray()
     private var watchdog: java.util.concurrent.ScheduledExecutorService? = null
@@ -95,11 +95,14 @@ class StimulusServer(
     @Synchronized fun stop() {
         if (!running) return
         running = false
+        // Every step runs even when an earlier one fails, so a stop never leaves the pool or the watchdog running.
         runCatching { server?.close() }
-        open.toList().forEach { runCatching { it.close() } }
-        open.clear()
-        pool?.shutdownNow()
-        watchdog?.shutdownNow()
+        // A handler removes its own socket from [open] when its connection ends, at any moment. toTypedArray() is the set's own toArray,
+        // which tolerates that; toList() reads the size and then iterates, and with one socket left it threw NoSuchElementException.
+        runCatching { open.toTypedArray().forEach { runCatching { it.close() } } }
+        runCatching { open.clear() }
+        runCatching { pool?.shutdownNow() }
+        runCatching { watchdog?.shutdownNow() }
         runCatching { acceptor?.join(2_000) }
         log("Test sounds: server stopped (${requestsServed.get()} requests served, ${refusedConnections.get()} connections refused)")
     }

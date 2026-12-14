@@ -105,6 +105,7 @@ class StimulusServerConscryptTest {
     fun `conscrypt - a client that trickles header bytes is cut by the deadline`() {
         val s = start(deadlineMs = 800)
         val ssl = client(s, soTimeout = 3_000)
+        ssl.startHandshake()   // the handshake is not part of what the deadline is measured against here
         val t0 = System.currentTimeMillis()
         var closed = false
         try {
