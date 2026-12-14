@@ -97,6 +97,21 @@ class MeasuringLoopTest {
         // the first spot, nothing measured yet
         val b = live(); b.previewSession(Fake.liveSession(emptyList())); b.showScreen("measure")
         ShotKit.screen(b, b.shellView, "05-first-spot-nothing-measured", tag)
+        // a spot that failed keeps its card with the failed step open
+        val f = live(); f.previewSession(Fake.liveSession(Fake.positions.take(2))); f.showScreen("measure")
+        val (mf, inf) = spotRun("Spot 3", false, *gap)
+        val cf = f.previewSpotCard(mf, inf); settle()
+        mf.failed("The microphone stopped delivering sound"); cf.update(mf, inf)
+        reflectSet(f, "previewBusy", false); endProgress(f, keepCard = true)
+        ShotKit.screen(f, f.shellView, "11-spot-failed-card-kept", tag)
+        // Individual side check: the side-check button is the filled one, Done measuring is quiet
+        val (s, out) = Fake031.stereoSession(withFit = false)
+        val first = app.roomeq.android.engine.SavedSession(s.id, s.createdAtMs, s.updatedAtMs, s.appVersion, s.appVersionCode, s.playerId, s.speakerName, s.volumeText, s.kind, s.status, s.settings, cal = s.cal, levelCheck = s.levelCheck)
+        first.channelMode = app.roomeq.android.engine.ChannelMode.INDIVIDUAL; first.outputChannels = "stereo"; first.speakerLayout = app.roomeq.android.engine.SpeakerLayout.TWO_SIDES
+        first.positions += s.positions.take(2); first.compressionBySide.putAll(s.compressionBySide)
+        first.sideCheck = app.roomeq.android.engine.SideCheck(app.roomeq.android.engine.SideCheck.Kind.SILENT_SIDE, app.roomeq.android.engine.Side.R, -31.0, 2.0, 1.0, 200.0, 5_000.0)
+        val g = live(); g.previewSession(first, out); g.showScreen("measure"); settle()
+        ShotKit.screen(g, g.shellView, "12-side-check-done-quiet", tag)
         assertTrue(java.io.File("build/screenshots-0.2.9/$tag/03-between-spots-done-measuring.png").exists())
     }
 
