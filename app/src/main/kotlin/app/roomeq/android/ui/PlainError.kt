@@ -1,5 +1,6 @@
 package app.roomeq.android.ui
 
+import app.roomeq.android.HeapEvidence
 import app.roomeq.android.core.fit.FitCancelled
 import app.roomeq.android.engine.ApplyRefused
 import app.roomeq.android.engine.CaptureDisturbedException
@@ -137,6 +138,7 @@ object PlainError {
             is RefineFlow.ConditionsDifferException -> authored(msg, "The speaker's conditions differ from the ones this session was measured under. Set them back, or start a new session.")
 
             // ---- files
+            is HeapEvidence.CannotCleanDump -> authored(msg, "The saved Music Assistant token could not be read, so the heap dump cannot be cleaned of it. Save the full dump only to debug your own setup, or dismiss the crash report to delete the dump.")
             is SessionFileException -> authored(msg, "This file could not be read as a session. It may be damaged or from another app.")
 
             // ---- JVM and Android

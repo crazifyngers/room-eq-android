@@ -176,7 +176,8 @@ class HomeActivity : Activity() {
             runOnUiThread {
                 r.fold({ Toast.makeText(this, "Saved to $it", Toast.LENGTH_LONG).show() }, { e ->
                     val say = PlainError.say(e)
-                    ui.showError("Could not save the heap dump", say.plain, retry = { saveDump(includeSensitive) }, details = say.details)
+                    // a dump that cannot be cleaned fails the same way every time: say why, and offer no Retry
+                    ui.showError("Could not save the heap dump", say.plain, retry = if (e is HeapEvidence.CannotCleanDump) null else ({ saveDump(includeSensitive) }), details = say.details)
                 })
                 render()
             }
@@ -204,12 +205,8 @@ class HomeActivity : Activity() {
             val u = url.text.toString().trim()
             if (!u.lowercase().startsWith("https://")) { ui.toast("The address must start with https:// (TLS only)."); return@primary }
             val tk = token.text.toString().trim()
-            // a pending heap dump holds the old token and address, which a later save can no longer name: clean it of them first, or delete it
-            val changed = tk.isNotEmpty() || u != AppState.maUrl.trim()
-            val old = if (changed && HeapEvidence.dumpFile(this).isFile) runCatching { HeapEvidence.secretsToScrub() }.getOrNull() else null
-            AppState.maUrl = u
-            if (tk.isNotEmpty()) AppState.secure.putToken(tk)
-            if (changed) HeapEvidence.credentialsChanged(this, old)
+            // a pending heap dump holds the old token and address, which a later save can no longer name: cleaned of them (or deleted) before they change
+            HeapEvidence.replaceCredentials(this, u, tk)
             sh.dismiss(); connect()
         }.tag = "ma-save"
         sh.secondary("Close").tag = "close"

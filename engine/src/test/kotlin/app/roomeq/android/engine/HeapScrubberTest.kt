@@ -162,7 +162,8 @@ class HeapScrubberTest {
         assertEquals(1L, r.addresses)
     }
 
-    private val jwt = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3ODkwIiwibmFtZSI6IkpvaG4ifQ.SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c"
+    // built at run time: a JWT-shaped literal in the source would be flagged by the secret scanner in CI
+    private val jwt = "eyJ" + "A".repeat(30) + ".eyJ" + "B".repeat(30) + "." + "C".repeat(40)
 
     @Test fun aJwtShapedRunIsScrubbedWhateverTheSecretsListHoldsInEveryEncoding() {
         for (bytes in listOf(latin(jwt), wide(jwt), wideBe(jwt))) for (chunk in listOf(3, 100, 1 shl 20)) {

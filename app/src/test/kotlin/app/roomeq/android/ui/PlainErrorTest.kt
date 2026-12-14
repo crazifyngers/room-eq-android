@@ -1,5 +1,6 @@
 package app.roomeq.android.ui
 
+import app.roomeq.android.HeapEvidence
 import app.roomeq.android.core.fit.FitCancelled
 import app.roomeq.android.engine.ApplyRefused
 import app.roomeq.android.engine.CaptureDisturbedException
@@ -106,6 +107,7 @@ class PlainErrorTest {
         ComparisonInterruptedException("The comparison stopped: boom. The speaker's DSP is back as it was.", true, MaConnectionException("socket closed: eof", null)),
         ApplyRefused("The EQ has a band above half the speaker's rate."),
         RefineFlow.ConditionsDifferException(ConditionCheck(emptyList(), listOf("The speaker's volume could not be read."))),
+        HeapEvidence.CannotCleanDump("The saved Music Assistant token could not be read, so the heap dump cannot be cleaned of it. Save the full dump only to debug your own setup, or dismiss the crash report to delete the dump."),
         SessionFileException("This is not a session file (not valid JSON)."),
         SessionFileException("The session file is damaged or incomplete: IllegalStateException: boom"),
         FitCancelled(),
@@ -154,6 +156,15 @@ class PlainErrorTest {
             assertFalse(p.contains("\tat "), p)
             assertFalse(p.contains("java.") || p.contains("kotlin.") || p.contains("app.roomeq"), p)
         }
+    }
+
+    @Test fun `a heap dump that cannot be cleaned says so, not the generic sentence`() {
+        val s = PlainError.say(HeapEvidence.CannotCleanDump("The saved Music Assistant token could not be read, so the heap dump cannot be cleaned of it. Save the full dump only to debug your own setup, or dismiss the crash report to delete the dump."))
+        assertTrue(s.plain.contains("cannot be cleaned"), s.plain)
+        assertFalse(s.plain.contains("Something went wrong") || s.plain.contains("Try again"), s.plain)
+        // an unusable message (a class name in it) still gets the same plain sentence, not the generic one
+        val t = PlainError.say(HeapEvidence.CannotCleanDump("IllegalStateException: keystore"))
+        assertTrue(t.plain.contains("cannot be cleaned"), t.plain)
     }
 
     @Test fun `VolumeNotAppliedException reads as words and keeps the engine text in the details`() {

@@ -68,7 +68,10 @@ object HeapEvidence {
     fun highReport(ctx: Context): String? = runCatching { highFile(ctx).takeIf { it.isFile }?.readText() }.getOrNull()
 
     /** Removes the heap dump and the high-heap report (when the crash report is dismissed). */
-    fun clear(ctx: Context) { runCatching { dumpFile(ctx).delete() }; runCatching { highFile(ctx).delete() } }
+    fun clear(ctx: Context) {
+        runCatching { dumpFile(ctx).delete() }; runCatching { highFile(ctx).delete() }
+        runCatching { File(dumpFile(ctx).path + ".tmp").delete() } // a half-cleaned copy left by a process that died during [scrubInPlace]
+    }
 
     /** The saved Music Assistant token could not be read back, so a dump cannot be cleaned of it. Save the full dump or delete it. */
     class CannotCleanDump(message: String) : IllegalStateException(message)
@@ -107,17 +110,36 @@ object HeapEvidence {
      * [oldSecrets] (from [secretsToScrub], read before the change) are scrubbed out of it in place on a background thread; when that is not
      * possible or fails, the dump is deleted. Either way the old token and address do not stay in a file later called "-scrubbed".
      */
-    fun credentialsChanged(ctx: Context, oldSecrets: List<String>?) {
+    fun credentialsChanged(ctx: Context, oldSecrets: List<String>?): Thread? {
         val f = dumpFile(ctx)
-        if (!f.isFile) return
-        if (oldSecrets == null) { synchronized(dumpLock) { runCatching { f.delete() } }; return }
-        Thread {
+        if (!f.isFile) return null
+        if (oldSecrets == null) { synchronized(dumpLock) { runCatching { f.delete() } }; return null }
+        return Thread {
             synchronized(dumpLock) {
                 if (!f.isFile) return@Thread
                 val ok = runCatching { scrubInPlace(f, oldSecrets) }.isSuccess
                 if (!ok) runCatching { f.delete() }
             }
-        }.start()
+        }.also { it.start() }
+    }
+
+    /**
+     * The one place Save and connect stores a new address or token. The pending dump holds the OLD secrets, so they are read BEFORE anything
+     * is written ([readSecrets] would name the new ones afterwards); when something changed and a dump is pending, [credentialsChanged] cleans
+     * or deletes it. An empty [newToken] keeps the stored one. Returns the cleaning thread (null when there was nothing to clean).
+     */
+    internal fun replaceCredentials(
+        ctx: Context, newUrl: String, newToken: String,
+        currentUrl: () -> String = { AppState.maUrl },
+        readSecrets: () -> List<String> = { secretsToScrub() },
+        storeUrl: (String) -> Unit = { AppState.maUrl = it },
+        storeToken: (String) -> Unit = { AppState.secure.putToken(it) },
+    ): Thread? {
+        val changed = newToken.isNotEmpty() || newUrl != currentUrl().trim()
+        val old = if (changed && dumpFile(ctx).isFile) runCatching { readSecrets() }.getOrNull() else null
+        storeUrl(newUrl)
+        if (newToken.isNotEmpty()) storeToken(newToken)
+        return if (changed) credentialsChanged(ctx, old) else null
     }
 
     /** Overwrites [secrets] in [f] through a temporary file next to it. */
