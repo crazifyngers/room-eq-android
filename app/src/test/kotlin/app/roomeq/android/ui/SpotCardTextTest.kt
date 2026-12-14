@@ -32,6 +32,9 @@ import org.robolectric.annotation.Config
 class SpotCardTextTest {
     private val NB = "\u00A0"
 
+    /** (message, small line) after every message of the last replay. */
+    private val smallLines = ArrayList<Pair<String, String>>()
+
     private class Replay(val m: StepChecklist, val card: SpotCard) {
         var instr: String? = null
         var now = 1_000_000L
@@ -49,10 +52,11 @@ class SpotCardTextTest {
     private fun check(r: Replay, what: String) {
         val a = r.card
         a.update(r.m, r.instr, r.now)
+        smallLines += what to a.detailText
         val big = a.instructionText
-        // a status (the hands have nothing to do) is 5 words at most; the hands instruction may be a word or two longer ("Move the mic slowly around the room")
+        // a status (the hands have nothing to do) is 5 words at most; the hands instruction ("Nudge the mic a few inches") is 6 words at most
         val hands = r.m.lines().firstOrNull { it.depth == 0 && it.state == StepState.RUNNING }?.kind.let { it == StepKind.CAPTURE || it == StepKind.NUDGE }
-        assertTrue("$what: large line '$big' has ${words(big)} words", words(big) in 1..(if (hands) 7 else 5))
+        assertTrue("$what: large line '$big' has ${words(big)} words", words(big) in 1..(if (hands) 6 else 5))
         assertNotEquals("$what: the small line copies the large line", big, a.detailText)
         val longTitles = r.m.lines().filter { it.depth == 0 && words(it.title) > 6 }.map { it.title }
         // Details closed: the long texts are nowhere on the card
@@ -72,6 +76,7 @@ class SpotCardTextTest {
         val r = Replay(m, SpotCard(act, Pal(false)) {})
         val ins = MeasureInstruction()
         val seen = ArrayList<Pair<String, String>>()   // (message, large line)
+        smallLines.clear()
         m.speakerChecked("32$NB%")
         check(r, "before any message")
         for (msg in msgs) {
@@ -166,12 +171,18 @@ class SpotCardTextTest {
         val s = "Spot 2"
         val later = listOf("$s: sweep 1 of 3") + capture() + listOf("$s: analyzing sweep 1", "$s: nudge the mic a few inches now (next sweep in 4${NB}s)", "$s: sweep 2 of 3") + capture() + listOf("$s: analyzing spot\u2026")
         replay(StepPlan(s, MeasureMode.SWEEP_SPOTS, MeasureKind.RAW, 3, title = s), later) { it.finish(emptyList(), 1000) }
+        assertEquals("sweep spot: the analysis small line", "Sweeps done, you can move the mic", smallLines.single { it.first == "$s: analyzing spot\u2026" }.second.substringBefore(" \u00B7 "))
         val mv = "Moving mic 1"
         val moving = prepare + listOf("Mic started (48${NB}kHz); recording 3${NB}s of room noise before the sound", "Starting the test sound: https://ha.example.invalid/local/room-eq/pink.flac",
             "Music Assistant reports Living Room playing after 0.9${NB}s", "Sound detected 1.4${NB}s after the play command (-30.0${NB}dBFS; room noise -72.0${NB}dBFS)",
             "$mv: test sound heard - move the mic slowly around the listening area", "$mv: 12 of 45 s integrated", "Capture done: 45.0${NB}s of pink noise integrated", "$mv: analyzing spot\u2026")
-        replay(StepPlan(mv, MeasureMode.MOVING_MIC, MeasureKind.RAW, movingSeconds = 45.0, prepares = true, title = mv, highPass = HighPass(24, 30.0), otherEq = OtherEqMode.OFF,
+        val seenMoving = replay(StepPlan(mv, MeasureMode.MOVING_MIC, MeasureKind.RAW, movingSeconds = 45.0, prepares = true, title = mv, highPass = HighPass(24, 30.0), otherEq = OtherEqMode.OFF,
             otherEqFilters = listOf("parametric EQ with 5 bands")), moving) { it.finish(emptyList(), 1000) }
+        // a moving-mic spot has no sweeps: its analysis line must not talk about them, and the sweep spots keep theirs
+        val analysis = smallLines.single { it.first == "$mv: analyzing spot\u2026" }.second
+        assertTrue("moving-mic analysis small line: '$analysis'", analysis.startsWith("Recording done") && !analysis.contains("weep", ignoreCase = true))
+        assertTrue("the moving-mic card never mentions sweeps: ${smallLines.map { it.second }.filter { it.contains("weep", true) }}", smallLines.none { it.second.contains("weep", true) })
+        assertEquals("the hands line while the mic moves", "Move the mic slowly", seenMoving.single { it.first == "$mv: 12 of 45 s integrated" }.second)
     }
 
     @Test fun `a failed and a stopped spot keep the large line short`() {

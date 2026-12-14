@@ -16,6 +16,7 @@ import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.TextView
 import app.roomeq.android.engine.MeasureKind
+import app.roomeq.android.engine.MeasureMode
 import app.roomeq.android.engine.StepChecklist
 import app.roomeq.android.engine.StepKind
 import app.roomeq.android.engine.StepLine
@@ -88,6 +89,9 @@ class SpotCard(private val a: Activity, private val pal: Pal, private val onClos
         setDetailsOpen(true)
     }
 
+    /** True while the spot is a moving-mic capture (no sweeps, no nudges): the analysis line then says what is true of that capture. */
+    private var movingMic = false
+
     /** True once [endedFailed] ran: the card stays on the Measure screen after its job is over. */
     var failedShown = false; private set
 
@@ -101,6 +105,7 @@ class SpotCard(private val a: Activity, private val pal: Pal, private val onClos
     /** Redraws from [m]; [instr] is the one instruction (the engine's messages decide it; null: the step says what is going on). */
     fun update(m: StepChecklist, instr: String?, nowMs: Long = System.currentTimeMillis()) {
         ended = m.ended
+        movingMic = m.plan.mode == MeasureMode.MOVING_MIC
         title.text = m.plan.title
         subtitle.text = if (m.plan.kind == MeasureKind.REFINE) "Measured with the curve's fit on" else ""
         subtitle.visibility = if (subtitle.text.isEmpty()) View.GONE else View.VISIBLE
@@ -135,7 +140,7 @@ class SpotCard(private val a: Activity, private val pal: Pal, private val onClos
     private fun refreshDetail(nowMs: Long) {
         val top = topLine()
         val left = lines.filter { it.state == StepState.RUNNING }.mapNotNull { it.countdownSec(nowMs) }.maxOrNull()
-        val name = if (top?.kind == StepKind.ANALYSE) "Sweeps done, you can move the mic" else top?.let { it.shortTitle ?: it.title }
+        val name = if (top?.kind == StepKind.ANALYSE) { if (movingMic) "Recording done" else "Sweeps done, you can move the mic" } else top?.let { it.shortTitle ?: it.title }
         val t = listOfNotNull(
             name,
             left?.takeIf { it > 0 }?.let { "about ${Fmt.withUnit(it.toString(), "s")} left" },

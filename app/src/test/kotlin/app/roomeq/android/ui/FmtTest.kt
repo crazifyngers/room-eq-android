@@ -99,7 +99,7 @@ class FmtTest {
         // the engine holds the next sweep back while two recordings wait for the analysis
         assertEquals("Leave the mic where it is", MeasureInstruction().from("Spot 2: waiting for the analysis to catch up (2 sweeps waiting) before the next sweep"))
         assertNull(MeasureInstruction().from("Sound detected 1.2 s after the play command (-30.0 dBFS; room noise -72.0 dBFS)"))
-        assertEquals("Move the mic slowly around the room", m.from("Moving mic 1: 12 of 45 s integrated"))
+        assertEquals("Move the mic slowly", m.from("Moving mic 1: 12 of 45 s integrated"))
         assertEquals("Quiet please", m.from("Mic started (48000 Hz); recording 3 s of room noise before the sound"))
         assertNull(m.from("Reading player up_living"))
     }
