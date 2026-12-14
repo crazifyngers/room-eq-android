@@ -5,7 +5,7 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import kotlin.math.abs
 
-/** v0.2.8: correction bands run low to high frequency; the order never changes the predicted response. */
+/** Correction bands run low to high frequency; the order never changes the predicted response. */
 class BandOrderTest {
     private val c = FitGolden.exampleRoom()
 

@@ -48,18 +48,18 @@ object SessionExport {
         val stream: StreamCheckResult? = null,
         /** Set when the user chose "Measure anyway" although Music Assistant did not report how it processed the test sound: what was not confirmed. */
         val measureAnyway: String? = null,
-        /** v0.2.5: the -6 dB sweep URL (compression check) and the fit range the quality checks used. */
+        /** The -6 dB sweep URL (compression check) and the fit range the quality checks used. */
         val stimulusSweepM6Url: String = "",
         val rangeHz: Pair<Double, Double> = 20.0 to 20_000.0,
         /** "kept anyway" / "stopped" when the compression check fired, else null. */
         val compressionChoice: String? = null,
-        /** v0.2.8: what was done with the speaker's other EQ (null: not recorded, or the session was saved before 0.2.8). */
+        /** What was done with the speaker's other EQ (null: not recorded, or the session was saved before 0.2.8). */
         val otherEq: OtherEqState? = null,
-        /** v0.3.0: sha256 of the test sound files that were played (name -> hash). */
+        /** Sha256 of the test sound files that were played (name -> hash). */
         val stimulusSha256: Map<String, String> = emptyMap(),
-        /** v0.3.1: the sample rates the session was measured with (falls back to the saved session's). */
+        /** The sample rates the session was measured with (falls back to the saved session's). */
         val sampleRate: SessionRate? = null,
-        /** v0.3.1: this export is made from a saved session that was opened again (its measurement is read from the file, not from this opening). */
+        /** This export is made from a saved session that was opened again (its measurement is read from the file, not from this opening). */
         val reopened: Boolean = false,
         /** The configured Music Assistant address: its host is removed from the export even when no log line names it any more. */
         val maUrl: String = "",
@@ -68,9 +68,9 @@ object SessionExport {
     fun build(
         ctx: Context, s: SessionSettings, level: LevelCheck?, prep: PrepareResult?, positions: List<PositionResult>,
         fit: FitOutcome?, events: List<String>, session: SavedSession? = null,
-        /** v0.3.1 Individual: the open curve's left and right fits (each written like [fit] under result.sides). */
+        /** Individual: the open curve's left and right fits (each written like [fit] under result.sides). */
         sideFits: Map<Side, FitOutcome>? = null,
-        /** v0.3.7rc4: level-match attempts made on the Compare screen that no session holds yet (none was open, or it was not drained); exported with the session's own. */
+        /** Level-match attempts made on the Compare screen that no session holds yet (none was open, or it was not drained); exported with the session's own. */
         pendingLevelMatches: List<LevelMatchRecord> = emptyList(),
     ): String {
         val o = buildJsonObject {
@@ -83,7 +83,7 @@ object SessionExport {
             put("app", ctx.appVersion)
             ctx.appVersionCode?.let { put("app_version_code", it) }
             put("phone", ctx.phone); put("ma_server", ctx.maServer)
-            // v0.3.1: the calibration the measurement used is the one stored with the session; the file the phone has loaded now is only a fallback
+            // the calibration the measurement used is the one stored with the session; the file the phone has loaded now is only a fallback
             val calFile = session?.cal?.let { sc -> CalFileInfo(sc.name, sc.headerLines.firstOrNull(), sc.freqHz.size, sc.freqHz.minOrNull() ?: 0.0, sc.freqHz.maxOrNull() ?: 0.0, sc.sensFactorDb) } ?: ctx.calFile
             val calInfo = calFile?.let { c -> CalNames.shown(c.displayName, c.firstHeaderLine) + " " + "%.2f-%.0f Hz".format(java.util.Locale.US, c.minHz, c.maxHz) } ?: ctx.calInfo
             put("capture", ctx.captureInfo.ifEmpty { session?.captureInfo ?: "" }); put("calibration", calInfo ?: "none (relative result)")
@@ -98,14 +98,14 @@ object SessionExport {
             put("last_error", ctx.lastError ?: "none")
             put("connection", strs(ctx.connectionEvents))
             ctx.stream?.let { put("stream", it.toJson()) }
-            // v0.3.1: the stream check line as it was stored with the measurement (a saved session has no live check object)
+            // the stream check line as it was stored with the measurement (a saved session has no live check object)
             session?.streamLine?.let { put("stream_text", it) }
             (ctx.measureAnyway ?: session?.measureAnyway)?.let { m -> putJsonObject("measure_anyway") { put("chosen", true); put("not_confirmed", m) } }
             put("stimuli", buildJsonObject { put("sweep", ctx.stimulusSweepUrl); put("pink", ctx.stimulusPinkUrl); if (ctx.stimulusSweepM6Url.isNotEmpty()) put("sweep_m6db", ctx.stimulusSweepM6Url)
                 val h = ctx.stimulusSha256.ifEmpty { session?.stimuliSha256 ?: emptyMap() }
                 if (h.isNotEmpty()) put("sha256", buildJsonObject { h.toSortedMap().forEach { (k, v) -> put(k, v) } }) })
             (ctx.sampleRate ?: session?.sampleRate)?.let { put("sample_rate", SessionFile.rateJson(it)) }
-            // v0.3.1 stereo (section 9 of the design): the channel mode and, for Individual, the side check and the level difference
+            // stereo (section 9 of the design): the channel mode and, for Individual, the side check and the level difference
             put("channel_mode", (session?.channelMode ?: ChannelMode.MONO).key)
             session?.outputChannels?.let { put("output_channels", it) }
             session?.speakerLayout?.let { put("speaker_layout", it) }
@@ -128,9 +128,9 @@ object SessionExport {
                 put("narrow_bass", s.narrowBass); put("rms_tolerance_db", s.rmsToleranceDb)
                 put("peak_allow_db", s.peakAllowDb); put("peak_allow_goal_db", s.peakAllowGoal)
                 put("distortion_limits_pct", buildJsonObject { put("h2", s.distH2Pct); put("h3", s.distH3Pct); put("h4_h5", s.distH45Pct) })
-                // v0.2.8: the protective high-pass every spot was measured with (Music Assistant high_low_pass filter); "off" when none
+                // the protective high-pass every spot was measured with (Music Assistant high_low_pass filter); "off" when none
                 put("highpass", s.highPass?.let { SessionFile.highPassJson(it, s.eqRateHz) } ?: JsonPrimitive("off"))
-                // v0.2.8: other EQ on the speaker: the setting, the filters switched off (they stay in its DSP list, switched off), the chain that ran, the gains
+                // other EQ on the speaker: the setting, the filters switched off (they stay in its DSP list, switched off), the chain that ran, the gains
                 put("other_eq", (ctx.otherEq ?: positions.lastOrNull { it.otherEq != null }?.otherEq)?.let { SessionFile.otherEqJson(it) }
                     ?: buildJsonObject { put("mode", s.otherEq.key); put("recorded", false) })
                 put("adopt_user_high_pass", s.adoptUserHighPass)
@@ -162,9 +162,9 @@ object SessionExport {
             }
             val individual = session?.channelMode == ChannelMode.INDIVIDUAL
             if (!individual) judgedRangeJson(positions, fit, s)?.let { put("judged_range", it) }
-            // v0.2.9: session level, not per spot
+            // session level, not per spot
             if (!individual) (session?.compressionCheck?.result ?: positions.firstNotNullOfOrNull { it.compression })?.let { compressionCheck(this, it, ctx) }
-            // v0.3.1 Individual: usable range and compression per side
+            // Individual: usable range and compression per side
             if (individual) putJsonObject("sides_measured") {
                 for (side in Side.entries) putJsonObject(side.key) {
                     val ps = positions.filter { it.side == side }
@@ -174,7 +174,7 @@ object SessionExport {
                 }
             }
             session?.let { put("tree", tree(it)) }
-            // v0.4 (additive): the level matches and the A/B / blind ABX runs of the session (a blind run only once it is finished)
+            // the level matches and the A/B / blind ABX runs of the session (a blind run only once it is finished)
             // an attempt is exported even when no spot, fit or saved level match exists
             val attempts = attemptsOf(session, pendingLevelMatches)
             if (attempts.isNotEmpty() || session?.comparisons?.isNotEmpty() == true) put("comparison", comparisonJson(attempts, session?.comparisons.orEmpty()))
@@ -182,11 +182,11 @@ object SessionExport {
                 result(this, fit)
                 if (sideFits != null) putJsonObject("sides") { for ((side, f) in sideFits) putJsonObject(side.key) { result(this, f) } }
             }
-            // v0.3.1: the lines the phone's test-sound server wrote (address, requests served and refused), pulled out of the log
+            // the lines the phone's test-sound server wrote (address, requests served and refused), pulled out of the log
             put("serving_log", strs(events.filter { SERVING_LINE.containsMatchIn(it) }))
             put("measurement_record", measurementRecord(ctx, session, events))
             put("events", strs(events))
-            // v0.4 (additive): the whole saved session (the room-eq-session-4 record), so this file imports again as the full session
+            // the whole saved session (the room-eq-session-4 record), so this file imports again as the full session
             if (session != null) put(SessionFile.EXPORT_RECORD_KEY, Json.parseToJsonElement(SessionFile.encode(session)))
             else put(SessionFile.EXPORT_NO_SESSION_KEY, true)
         }
@@ -203,7 +203,7 @@ object SessionExport {
         return JsonObject(safe + listOfNotNull(safeStim?.let { "stimuli" to it }, safeRecord?.let { SessionFile.EXPORT_RECORD_KEY to it })).toString()
     }
 
-    /** v0.4: the `comparison` section: the file's records plus the plain-words lines of each level match and run. */
+    /** The `comparison` section: the file's records plus the plain-words lines of each level match and run. */
     fun comparisonJson(s: SavedSession): JsonObject = comparisonJson(s.levelMatches, s.comparisons)
 
     /** The newest [LEVEL_MATCH_ATTEMPTS_KEPT] level-match attempts of [session] and [pending] (one per start time), oldest first. */
@@ -240,7 +240,7 @@ object SessionExport {
     private val SERVING_LINE = Regex("""\bTest sounds[: ]""")
 
     /**
-     * v0.3.1: where the measurement part of this export came from and what it lacks. A new session's export is made from the live
+     * Where the measurement part of this export came from and what it lacks. A new session's export is made from the live
      * record. A reopened saved session's is made from the file, so anything the file never stored is listed in `missing` in plain words
      * (files saved before 0.3.1 lost their log when they were reopened).
      */
@@ -296,7 +296,7 @@ object SessionExport {
     }
 
     /**
-     * v0.2.8: the speaker's usable range {lf_hz, lf_minus6_hz, top_limit, from}. "combined" once there are two or more
+     * The speaker's usable range {lf_hz, lf_minus6_hz, top_limit, from}. "combined" once there are two or more
      * spots (taken from the averaged response of the fit, or a plain combine of the spots): nulls move between spots, the roll-off
      * does not. "spot" = the only spot. Each spot's own range is in positions[i].quality / compression_check. Null with no spot.
      */
@@ -305,12 +305,12 @@ object SessionExport {
         return buildJsonObject {
             put("lf_hz", r1(r.first.lfHz))
             put("lf_minus6_hz", r1(r.first.lfMinus6Hz)); put("from", r.second)
-            // v0.3.1: hf_hz / hf_minus6_hz are gone: there is no top-end roll-off rule (user request); the top is judged up to the SNR and calibration limits
+            // no hf_hz / hf_minus6_hz: there is no top-end roll-off rule (user request); the top is judged up to the SNR and calibration limits
             put("top_limit", "none from the response: judged up to where the SNR is too low or the mic calibration ends")
         }
     }
 
-    /** v0.2.5 per-position level data: per-frequency SNR, noise floor, the broadband figure (export only), distortion, compression, hint. */
+    /** Per-position level data: per-frequency SNR, noise floor, the broadband figure (export only), distortion, compression, hint. */
     private fun quality(o: kotlinx.serialization.json.JsonObjectBuilder, p: PositionResult, s: SessionSettings, ctx: Context) = with(o) {
         put("pre_roll_s", p.preRollSec ?: 1.0)
         put("broadband_snr_db", r1(p.signalRmsDbfs - p.noiseRmsDbfs))
@@ -318,13 +318,13 @@ object SessionExport {
         p.response.noiseFloorDb()?.let { put("noise_floor_db", curve(p.response.freqHz, it)) }
         if (p.analysisMs.isNotEmpty()) put("analysis_ms", buildJsonObject { p.analysisMs.forEach { (k, v) -> put(k, v) } })
         if (p.silences.isNotEmpty()) put("silent_stretch_s", JsonArray(p.silences.map { JsonPrimitive(r2(it.seconds)) }))
-        // v0.2.7: per sweep, the timing reference (found at, clock offset ppm, corrected) or the sound-level fallback
+        // per sweep, the timing reference (found at, clock offset ppm, corrected) or the sound-level fallback
         if (p.timing.isNotEmpty()) put("timing", SessionFile.timingJson(p.timing))
         val q = SpotQuality.report(p, s, ctx.rangeHz, s.speakerName)
         put("level_warnings", strs(q.lines))
         q.hint?.let { put("volume_hint", it) }
         q.headroom?.let { h -> put("distortion_headroom_db", r1(h.first)); put("distortion_headroom_harmonic", h.second) }
-        // v0.2.7 (additive): the same ranges as the session file's positions[i].quality
+        // the same ranges as the session file's positions[i].quality
         put("quality", SessionFile.qualityJson(p, s.distortionLimits, s.highPass))
         p.distortion?.let { d ->
             putJsonObject("distortion") {
@@ -335,7 +335,7 @@ object SessionExport {
                     put("out_of_range_hz", spans(d.freqHz) { d.status(k, it) == app.roomeq.android.core.analysis.HarmonicStatus.OUT_OF_RANGE })
                 }
                 put("thd_db", curve(d.freqHz, d.thdDb()))
-                // v0.2.8: judged against the 1-octave smoothed fundamental, inside the speaker's usable range only
+                // judged against the 1-octave smoothed fundamental, inside the speaker's usable range only
                 put("judged_against", "1-octave power-smoothed fundamental")
                 put("judged_range_hz", JsonArray(listOf(JsonPrimitive(r1(q.judgedLoHz)), JsonPrimitive(r1(q.judgedHiHz)))))
                 put("not_judged", "below ${r1(q.judgedLoHz)} Hz the speaker is rolling off; above ${r1(q.judgedHiHz)} Hz the fit range (mic calibration) ends; points below the noise are not judged either: shown, not judged")
@@ -346,11 +346,11 @@ object SessionExport {
         }
     }
 
-    /** v0.2.9: the compression check is a result of the session (measured once, spot 1 sweeps 1, 1b, 1c), written once at the root of the export. */
+    /** The compression check is a result of the session (measured once, spot 1 sweeps 1, 1b, 1c), written once at the root of the export. */
     private fun compressionCheck(o: kotlinx.serialization.json.JsonObjectBuilder, c: app.roomeq.android.core.analysis.CompressionResult, ctx: Context) = with(o) {
         putJsonObject("compression_check") {
                 put("fired", c.fired); put("max_shape_change_db", r2(c.maxAbsDb)); if (c.atHz.isFinite()) put("at_hz", round(c.atHz))
-                // v0.2.8: max_shape_change_db is now the worst DROP (full-level sweep below the quiet one), not the largest |change|
+                // max_shape_change_db is the worst DROP (full-level sweep below the quiet one), not the largest |change|
                 c.worstDropText()?.let { put("worst_drop", it) }
                 if (c.judgedLoHz.isFinite()) {
                     put("judged_range_hz", JsonArray(listOf(JsonPrimitive(r1(c.judgedLoHz)), JsonPrimitive(r1(c.judgedHiHz)))))
@@ -360,7 +360,7 @@ object SessionExport {
                 } else if (c.beforeRangeRule) put("range_note", app.roomeq.android.core.analysis.CompressionResult.BEFORE_RANGE_RULE_TEXT)
                 put("points_compared", c.compared); put("step_db", c.stepDb); put("limit_db", c.limitDb)
                 put("diff_db", curve(c.freqHz, c.diffDb))
-                // v0.2.7 (additive): the decision and the repeat sweep's difference (|sweep 1 - sweep 1b|, 1/3-octave smoothed)
+                // the decision and the repeat sweep's difference (|sweep 1 - sweep 1b|, 1/3-octave smoothed)
                 put("decision", c.status.key); put("decision_text", c.decisionText())
                 c.repeatDb?.let { put("repeat_db", curve(c.freqHz, it)) }
                 if (c.maxRepeatDb.isFinite()) put("max_repeat_db", r2(c.maxRepeatDb))
@@ -369,7 +369,7 @@ object SessionExport {
     }
 
     /**
-     * v0.2.9: the session tree: the root (the one raw measurement), each curve (target, fit settings that matter, its fits, the chosen one,
+     * The session tree: the root (the one raw measurement), each curve (target, fit settings that matter, its fits, the chosen one,
      * whether it is on the speaker) and its refine passes, in the order they chain.
      */
     fun tree(s: SavedSession): JsonObject {
@@ -379,7 +379,7 @@ object SessionExport {
             put("summed_eq_max_db", round(f.summedEqMaxDb * 10000) / 10000); put("rms_db", r2(f.residualRmsDb)); put("max_db", r2(f.residualMaxDb))
             put("spots", JsonArray(f.params.includedPositions.map { JsonPrimitive(it + 1) })); put("bands", bands(f.bands))
         }
-        /** v0.3.1: [StoredFit.option]/bands are the fit's first choice (fewest filters, peaks within the first limit); the node's chosen choice is
+        /** [StoredFit.option]/bands are the fit's first choice (fewest filters, peaks within the first limit); the node's chosen choice is
          *  written next to it with exactly the bands Apply writes for it ([StoredFit.eqFor]); an Individual fit has both sides. */
         fun fitJ(f: StoredFit, node: TreeNode) = buildJsonObject {
             oneFit(f).forEach { (k, v) -> put(k, v) }
@@ -390,7 +390,7 @@ object SessionExport {
                 put("chosen_option", key); eqJson(this, f.eqFor(key), "chosen")
             }
         }
-        /** v0.3.1: the Apply that put [n] on the speaker last (fit, choice, time and exactly the bands written), or nothing when it never was. */
+        /** The Apply that put [n] on the speaker last (fit, choice, time and exactly the bands written), or nothing when it never was. */
         fun appliedJ(n: TreeNode, o: kotlinx.serialization.json.JsonObjectBuilder) {
             val e = s.events.lastOrNull { it.type == SavedSession.EVENT_APPLY && s.nodeOfFit(it.fitId)?.id == n.id } ?: return
             val f = s.fits.firstOrNull { it.id == e.fitId } ?: return
@@ -448,7 +448,7 @@ object SessionExport {
         return JsonArray(out)
     }
 
-    /** v0.3.1: an EQ as \"<prefix>_bands\" (mono) or \"<prefix>_sides\" {L, R} with each side's bands and gain, plus its filter count per side. */
+    /** An EQ as \"<prefix>_bands\" (mono) or \"<prefix>_sides\" {L, R} with each side's bands and gain, plus its filter count per side. */
     private fun eqJson(o: kotlinx.serialization.json.JsonObjectBuilder, e: AppEq, prefix: String) = with(o) {
         if (!e.stereo) { put("${prefix}_bands", bands(e.bands)); put("${prefix}_filters", e.bands.size); return@with }
         put("${prefix}_sides", buildJsonObject { for (side in Side.entries) put(side.key, buildJsonObject {

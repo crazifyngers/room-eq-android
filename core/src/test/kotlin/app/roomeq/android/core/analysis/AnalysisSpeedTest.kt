@@ -6,7 +6,7 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import kotlin.math.abs
 
-/** v0.2.7 speed-ups of the per-sweep analysis must not change what it computes. */
+/** Speed-ups of the per-sweep analysis must not change what it computes. */
 class AnalysisSpeedTest {
     private val fs = 48_000
     private val sweep = Stimulus.logSweep(fs)

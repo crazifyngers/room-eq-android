@@ -12,7 +12,7 @@ import org.junit.jupiter.api.Test
 import java.security.MessageDigest
 
 /**
- * v0.3.1: up to 20 bands per channel, left/right bands (FL/FR) with per-side preamp in the app's one filter, and an Apply that also sets the
+ * Up to 20 bands per channel, left/right bands (FL/FR) with per-side preamp in the app's one filter, and an Apply that also sets the
  * session's high-pass and other-EQ mode. Real MaClient over TLS against the fake server, which checks every save the way Music Assistant
  * 1.1.205 models dsp.py:101-118 does ([FakeMaServer.validateLikeMa]).
  */

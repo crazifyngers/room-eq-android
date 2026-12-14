@@ -36,7 +36,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 
 /**
- * v0.3.1 main screen (the first screen when the app opens), per the approved 0.3.1 mockup: one short screen of one-line rows, each opening a bottom
+ * Main screen (the first screen when the app opens), per the approved mockup: one short screen of one-line rows, each opening a bottom
  * sheet. Music Assistant (connection), Speaker, one big New measurement button, Recent sessions (the last 3, each opening straight into its
  * session, with an "On speaker" marker, a ⋯ / press-and-hold Delete, and All sessions), then Tools: Mic check, Undo last change, Test sounds,
  * Details. No bottom bar here: it appears inside a session.
@@ -145,7 +145,7 @@ class HomeActivity : Activity() {
         row.addView(b("Copy", "crash-copy") { ui.copy("Crash report", c) }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         row.addView(b("Dismiss", "crash-dismiss") { AppState.crashes(this).dismiss(); HeapEvidence.clear(this); render() }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginStart = dp(8) })
         card.custom(row)
-        // v0.3.5.2: after running out of memory the app wrote a heap dump; it goes to Downloads compressed (often 20-60 MB)
+        // after running out of memory the app wrote a heap dump; it goes to Downloads compressed (often 20-60 MB)
         val dump = HeapEvidence.dumpFile(this)
         if (dump.isFile) {
             card.finding(Tone.NEUTRAL, "Heap dump", "A snapshot of the app's memory from the crash (${dump.length() / 1_048_576}\u00A0MB before compression). Save it to Downloads to attach to a bug report. The saved copy has the Music Assistant token and network addresses removed unless you choose to keep them.", tag = "heap-dump")
@@ -367,7 +367,7 @@ class HomeActivity : Activity() {
         ui.run("Connecting to Music Assistant", {
             val info = AppState.connect()
             val list = AppState.connection.players().sortedBy { it.name.lowercase() }
-            // v0.4: on every connect, a level-match gain a comparison left on is switched off (once, with a notice)
+            // on every connect, a level-match gain a comparison left on is switched off (once, with a notice)
             runCatching { AppState.safetyCheck(list.filter { it.available && !it.dspForcedOffByGroup }.map { it.playerId }) }.onFailure { AppState.connLog.error("Level match gain check", it) }
             info to list
         }, always = { connecting = false }, failed = { connectError = true; render() }, retry = { connect() }) { (info, list) ->

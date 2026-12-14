@@ -35,7 +35,7 @@ class SweepStimulus(
     fun harmonicLagSec(k: Int): Double = sweepSeconds * ln(k.toDouble()) / ln(fEndHz / fStartHz)
 
     /**
-     * The inverse filter with raised-cosine tapers over its top and bottom [HARMONIC_TAPER_OCTAVES] (v0.2.5, distortion only). The
+     * The inverse filter with raised-cosine tapers over its top and bottom [HARMONIC_TAPER_OCTAVES] (distortion only). The
      * plain inverse starts abruptly at f2; that click puts energy at frequency F a time L ln(f2/F) before the direct sound, which is
      * exactly harmonic k's window at k*f = f2/k (H3 at 8 kHz, H5 at 4.8 kHz for f2 = 24 kHz). Tapered, harmonics are read cleanly
      * up to f2 x 2^(-1/3). The fundamental keeps the plain inverse, so responses are unchanged.

@@ -8,7 +8,7 @@ import app.roomeq.android.ma.HighPass
 import app.roomeq.android.ma.OtherEqMode
 
 /*
- * v0.2.9 session tree.
+ * Session tree.
  *
  *   session = ONE raw measurement (the root: the spots and the conditions they were measured with, plus the compression check)
  *             + curves (any number of branches, each fitted to the root's raw sweeps with its own target and fit settings)
@@ -34,7 +34,7 @@ sealed class TreeNode(val id: String, val atMs: Long) {
  */
 class Curve(id: String, atMs: Long, var settings: SessionSettings, val legacy: Boolean = false, var name: String = settings.target.name) : TreeNode(id, atMs) {
     val targetName: String get() = settings.target.name
-    /** v0.3.1: the name the user gave this curve (null: the automatic one, [SessionTree.displayName]). [name] stays as stored (a stable key). */
+    /** The name the user gave this curve (null: the automatic one, [SessionTree.displayName]). [name] stays as stored (a stable key). */
     var customName: String? = null
     /** The preset last written for this curve (the event detail), or null. */
     var preset: String? = null
@@ -63,7 +63,7 @@ class RefinePass(
     val positions: MutableList<PositionResult>,
     val appliedBands: List<Band>,
     val conditions: SessionConditions,
-    /** v0.3.1, Individual: [appliedBands] are the LEFT side's; these are the right side's and the per-side gain that were on. */
+    /** Individual: [appliedBands] are the LEFT side's; these are the right side's and the per-side gain that were on. */
     val appliedRight: List<Band>? = null,
     val appliedGainDb: Map<Side, Double> = emptyMap(),
 ) : TreeNode(id, atMs) {
@@ -82,13 +82,13 @@ object SessionTree {
     const val LEGACY_BRANCH_MESSAGE = "This session was made by the old Refine and its measurement already has a fit in it, so no new curve can be fitted to it. Measure a new session to try another target."
     const val LEGACY_REFINE_MESSAGE = "This is a legacy refine session: it can be refitted, applied and undone, but not refined again. Refine a curve of a new session instead."
 
-    /** v0.3.1: an event of a deleted curve / pass keeps its place with its fit id prefixed by this (\"deleted:fit-3\"). */
+    /** An event of a deleted curve / pass keeps its place with its fit id prefixed by this (\"deleted:fit-3\"). */
     const val DELETED_FIT_PREFIX = "deleted:"
-    /** v0.3.1: the applied-stack entry of an Apply whose node was deleted (never a node id). */
+    /** The applied-stack entry of an Apply whose node was deleted (never a node id). */
     const val DELETED_NODE = "(deleted)"
     const val ROOT_NOT_DELETABLE = "The raw sweeps are the session's measurement and cannot be deleted on their own. Delete the session instead."
 
-    /** v0.3.1: the fit settings a curve name can be told apart by (key to compare, words with this curve's value), in the order they are shown. */
+    /** The fit settings a curve name can be told apart by (key to compare, words with this curve's value), in the order they are shown. */
     val SETTING_LABELS: List<Pair<(SessionSettings) -> Any?, (SessionSettings) -> String>> = listOf(
         { s: SessionSettings -> s.targetImportText } to { _: SessionSettings -> "imported" },
         { s: SessionSettings -> s.maxBoostDb } to { s: SessionSettings -> "boost ${DisplayFmt.dbWhole(s.maxBoostDb).let { t -> if (s.maxBoostDb == Math.rint(s.maxBoostDb)) t else DisplayFmt.db(s.maxBoostDb) }}" },
@@ -154,17 +154,17 @@ fun SavedSession.bandsOf(nodeId: String): List<Band>? {
     return f.optionBands(n?.chosenOption ?: f.option)
 }
 
-/** v0.3.1: the whole EQ a node writes with the choice [option] (default the node's chosen one): mono, or both sides with their gain. */
+/** The whole EQ a node writes with the choice [option] (default the node's chosen one): mono, or both sides with their gain. */
 fun SavedSession.eqOf(nodeId: String, option: String? = null): AppEq? {
     val f = chosenFit(nodeId) ?: return null
     return f.eqFor(option ?: node(nodeId)?.chosenOption ?: f.option)
 }
 
-/** v0.3.1: the EQ of the curve's newest node (what a refine measures with), both sides. */
+/** The EQ of the curve's newest node (what a refine measures with), both sides. */
 fun SavedSession.currentEqOf(curveId: String): AppEq? = latestNode(curveId)?.let { eqOf(it.id) }
 
 /**
- * v0.3.1: the Apply that put [nodeId] on the speaker and is not undone: its time and option, or null when the node is not the applied one.
+ * The Apply that put [nodeId] on the speaker and is not undone: its time and option, or null when the node is not the applied one.
  * The time is the newest Apply event of that node.
  */
 fun SavedSession.appliedEventOf(nodeId: String): SessionEvent? {
@@ -172,14 +172,14 @@ fun SavedSession.appliedEventOf(nodeId: String): SessionEvent? {
     return events.lastOrNull { it.type == SavedSession.EVENT_APPLY && nodeOfFit(it.fitId)?.id == nodeId }
 }
 
-/** v0.3.1: renames a curve (shown name only; its id and stored keys stay). Blank = back to the automatic name. */
+/** Renames a curve (shown name only; its id and stored keys stay). Blank = back to the automatic name. */
 fun SavedSession.renameCurve(curveId: String, name: String?) {
     val c = curve(curveId) ?: throw IllegalArgumentException("no curve $curveId in this session")
     c.customName = name?.trim()?.takeIf { it.isNotEmpty() }
 }
 
 /**
- * v0.3.1: the name a curve is shown with. The user's name when set; else the target's name, and when other curves of this session have the same
+ * The name a curve is shown with. The user's name when set; else the target's name, and when other curves of this session have the same
  * target name, " · " plus each fit setting that differs among them with this curve's value ("Harman · boost 5 dB"); when none differs, " · 2",
  * " · 3" ... by the order they were added (the first keeps the plain name).
  */
@@ -206,7 +206,7 @@ fun SavedSession.currentBandsOf(curveId: String): List<Band>? = latestNode(curve
 fun SavedSession.appliedStack(): List<String> {
     val st = ArrayList<String>()
     for (e in events) when (e.type) {
-        // v0.3.1: the Apply of a deleted curve / pass still counts (as a deleted node), so a later Undo pops it and not an older Apply
+        // the Apply of a deleted curve / pass still counts (as a deleted node), so a later Undo pops it and not an older Apply
         SavedSession.EVENT_APPLY -> (nodeOfFit(e.fitId)?.id ?: SessionTree.DELETED_NODE.takeIf { e.fitId?.startsWith(SessionTree.DELETED_FIT_PREFIX) == true })?.let { st += it }
         SavedSession.EVENT_UNDO -> if (st.isNotEmpty()) st.removeAt(st.size - 1)
     }
@@ -299,7 +299,7 @@ fun SavedSession.addRefinePass(
     syncTree()
     val c = curve(curveId) ?: throw IllegalArgumentException("no curve $curveId in this session")
     if (c.legacy || rootIsLegacyRefine) throw IllegalStateException(SessionTree.LEGACY_REFINE_MESSAGE)
-    // v0.3.1: an Individual curve's EQ is both sides ([appliedEq]); [appliedBands] alone is the mono form of before
+    // an Individual curve's EQ is both sides ([appliedEq]); [appliedBands] alone is the mono form
     val eq = appliedEq ?: appliedBands?.let { AppEq(it) } ?: currentEqOf(curveId) ?: throw IllegalStateException("Curve \"${c.name}\" has no fit yet, so there is nothing to refine.")
     require(positions.isNotEmpty()) { "A refine pass needs at least one spot." }
     val p = RefinePass("${curveId}-pass-${passesOf(curveId).size + 1}", curveId, nowMs, positions.toMutableList(), eq.bands, conditions, eq.right, eq.gainDb)
@@ -307,13 +307,13 @@ fun SavedSession.addRefinePass(
     return p
 }
 
-// ---------------------------------------------------------------------------------------------------------------------- delete (v0.3.1)
+// ---------------------------------------------------------------------------------------------------------------------- delete
 
 /** What a delete took away: the curve / pass ids, how many fits, and whether the node on the speaker was among them. */
 class Removed(val nodeIds: List<String>, val passIds: List<String>, val fits: Int, val wasOnSpeaker: Boolean)
 
 /**
- * v0.3.1: deletes curve [curveId] with every refine pass under it, their fits and the passes' measurements. Nothing is sent to the speaker.
+ * Deletes curve [curveId] with every refine pass under it, their fits and the passes' measurements. Nothing is sent to the speaker.
  * The Apply / preset events of the deleted fits stay in the session with their fit id marked [SessionTree.DELETED_FIT_PREFIX], so the applied
  * stack keeps its order (a later Undo still pops the right Apply) and the tree shows no On-speaker marker until the next Apply.
  * The raw sweeps (the root) cannot be deleted this way.
@@ -328,7 +328,7 @@ fun SavedSession.removeCurve(curveId: String): Removed {
     return removeNodes(listOf(curveId) + passIds, passIds) { curves.remove(c) }
 }
 
-/** v0.3.1: deletes the NEWEST refine pass of [curveId] (passes chain: an older one cannot go on its own), its fits and its measurement. */
+/** Deletes the NEWEST refine pass of [curveId] (passes chain: an older one cannot go on its own), its fits and its measurement. */
 fun SavedSession.removeLastPass(curveId: String): Removed {
     syncTree()
     val p = passesOf(curveId).lastOrNull() ?: throw IllegalArgumentException("curve $curveId has no refine pass")
@@ -352,7 +352,7 @@ private fun SavedSession.removeNodes(nodeIds: List<String>, passIds: List<String
 }
 
 /**
- * v0.3.1: the id of the next fit. Before any delete this is "fit-" + (fits + 1), exactly as before; after a delete it never repeats an id that is
+ * The id of the next fit. Without a delete this is "fit-" + (fits + 1); after a delete it never repeats an id that is
  * still in the session or named by an event (a deleted fit's events keep their number).
  */
 fun SavedSession.nextFitId(): String {
@@ -360,7 +360,7 @@ fun SavedSession.nextFitId(): String {
     return "fit-" + (maxOf(fits.size, used.maxOrNull() ?: 0) + 1)
 }
 
-/** v0.3.1: the id of the next curve ("curve-N"), never one still in the session after a delete. */
+/** The id of the next curve ("curve-N"), never one still in the session after a delete. */
 internal fun SavedSession.nextCurveId(): String =
     "curve-" + (maxOf(curves.size, curves.mapNotNull { it.id.removePrefix("curve-").toIntOrNull() }.maxOrNull() ?: 0) + 1)
 

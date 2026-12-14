@@ -47,7 +47,7 @@ class DistortionResult(
     }
 
     /**
-     * v0.2.8: the fundamental the warnings are judged against: [fundamentalDb] power-smoothed over one octave. A room null drops the
+     * The fundamental the warnings are judged against: [fundamentalDb] power-smoothed over one octave. A room null drops the
      * fundamental at the mic but not the harmonic at 2f, so the raw ratio blows up there; a null narrower than an octave barely moves
      * the 1-octave average, a broad real change does.
      */
@@ -55,8 +55,8 @@ class DistortionResult(
 
     /** Harmonic k relative to the 1-octave smoothed fundamental (dB) where it is reported; NaN elsewhere. What is judged and warned about. */
     fun judgedRelativeDb(k: Int): DoubleArray {
-        // v0.3.5.5: one array per harmonic, kept (4 x about 4 KB per spot). The Distortion tab asked for it once per frequency point and
-        // spot, a fresh 540-point array each time: about 46 MB of garbage per draw with 5 spots. Callers only read it.
+        // one array per harmonic, kept (4 x about 4 KB per spot). The Distortion tab asks for it once per frequency point and
+        // spot, and a fresh 540-point array each time would be about 46 MB of garbage per draw with 5 spots. Callers only read it.
         val slot = k - 2
         judgedCache[slot]?.let { return it }
         val a = DoubleArray(freqHz.size) { i ->
@@ -140,13 +140,13 @@ class DistortionNote(val k: Int, val limitPct: Double, val fromHz: Double, val t
  * Warning limits (settings, defaults H2 3 % = -30 dB, H3 1 % = -40 dB, H4/H5 0.5 % = -46 dB): Fielder & Benjamin, JAES 36(6) 1988,
  * as relayed by Audioholics and Linkwitz: 2nd harmonic audible above about 5 % at 20 Hz and 2.5 % at 100 Hz at 110 dB, 3rd from
  * about -36/-38 dB, higher harmonics below 1 %. 10 % THD is the maximum-output convention (CEA-2010 style), not a measurement goal.
- * A warning needs the harmonic above its limit over a run of at least 1/3 octave (points less than [RUN_GAP_OCTAVES] apart join) (v0.2.8: inside the speaker's usable range only).
+ * A warning needs the harmonic above its limit over a run of at least 1/3 octave (points less than [RUN_GAP_OCTAVES] apart join) (inside the speaker's usable range only).
  */
 object Distortion {
     /** A harmonic is reported only where it is at least this far above the noise floor of its own window. */
     const val BELOW_NOISE_MARGIN_DB = 10.0
     /**
-     * v0.2.8: the warnings count a harmonic where it is at least this far above its own noise floor (6 dB, twice the amplitude); the
+     * The warnings count a harmonic where it is at least this far above its own noise floor (6 dB, twice the amplitude); the
      * table and graph of the older reading ([DistortionResult.relativeDb]) keep the 10 dB rule.
      */
     const val JUDGED_NOISE_MARGIN_DB = 6.0
@@ -234,7 +234,7 @@ object Distortion {
     /** [d] reduced to the second harmonic (what the level-rise check of rule 2 needs; kept small in a saved session). */
     fun h2Only(d: DistortionResult): DistortionResult = DistortionResult(d.freqHz, d.fundamentalDb, d.harmonicDb.take(1), d.noiseDb.take(1))
 
-    /** How one point of one harmonic is judged (v0.3.7 rule 2). */
+    /** How one point of one harmonic is judged (rule 2). */
     enum class Verdict { OK, NOTE, WARN }
 
     /** Version of the judging rule; saved sessions and exports carry it. 1 = every harmonic over its limit warns; 2 = bass H2 over 3 % is a note unless over 10 % or rising sharply with level. */

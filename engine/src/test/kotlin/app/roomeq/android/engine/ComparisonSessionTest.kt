@@ -14,7 +14,7 @@ import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.Test
 import java.util.Random
 
-/** v0.4: level matches and A/B / blind ABX runs in the session model, the session file and the export. */
+/** Level matches and A/B / blind ABX runs in the session model, the session file and the export. */
 class ComparisonSessionTest {
     private fun session() = SavedSession("id1", 1, 2, "0.4.0-test", 40, "pid", "Living Room", "50", MeasureKind.RAW, SessionStatus.ENDED,
         SessionSettings("pid", "Living Room", BuiltInTargets.FLAT))

@@ -28,7 +28,7 @@ import org.robolectric.annotation.GraphicsMode
 import org.robolectric.shadows.ShadowDialog
 
 /**
- * v0.2.9: the session in its four screens, opened as the activity opens them: screenshots of every screen and sheet (light and dark) and the
+ * The session in its four screens, opened as the activity opens them: screenshots of every screen and sheet (light and dark) and the
  * navigation: the bottom bar, a spot to its results, the tree to a node and back, the sheets, and that a saved session opens the same screens.
  * Nothing here reaches Music Assistant (preview mode).
  */
@@ -57,13 +57,13 @@ class SessionScreensTest {
         return a
     }
 
-    /** v0.3.1 part 4: the header's More menu carries Export, Export to... and a red Delete session that asks first, then removes the saved file and leaves. */
+    /** The header's More menu carries Export, Export to... and a red Delete session that asks first, then removes the saved file and leaves. */
     @Test @Config(qualifiers = "w412dp-h915dp-notnight-420dpi") fun menuHasExportAndDeleteSession() {
         val a = saved()
         val sid = a.sessionRecord!!.id
         app.roomeq.android.AppState.sessionStore.save(a.sessionRecord!!)
         assertEquals(1, app.roomeq.android.AppState.sessionStore.list().count { it.id == sid })
-        // v0.3.1 part 5: the session's own ⋯ (header) on every screen, also on a curve's page; the curve's ⋯ no longer exports
+        // the session's own ⋯ (header) on every screen, also on a curve's page; the curve's ⋯ does not export
         for (k in listOf("setup", "measure", "results", "curves")) {
             tapBar(a, k); tap(a, "header-menu")
             val t = text(dialogRoot()); assertTrue("$k: $t", t.contains("Export session") && t.contains("Delete session"))
@@ -88,7 +88,7 @@ class SessionScreensTest {
         done()
     }
 
-    /** v0.3.1 part 4: the export of a reopened saved session is the measurement's log, then a marker, then this opening; the calibration is the one stored. */
+    /** The export of a reopened saved session is the measurement's log, then a marker, then this opening; the calibration is the one stored. */
     @Test @Config(qualifiers = "w412dp-h915dp-notnight-420dpi") fun exportOfAReopenedSessionKeepsItsMeasurement() {
         val stored = listOf("6:58:47 PM session opened: Living Room (up_living), RAW, app v0.3.1, screen kept on",
             "6:58:50 PM Test sounds: started the https server at 192.0.2.10 (private network)",

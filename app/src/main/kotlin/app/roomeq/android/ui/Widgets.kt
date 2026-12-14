@@ -293,7 +293,7 @@ class TableView(ctx: Context, private val pal: Pal) : LinearLayout(ctx) {
                 return m
             }
             val unglued = glued.mapIndexed { ri, r -> if (ri == 0) r.map { it.replace('\u00A0', ' ') } else r }
-            // v0.2.7: when even the narrowest layout (header units broken off) does not fit, the cells give up half of their side padding
+            // when even the narrowest layout (header units broken off) does not fit, the cells give up half of their side padding
             // before any column is squeezed below its longest unbreakable chunk (\"3 (excluded)\", \"None\"), which would break words mid-way.
             fun setCellPad(dp: Int) { val px = context.dp(dp); cells.forEach { r -> r.forEach { tv -> tv.setPadding(px, tv.paddingTop, px, tv.paddingBottom) } } }
             setCellPad(8)

@@ -62,7 +62,7 @@ object DisplayFmt {
     /** Seconds with the unit ("3 s", "1.5 s"): whole numbers without decimals. */
     fun sec(v: Double): String = if (!v.isFinite()) "-" else "${if (v == Math.floor(v)) f("%.0f", v) else f("%.1f", v)}${NB}s"
     fun ms(v: Double): String = if (!v.isFinite()) "-" else "${f("%.0f", v)}${NB}ms"
-    /** v0.3.1: a clock offset, "+14.1 ppm". */
+    /** A clock offset, "+14.1 ppm". */
     fun ppm(v: Double): String = if (!v.isFinite()) "-" else "${f("%+.1f", v)}${NB}ppm"
 
     /** A volume as Music Assistant reports it ("32", or "?" when it reports none): "32 %" / "unknown". Never a bare number. */

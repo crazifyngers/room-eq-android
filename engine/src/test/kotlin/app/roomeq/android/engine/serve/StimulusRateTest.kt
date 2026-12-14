@@ -16,8 +16,8 @@ import org.junit.jupiter.api.io.TempDir
 import java.io.File
 
 /**
- * v0.3.1: the sample rate is a parameter of every test sound: names, cache folder, manifest, sizes and checks follow
- * it (48 kHz is byte for byte v0.3.0: StimulusStoreTest), and left/right copies carry the mono samples on one side and zeros on the other.
+ * The sample rate is a parameter of every test sound: names, cache folder, manifest, sizes and checks follow
+ * it (48 kHz stays byte for byte as StimulusStoreTest expects), and left/right copies carry the mono samples on one side and zeros on the other.
  */
 class StimulusRateTest {
     @TempDir lateinit var dir: File

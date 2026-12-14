@@ -8,7 +8,7 @@ import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.doubleOrNull
 
 /**
- * v0.2.8: what the app does with the speaker's own EQ filters while it measures. A filter that changes the frequency response and is not
+ * What the app does with the speaker's own EQ filters while it measures. A filter that changes the frequency response and is not
  * one of the app's two is "other EQ": with [OFF] it is switched off (enabled=false, nothing deleted, nothing moved) for the session's
  * measurements; with [KEEP] it is left running and the measurement contains it.
  */

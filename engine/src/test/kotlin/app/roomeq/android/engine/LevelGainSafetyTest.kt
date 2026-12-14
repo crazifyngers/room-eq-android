@@ -7,7 +7,7 @@ import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import java.util.Random
 
-/** v0.4: the level-match gain is never left on; the re-match trigger and its status. */
+/** The level-match gain is never left on; the re-match trigger and its status. */
 class LevelGainSafetyTest {
     private val fix = LevelMatchFixture()
     private val kv = InMemoryKeyValue()

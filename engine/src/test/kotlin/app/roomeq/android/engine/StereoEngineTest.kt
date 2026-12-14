@@ -32,7 +32,7 @@ import org.junit.jupiter.api.TestInstance
 import org.junit.jupiter.api.TestMethodOrder
 
 /**
- * v0.3.1 stereo Individual end to end on the host: real MaClient over TLS against the fake server (which checks saves like Music Assistant),
+ * Stereo Individual end to end on the host: real MaClient over TLS against the fake server (which checks saves like Music Assistant),
  * the engine, core analysis and the fitter, and a simulated left/right pair whose two sides have different rooms. Steps run in order.
  */
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)

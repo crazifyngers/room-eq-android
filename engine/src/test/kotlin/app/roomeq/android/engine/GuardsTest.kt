@@ -31,7 +31,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
- * Measurement guards (v0.2.1, v0.2.2), end to end against the fake Music Assistant server and the simulated room: what the preflight
+ * Measurement guards, end to end against the fake Music Assistant server and the simulated room: what the preflight
  * refuses, how the engine makes sure the test sound is what plays (an announcement is caught by the queue not taking the command: the
  * flag itself is not on the API), what it does when the speaker changes under a capture or away from the volume the user confirmed,
  * and when the stream check runs, polls, stops, asks the user or only marks the result unverified.

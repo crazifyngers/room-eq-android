@@ -32,7 +32,7 @@ import kotlin.math.max
 import kotlin.math.min
 
 /*
- * v0.2.9 Results screen: four tabs (Response / Quality / Distortion / Compression), spot chips (not on Compression: the check is one
+ * Results screen: four tabs (Response / Quality / Distortion / Compression), spot chips (not on Compression: the check is one
  * result for the whole session), ONE chart at a time and a short findings list. Plain view builder: no Activity logic, no Music
  * Assistant. Build a [ResultsState] and [ResultsActions], call [ResultsScreen.bind]; taps on tabs and chips redraw by themselves.
  */
@@ -56,18 +56,18 @@ class ResultsState(
     val compressionChoice: String?,
     val notes: List<Pair<Tone, String>>,
     val excluded: Set<Int> = emptySet(),
-    /** v0.3.1, Individual: the side chips Left | Right | Both and the one selected (0, 1, 2). */
+    /** Individual: the side chips Left | Right | Both and the one selected (0, 1, 2). */
     val sideChips: Boolean = false,
     val sideSel: Int = 0,
-    /** v0.3.1: facts shown at the top of Response and Quality (tone, title, line): the level difference, the Combined note. */
+    /** Facts shown at the top of Response and Quality (tone, title, line): the level difference, the Combined note. */
     val topNotes: List<Triple<Tone, String, String>> = emptyList(),
-    /** v0.3.1, Both: the left and right averaged responses, overlaid on the Response chart. */
+    /** Both: the left and right averaged responses, overlaid on the Response chart. */
     val both: List<CurveView.Series> = emptyList(),
-    /** v0.3.1, Individual: the level axis that holds both sides' responses (every spot, noise floor and combined line of each), so Left, Right and Both are drawn on one scale. Null: each chart fits its own data. */
+    /** Individual: the level axis that holds both sides' responses (every spot, noise floor and combined line of each), so Left, Right and Both are drawn on one scale. Null: each chart fits its own data. */
     val sideRange: ChartRange.Range? = null,
-    /** v0.3.1, Individual: "Left" / "Right", named in the chart captions. */
+    /** Individual: "Left" / "Right", named in the chart captions. */
     val sideName: String? = null,
-    /** v0.3.7: how to turn dBFS into dB SPL (an estimate from the mic file's Sens Factor, or a meter calibration); null: dBFS only. */
+    /** How to turn dBFS into dB SPL (an estimate from the mic file's Sens Factor, or a meter calibration); null: dBFS only. */
     val spl: SplScale? = null,
     /**
      * Individual stereo: each side's own state (name, Left then Right), so "Needs attention" covers both sides whichever chip is selected and names the side of each item.
@@ -295,7 +295,7 @@ class ResultsScreen(private val a: Activity, private val ui: Ui) {
         g.emptyText = "Measure a spot to see its response."
         val series = ArrayList<CurveView.Series>()
         val whole = ix.size == s.positions.size
-        var anyNoiseFloor = false   // v0.3.5.5: the noise floor (a second smoothing of the response) is computed once per spot, not again for the key
+        var anyNoiseFloor = false   // the noise floor (a second smoothing of the response) is computed once per spot, not again for the key
         for (i in ix) {
             val p = s.positions[i]; val col = pal.spot(i)
             val out = i in s.excluded
@@ -308,7 +308,7 @@ class ResultsScreen(private val a: Activity, private val ui: Ui) {
         g.extraKeys = if (anyNoiseFloor) listOf(CurveView.Key("Noise floor", pal.text2, dashed = true)) else emptyList()
         judged(ix)?.let { (lo, hi) -> g.fitRange = lo to hi; g.rangeLabels = "Speaker's usable range" to "Below the low-end roll-off (not judged)" }
         // low SNR: the combined response's skipped points, or the spot's own
-        // v0.3.3: low signal below the high-pass or the low-end roll-off is out of range by design: it keeps the normal out-of-range hatch, not the noise one
+        // low signal below the high-pass or the low-end roll-off is out of range by design: it keeps the normal out-of-range hatch, not the noise one
         val hp = s.settings?.highPass
         val edge = if (whole && s.positions.size > 1 && s.combined != null)
             maxOf(hp?.frequencyHz ?: 0.0, s.settings?.let { st0 -> SessionMath.judgedRange(s.positions, s.combined, st0)?.first?.lfMinus6Hz?.takeIf { it.isFinite() } } ?: 0.0)
@@ -590,7 +590,7 @@ class ResultsScreen(private val a: Activity, private val ui: Ui) {
         val f = first.freqHz
         val ds = ix.map { st!!.positions[it].distortion!! }.filter { it.freqHz.size == f.size }
         fun env(ks: List<Int>): DoubleArray {
-            // v0.3.5.5: the per-harmonic arrays are taken once, not once per frequency point
+            // the per-harmonic arrays are taken once, not once per frequency point
             val rel = ArrayList<DoubleArray>()
             for (d in ds) for (k in ks) if (k <= d.maxHarmonic) rel += d.judgedRelativeDb(k)
             return DoubleArray(f.size) { i ->

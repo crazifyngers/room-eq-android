@@ -5,7 +5,7 @@ import kotlin.math.pow
 import kotlin.math.sqrt
 
 /**
- * The frequency range a speaker really covers, read from one measured response (v0.2.8). The compression check and the distortion
+ * The frequency range a speaker really covers, read from one measured response. The compression check and the distortion
  * warnings judge only inside it: below the low roll-off the speaker is not playing, so "compression" or
  * "distortion" there says nothing about the volume.
  *
@@ -17,8 +17,8 @@ import kotlin.math.sqrt
  *  - refine: the exact -6 dB crossing from the 1/3-octave data, only within half an octave of that point (the highest f in the window
  *    that is still below reference - 6 dB);
  *  - the judged range starts half an octave above the crossing (the shoulder of the roll-off is not judged either).
- * The top end has NO roll-off rule since v0.3.1 (user request: the scan down from the top marked the treble "rolling off" almost
- * always; in Speaker 2 it cut judging at 5.9 kHz while the response was at or above the mid level from 5 to 20 kHz). [hfHz] is the
+ * The top end has NO roll-off rule (a scan down from the top would mark the treble "rolling off" almost
+ * always; in Speaker 2 it would cut judging at 5.9 kHz while the response was at or above the mid level from 5 to 20 kHz). [hfHz] is the
  * top of the data, so nothing is cut there; what limits judging at the top is only the low-SNR exclusion (per point) and the mic
  * calibration's range (the fit range), both applied by the checks themselves. [hfMinus6Hz] is NaN (not measured).
  *
@@ -30,9 +30,9 @@ class UsableRange(
     val lfMinus6Hz: Double,
     /** Where judging starts: half an octave above [lfMinus6Hz] (a millionth more, so a grid point exactly half an octave up is not judged). */
     val lfHz: Double,
-    /** v0.3.1: always NaN: there is no top-end roll-off rule any more (see the class doc). */
+    /** Always NaN: there is no top-end roll-off rule any more (see the class doc). */
     val hfMinus6Hz: Double,
-    /** v0.3.1: the top of the data (no top-end limit; the SNR rule and the calibration range limit judging there). */
+    /** The top of the data (no top-end limit; the SNR rule and the calibration range limit judging there). */
     val hfHz: Double,
     /** Reference level (dB) the -6 dB points are measured from. */
     val refDb: Double,
@@ -93,7 +93,7 @@ class UsableRange(
                 else { lf6 = freqHz[below.max()]; lfStart = lf6 * HALF_OCTAVE * TIE }
             }
             // a limit that was not found (the response never gets within 6 dB of the reference in the search area) is not a limit;
-            // v0.3.1: no top-end limit at all (the top of the data; the -6 dB point there is not measured)
+            // no top-end limit at all (the top of the data; the -6 dB point there is not measured)
             return UsableRange(
                 if (lf6.isFinite()) lf6 else freqHz[0], if (lfStart.isFinite()) lfStart else freqHz[0],
                 Double.NaN, freqHz[n - 1], ref,

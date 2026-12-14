@@ -40,7 +40,7 @@ import kotlin.math.pow
 import kotlin.math.sqrt
 
 /**
- * v0.3.1 part 4: export names, a saved session's export keeps the measurement, deleting sessions, and a dropped Music Assistant socket
+ * Export names, a saved session's export keeps the measurement, deleting sessions, and a dropped Music Assistant socket
  * during a step or an apply (dropped with the fake server's TCP reset, the way Android's "Software caused connection abort" arrives).
  * Neutral fixtures only: a made-up room, "Speaker 1", no real names or addresses.
  */
@@ -169,7 +169,7 @@ class ExportAndSessionsTest {
         val shown = measurementLog.map { it.replace("192.0.2.10", "<phone>") }   // the export never carries the address
         assertEquals(shown, ev.take(measurementLog.size)); assertTrue(ev.contains(REOPENED_MARKER))
         assertEquals(liveExport["events"]!!.jsonArray.map { it.jsonPrimitive.content }, shown)
-        // the 0.3.1 fields survive the round trip: rates, channel mode, timings, capture gaps, analysis time
+        // the fields survive the round trip: rates, channel mode, timings, capture gaps, analysis time
         assertEquals("48000", savedExport["sample_rate"]!!.jsonObject["play_hz"]?.jsonPrimitive?.content ?: savedExport["sample_rate"]!!.jsonObject.entries.firstOrNull { it.key.contains("play") }?.value?.jsonPrimitive?.content)
         val p0 = savedExport["positions"]!!.jsonArray[0].jsonObject
         assertEquals(listOf(0, 1), p0["timing"]!!.jsonArray.map { it.jsonObject["capture_gaps"]!!.jsonPrimitive.content.toInt() })

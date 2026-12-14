@@ -11,7 +11,7 @@ import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicReference
 
 /**
- * v0.4: the engine's key-value port on SharedPreferences. Writes are synchronous ([SharedPreferences.Editor.commit]): the "comparison
+ * The engine's key-value port on SharedPreferences. Writes are synchronous ([SharedPreferences.Editor.commit]): the "comparison
  * running" marker must be on disk before the first switch, and a stored level match must not be lost by a kill right after the save.
  */
 class PrefsKeyValue(private val p: SharedPreferences) : KeyValuePort {

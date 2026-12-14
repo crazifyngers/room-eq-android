@@ -67,7 +67,7 @@ object Deconvolve {
     /** The whole deconvolved recording with the direct sound located: the fundamental IR and the harmonic IRs are cut from it. */
     class Deconvolved(
         val conv: DoubleArray, val zero: Int, val direct: Int, val sampleRate: Int,
-        /** v0.3.1: the indices of [conv] that hold the convolution (a wrapped FFT leaves a head and a tail it did not compute). */
+        /** The indices of [conv] that hold the convolution (a wrapped FFT leaves a head and a tail it did not compute). */
         val validFrom: Int = 0, val validTo: Int = conv.size,
     ) {
         /** The fundamental IR: [WindowSettings.leftSec] (at most half the 2nd-harmonic lag) before the direct sound, [WindowSettings.rightSec] after. */
@@ -105,7 +105,7 @@ object Deconvolve {
     }
 
     /**
-     * v0.3.1: [deconvolveWithHarmonics] through [Fft.convolveTwoWrapped] (half the FFT size for a sweep-length recording). The direct
+     * [deconvolveWithHarmonics] through [Fft.convolveTwoWrapped] (half the FFT size for a sweep-length recording). The direct
      * sound is searched in the computed part only; it throws [OutsideWrappedRange] when time zero is not in it, and the IRs cut later
      * throw it when they reach outside it ([analyse] falls back to the full FFT).
      */
@@ -170,7 +170,7 @@ object Deconvolve {
 
     /**
      * [magnitudeDb] computed with recurrences instead of a cos, sin and exp per sample (rotating phasor, Gaussian by its ratio
-     * recurrence, both reset exactly every [RESYNC] samples): the same sum to ~1e-9 dB, several times faster. v0.2.5 uses it for the
+     * recurrence, both reset exactly every [RESYNC] samples): the same sum to ~1e-9 dB, several times faster. It is used for the
      * noise floors (several windows per sweep) and the harmonics; the fundamental keeps [magnitudeDb], so responses are unchanged.
      */
     fun magnitudeDbFast(ir: ImpulseResponse, grid: DoubleArray, window: WindowSettings = WindowSettings()): DoubleArray {
@@ -243,7 +243,7 @@ object Deconvolve {
         powerMeanDb(noiseWindowOffsets(preRollSamples, sweep.sampleRate).map { magnitudeDbFast(n.shifted(it).fundamental(sweep, window), grid, window) })
 
     /**
-     * v0.2.5: the noise floor is the power mean of the same windowed analysis at [NOISE_WINDOW_STEP_SEC] steps across the pre-roll
+     * The noise floor is the power mean of the same windowed analysis at [NOISE_WINDOW_STEP_SEC] steps across the pre-roll
      * (a 3 s pre-roll gives 6 windows, 1 s gives 2). One window alone has a few dB of random spread per 1/6 octave at any pre-roll
      * length (the frequency-dependent window is only a few ms long in the treble); averaging windows over a longer pre-roll is what
      * makes the 3 s floor steadier. Offsets in samples from the first window.
@@ -279,7 +279,7 @@ object Deconvolve {
     }
 
     /**
-     * v0.3.1: [noiseDeconvolvedWithHarmonics] with the tile cut after the last sample any window reads (the last noise window's right
+     * [noiseDeconvolvedWithHarmonics] with the tile cut after the last sample any window reads (the last noise window's right
      * edge; a linear convolution up to an index never depends on input after it, so the cut changes nothing that is read) and through
      * [Fft.convolveTwoWrapped]: 2^19 instead of 2^20 at 48 kHz.
      */
@@ -318,7 +318,7 @@ object Deconvolve {
     /** [measure] plus, when [distortion] is set, the harmonic distortion of the same sweep ([Distortion.analyse]). */
     class SweepAnalysis(
         val result: SweepResult, val distortion: DistortionResult?,
-        /** v0.2.7: the pre-roll's noise floor on the grid, 1/6-octave smoothed, mic calibration NOT applied (what the SNR was computed from); null without a pre-roll. */
+        /** The pre-roll's noise floor on the grid, 1/6-octave smoothed, mic calibration NOT applied (what the SNR was computed from); null without a pre-roll. */
         val noiseSmoothedDb: DoubleArray? = null,
     )
 
@@ -329,8 +329,8 @@ object Deconvolve {
         window: WindowSettings = WindowSettings(), mode: DirectMode = DirectMode.PEAK,
         distortion: Boolean = true,
     ): SweepAnalysis {
-        // v0.3.1: half-size FFTs with wrap-around (see Fft.convolveTwoWrapped); if any window would read a part they did not compute,
-        // the whole analysis is done again with the full-size FFTs of v0.3.0 (same result as before)
+        // half-size FFTs with wrap-around (see Fft.convolveTwoWrapped); if any window would read a part they did not compute,
+        // the whole analysis is done again with the full-size FFTs (same result)
         if (distortion) try { return analyse(recording, sweep, preRoll, cal, grid, window, mode, wrapped = true) } catch (_: OutsideWrappedRange) {}
         return analyse(recording, sweep, preRoll, cal, grid, window, mode, distortion, wrapped = false)
     }
@@ -342,7 +342,7 @@ object Deconvolve {
         val (dec, decH) = if (distortion) (if (wrapped) deconvolveWithHarmonicsWrapped(recording, sweep, mode) else deconvolveWithHarmonics(recording, sweep, mode))
             else deconvolve(recording, sweep, mode) to null
         val ir = dec.fundamental(sweep, window)
-        // v0.2.7: the recurrence version (matches the exact one to ~1e-6 dB, ~10x faster); see DeconvolveSpeedTest
+        // the recurrence version (matches the exact one to ~1e-6 dB, ~10x faster); see DeconvolveSpeedTest
         val mag = magnitudeDbFast(ir, grid, window)
         var snr: DoubleArray? = null; var nSmooth: DoubleArray? = null
         val noisePair = preRoll?.let {

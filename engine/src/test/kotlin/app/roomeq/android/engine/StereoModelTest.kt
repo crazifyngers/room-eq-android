@@ -35,7 +35,7 @@ import kotlin.math.pow
 import kotlin.math.sqrt
 
 /**
- * v0.3.1 stereo model and the fit / apply fixes, without measuring: side check, level difference and trim, the per-side EQ in Music Assistant's
+ * The stereo model and the fit / apply fixes, without measuring: side check, level difference and trim, the per-side EQ in Music Assistant's
  * filter, 20 bands per side, the applied state, old files, curve names, the chosen choice written by Apply and in the export, the high-pass note.
  */
 class StereoModelTest {

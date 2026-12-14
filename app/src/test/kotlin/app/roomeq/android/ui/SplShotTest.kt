@@ -25,7 +25,7 @@ import org.robolectric.annotation.GraphicsMode
 import java.io.File
 
 /**
- * v0.3.7: dB SPL on the Results screen and the calibration screen, light and dark, at 412 x 915 dp. The screens go to the folder
+ * dB SPL on the Results screen and the calibration screen, light and dark, at 412 x 915 dp. The screens go to the folder
  * in the system property spl.shots (default: the dev screens folder). The text checks assert what the views were given.
  */
 @RunWith(RobolectricTestRunner::class)

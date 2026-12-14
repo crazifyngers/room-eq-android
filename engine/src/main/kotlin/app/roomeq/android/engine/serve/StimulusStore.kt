@@ -10,14 +10,14 @@ import app.roomeq.android.engine.StimulusSpec
 import java.io.File
 
 /**
- * The played test sounds, made on the device and kept in private storage with their sha256 (v0.3.0), once per app version and,
- * since v0.3.1, per sample rate: `<dir>/v<app>-s<spec>/r<rate>/` with its own manifest. Every file is built from the same generator
+ * The played test sounds, made on the device and kept in private storage with their sha256, once per app version and
+ * per sample rate: `<dir>/v<app>-s<spec>/r<rate>/` with its own manifest. Every file is built from the same generator
  * code the analysis uses ([StimulusSpec]); [ensure] re-checks size and hash of every file each time a session starts and rebuilds what
  * is missing or does not match, so every sweep plays exactly the same bytes. The pink period the analysis uses is read back out of the
  * played pink file, and the sweep the analysis uses is checked sample by sample against the played sweep (at most one 24-bit step
  * apart: the file is the 24-bit rounding of it).
  *
- * v0.3.1: left and right copies ([StimulusLayout.LEFT]/[StimulusLayout.RIGHT]: the mono file's samples on one side, exact zeros on the
+ * Left and right copies ([StimulusLayout.LEFT]/[StimulusLayout.RIGHT]: the mono file's samples on one side, exact zeros on the
  * other) of the sweep, the -6 dB sweep and the pink file are made when a session asks for them, from the mono files' bytes.
  */
 class StimulusStore(
@@ -101,8 +101,8 @@ class StimulusStore(
         }
         val made = linkedMapOf(mono to StimulusStore.Files(sweep, m6, pink))
         for (l in listOf(StimulusLayout.LEFT, StimulusLayout.RIGHT)) {
-            // a side asked for now: checked like the mono files. a side made earlier but not asked for stays on disk only (v0.3.5
-            // loaded both sides into memory for every session once they had been made: 52 MB more at 48 kHz, 103 MB at 96 kHz)
+            // a side asked for now: checked like the mono files. a side made earlier but not asked for stays on disk only
+            // (loading both sides into memory for every session takes 52 MB more at 48 kHz, 103 MB at 96 kHz)
             if (l !in layouts) continue
             val src = made.getValue(mono)
             var s = load(StimulusSpec.sweepFile(rate, l), expected("", 2, sweepFrames))
@@ -142,7 +142,7 @@ class StimulusStore(
     }
 
     /**
-     * v0.4: the level-match noise for [spec], generated on the phone and kept next to the other test sounds of its rate with its SHA-256 in
+     * The level-match noise for [spec], generated on the phone and kept next to the other test sounds of its rate with its SHA-256 in
      * the same `manifest.txt`. A stored file is used only when its hash matches the manifest line; otherwise it is made again.
      */
     @Synchronized fun ensureLevelNoise(spec: app.roomeq.android.engine.LevelNoiseSpec): Entry {

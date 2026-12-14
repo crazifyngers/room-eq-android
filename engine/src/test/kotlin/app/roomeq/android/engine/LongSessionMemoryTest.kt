@@ -16,8 +16,8 @@ import org.junit.jupiter.api.TestInstance
 
 /**
  * a long simulated session (3 spots x 3 sweeps, the compression check's 1b and 1c on the first) with an analysis slower than
- * the captures, as on the phone. v0.3.5 queued every recording of a spot behind the analysis (5 at once in the first spot, 6.6 MB each
- * at 48 kHz) and kept the FFT caches for the life of the app; the phone's 256 MB heap ran out. Here: at most
+ * the captures, as on the phone. queuing every recording of a spot behind the analysis (5 at once in the first spot, 6.6 MB each
+ * at 48 kHz) and keeping the FFT caches for the life of the app would run the phone's 256 MB heap out. Here: at most
  * [MeasurementEngine.MAX_WAITING_CAPTURES] recordings wait, nothing is left in the FFT caches after a spot, and the live heap does not
  * grow from spot to spot.
  */

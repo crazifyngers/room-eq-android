@@ -46,25 +46,25 @@ data class SessionSettings(
     val levelOffsetDb: Double = 0.0,
     /** Smoothing width multiplier for the fit (1.0 = the standard variable smoothing, 2.0 smoother, 0.5 finer). */
     val smoothingScale: Double = 1.0,
-    /** v0.2.4 fit search (REW shelf rule, fewest filters): shelves allowed at each end, shelf gain range, narrow bass filters, RMS tolerance. */
+    /** Fit search (REW shelf rule, fewest filters): shelves allowed at each end, shelf gain range, narrow bass filters, RMS tolerance. */
     val allowLowShelf: Boolean = true,
     val allowHighShelf: Boolean = true,
     val shelfMaxCutDb: Double = DEFAULT_MAX_CUT_DB,
     val shelfMaxBoostDb: Double = DEFAULT_MAX_BOOST_DB,
     val narrowBass: Boolean = true,
     val rmsToleranceDb: Double = DEFAULT_RMS_TOLERANCE_DB,
-    /** v0.2.7: how far above the most accurate fit's highest leftover peak the fewest-filters fit may leave one (first choice, dB). */
+    /** How far above the most accurate fit's highest leftover peak the fewest-filters fit may leave one (first choice, dB). */
     val peakAllowDb: Double = DEFAULT_PEAK_ALLOW_DB,
     /** ... and the second choice; null = the flatness goal (follows it until edited). */
     val peakAllowGoalDb: Double? = null,
-    /** v0.2.5 distortion warning limits, % of the fundamental (defaults H2 3, H3 1, H4/H5 0.5; see core Distortion). */
+    /** Distortion warning limits, % of the fundamental (defaults H2 3, H3 1, H4/H5 0.5; see core Distortion). */
     val distH2Pct: Double = 3.0,
     val distH3Pct: Double = 1.0,
     val distH45Pct: Double = 0.5,
-    /** v0.2.7: optional time limit for the fit search, seconds; null (the default) = wait until the search finishes. */
+    /** Optional time limit for the fit search, seconds; null (the default) = wait until the search finishes. */
     val fitTimeLimitSec: Int? = null,
     /**
-     * v0.2.8: the speaker's protective high-pass (Music Assistant's own high_low_pass filter), ON from the first sweep: every spot of the
+     * The speaker's protective high-pass (Music Assistant's own high_low_pass filter), ON from the first sweep: every spot of the
      * session is measured with it, so the measurement contains its roll-off. null = none. The fit compares the measurement with the target
      * times this filter's response and never places a band below it; see [SessionMath].
      */
@@ -75,14 +75,14 @@ data class SessionSettings(
      * The default is [LegacyRate.HZ], for sessions that stored none; the app sets the session's own rate before measuring.
      */
     val eqRateHz: Double = LegacyRate.HZ,
-    /** v0.2.8: what is done with the speaker's other EQ (filters in its DSP list that are not this app's): switched off (new sessions) or kept. Fixed once the first spot is kept. */
+    /** What is done with the speaker's other EQ (filters in its DSP list that are not this app's): switched off (new sessions) or kept. Fixed once the first spot is kept. */
     val otherEq: OtherEqMode = OtherEqMode.OFF,
-    /** v0.2.8: take over a single high-pass of the user's as the app's high-pass when the values are the same (default), instead of adding a second one. */
+    /** Take over a single high-pass of the user's as the app's high-pass when the values are the same (default), instead of adding a second one. */
     val adoptUserHighPass: Boolean = true,
-    /** v0.2.9: largest boost of one filter (dB, default 3, any positive value). The combined EQ still never goes above 0 dB and the boost ringing limit still holds. */
+    /** Largest boost of one filter (dB, default 3, any positive value). The combined EQ still never goes above 0 dB and the boost ringing limit still holds. */
     val maxBoostDb: Double = DEFAULT_MAX_BOOST_DB,
     /**
-     * v0.3.1, Individual sessions: lower the louder side by the measured level difference (a per-side preamp, never a boost). Used only when
+     * Individual sessions: lower the louder side by the measured level difference (a per-side preamp, never a boost). Used only when
      * [SideLevelDifference.supported]; default off. [maxFilters] is per side in Individual sessions (up to 20 FL + 20 FR).
      */
     val matchSideLevels: Boolean = false,
@@ -142,41 +142,41 @@ data class PositionResult(
     val noiseRmsDbfs: Double,
     val signalRmsDbfs: Double,
     val latencyMs: Long?,
-    /** v0.2.5: harmonic distortion of the spot (power mean of the used sweeps); null for moving mic and older sessions. */
+    /** Harmonic distortion of the spot (power mean of the used sweeps); null for moving mic and older sessions. */
     val distortion: DistortionResult? = null,
-    /** v0.2.5: per sweep, the whole silent stretch before the sound (recorded, not used for the SNR). */
+    /** Per sweep, the whole silent stretch before the sound (recorded, not used for the SNR). */
     val silences: List<SilentStretch> = emptyList(),
-    /** v0.2.5: the -6 dB sweep of the compression check (first spot only; not in the averages) and its result. */
+    /** The -6 dB sweep of the compression check (first spot only; not in the averages) and its result. */
     val quietSweep: FrequencyResponse? = null,
     val compression: CompressionResult? = null,
-    /** Seconds of room noise recorded before each test sound and used for the SNR (3 s from v0.2.5; null = 1 s, older). */
+    /** Seconds of room noise recorded before each test sound and used for the SNR (3 s; null = 1 s, older). */
     val preRollSec: Double? = null,
-    /** v0.2.7: sweep 1b of the compression check (full level again, mic not moved; first spot of a raw session only; not in the averages). */
+    /** Sweep 1b of the compression check (full level again, mic not moved; first spot of a raw session only; not in the averages). */
     val repeatSweep: FrequencyResponse? = null,
-    /** v0.2.7: how long each sweep's analysis took (ms), by sweep label ("1", "1b", "1c", "2" ...; a redone one is "2 (redo)"). */
+    /** How long each sweep's analysis took (ms), by sweep label ("1", "1b", "1c", "2" ...; a redone one is "2 (redo)"). */
     val analysisMs: Map<String, Long> = emptyMap(),
-    /** v0.2.7: per sweep (1, 1b, 1c, 2 ...), how it was placed in its capture: timing reference and clock offset, or sound level. */
+    /** Per sweep (1, 1b, 1c, 2 ...), how it was placed in its capture: timing reference and clock offset, or sound level. */
     val timing: List<SweepTiming> = emptyList(),
-    /** v0.2.8: the high-pass the speaker had on while this position was measured (null: none). Every position of a session has the same one. */
+    /** The high-pass the speaker had on while this position was measured (null: none). Every position of a session has the same one. */
     val highPass: HighPass? = null,
-    /** v0.2.8: what was done with the speaker's other EQ for this position and the chain that ran during its sweeps; null in files saved before 0.2.8. */
+    /** What was done with the speaker's other EQ for this position and the chain that ran during its sweeps; null in files saved before 0.2.8. */
     val otherEq: OtherEqState? = null,
-    /** v0.3.1: the side this position measured in an Individual (left, then right) session; null for mono and Combined (both sides at once). */
+    /** The side this position measured in an Individual (left, then right) session; null for mono and Combined (both sides at once). */
     val side: Side? = null,
     /**
-     * v0.3.7: the second harmonic of the -6 dB sweep of the compression check (first spot only), so a bass H2 that rises sharply with
+     * The second harmonic of the -6 dB sweep of the compression check (first spot only), so a bass H2 that rises sharply with
      * level can be told from one that does not ([app.roomeq.android.core.analysis.Distortion.H2_RISE_RATIO]); null where there was no such sweep and in older files.
      */
     val quietDistortion: DistortionResult? = null,
 )
 
 /**
- * v0.2.7: how one sweep was placed in its capture.
+ * How one sweep was placed in its capture.
  *  - [method] "reference": the timing reference before the sweep was found ([atMs] after the play command, [scoreDb] above the room
  *    noise); every sweep's analysed stretch then starts at the same point relative to its reference (the same t=0). [ppm] is the
  *    clock offset from the spacing of the two references (null when the second one was not found) and [corrected] says whether the
  *    capture was resampled by it (when |ppm| > [app.roomeq.android.core.analysis.TimingReference.CORRECT_ABOVE_PPM]).
- *  - [method] "level": no timing reference was found; the sweep was placed as before v0.2.7, by the sound level ([atMs] is when the
+ *  - [method] "level": no timing reference was found; the sweep is placed by the sound level ([atMs] is when the
  *    sound was detected), and the clock offset was not measured.
  */
 class SweepTiming(
@@ -188,13 +188,13 @@ class SweepTiming(
     val corrected: Boolean = false,
     /** The second reference's score (dB above the room noise), when found. */
     val endScoreDb: Double? = null,
-    /** v0.3.1: the capture check of this sweep ([CaptureHealth]): gaps seen (0 = none), samples expected and got; null before 0.3.1. */
+    /** The capture check of this sweep ([CaptureHealth]): gaps seen (0 = none), samples expected and got; null before 0.3.1. */
     val captureGaps: Int? = null,
     val samplesExpected: Long? = null,
     val samplesGot: Long? = null,
-    /** v0.3.1: why an earlier capture of this sweep was thrown away and the sweep measured again (null: it was not). */
+    /** Why an earlier capture of this sweep was thrown away and the sweep measured again (null: it was not). */
     val redoReason: String? = null,
-    /** v0.3.5.5: set when the references' cross-correlation spacing was judged unreliable and the first arrivals' spacing was used (what was measured, what was used). */
+    /** Set when the references' cross-correlation spacing was judged unreliable and the first arrivals' spacing was used (what was measured, what was used). */
     val timingNote: String? = null,
 ) {
     fun withCapture(h: CaptureHealth, redo: String?) =
@@ -228,7 +228,7 @@ class LevelCheck(val noiseRmsDbfs: Double, val peakDbfs: Double, val clippedSamp
 /** One row of the search's N vs fit table. */
 class SearchRow(
     val structure: String, val n: Int, val weightedRmsDb: Double, val rmsDb: Double, val maxDb: Double, val minDb: Double, val summedMaxDb: Double,
-    /** v0.2.7: the filters of this row, so any filter count can be picked (empty in older sessions and for N = 0). */
+    /** The filters of this row, so any filter count can be picked (empty in older sessions and for N = 0). */
     val bands: List<Band> = emptyList(),
 )
 
@@ -271,30 +271,30 @@ class FitOutcome(
     val usedPositionCount: Int = 0,
     /** Things to show next to the result (a fit from 1 position). */
     val warnings: List<String> = emptyList(),
-    /** v0.2.4 search: which option this is ("chosen", "best"; "" for refine), its structure, weighted RMS and the other option. */
+    /** Search: which option this is ("chosen", "best"; "" for refine), its structure, weighted RMS and the other option. */
     val option: String = "",
     val structureLabel: String = "",
     val weightedRmsDb: Double = Double.NaN,
     /** N vs fit for the chosen structure (where extra filters stop paying). */
     val searchTable: List<SearchRow> = emptyList(),
-    /** v0.2.7: the other two choices (peaks within the second limit, most accurate), each a full fit; empty for refine and older fits. */
+    /** The other two choices (peaks within the second limit, most accurate), each a full fit; empty for refine and older fits. */
     val alternatives: List<FitOutcome> = emptyList(),
-    /** v0.2.7: the fit for each filter count of [searchTable] that can be picked by tapping its row (N >= 1, row has its bands). */
+    /** The fit for each filter count of [searchTable] that can be picked by tapping its row (N >= 1, row has its bands). */
     val picks: Map<Int, FitOutcome> = emptyMap(),
     /** The two peak limits this fit was made with (dB), for the names of the choices. */
     val peakAllowDb: Double = SessionSettings.DEFAULT_PEAK_ALLOW_DB,
     val peakAllowGoalDb: Double = SessionSettings.DEFAULT_FLATNESS_DB,
     val rmsToleranceDb: Double = SessionSettings.DEFAULT_RMS_TOLERANCE_DB,
-    /** v0.2.5: points of [freqHz] the fit skipped (combined SNR < 10 dB), greyed on the graphs; null when nothing was excluded. */
+    /** Points of [freqHz] the fit skipped (combined SNR < 10 dB), greyed on the graphs; null when nothing was excluded. */
     val excluded: BooleanArray? = null,
     /** "Excluded from the fit (combined SNR under 10 dB): 15-22 Hz" (inside the fit range), or null. */
     val exclusionNote: String? = null,
-    /** v0.2.7: how long the fit took (ms; 0 for a fit read from an older file) and, when it was ended early, the sentence for the fit screen. */
+    /** How long the fit took (ms; 0 for a fit read from an older file) and, when it was ended early, the sentence for the fit screen. */
     val durationMs: Long = 0,
     val stoppedEarly: String? = null,
-    /** v0.2.8: the high-pass that was in the measurement and in the target of this fit (null: none). */
+    /** The high-pass that was in the measurement and in the target of this fit (null: none). */
     val highPass: HighPass? = null,
-    /** v0.2.9: the largest boost of one filter this fit was allowed (dB), for the fit summary. */
+    /** The largest boost of one filter this fit was allowed (dB), for the fit summary. */
     val maxBoostDb: Double = SessionSettings.DEFAULT_MAX_BOOST_DB,
 ) {
     /** Excluded spans as (from Hz, to Hz), for shading. */
@@ -336,7 +336,7 @@ class FitOutcome(
 
 
 /**
- * v0.3.1: the sample rates a session was measured with (Setup "Measured with" fact, session file, export).
+ * The sample rates a session was measured with (Setup "Measured with" fact, session file, export).
  * [playHz]: the rate the test sounds were made at; [captureHz]: the mic's rate (0 when not known); [source]: how [playHz] was chosen
  * ("music_assistant" = settled by what MA reports, "confirmed" = MA's report was ambiguous and the user confirmed or chose it,
  * "default" = not confirmed); [reason]: the plain-words reason; [maReport]: MA's report as one line; [maOutputHz]: the rate MA said it

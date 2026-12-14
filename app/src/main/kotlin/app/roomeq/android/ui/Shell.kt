@@ -20,7 +20,7 @@ import android.widget.ScrollView
 import android.widget.TextView
 
 /*
- * v0.2.9 layout kit: the pieces of the four-screen session (Setup / Measure / Results / Curves) from the layout mockup
+ * Layout kit: the pieces of the four-screen session (Setup / Measure / Results / Curves) from the layout mockup
  * Every piece takes the app's [Pal], so light and dark come for free.
  *
  *   Shell     header (speaker, pill, one-line conditions) + the scrolling content + a pinned footer (primary buttons) + the bottom bar
@@ -42,13 +42,13 @@ class Shell(private val a: Activity, val ui: Ui) {
         background = rounded(pal.selBg, a.dpF(10)); setPadding(a.dp(8), a.dp(2), a.dp(8), a.dp(2)); visibility = View.GONE
     }
     private val sub = TextView(a).apply { textSize = 12f; setTextColor(pal.text2); maxLines = 2; ellipsize = TextUtils.TruncateAt.END; visibility = View.GONE }
-    /** v0.3.1: ‹ back to the main screen (hidden until [onBack] is set). */
+    /** ‹ back to the main screen (hidden until [onBack] is set). */
     private val backButton = TextView(a).apply {
         text = "\u2039"; tag = "header-back"; contentDescription = "Back to the main screen"; textSize = 26f; setTextColor(pal.text); gravity = Gravity.CENTER
         minWidth = a.dp(48); minHeight = a.dp(48); isClickable = true; visibility = View.GONE
         foreground = RippleDrawable(ColorStateList.valueOf(pal.ripple), null, ColorDrawable(Color.WHITE))
     }
-    /** v0.3.1: the session's ⋯ menu (hidden until [onMenu] is set). */
+    /** The session's ⋯ menu (hidden until [onMenu] is set). */
     private val menuButton = TextView(a).apply {
         text = "\u22EF"; tag = "header-menu"; contentDescription = "More"; textSize = 22f; setTypeface(typeface, Typeface.BOLD); setTextColor(pal.text2); gravity = Gravity.CENTER
         minWidth = a.dp(48); minHeight = a.dp(48); isClickable = true; visibility = View.GONE
@@ -86,13 +86,13 @@ class Shell(private val a: Activity, val ui: Ui) {
     /** Puts the screen up, clear of the status bar, cut-out, navigation bar and keyboard. */
     fun show() { Insets.pad(root); a.setContentView(root) }
 
-    /** v0.3.1: shows the ‹ back arrow (null hides it). */
+    /** Shows the ‹ back arrow (null hides it). */
     fun onBack(f: (() -> Unit)?) { backButton.visibility = if (f == null) View.GONE else View.VISIBLE; backButton.setOnClickListener { f?.invoke() } }
 
     /** What a screen reader says for the ‹ button: it goes to the main screen, or one step back inside a session (Back to all curves). */
     fun backDescription(text: String) { backButton.contentDescription = text }
 
-    /** v0.3.1: shows the ⋯ menu button (null hides it). */
+    /** Shows the ⋯ menu button (null hides it). */
     fun onMenu(f: (() -> Unit)?) { menuButton.visibility = if (f == null) View.GONE else View.VISIBLE; menuButton.setOnClickListener { f?.invoke() } }
 
     fun header(speaker: String, pillText: String?, line: String?) {
@@ -105,7 +105,7 @@ class Shell(private val a: Activity, val ui: Ui) {
     fun bar(list: List<BarItem>, select: String, onSelect: (String) -> Unit) {
         items = list; selected = select; this.onSelect = onSelect
         bar.removeAllViews(); buttons.clear()
-        // v0.3.1: the main screen has no bar (it only appears inside a session)
+        // The main screen has no bar (it only appears inside a session)
         bar.visibility = if (list.isEmpty()) View.GONE else View.VISIBLE
         (root.getChildAt(root.indexOfChild(bar) - 1))?.visibility = bar.visibility
         list.forEach { item ->
@@ -172,11 +172,11 @@ class RowCard(private val a: Activity, private val pal: Pal) : LinearLayout(a) {
     fun row(
         title: String, sub: String? = null, value: String? = null, pill: String? = null, chevron: Boolean = true, indent: Int = 0,
         valueTone: Tone = Tone.NEUTRAL, titleColor: Int? = null, tag: String? = null,
-        /** v0.3.1: a trailing ⋯ button (48 dp) with its own action, e.g. a session's Delete menu. */
+        /** A trailing ⋯ button (48 dp) with its own action, e.g. a session's Delete menu. */
         more: (() -> Unit)? = null,
-        /** v0.3.1: press and hold (e.g. the same menu as [more]). */
+        /** Press and hold (e.g. the same menu as [more]). */
         onLongClick: (() -> Unit)? = null,
-        /** v0.3.1: false draws the row greyed (nothing to do), with no tap. */
+        /** False draws the row greyed (nothing to do), with no tap. */
         enabled: Boolean = true,
         onClick: (() -> Unit)? = null,
     ): View {
@@ -222,7 +222,7 @@ class RowCard(private val a: Activity, private val pal: Pal) : LinearLayout(a) {
         return r
     }
 
-    /** v0.3.1: a setting with − value + buttons (48 dp each); [minus] / [plus] null = that end is reached (greyed). */
+    /** A setting with − value + buttons (48 dp each); [minus] / [plus] null = that end is reached (greyed). */
     fun stepper(title: String, sub: String?, value: String, tag: String, minus: (() -> Unit)?, plus: (() -> Unit)?): View {
         val r = LinearLayout(a).apply { orientation = HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; minimumHeight = a.dp(56); setPadding(a.dp(14), a.dp(6), a.dp(8), a.dp(6)); this.tag = tag }
         r.addView(LinearLayout(a).apply {
@@ -243,7 +243,7 @@ class RowCard(private val a: Activity, private val pal: Pal) : LinearLayout(a) {
         return custom(r)
     }
 
-    /** v0.3.1: an on/off setting; tapping the row flips it. */
+    /** An on/off setting; tapping the row flips it. */
     fun toggle(title: String, sub: String?, on: Boolean, tag: String, enabled: Boolean = true, onToggle: (Boolean) -> Unit): View {
         val sw = android.widget.Switch(a).apply {
             isChecked = on; isClickable = false; isFocusable = false; this.tag = "$tag-switch"; this.isEnabled = enabled
@@ -377,7 +377,7 @@ class SegButtons(private val a: Activity, private val pal: Pal) : LinearLayout(a
  * [root] is the sheet's whole view (the screenshot tests draw it without a dialog); [show] puts it at the bottom of the window.
  */
 class Sheet(private val a: Activity, private val pal: Pal) {
-    // v0.3.1: a little room on the right so right-aligned values never sit under the scroll bar
+    // A little room on the right so right-aligned values never sit under the scroll bar
     val body = LinearLayout(a).apply { orientation = LinearLayout.VERTICAL; setPadding(0, 0, a.dp(6), 0) }
     private val scroll = ScrollView(a).apply { addView(body); isFillViewport = false }
     private val buttons = LinearLayout(a).apply { orientation = LinearLayout.VERTICAL }

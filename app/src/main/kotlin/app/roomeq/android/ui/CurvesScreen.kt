@@ -35,7 +35,7 @@ import app.roomeq.android.engine.syncTree
 import java.util.Locale
 
 /*
- * v0.2.9 Curves screen ("EQ" in the mockup), v0.3.1 (approved 0.3.1 mockup): the tree of curves and refine passes with their shown names
+ * Curves screen ("EQ" in the mockup): the tree of curves and refine passes with their shown names
  * (auto-suffix, editable), the detail of one node, and their sheets. Nothing starts by itself: an unfitted curve / pass shows its fit settings,
  * editable, and fits only on "Fit this curve"; Refine opens its settings and starts only on "Start refine". Apply is greyed "Applied · 9:14 AM" when
  * the speaker has exactly the selected choice, and its sheet lists exactly what changes. Plain view builders: no Activity logic, no Music Assistant
@@ -64,11 +64,11 @@ data class ApplyFacts(
     val otherEqState: String = "off",
     /** Safety limiter state ("kept"), null = no row. */
     val limiterState: String? = "kept",
-    /** v0.3.6: the other-EQ filters Apply deletes (the ones this app switched off for the sweeps, still off), one description each. */
+    /** The other-EQ filters Apply deletes (the ones this app switched off for the sweeps, still off), one description each. */
     val removes: List<String> = emptyList(),
 )
 
-/** v0.3.1: the refine's settings from its sheet: filters it may add, and which spots are measured again. */
+/** The refine's settings from its sheet: filters it may add, and which spots are measured again. */
 data class RefineChoice(val maxNewFilters: Int, val mainSeatOnly: Boolean)
 
 /**
@@ -108,7 +108,6 @@ class CurvesState(
     val applyFacts: (nodeId: String) -> ApplyFacts = { ApplyFacts() },
     val refineBlock: RefineBlock? = null,
     val live: Boolean = true,
-    /** v0.3.1 */
     val outcomeRight: (nodeId: String) -> FitOutcome? = { null },
     val fitFraction: Double = Double.NaN,
     val applied: (nodeId: String, optionKey: String) -> AppliedView? = { _, _ -> null },
@@ -128,7 +127,7 @@ class CurvesActions(
     val pickCurveFile: () -> Unit = {},
     /** "Fit this curve" / "Fit with these settings": fit [nodeId] with these settings (the only way a fit starts). */
     val fitAgain: (nodeId: String, settings: SessionSettings) -> Unit = { _, _ -> },
-    /** v0.3.1: a fit setting of an unfitted node changed (the activity keeps it with the curve). */
+    /** A fit setting of an unfitted node changed (the activity keeps it with the curve). */
     val settingsChanged: (nodeId: String, settings: SessionSettings) -> Unit = { _, _ -> },
     /** A fit choice picked (key of [SessionMath.TOGGLE_OPTIONS] or a "picked-N" key). */
     val chooseOption: (nodeId: String, optionKey: String) -> Unit = { _, _ -> },
@@ -141,11 +140,11 @@ class CurvesActions(
     val undo: () -> Unit = {},
     val reenableOtherEq: () -> Unit = {},
     val savePreset: (nodeId: String) -> Unit = {},
-    /** v0.3.1: the curve's shown name (blank = the automatic one). */
+    /** The curve's shown name (blank = the automatic one). */
     val renameCurve: (curveId: String, name: String?) -> Unit = { _, _ -> },
-    /** v0.3.1: both confirms answered Delete: delete the curve with its passes. */
+    /** Both confirms answered Delete: delete the curve with its passes. */
     val deleteCurve: (curveId: String) -> Unit = {},
-    /** v0.3.1: confirmed: delete the newest refine pass. */
+    /** Confirmed: delete the newest refine pass. */
     val deletePass: (passId: String) -> Unit = {},
     /** A "Restore" button of the refine condition check ([RestoreAction.kind]). */
     val restoreCondition: (kind: String) -> Unit = {},
@@ -163,9 +162,9 @@ class CurvesScreen(internal val a: Activity, internal val ui: Ui, internal val s
     internal val imported = LinkedHashMap<String, String>()
     /** The sheet last opened by this screen (tests tap inside it). */
     var lastSheet: Sheet? = null; internal set
-    /** v0.3.1: the side shown in the detail of an Individual fit. */
+    /** The side shown in the detail of an Individual fit. */
     var side: Side = Side.L
-    /** v0.3.1: the fit settings being edited for an unfitted node (kept until it is fitted). */
+    /** The fit settings being edited for an unfitted node (kept until it is fitted). */
     internal val drafts = HashMap<String, SessionSettings>()
 
     internal val state get() = st ?: error("CurvesScreen.bind(state, actions) first")
@@ -311,7 +310,7 @@ class CurvesScreen(internal val a: Activity, internal val ui: Ui, internal val s
         shell.footer()
         val s = session
         ui.cap("Measurement")
-        // no spot count on any screen (0.2.9 rule: spots are open-ended)
+        // no spot count on any screen (spots are open-ended)
         ui.rowCard().row("Raw sweeps", "${FitText.timeShort(s.createdAtMs)} · shared by every curve below", chevron = false, tag = "root")
         ui.cap("Curves")
         val card = ui.rowCard()

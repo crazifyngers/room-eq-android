@@ -4,7 +4,7 @@ import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
 
-/** v0.3.5.3: the memory work of the fitter (no per-call objects or arrays) must not change one bit of a result. */
+/** The memory work of the fitter (no per-call objects or arrays) must not change one bit of a result. */
 class FitMemoryEquivalenceTest {
     private fun randomBands(rnd: java.util.Random, n: Int) = List(n) {
         val type = BandType.entries[rnd.nextInt(BandType.entries.size)]

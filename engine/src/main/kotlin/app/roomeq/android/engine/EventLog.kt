@@ -20,7 +20,7 @@ class EventLog(
     private val maxEntries: Int = 5_000,
 ) {
     private val lock = Any()
-    /** 12-hour clock (v0.2.6: the user does not want 24-hour time): "6:58:47 AM". */
+    /** 12-hour clock (the user does not want 24-hour time): "6:58:47 AM". */
     private val fmt = SimpleDateFormat("h:mm:ss a", Locale.US).apply { timeZone = zone }
     private val all = ArrayList<String>()
     private var lastErrorLine: String? = null

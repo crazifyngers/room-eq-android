@@ -40,7 +40,7 @@ import java.util.concurrent.Executor
 import java.util.concurrent.Executors
 
 /**
- * v0.3.7 optional meter calibration ("Calibrate dB SPL"): the phone plays its band-limited pink noise on the chosen speaker at the volume
+ * Optional meter calibration ("Calibrate dB SPL"): the phone plays its band-limited pink noise on the chosen speaker at the volume
  * the user confirmed, records it with the mic, and the user types what an SPL meter read (C- or Z-weighted, slow). The offset (reading minus
  * the dBFS the mic recorded) is stored for that mic and replaces the estimate from the Sens Factor. The noise plays only after the Start
  * button is pressed. Every ending is a dialog that says finished, failed or stopped, with the next step as a button.

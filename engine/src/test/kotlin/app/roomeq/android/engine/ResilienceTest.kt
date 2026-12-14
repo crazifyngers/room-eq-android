@@ -32,7 +32,7 @@ import org.junit.jupiter.api.TestInstance
 import java.util.concurrent.Executor
 
 /**
- * v0.2.1: a Music Assistant socket that died while the app was in the background must not stop a measurement silently.
+ * A Music Assistant socket that died while the app was in the background must not stop a measurement silently.
  * Real MaConnection/MaClient over TLS against the fake MA server, which closes sockets (with and without a close frame),
  * stays silent, or answers with errors; the simulated room stands in for speaker and mic.
  */
@@ -410,7 +410,7 @@ class ResilienceTest {
         assertNull(o["calibration_file"])
     }
 
-    // ------------------------------------------------------------------ review fixes
+    // ------------------------------------------------------------------ failures and stops around a measurement
 
     @Test fun aSwitchOffThatLandedButFailedToVerifyIsPutBackBeforeTheErrorIsShown() {
         dsp.applyCorrection(pid, OurEq(listOf(EqBand(63.0, 4.0, -4.5)), preamp = 0.0))

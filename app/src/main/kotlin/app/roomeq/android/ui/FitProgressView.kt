@@ -6,7 +6,7 @@ import android.widget.LinearLayout
 import android.widget.TextView
 
 /**
- * v0.2.7: shown under the Fit button while a fit runs. One progress line ("Fitting: peaks only, 6 of 10 filters · 0:42") and two
+ * Shown under the Fit button while a fit runs. One progress line ("Fitting: peaks only, 6 of 10 filters · 0:42") and two
  * buttons: Cancel (stop; the measurement is kept) and Use the best fit so far (finish now from the fits already done). Hidden otherwise.
  */
 class FitProgressView(private val ui: Ui, onCancel: () -> Unit, onBest: () -> Unit) {

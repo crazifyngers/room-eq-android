@@ -17,7 +17,7 @@ import org.junit.jupiter.api.TestInstance
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
- * v0.2.7: the step checklist of a spot. Part 1 feeds it the engine's own lines by hand (the exact texts, with the
+ * The step checklist of a spot. Part 1 feeds it the engine's own lines by hand (the exact texts, with the
  * non-breaking spaces) to pin the states, folding, countdowns and redo lines; part 2 runs the real [MeasurementEngine] on the simulated
  * room with the checklist listening to its progress, for a first spot (1, 1b, 1c), a later spot, a Refine spot and a moving-mic capture,
  * and checks after EVERY message that the checklist is never ahead of what the engine reported.
@@ -111,7 +111,7 @@ class StepChecklistTest {
         val c = spot(first = false, n = 2, name = "Spot 2")
         c.ev("Spot 2: sweep 1 of 2")
         assertEquals(StepState.RUNNING, c.row("Sweep 1 of 2").state)
-        // the six sub-steps are listed, all pending (v0.2.7: the timing reference after the sound is detected)
+        // the six sub-steps are listed, all pending (the timing reference after the sound is detected)
         assertEquals(listOf("Listen to the room", "Play the sweep", "Sound detected", "Timing reference found", "Record the sweep", "Stop and clear the queue"), c.lines().filter { it.depth == 1 }.map { it.title })
         c.ev("Mic started (48${NB}kHz); recording 3${NB}s of room noise before the sound")
         val listen = c.sub("Listen to the room")
@@ -349,7 +349,7 @@ class StepChecklistTest {
         assertEquals(StepState.SKIPPED, c.row("Analyze the capture").state)
     }
 
-    // ------------------------------------------------------------------ v0.2.7: the timing reference
+    // ------------------------------------------------------------------ the timing reference
 
     @Test fun `every sweep, 1b and 1c included, has the timing reference step and its result folds into the sweep's line`() {
         val c = spot()

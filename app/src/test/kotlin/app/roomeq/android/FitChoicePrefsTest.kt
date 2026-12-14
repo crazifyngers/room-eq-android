@@ -9,7 +9,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 
-/** v0.2.7: the last fit choice is kept in the app's preferences; the first default is the fewest-filters fit with the first peak limit. */
+/** The last fit choice is kept in the app's preferences; the first default is the fewest-filters fit with the first peak limit. */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
 class FitChoicePrefsTest {

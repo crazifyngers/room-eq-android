@@ -9,7 +9,7 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import java.io.File
 
-/** The wording of what the engine tells the user (v0.2.7): plain language, spots, non-breaking spaces between numbers and units. */
+/** The wording of what the engine tells the user: plain language, spots, non-breaking spaces between numbers and units. */
 class UserTextTest {
     private val nb = "\u00A0"
     private val settings = SessionSettings("p", "Living Room", BuiltInTargets.FLAT)

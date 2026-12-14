@@ -17,7 +17,7 @@ import kotlin.math.abs
 import kotlin.math.pow
 
 /**
- * v0.3.1 speed work: one sweep's whole analysis (timing reference, clock correction, deconvolution, response, SNR, noise floor,
+ * One sweep's whole analysis (timing reference, clock correction, deconvolution, response, SNR, noise floor,
  * harmonics) on a simulated capture, compared with the output of the analysis before the speed changes (main fe7bdb6), written to
  * test resources analysis-golden.txt with ROOMEQ_GOLDEN_WRITE=<dir>. The faster FFT alone is bit-identical (see core FftTest); the
  * 2^19 wrapped deconvolution rounds differently, so this compares every number within [BOUND_DB] and prints the largest difference.

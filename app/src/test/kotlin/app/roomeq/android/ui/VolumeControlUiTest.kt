@@ -22,7 +22,7 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 
 /**
- * The volume editor of the Setup screen (0.2.9: a bottom sheet opened from the Volume row; the controls are the 0.2.8 ones): what is locked
+ * The volume editor of the Setup screen (a bottom sheet opened from the Volume row): what is locked
  * when, and what asks before it writes (nothing here reaches Music Assistant).
  */
 @RunWith(RobolectricTestRunner::class)

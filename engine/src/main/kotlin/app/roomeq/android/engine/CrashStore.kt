@@ -10,7 +10,7 @@ import java.util.TimeZone
  * Keeps the stack trace of the last uncaught exception in app-private storage so the next launch can show it ("The app crashed
  * last time"). No secrets: random server paths and long token-like strings are blanked before anything is written.
  *
- * v0.3.5.2: on an OutOfMemoryError the report also carries [HeapReport.summary] (heap in use and the size of each big holder) and
+ * On an OutOfMemoryError the report also carries [HeapReport.summary] (heap in use and the size of each big holder) and
  * the last [RECENT_LINES] lines of [recentLog] (the open session's log, with its heap line every 10 s), and then [onOutOfMemory]
  * runs (the app writes a heap dump there). A reserve of [RESERVE_BYTES] is let go first so there is room to build the report.
  */

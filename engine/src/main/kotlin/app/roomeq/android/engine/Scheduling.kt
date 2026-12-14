@@ -10,14 +10,14 @@ import java.util.concurrent.atomic.AtomicInteger
  * The mic capture thread has one too. The analysis of the previous sweep, and any other heavy work, has none, so while a test sound
  * is being sent ([sweepBegin] .. [sweepEnd], called by the server around each answer) every registered heavy thread runs at
  * background priority (Java priority 4, which ART maps to nice 10 and the background group), and goes back to normal priority when
- * nothing is being sent. v0.3.5 held the window for the whole capture (pre-roll, start, sound, tail, stop), which left the analysis
- * at background priority most of the time on the phone; recordings then queued up behind it until the heap ran out. The serving threads raise
+ * nothing is being sent. Holding the window for the whole capture (pre-roll, start, sound, tail, stop) would leave the analysis
+ * at background priority most of the time on the phone; recordings would then queue up behind it until the heap ran out. The serving threads raise
  * themselves above normal ([raiseServing]); the app adds the platform's audio priority through [audioHook].
  *
  * Only scheduling changes; no result depends on it.
  */
 object Scheduling {
-    /** Java priority of heavy work while a sweep plays (ART: nice 10, background group; v0.3.0.1 ran the analysis here all the time). */
+    /** Java priority of heavy work while a sweep plays (ART: nice 10, background group). */
     const val BACKGROUND_PRIORITY = Thread.NORM_PRIORITY - 1
     const val NORMAL_PRIORITY = Thread.NORM_PRIORITY
     /** Java priority of a serving thread (ART: nice -8); [audioHook] may raise it further. */

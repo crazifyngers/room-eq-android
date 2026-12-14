@@ -6,7 +6,7 @@ import java.util.Locale
 import java.util.TimeZone
 
 /**
- * v0.3.1: the name and place of a session export. The default is the phone's public Downloads folder, in a Download/RoomEQ folder
+ * The name and place of a session export. The default is the phone's public Downloads folder, in a Download/RoomEQ folder
  * (so it is easy to find and upload); the file is named room-eq-<speaker>-<yyyymmdd>-<hhmm>.json with the speaker's name made file-safe.
  */
 object ExportNaming {

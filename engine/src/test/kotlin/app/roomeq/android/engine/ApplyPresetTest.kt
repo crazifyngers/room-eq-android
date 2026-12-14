@@ -18,7 +18,7 @@ import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 
-/** v0.3.6: Apply saves "<speaker> - req - <curve>" and deletes only the filters the app switched off; Undo brings them back. */
+/** Apply saves "<speaker> - req - <curve>" and deletes only the filters the app switched off; Undo brings them back. */
 class ApplyPresetTest {
     private val pid = "up_test1"
     private lateinit var fake: FakeMaServer

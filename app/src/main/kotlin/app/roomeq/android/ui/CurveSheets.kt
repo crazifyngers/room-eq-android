@@ -121,7 +121,7 @@ internal fun CurvesScreen.fitSettingsSheet(nodeId: String, fitNow: Boolean = tru
 }
 
 /**
- * "Refine this curve", settings first (0.3.1 mockup): max new filters, which spots are measured again, the session's conditions as facts, what
+ * "Refine this curve", settings first: max new filters, which spots are measured again, the session's conditions as facts, what
  * happens on Start (the EQ is put on the speaker first unless it is already there), the condition check's answer (with Restore buttons);
  * primary "Start refine". Nothing is applied or measured before that tap.
  */

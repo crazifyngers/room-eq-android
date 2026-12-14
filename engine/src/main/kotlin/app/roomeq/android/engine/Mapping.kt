@@ -72,7 +72,7 @@ fun enabledChainBands(config: JsonObject): List<Band> {
 
 /** Same bands? Type and on/off exact, frequency, gain and Q as numbers (1e-9 relative): MA returns our values in its own number text. */
 fun bandsEquivalent(a0: List<Band>, b0: List<Band>): Boolean {
-    // v0.2.8: as sorted sets (a chain written by an older build in fitter order still compares equal)
+    // as sorted sets (a chain written by an older build in fitter order still compares equal)
     val a = a0.sortedByFrequency(); val b = b0.sortedByFrequency()
     return a.size == b.size && a.indices.all { i ->
         val x = a[i]; val y = b[i]

@@ -18,7 +18,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
-/** The v0.2.9 Results screen: every tab with all spots and one spot, light and dark, the quality sheet, and the taps. */
+/** The Results screen: every tab with all spots and one spot, light and dark, the quality sheet, and the taps. */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [35])

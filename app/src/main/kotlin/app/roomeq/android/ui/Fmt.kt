@@ -7,7 +7,7 @@ import java.util.TimeZone
 import kotlin.math.abs
 
 /**
- * Number and time formats for everything the screens show (v0.2.6). Pure Kotlin, so it is unit-tested on the host.
+ * Number and time formats for everything the screens show. Pure Kotlin, so it is unit-tested on the host.
  * Numbers always use a '.' decimal point (Locale.US) so a value reads the same on every phone; the unit goes in the column
  * header or after the number ([hzU], [dbU], ...). Times are 12-hour ("6:58:47 AM"): the user does not want 24-hour time.
  */

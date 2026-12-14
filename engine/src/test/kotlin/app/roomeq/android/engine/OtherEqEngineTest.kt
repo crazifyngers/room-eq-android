@@ -26,7 +26,7 @@ import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 
-/** v0.2.8: "Other EQ on this speaker" in the engine, the session file, the export, the stream check and the step checklist. */
+/** "Other EQ on this speaker" in the engine, the session file, the export, the stream check and the step checklist. */
 class OtherEqEngineTest {
     private val pid = PID
     private val stimuli = StimulusSet.of("https://ha.example.invalid/local/room-eq/", StimulusSpec.pinkPeriod(48_000), "c370a5a9cf2c4e57", "f6b6c587f6a4366d")

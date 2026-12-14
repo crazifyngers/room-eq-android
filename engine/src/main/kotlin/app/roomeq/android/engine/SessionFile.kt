@@ -37,7 +37,7 @@ import java.nio.ByteBuffer
 import java.util.Base64
 
 /**
- * The file and the on-phone record of a saved session are the same text: versioned JSON, format "room-eq-session-4" (v0.2.9: the session
+ * The file and the on-phone record of a saved session are the same text: versioned JSON, format "room-eq-session-4" (the session
  * tree: root = the raw spots and the compression check, then curves, each with its fits, events and refine passes). Files of format
  * "room-eq-session-3" (v0.2.5-v0.2.8: one flat list of spots, fits and events) and "room-eq-session-2" (v0.2.3-v0.2.4) still open: v3 is
  * migrated into the tree on load (see [migrate]), v2 has no distortion or compression data ([SavedSession.olderFormatNote] says so).
@@ -99,7 +99,7 @@ object SessionFile {
     fun encode(s: SavedSession): String = noNonFinite(buildJsonObject {
         s.syncTree()
         put("format", FORMAT)
-        // v0.3.7: the distortion judging rule in force when this was saved (the file is judged again with the current rule on opening)
+        // the distortion judging rule in force when this was saved (the file is judged again with the current rule on opening)
         put("distortion_rule", app.roomeq.android.core.analysis.Distortion.RULE_VERSION)
         put("id", s.id); put("created_ms", s.createdAtMs); put("updated_ms", s.updatedAtMs)
         put("app", s.appVersion); s.appVersionCode?.let { put("app_version_code", it) }
@@ -108,7 +108,7 @@ object SessionFile {
         put("phone", s.phone); put("capture", s.captureInfo); put("ma_server", s.maServer)
         if (s.stimuliSha256.isNotEmpty()) put("stimuli_sha256", buildJsonObject { s.stimuliSha256.toSortedMap().forEach { (k, v) -> put(k, v) } })
         s.sampleRate?.let { put("sample_rate", rateJson(it)) }
-        // v0.3.1 (additive): mono | combined | individual, Music Assistant's output_channels and the user's layout answer
+        // mono | combined | individual, Music Assistant's output_channels and the user's layout answer
         put("channel_mode", s.channelMode.key)
         s.outputChannels?.let { put("output_channels", it) }
         s.speakerLayout?.let { put("speaker_layout", it) }
@@ -123,7 +123,7 @@ object SessionFile {
             }
             put("target", s.fits.lastOrNull()?.params?.settings?.target?.name ?: s.settings.target.name)
             put("curves", s.curves.size); s.appliedNodeId?.let { put("applied_node", it) }
-            // v0.3.1: when the node on the speaker was applied (the main screen marks the newest one per speaker "On speaker")
+            // when the node on the speaker was applied (the main screen marks the newest one per speaker "On speaker")
             s.appliedNodeId?.let { n -> s.appliedEventOf(n)?.let { put("applied_at_ms", it.atMs) } }
         })
         put("settings", settings(s.settings))
@@ -134,7 +134,7 @@ object SessionFile {
                 put("freq_hz", packDoubles(c.freqHz)); put("db", packDoubles(c.db))
             })
         }
-        // v0.2.8 (additive): what was done with the speaker's other EQ (session level; each position has its own copy)
+        // what was done with the speaker's other EQ (session level; each position has its own copy)
         s.otherEqState?.let { put("other_eq", otherEqJson(it)) }
         s.dspDuring?.let { put("dsp_during", it) }
         s.ourIndexDuring?.let { put("our_index_during", it) }
@@ -146,24 +146,24 @@ object SessionFile {
         s.spl?.let { put("spl", it.toJson()) }
         s.measureAnyway?.let { put("measure_anyway", it) }
         s.streamLine?.let { put("stream", it) }
-        // v0.2.9: the root (the one raw measurement: its spots and the session's compression check), then the curves
+        // the root (the one raw measurement: its spots and the session's compression check), then the curves
         put("root", buildJsonObject {
             put("positions", buildJsonArray { s.positions.forEach { add(position(it, s.settings.distortionLimits)) } })
             (s.compressionCheck ?: s.positions.firstNotNullOfOrNull { p -> p.compression?.let { c -> CompressionCheck(c, p.quietSweep, p.repeatSweep) } })?.let { put("compression", compressionCheckJson(it)) }
             if (s.rootIsLegacyRefine) put("legacy_refine", true)
-            // v0.3.1 Individual: the compression check of each side
+            // Individual: the compression check of each side
             if (s.compressionBySide.isNotEmpty()) put("compression_sides", buildJsonObject { s.compressionBySide.forEach { (side, k) -> put(side.key, compressionCheckJson(k)) } })
         })
         put("curves", buildJsonArray { s.curves.forEach { c -> add(curveJson(s, c)) } })
         // events that belong to no node (the stale guard, the compression choice, ...)
         put("events", buildJsonArray { s.events.filter { s.nodeOfEvent(it) == null }.forEach { add(eventJson(it)) } })
         put("log", strs(s.log))
-        // v0.4 (additive): level matches and A/B / blind ABX runs; absent when there are none (older files read as none)
+        // level matches and A/B / blind ABX runs; absent when there are none (older files read as none)
         if (s.levelMatches.isNotEmpty() || s.comparisons.isNotEmpty()) put("comparison", ComparisonJson.section(s.levelMatches, s.comparisons))
     }).toString()
 
     /**
-     * v0.2.7: a number that is NaN or infinite is written as null, never as a bare NaN (not valid JSON). The packed arrays
+     * A number that is NaN or infinite is written as null, never as a bare NaN (not valid JSON). The packed arrays
      * ([packDoubles]) are base64 text, so a NaN inside them (a harmonic above the reported range: "no value") is valid JSON
      * and reads back exactly; this covers every plain number field.
      */
@@ -193,17 +193,17 @@ object SessionFile {
         put("peak_allow_db", s.peakAllowDb); s.peakAllowGoalDb?.let { put("peak_allow_goal_db", it) }
         put("dist_h2_pct", s.distH2Pct); put("dist_h3_pct", s.distH3Pct); put("dist_h45_pct", s.distH45Pct)
         s.fitTimeLimitSec?.let { put("fit_time_limit_s", it) }
-        // v0.2.8 (additive): the protective high-pass every spot was measured with; absent = none (older files)
+        // the protective high-pass every spot was measured with; absent = none (older files)
         s.highPass?.let { put("highpass", highPassJson(it, s.eqRateHz)) }
         // the sample rate every EQ calculation of the session runs at; absent (older files) = the rate of the high-pass, else LegacyRate
         put("eq_rate_hz", s.eqRateHz)
-        // v0.2.8 (additive): "off" | "keep"; an older file has none and is read as "keep"
+        // "off" | "keep"; an older file has none and is read as "keep"
         put("other_eq", s.otherEq.key); put("adopt_user_high_pass", s.adoptUserHighPass)
-        // v0.3.1 (additive): the level-match switch of an Individual curve; absent = off
+        // the level-match switch of an Individual curve; absent = off
         if (s.matchSideLevels) put("match_side_levels", true)
     }
 
-    /** v0.3.1: the side check after the first Individual spot (section 3 of the stereo design). */
+    /** The side check after the first Individual spot (section 3 of the stereo design). */
     fun sideCheckJson(c: SideCheck) = buildJsonObject {
         put("result", c.kind.key); c.quietSide?.let { put("quiet_side", it.key) }
         put("level_diff_db", Math.round(c.levelDiffDb * 100) / 100.0); put("max_shape_diff_db", Math.round(c.maxShapeDiffDb * 100) / 100.0)
@@ -221,7 +221,7 @@ object SessionFile {
     private fun gainJson(g: Map<Side, Double>) = buildJsonObject { g.toSortedMap().forEach { (k, v) -> put(k.key, v) } }
     private fun readGain(o: JsonObject?): Map<Side, Double> = o?.entries?.mapNotNull { (k, v) -> Side.of(k)?.let { s -> (v as? JsonPrimitive)?.doubleOrNull?.let { s to it } } }?.toMap() ?: emptyMap()
 
-    /** v0.2.8: {mode, filters_switched_off:[{index,type,hash,description}], filters_kept:[...], chain:[...], gains:[...]}. */
+    /** {mode, filters_switched_off:[{index,type,hash,description}], filters_kept:[...], chain:[...], gains:[...]}. */
     fun otherEqJson(e: OtherEqState) = buildJsonObject {
         put("mode", e.mode.key)
         put("filters_switched_off", filtersJson(e.switchedOff))
@@ -244,7 +244,7 @@ object SessionFile {
         return OtherEqState(mode, readFilters(o["filters_switched_off"]), o.strList("chain"), o.strList("gains"), readFilters(o["filters_kept"]))
     }
 
-    /** v0.2.8: {type, mode, slope_db_oct, freq_hz, rate_hz}: Music Assistant's high_low_pass filter and the sample rate the model used. */
+    /** {type, mode, slope_db_oct, freq_hz, rate_hz}: Music Assistant's high_low_pass filter and the sample rate the model used. */
     fun highPassJson(h: HighPass, rateHz: Double?) = buildJsonObject {
         put("type", "high_low_pass"); put("mode", "high_pass"); put("slope_db_oct", h.slopeDb); put("freq_hz", h.frequencyHz); rateHz?.let { put("rate_hz", it) }
     }
@@ -270,7 +270,7 @@ object SessionFile {
             put("flags", JsonArray(sp.flags.map { f -> strs(f.map { it.name }) })); put("usable", sp.usable); put("warnings", strs(sp.warnings))
         }) }
         put("warnings", strs(p.warnings))
-        // v0.2.8 (additive): the high-pass this position was measured with; absent = none
+        // the high-pass this position was measured with; absent = none
         p.highPass?.let { put("highpass", highPassJson(it, null)) }
         p.otherEq?.let { put("other_eq", otherEqJson(it)) }
         put("peak_dbfs", p.peakDbfs); put("clipped", p.clippedSamples); put("noise_rms_dbfs", p.noiseRmsDbfs); put("signal_rms_dbfs", p.signalRmsDbfs)
@@ -286,9 +286,9 @@ object SessionFile {
         }) }
         if (p.silences.isNotEmpty()) put("silences", buildJsonArray { p.silences.forEach { x -> add(buildJsonObject { put("s", x.seconds); x.noiseFloorDb?.let { put("nf", packDoubles(it)) } }) } })
         if (p.analysisMs.isNotEmpty()) put("analysis_ms", buildJsonObject { p.analysisMs.forEach { (k, v) -> put(k, v) } })
-        // v0.2.7 (additive): how each sweep was placed (timing reference + clock offset, or sound level)
+        // how each sweep was placed (timing reference + clock offset, or sound level)
         if (p.timing.isNotEmpty()) put("timing", timingJson(p.timing))
-        // v0.2.7 (additive, computed from the data above and the distortion limits): where this spot's data is noisy or distorted
+        // computed from the data above and the distortion limits: where this spot's data is noisy or distorted
         put("quality", qualityJson(p, limits))
     }
 
@@ -302,7 +302,7 @@ object SessionFile {
 
     private fun r1(x: Double) = Math.round(x * 10) / 10.0
 
-    /** v0.2.9: the compression check of the session (root level): the result, and its sweeps 1b and 1c. */
+    /** The compression check of the session (root level): the result, and its sweeps 1b and 1c. */
     private fun compressionCheckJson(k: CompressionCheck) = buildJsonObject {
         k.quietSweep?.let { put("quiet_sweep", response(it)) }
         k.repeatSweep?.let { put("repeat_sweep", response(it)) }
@@ -313,11 +313,11 @@ object SessionFile {
             put("f", packDoubles(c.freqHz)); put("diff", packDoubles(c.diffDb)); put("max_db", c.maxAbsDb)
             if (c.atHz.isFinite()) put("at_hz", c.atHz)
             put("compared", c.compared); put("step_db", c.stepDb); put("limit_db", c.limitDb)
-            // v0.2.7 (additive): the decision, the repeat sweep's difference and why a check did not run
+            // the decision, the repeat sweep's difference and why a check did not run
             put("status", c.status.key); c.note?.let { put("note", it) }
             c.repeatDb?.let { put("repeat", packDoubles(it)) }
             if (c.maxRepeatDb.isFinite()) put("max_repeat_db", c.maxRepeatDb)
-            // v0.2.8 (additive): the range that was judged and the worst drop's margin; absent in older files (range rule did not exist)
+            // the range that was judged and the worst drop's margin; absent in older files (range rule did not exist)
             if (c.judgedLoHz.isFinite()) put("judged_lo_hz", c.judgedLoHz)
             if (c.judgedHiHz.isFinite()) put("judged_hi_hz", c.judgedHiHz)
             if (c.lfMinus6Hz.isFinite()) put("lf_minus6_hz", c.lfMinus6Hz)
@@ -355,10 +355,10 @@ object SessionFile {
         if (f.weightedRmsDb.isFinite()) put("weighted_rms", f.weightedRmsDb)
         if (f.table.isNotEmpty()) put("table", table(f.table))
         if (f.alternatives.isNotEmpty()) put("alternatives", buildJsonArray { f.alternatives.forEach { add(fit(it)) } })
-        // v0.2.7 (additive): how long the fit took, and the note when it was ended early
+        // how long the fit took, and the note when it was ended early
         if (f.durationMs > 0) put("duration_ms", f.durationMs)
         f.stoppedEarly?.let { put("stopped_early", it) }
-        // v0.3.1 Individual: this is the left side's fit; the right side's is nested whole, with the per-side gain
+        // Individual: this is the left side's fit; the right side's is nested whole, with the per-side gain
         f.side?.let { put("side", it.key) }
         f.right?.let { put("right", fit(it)) }
         if (f.sideGainDb.isNotEmpty()) put("side_gain_db", gainJson(f.sideGainDb))
@@ -482,7 +482,7 @@ object SessionFile {
         (o["spl"] as? JsonObject)?.let { s.spl = SplRecord.fromJson(it) }
         (o["level_check"] as? JsonObject)?.let { l -> s.levelCheck = LevelCheck(l.dbl("noise_rms_dbfs"), l.dbl("peak_dbfs"), l.int("clipped"), l.int("rate"), l.strList("warnings")) }
         s.measureAnyway = o.str("measure_anyway"); s.streamLine = o.str("stream")
-        // v0.3.1: older files have no channel mode: they open as mono (combined when Music Assistant's setting was recorded as stereo)
+        // older files have no channel mode: they open as mono (combined when Music Assistant's setting was recorded as stereo)
         s.outputChannels = o.str("output_channels")
         s.channelMode = ChannelMode.of(o.str("channel_mode")) ?: ChannelMode.forOldFile(s.outputChannels)
         s.speakerLayout = o.str("speaker_layout")
@@ -497,7 +497,7 @@ object SessionFile {
 
     /** The compression sits on the session (root) in memory too; the first spot carries a copy of it for the per-spot quality warnings. */
     private fun withSessionCompression(s: SavedSession) {
-        // v0.3.1 Individual: each side's first block carries its side's check
+        // Individual: each side's first block carries its side's check
         for ((side, k) in s.compressionBySide) {
             val i = s.positions.indexOfFirst { it.side == side }.takeIf { it >= 0 } ?: continue
             if (s.positions[i].compression == null) s.positions[i] = s.positions[i].copy(compression = k.result, quietSweep = k.quietSweep, repeatSweep = k.repeatSweep)
@@ -507,7 +507,7 @@ object SessionFile {
         if (p.compression == null) s.positions[0] = p.copy(compression = k.result, quietSweep = k.quietSweep, repeatSweep = k.repeatSweep)
     }
 
-    /** v0.2.9 file: root, curves (fits, events, chosen fit, passes), session-level events. */
+    /** Format 4 file: root, curves (fits, events, chosen fit, passes), session-level events. */
     private fun readTree(o: JsonObject, s: SavedSession) {
         val root = o["root"]!!.jsonObject
         root["positions"]!!.jsonArray.forEach { s.positions += readPosition(it.jsonObject) }
@@ -559,7 +559,7 @@ object SessionFile {
         if (s.curves.isEmpty()) s.curves += Curve("curve-1", s.createdAtMs, s.fits.lastOrNull()?.params?.settings ?: s.settings, legacy = s.rootIsLegacyRefine)
     }
 
-    /** v0.2.8: sorted low to high on load, so a session saved by an older build (fitter order) shows in the new order. */
+    /** Sorted low to high on load, so a session saved by an older build (fitter order) shows in that order. */
     private fun readBands(a: JsonArray, rateHz: Double? = null) = a.mapIndexed { i, e ->
         val b = e as? JsonObject ?: throw SessionFileException("Band ${i + 1} is not an object.")
         val typeName = b.str("type") ?: throw SessionFileException("Band ${i + 1} has no \"type\".")
@@ -579,7 +579,7 @@ object SessionFile {
     fun readSettings(o: JsonObject): SessionSettings {
         val name = o.str("target")!!
         val text = o.str("target_import_text")
-        // the rate the session's EQ model runs at: stored since 0.3.2; before that only inside the high-pass; else the labelled fallback
+        // the rate the session's EQ model runs at: older sessions have it only inside the high-pass; else the labelled fallback
         val rawRate = o["eq_rate_hz"] as? JsonPrimitive
         val eqRate = if (rawRate != null && rawRate !is JsonNull) {
             rawRate.doubleOrNull ?: throw SessionFileException("The session's eq_rate_hz (\"${rawRate.content}\") is not a number.")
@@ -591,32 +591,32 @@ object SessionFile {
             MeasureMode.valueOf(o.str("mode")!!), o.int("sweeps_per_spot"), o.dbl("moving_mic_s"),
             CombineMode.valueOf(o.str("combine")!!), o.dbl("mlp_weight"), o.int("max_filters"), o.int("refine_max_new_filters"), o.long("nudge_pause_ms"),
             o.dbl("flatness_db"), o.dbl("align_low_hz"), o.dbl("align_high_hz"), o.dbl("level_offset_db"), o.dbl("smoothing_scale"),
-            // v0.2.4 fields; a v0.2.3 session has none of them and gets the defaults.
+            // an older session has none of these and gets the defaults.
             allowLowShelf = o.optBool("allow_low_shelf") ?: true, allowHighShelf = o.optBool("allow_high_shelf") ?: true,
             shelfMaxCutDb = o.optDbl("shelf_max_cut_db") ?: SessionSettings.DEFAULT_MAX_CUT_DB,
             shelfMaxBoostDb = o.optDbl("shelf_max_boost_db") ?: SessionSettings.DEFAULT_MAX_BOOST_DB,
             narrowBass = o.optBool("narrow_bass") ?: true,
             rmsToleranceDb = o.optDbl("rms_tolerance_db") ?: SessionSettings.DEFAULT_RMS_TOLERANCE_DB,
-            // v0.2.7 fields; older sessions get 1.0 dB and "follow the flatness goal".
+            // older sessions get 1.0 dB and "follow the flatness goal".
             peakAllowDb = o.optDbl("peak_allow_db") ?: SessionSettings.DEFAULT_PEAK_ALLOW_DB, peakAllowGoalDb = o.optDbl("peak_allow_goal_db"),
-            // v0.2.5 fields; older sessions get the defaults.
+            // older sessions get the defaults.
             distH2Pct = o.optDbl("dist_h2_pct") ?: 3.0, distH3Pct = o.optDbl("dist_h3_pct") ?: 1.0, distH45Pct = o.optDbl("dist_h45_pct") ?: 0.5,
-            // v0.2.7: the optional fit time limit; older sessions have none (wait for the search).
+            // the optional fit time limit; older sessions have none (wait for the search).
             fitTimeLimitSec = (o["fit_time_limit_s"] as? JsonPrimitive)?.intOrNull,
-            // v0.2.8: older sessions were measured without one
+            // older sessions were measured without one
             highPass = readHighPass(o["highpass"] as? JsonObject),
             eqRateHz = eqRate,
-            // v0.2.8: a file without the key was measured with the other EQ left on
+            // a file without the key was measured with the other EQ left on
             otherEq = OtherEqMode.of(o.str("other_eq")) ?: OtherEqMode.KEEP,
             adoptUserHighPass = o.optBool("adopt_user_high_pass") ?: true,
-            // v0.2.9: older sessions were fitted with the fixed 3 dB limit
+            // older sessions were fitted with the fixed 3 dB limit
             maxBoostDb = o.optDbl("max_boost_db") ?: SessionSettings.DEFAULT_MAX_BOOST_DB,
             matchSideLevels = o.optBool("match_side_levels") ?: false,
         )
     }
 
     /**
-     * v0.2.7: per sweep {sweep, method "reference"|"level", at_ms, ref_db, ppm, corrected, end_ref_db}. at_ms is after the play command;
+     * Per sweep {sweep, method "reference"|"level", at_ms, ref_db, ppm, corrected, end_ref_db}. at_ms is after the play command;
      * with method "reference" every sweep's analysed stretch starts at the same point after its reference (the same t=0).
      */
     fun timingJson(t: List<SweepTiming>) = buildJsonArray {
@@ -627,7 +627,7 @@ object SessionFile {
             put("corrected", x.corrected)
             x.endScoreDb?.let { put("end_ref_db", Math.round(it * 10) / 10.0) }
             put("text", x.text().replace('\u00A0', ' '))
-            // v0.3.1: the capture check per sweep (chirp_ppm is the same number as ppm, under the name the 0.3.1 spec asked for)
+            // the capture check per sweep (chirp_ppm is the same number as ppm, under the name the spec asked for)
             x.captureGaps?.let { put("capture_gaps", it) }
             x.samplesExpected?.let { put("samples_expected", it) }
             x.samplesGot?.let { put("samples_got", it) }
@@ -646,7 +646,7 @@ object SessionFile {
         )
     }
 
-    /** v0.3.1: [SessionRate] as JSON (session file and export; the same field names). */
+    /** [SessionRate] as JSON (session file and export; the same field names). */
     fun rateJson(r: SessionRate): JsonObject = buildJsonObject {
         put("play_hz", r.playHz); put("capture_hz", r.captureHz); put("source", r.source); put("reason", r.reason)
         r.maReport?.let { put("ma_report", it) }; r.maOutputHz?.let { put("ma_output_hz", it) }
@@ -723,7 +723,7 @@ object SessionFile {
             SearchRow(r.str("structure") ?: "", r.int("n"), r.dbl("weighted_rms"), r.dbl("rms"), r.dbl("max"), r.dbl("min"), r.dbl("summed_max"),
                 (r["bands"] as? JsonArray)?.let { readBands(it, fitSettings.eqRateHz) } ?: emptyList())
         } ?: emptyList(),
-        // v0.2.7 writes "alternatives"; v0.2.4-v0.2.6 wrote one "alternative" (the Best fit)
+        // "alternatives"; a v0.2.4-v0.2.6 file has one "alternative" (the Best fit)
         (o["alternatives"] as? JsonArray)?.map { readFit(it.jsonObject, passId) } ?: listOfNotNull((o["alternative"] as? JsonObject)?.let { readFit(it, passId) }),
         durationMs = (o["duration_ms"] as? JsonPrimitive)?.longOrNull ?: 0, stoppedEarly = o.str("stopped_early"),
         side = Side.of(o.str("side")), right = (o["right"] as? JsonObject)?.let { readFit(it, passId) }, sideGainDb = readGain(o["side_gain_db"] as? JsonObject),

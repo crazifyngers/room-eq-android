@@ -141,7 +141,7 @@ class ScreenshotTest {
         a.describe(Fake.players()[1], dsp)
         settle()
         shoot(a, "01-home", null)
-        full(a, "01-home")   // v0.3.1: the main screen's sheets are shot by ScreensTest
+        full(a, "01-home")   // the main screen's sheets are shot by ScreensTest
     }
 
     private fun micCheck() {
@@ -165,7 +165,7 @@ class ScreenshotTest {
     /** An activity that is not shot again is destroyed, so its views and graphs are freed before the next screens render. */
     private fun done(vararg a: Activity) { a.forEach { controllers.remove(it)?.let { c -> c.pause().stop().destroy() } } }
 
-    // ---------------------------------------------------------------- v0.2.7: the step sheet
+    // ---------------------------------------------------------------- the step sheet
 
     private val NBSP = "\u00A0"
     private val T0 = 1_800_000_000_000L
@@ -249,13 +249,13 @@ class ScreenshotTest {
 
     private fun stepSheets() {
         val a = sessionActivity()
-        // v0.2.7: the capture is waiting for the timing reference (sweep 1 of a later spot)
+        // the capture is waiting for the timing reference (sweep 1 of a later spot)
         scenario {
             val r = newRun(StepPlan("Spot 2", MeasureMode.SWEEP_SPOTS, MeasureKind.RAW, 3, recordSec = 7.4, title = "Spot 2"))
             r.ev("Spot 2: sweep 1 of 3"); capture(r, upTo = "ref")
             stepShot(a, "21h-steps-waiting-for-timing-reference", r)
         }
-        // v0.2.7: a speaker that does not play the reference: the step warns, the sweep is placed by the sound level
+        // a speaker that does not play the reference: the step warns, the sweep is placed by the sound level
         scenario {
             val r = newRun(StepPlan("Spot 2", MeasureMode.SWEEP_SPOTS, MeasureKind.RAW, 3, recordSec = 7.4, title = "Spot 2"))
             r.ev("Spot 2: sweep 1 of 3"); capture(r, refFound = false, upTo = "record")
@@ -308,7 +308,7 @@ class ScreenshotTest {
             r.ev("Moving mic 1: test sound heard - move the mic slowly around the listening area").ev("Moving mic 1: 12 of 45 s integrated", 12000)
             stepShot(a, "21f-steps-moving-mic", r)
         }
-        // v0.2.8: the preparation row names the other EQ that is switched off
+        // the preparation row names the other EQ that is switched off
         scenario {
             val r = newRun(StepPlan("Spot 1 (MLP)", MeasureMode.SWEEP_SPOTS, MeasureKind.RAW, 3, firstSpot = true, prepares = true, title = "Spot 1 (main spot)",
                 highPass = app.roomeq.android.ma.HighPass(24, 30.0), otherEq = app.roomeq.android.ma.OtherEqMode.OFF,
@@ -478,7 +478,7 @@ internal object Fake {
             p.warnings + (if (levelOnly) listOf("The timing reference was not heard in sweeps 1, 2, 3: placed by the sound level instead (less exact), clock offset not measured. Check that the speaker plays 5\u00A0kHz to 20\u00A0kHz.") else emptyList()),
             p.peakDbfs, p.clippedSamples, p.noiseRmsDbfs, p.signalRmsDbfs, p.latencyMs,
             distortion = p.distortion, compression = c, preRollSec = p.preRollSec,
-            // v0.2.7: the last variant is a speaker that does not play the timing reference (placed by the sound level)
+            // the last variant is a speaker that does not play the timing reference (placed by the sound level)
             timing = if (levelOnly) listOf("1", "2", "3").mapIndexed { k, l -> SweepTiming(l, SweepTiming.LEVEL, 1240.0 + 20 * k) } else p.timing,
         )
         val base = positions[0]
@@ -551,7 +551,7 @@ internal object Fake {
         SessionSummary("s1", at(21, 4, 0, 2), at(21, 9, 0, 2), "Speaker 1", "up_speaker_1", MeasureKind.RAW, SessionStatus.IN_PROGRESS, 1, "Room curve", false, 0, "v0.2.5"),
     )
 
-    /** v0.2.8: the speaker's other EQ as the app reads it (one high-pass of its own, a parametric EQ, a tone control already off). */
+    /** The speaker's other EQ as the app reads it (one high-pass of its own, a parametric EQ, a tone control already off). */
     val otherEqLive = listOf(
         app.roomeq.android.ma.OtherEqFilter(1, "high_low_pass", "h1", true, "high-pass 24 dB/oct Butterworth at 30\u00A0Hz"),
         app.roomeq.android.ma.OtherEqFilter(2, "parametric_eq", "h2", true, "parametric EQ with 5 bands"),

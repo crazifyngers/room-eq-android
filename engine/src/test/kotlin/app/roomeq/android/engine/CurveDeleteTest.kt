@@ -17,7 +17,7 @@ import java.io.File
 import kotlin.math.log10
 import kotlin.math.pow
 
-/** v0.3.1: deleting a curve (with its refine passes) or the newest refine pass; the applied stack, ids, the session file and the export follow. */
+/** Deleting a curve (with its refine passes) or the newest refine pass; the applied stack, ids, the session file and the export follow. */
 class CurveDeleteTest {
     private val pid = "player-1"
     private val grid = LogGrid.forSampleRate(48_000)

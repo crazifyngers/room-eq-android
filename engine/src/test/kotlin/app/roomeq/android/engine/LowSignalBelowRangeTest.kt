@@ -15,7 +15,7 @@ import kotlin.math.pow
 import kotlin.math.sqrt
 
 /**
- * v0.3.3: low signal below the speaker's range (a 24 dB/oct high-pass at 40 Hz here) is outside the fit range by design: no "left out of
+ * Low signal below the speaker's range (a 24 dB/oct high-pass at 40 Hz here) is outside the fit range by design: no "left out of
  * the fit" note, no low-SNR finding, no re-measure advice. Noise inside the range is still reported. Host only, synthetic data.
  */
 class LowSignalBelowRangeTest {

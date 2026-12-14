@@ -11,16 +11,16 @@ interface AudioInput {
     fun stop()
 
     /**
-     * v0.3.1: monotonic time (ns) at which the block now being delivered to the sink was read from the microphone; called on the capture
+     * Monotonic time (ns) at which the block now being delivered to the sink was read from the microphone; called on the capture
      * thread from inside the sink. The capture-gap check ([CaptureHealth]) compares it with the sample count. A simulated input returns
      * its simulated time.
      */
     fun blockTimeNanos(): Long = System.nanoTime()
 
-    /** v0.3.1: read errors the microphone reported since it was opened (the engine counts the ones during a capture). */
+    /** Read errors the microphone reported since it was opened (the engine counts the ones during a capture). */
     val readErrors: Int get() = 0
 
-    /** v0.3.1: the capture thread's scheduling, for the session log ("mic-capture: audio priority, nice -19 (was 0)"); null if unknown. */
+    /** The capture thread's scheduling, for the session log ("mic-capture: audio priority, nice -19 (was 0)"); null if unknown. */
     val captureThreadText: String? get() = null
 
     /**

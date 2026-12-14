@@ -19,7 +19,7 @@ data class DspSnapshot(
     val config: JsonObject,
     val fingerprint: OurFingerprint? = null,
     val ownershipKnown: Boolean = false,
-    /** v0.2.8: where this app's high-pass sat in [config] (key [DspEditor.hpKey]) and what it held; null: the config had none. */
+    /** Where this app's high-pass sat in [config] (key [DspEditor.hpKey]) and what it held; null: the config had none. */
     val hpFingerprint: OurFingerprint? = null,
     /**
      * The config this app last wrote under this entry (its edit as sent, kept as JSON and compared like [DspService]'s read-back check). Undo
@@ -67,7 +67,7 @@ data class SetupPlan(
     val dspWasOff: Boolean,
     val chain: List<String>,
     val others: List<String>,
-    /** v0.2.8: other EQ this setup switches off (they stay in the list, switched off). */
+    /** Other EQ this setup switches off (they stay in the list, switched off). */
     val switchedOff: List<String> = emptyList(),
     /** Other EQ left running (mode Keep, or none could be switched off), described. */
     val keptOther: List<String> = emptyList(),
@@ -131,7 +131,7 @@ class DspService(
         if (gone.isEmpty()) edit else edit.copy(previous = live, changed = true, removed = gone)
 
     /**
-     * v0.3.1: [applyCorrection] that also sets the app's high-pass to [hp] and the speaker's other EQ to [otherEq] (the session's
+     * [applyCorrection] that also sets the app's high-pass to [hp] and the speaker's other EQ to [otherEq] (the session's
      * conditions), in ONE write with one undo entry ([DspEditor.withOursAndSetup]).
      */
     fun applyCorrectionWithConditions(playerId: String, ours: OurEq, hp: HighPass?, otherEq: OtherEqMode, label: String = "apply fit", remove: List<SwitchedOffFilter> = emptyList()): ApplyResult {
@@ -165,7 +165,7 @@ class DspService(
     }
 
     /**
-     * v0.2.8: the chain for a measurement in ONE write (one undo entry): the app's high-pass [hp] (null: none; an old one is removed), with
+     * The chain for a measurement in ONE write (one undo entry): the app's high-pass [hp] (null: none; an old one is removed), with
      * [switchOursOff] the 10-band filter off, with [otherEq] OFF the speaker's other EQ switched off, and with [adoptIndex] (see [adoptableHighPass])
      * the user's high-pass taken over in place. No write when the chain already is that. The caller shows [planSetup] first.
      */
@@ -206,7 +206,7 @@ class DspService(
     /** The user's high-pass the app could take over (position and values), read from the speaker now; null when there is none, several, or an odd one. */
     fun adoptableHighPass(playerId: String): Pair<Int, HighPass>? = editor.adoptableHighPass(playerId, conn.getDsp(playerId))
 
-    /** v0.2.8: every other-EQ filter in the speaker's chain now (on or off). Read-only. */
+    /** Every other-EQ filter in the speaker's chain now (on or off). Read-only. */
     fun otherEqNow(playerId: String): List<OtherEqFilter> = editor.otherEqFilters(playerId, conn.getDsp(playerId))
 
     /**
@@ -301,7 +301,7 @@ class DspService(
     /**
      * Save the current full chain (our filter on) as preset "<speaker> - req - <curve>". An existing preset with that name is updated
      * in place (same id) so names do not pile up. Returns null when our filter is not in the chain.
-     * v0.4: the chain always carries the app's level-match gain, switched OFF, before the limiter: with the value the preset already
+     * The chain always carries the app's level-match gain, switched OFF, before the limiter: with the value the preset already
      * stores (0 dB for a new one). No prompt at this layer: an overwrite confirmation is the UI's.
      */
     fun savePreset(playerId: String, speaker: String, curve: String): MaDspPreset? {
@@ -327,7 +327,7 @@ class DspService(
         else conn.connected().savePreset(name, cfg, now?.presetId ?: existing?.presetId)
     }
 
-    // ---------------------------------------------------------------- v0.4 level-matched preset sets
+    // ---------------------------------------------------------------- level-matched preset sets
 
     /**
      * The presets of the set of [speaker]: exactly "<speaker> - req - Uncorrected" and "<speaker> - req - <curve>" ([DspEditor.presetName]).

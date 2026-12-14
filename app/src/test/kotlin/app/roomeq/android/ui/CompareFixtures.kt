@@ -17,7 +17,7 @@ import kotlinx.serialization.json.JsonObject
 import java.util.Calendar
 import java.util.TimeZone
 
-/** Example data of the v0.4 Compare screens (example names only). */
+/** Example data of the Compare screens (example names only). */
 internal object CompareFixtures {
     val tz: TimeZone = TimeZone.getTimeZone("America/New_York")
     val watcher = PresetSetWatcher(InMemoryKeyValue(), tz)

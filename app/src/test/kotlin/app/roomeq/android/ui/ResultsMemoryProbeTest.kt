@@ -13,8 +13,8 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
 /**
- * v0.3.5.5: how much Java heap the result views allocate while the user switches tabs and spots, and what a rebuild of the Curves
- * screen costs (the fit progress used to rebuild it every 500 ms). Prints "MEMPROBE" lines: bytes allocated by the test thread per
+ * How much Java heap the result views allocate while the user switches tabs and spots, and what a rebuild of the Curves
+ * screen costs (the fit progress avoids rebuilding it every 500 ms). Prints "MEMPROBE" lines: bytes allocated by the test thread per
  * pass (deterministic, unlike a heap reading that depends on when the collector ran) and the live heap after a collection.
  */
 @RunWith(RobolectricTestRunner::class)

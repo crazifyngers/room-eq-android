@@ -27,7 +27,7 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
 /**
- * v0.2.7: the spot's sequence with the mic held still, the analysis on a background worker (same results as one at a
+ * The spot's sequence with the mic held still, the analysis on a background worker (same results as one at a
  * time, a cancel leaves no worker, a failed analysis is measured again at the end), the log lines and analysis_ms, and the old Living Room
  * exports through the new decision rule.
  */
@@ -294,7 +294,7 @@ class PipelineTest {
         val ctx = SessionExport.Context("v0.2.7", "host", "fake", null, "fake", stimuli.sweepUrl, stimuli.pinkUrl)
         val o = kotlinx.serialization.json.Json.parseToJsonElement(SessionExport.build(ctx, settings, null, null, listOf(p), null, emptyList())).jsonObject
         val pos = o["positions"]!!.jsonArray[0].jsonObject
-        val cc = o["compression_check"]!!.jsonObject   // v0.2.9: session level, not per spot
+        val cc = o["compression_check"]!!.jsonObject   // session level, not per spot
         assertNull(pos["compression_check"])
         assertEquals("ok", cc["decision"]!!.jsonPrimitive.content); assertEquals("No compression found", cc["decision_text"]!!.jsonPrimitive.content)
         assertTrue(cc["repeat_db"]!!.jsonArray.size > 10); assertTrue(cc["diff_db"]!!.jsonArray.size > 10)

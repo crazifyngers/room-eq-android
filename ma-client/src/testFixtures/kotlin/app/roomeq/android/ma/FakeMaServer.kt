@@ -41,14 +41,14 @@ import java.util.concurrent.atomic.AtomicInteger
  * apply_preset copies the preset config and sets preset_id. Scope check: config.players.write needs an admin token
  * (websocket_client.py:262-272 -> error 22).
  *
- * Number text (v0.2.1): MA parses the JSON it is sent into Python floats and returns them in Python's own repr, which can differ in
+ * Number text: MA parses the JSON it is sent into Python floats and returns them in Python's own repr, which can differ in
  * text from what Kotlin/ART wrote ("1.0E-4" vs "0.0001", "30.0" vs "30", other digit strings for the same double). [numberStyle]
  * makes the fake return numbers in such other forms, so the app's comparisons and hashes are tested on numbers, not on text.
  *
- * Playback (v0.2.1): player_queues/play_media sets the player's playback_state to "playing" (unless [playOnPlayMedia] is false:
+ * Playback: player_queues/play_media sets the player's playback_state to "playing" (unless [playOnPlayMedia] is false:
  * MA accepted the command but nothing started, as with an announcement in progress), stop/clear set it back to "idle".
  *
- * Failure injection (v0.2.1): [closeAllSockets] (server sends a close frame, as MA does for a socket that missed its heartbeat),
+ * Failure injection: [closeAllSockets] (server sends a close frame, as MA does for a socket that missed its heartbeat),
  * [dropAllSockets] (TCP dropped without a close frame), [muteAllSockets] (half-open: receives, never answers) and per-command
  * one-shot [Fault]s (no answer, answer lost after applying, error result, connection dropped or closed when the command arrives).
  */
@@ -99,7 +99,7 @@ class FakeMaServer(val adminToken: String = "admin-token", val readOnlyToken: St
     @Volatile var numberStyle = NumberStyle.AS_SENT
 
     /**
-     * v0.3.1: check a saved config the way Music Assistant does before it stores it (models 1.1.205 dsp.py ParametricEQFilter.validate
+     * Check a saved config the way Music Assistant does before it stores it (models 1.1.205 dsp.py ParametricEQFilter.validate
      * :101-118: preamp and per-channel preamps -60..60 dB, no ALL key in per_channel_preamp, band frequency 0..100000 Hz, Q 0.01..100,
      * gain -60..60 dB; no limit on the number of bands). A refused save answers an error and stores nothing.
      */

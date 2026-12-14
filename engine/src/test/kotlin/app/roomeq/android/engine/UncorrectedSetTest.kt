@@ -75,7 +75,7 @@ class UncorrectedSetTest {
     }
 
     @Test fun `a new Uncorrected made while a curve preset is live holds no correction (the app's record pointed at the other curve)`() {
-        // the app last applied B&K (its record), then a comparison left Harman live: the old code kept Harman's EQ in Uncorrected
+        // the app last applied B&K (its record), then a comparison left Harman live: Uncorrected must not keep Harman's EQ
         val bk = DspEditor.hashOf(PresetSetCheck.peqs(configOf("B&K")).single())
         fix.store.put(OurFingerprint(fix.pid, 0, bk))
         fix.fake.dsp[fix.pid] = configOf("Harman")

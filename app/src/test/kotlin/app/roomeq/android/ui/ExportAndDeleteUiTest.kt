@@ -36,7 +36,7 @@ import org.robolectric.shadows.ShadowDialog
 import java.io.File
 
 /**
- * v0.3.1 part 4: where the export file goes (Downloads through MediaStore on Android 10+, the app's own Download folder before), and the
+ * Where the export file goes (Downloads through MediaStore on Android 10+, the app's own Download folder before), and the
  * delete-session confirmations. A stand-in MediaStore provider records what the app asks Downloads to store. Nothing here reaches Music Assistant.
  */
 @RunWith(RobolectricTestRunner::class)

@@ -9,7 +9,7 @@ import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.log10
 
-/** v0.2.7: the search selects two fewest-filters fits (peak allowance 1.0 dB and the flatness goal) next to the most accurate one. */
+/** The search selects two fewest-filters fits (peak allowance 1.0 dB and the flatness goal) next to the most accurate one. */
 class FitChoicesTest {
     /** an example room, 1/12-octave export: f, dB, the Flat target level and the fit range. */
     private class ExampleRoom(val f: DoubleArray, val db: DoubleArray, val target: Double, val range: FitRange)
@@ -67,7 +67,7 @@ class FitChoicesTest {
         assertEquals(old.chosen.bands, same.chosen.bands, "the first choice is the v0.2.4 chosen fit whatever the second limit is")
     }
 
-    /** v0.2.7: widening is held to the choice's own limits (most accurate + error allowance / peak allowance), not only to the unwidened fit + 0.1 / 0.3 dB. */
+    /** Widening is held to the choice's own limits (most accurate + error allowance / peak allowance), not only to the unwidened fit + 0.1 / 0.3 dB. */
     @Test fun `widening never takes a choice past its own limits`() {
         val b = exampleRoom()
         val t = DoubleArray(b.f.size) { b.target }

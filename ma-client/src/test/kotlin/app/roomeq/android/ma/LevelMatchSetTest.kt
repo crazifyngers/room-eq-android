@@ -14,7 +14,7 @@ import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 
-/** v0.4: the level-match gain filter, the preset set "<speaker> - req - ...", comparisons by one save, and crash recovery. */
+/** The level-match gain filter, the preset set "<speaker> - req - ...", comparisons by one save, and crash recovery. */
 class LevelMatchSetTest {
     private lateinit var fake: FakeMaServer
     private lateinit var conn: MaConnection

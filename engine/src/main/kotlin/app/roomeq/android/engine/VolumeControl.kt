@@ -34,7 +34,7 @@ class VolumeNotAppliedException(
 ) : Exception(message)
 
 /**
- * The rules of the volume control on the session screen (v0.2.8), kept free of Android so they are tested directly.
+ * The rules of the volume control on the session screen, kept free of Android so they are tested directly.
  *
  * Only before the first spot is kept: spots measured at another volume do not combine in one fit (levels, noise floor and distortion
  * all move with the volume), so the session has one volume for all its spots. A spot being measured never allows a change either

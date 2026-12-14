@@ -11,7 +11,7 @@ import app.roomeq.android.engine.SavedExport
 import java.io.File
 
 /**
- * v0.3.1: writes a session export where the user can find it.
+ * Writes a session export where the user can find it.
  *
  *  - Android 10 and newer (API 29+): the public Downloads folder through MediaStore.Downloads, in Download/RoomEQ/. No permission and no prompt:
  *    an app may add its own files to Downloads through MediaStore.

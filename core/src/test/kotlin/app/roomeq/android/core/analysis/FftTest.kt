@@ -11,12 +11,12 @@ import kotlin.math.cos
 import kotlin.math.sin
 
 /**
- * v0.3.1: the FFT does two radix-2 stages per pass over the data. It must be bit for bit the FFT of v0.3.0 (one stage per pass), whose
+ * The FFT does two radix-2 stages per pass over the data. It must be bit for bit the FFT (one stage per pass), whose
  * loop is copied here as the reference, for every size the app uses (2^1 to 2^20), both directions, with signed zeros and
  * non-finite values in the input too.
  */
 class FftTest {
-    /** The v0.3.0 transform, unchanged. */
+    /** The reference transform: one stage per pass. */
     private fun reference(re: DoubleArray, im: DoubleArray, sign: Double) {
         val size = re.size
         val cosTable = DoubleArray(size / 2) { cos(2.0 * PI * it / size) }

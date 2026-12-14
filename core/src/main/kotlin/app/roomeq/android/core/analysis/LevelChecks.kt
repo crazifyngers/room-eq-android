@@ -54,7 +54,7 @@ object SnrCheck {
     fun span(a: Double, b: Double): String = DisplayFmt.hzSpan(a, b)
 }
 
-/** What the compression check decided (v0.2.7). */
+/** What the compression check decided. */
 enum class CompressionStatus(val key: String) {
     /** Repeatable and no compression found. */
     OK("ok"),
@@ -71,7 +71,7 @@ enum class CompressionStatus(val key: String) {
 }
 
 /**
- * Result of the compression check. v0.2.7 compares sweep 1 (full level), sweep 1b (full level again, mic not moved) and sweep 1c
+ * Result of the compression check. It compares sweep 1 (full level), sweep 1b (full level again, mic not moved) and sweep 1c
  * (6 dB quieter, mic not moved) over the fit range where the SNR is good. [diffDb] = 1 - (1c + 6 dB) and [repeatDb] = |1 - 1b|, both
  * 1/3-octave power-smoothed; NaN where not compared. v0.2.5/v0.2.6 files have a [diffDb] only and read as [CompressionStatus.NOT_JUDGED].
  */
@@ -93,12 +93,12 @@ class CompressionResult(
     /** Largest repeat difference anywhere compared; NaN without a repeat sweep. */
     val maxRepeatDb: Double = Double.NaN,
     /**
-     * v0.2.8: the range the check judged (the speaker's [UsableRange] intersected with the fit range and the SNR rule), Hz; NaN in a
+     * The range the check judged (the speaker's [UsableRange] intersected with the fit range and the SNR rule), Hz; NaN in a
      * file from before the range rule (then the whole fit range with good SNR was compared).
      */
     val judgedLoHz: Double = Double.NaN,
     val judgedHiHz: Double = Double.NaN,
-    /** The spot's own -6 dB points (Hz) the range came from; NaN when none was found or before v0.2.8 ([hfMinus6Hz] always NaN since v0.3.1: no top rule). */
+    /** The spot's own -6 dB points (Hz) the range came from; NaN when none was found or before v0.2.8 ([hfMinus6Hz] always NaN: no top rule). */
     val lfMinus6Hz: Double = Double.NaN,
     val hfMinus6Hz: Double = Double.NaN,
     /** Margin (dB) to the limit at the worst drop: negative = under the limit. NaN before v0.2.8 or when nothing was compared. */
@@ -119,7 +119,7 @@ class CompressionResult(
         val highCut = !fitHighHz.isFinite() || judgedHiHz < fitHighHz / 1.0001
         val cuts = listOfNotNull(
             if (lowCut) "below ${DisplayFmt.hz(judgedLoHz)} the speaker is rolling off" else null,
-            // v0.3.1: no top roll-off rule; the judged range ends below the fit range's top only where the measurement itself ends
+            // no top roll-off rule; the judged range ends below the fit range's top only where the measurement itself ends
             if (highCut) "above ${DisplayFmt.hz(judgedHiHz)} there is no measurement" else null,
         )
         return "checked ${DisplayFmt.hzSpan(judgedLoHz, judgedHiHz)}" + (if (cuts.isEmpty()) "" else "; " + cuts.joinToString("; "))
@@ -176,7 +176,7 @@ class CompressionResult(
  * a protection limiter that holds the bass back at the higher level) changes the shape. The quiet response is lifted by [stepDb]
  * and compared, 1/3-octave smoothed, where both have SNR >= [minSnrDb] inside the fit range.
  *
- * v0.2.7 ([judge]): the mic is held still for sweep 1, 1b (the same again) and 1c (the quiet one), so the repeat 1 vs 1b says how far
+ * In [judge] the mic is held still for sweep 1, 1b (the same again) and 1c (the quiet one), so the repeat 1 vs 1b says how far
  * two sweeps of one position differ by themselves, and the compression has to beat that.
  */
 object CompressionCheck {
@@ -190,11 +190,11 @@ object CompressionCheck {
     /** A run has to be at least this wide (octaves) to count, flagged or unreliable. */
     const val MIN_RUN_OCTAVES = 1.0 / 3
 
-    /** v0.2.7 decision from sweep 1 ([full]), 1b ([repeat]) and 1c ([quiet]); see the class doc and the decision rule. */
+    /** Decision from sweep 1 ([full]), 1b ([repeat]) and 1c ([quiet]); see the class doc and the decision rule. */
     fun judge(
         full: FrequencyResponse, repeat: FrequencyResponse, quiet: FrequencyResponse, lowHz: Double, highHz: Double,
         stepDb: Double = STEP_DB, minSnrDb: Double = MIN_SNR_DB,
-        /** v0.2.8: the speaker's usable range (from the spot's response); compared only inside it. Null = the whole fit range. */
+        /** The speaker's usable range (from the spot's response); compared only inside it. Null = the whole fit range. */
         range: UsableRange? = null,
     ): CompressionResult {
         val f = full.freqHz
@@ -237,7 +237,7 @@ object CompressionCheck {
             reliableFlagged.isNotEmpty() -> CompressionStatus.COMPRESSES
             else -> CompressionStatus.OK
         }
-        // v0.2.8: the worst DROP (most negative diff), where it is and how far it is from the limit there; a rise is not a drop
+        // the worst DROP (most negative diff), where it is and how far it is from the limit there; a rise is not a drop
         val compared = f.indices.filter { ok[it] }
         val worstIdx = compared.minByOrNull { diff[it] }
         val mx = worstIdx?.let { maxOf(0.0, -diff[it]) } ?: 0.0

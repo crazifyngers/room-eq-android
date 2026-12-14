@@ -11,7 +11,7 @@ import org.junit.Assert.assertTrue
 import java.io.File
 
 /**
- * v0.2.9 screenshot helper for the shell screens (Setup, Measure, Results, Curves, their sheets).
+ * Screenshot helper for the shell screens (Setup, Measure, Results, Curves, their sheets).
  * Files go to app/build/screenshots-0.2.9/<light|dark>/<name>.png at the phone's size (412 x 915 dp at 420 dpi when the test
  * uses qualifiers "w412dp-h915dp-notnight-420dpi" / "-night-").
  */

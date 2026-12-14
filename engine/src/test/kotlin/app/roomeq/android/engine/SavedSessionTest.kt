@@ -179,7 +179,7 @@ class SavedSessionTest {
         val shown = Retune.show(back, f)
         same(o, shown)
         o.alternatives.forEachIndexed { i, a -> same(a, shown.alternatives[i]) }
-        // re-fitting the reloaded session uses the v0.2.4 search
+        // re-fitting the reloaded session uses the search
         same(o, Retune.fit(back, FitParams(flat, listOf(0, 1, 2))))
     }
 
@@ -270,7 +270,7 @@ class SavedSessionTest {
 
     // ------------------------------------------------------------ files
 
-    // ------------------------------------------------------------ v0.2.7 fit progress, logging, duration
+    // ------------------------------------------------------------ fit progress, logging, duration
 
     @Test fun `a fit writes fit started, progress lines and fit finished with its duration to the log`() {
         val pos = positions()
@@ -284,7 +284,7 @@ class SavedSessionTest {
         assertTrue(lines.any { it.contains("fit progress: Fitting: ") && it.contains(" of 10 filters") }, lines.joinToString("\n"))
         assertTrue(lines.any { it.contains("fit progress: Fitting: ") && it.contains("widening filter") }, "no widening line")
         val fin = lines.last { it.contains("fit finished") }
-        // v0.3.1: the last line is the timing for comparing phone runs
+        // the last line is the timing for comparing phone runs
         assertTrue(lines.last().contains("perf: fit ") && lines.last().contains("cores, search thread peq-fit (java priority 5"), lines.last())
         assertTrue(Regex("fit finished in \\d+:\\d\\d \\(\\d+\u00A0ms of search\\)").containsMatchIn(fin), fin)
         assertTrue(o.durationMs > 0)
@@ -365,7 +365,7 @@ class SavedSessionTest {
         val again = s2.load(s.id)!!
         assertEquals("UMM-6_0000000_90deg.txt", again.cal!!.name)
         assertArrayEquals(s.cal!!.db, again.cal!!.db)
-        assertEquals(s.stimuliSha256, again.stimuliSha256)   // v0.3.0: which exact files were played
+        assertEquals(s.stimuliSha256, again.stimuliSha256)   // which exact files were played
         assertEquals(1.5, again.settings.levelOffsetDb)
         assertEquals(2.0, again.settings.flatnessDb)
         assertEquals(2.0, again.settings.smoothingScale)
@@ -432,8 +432,8 @@ class SavedSessionTest {
     // ------------------------------------------------------------ fit settings
 
     @Test fun `default settings give exactly the core search result of v0_2_4`() {
-        // v0.2.4 changed the fitter on purpose (user request: REW shelf rule + fewest filters), so the reference is now the core
-        // search with default settings; v0.2.2's greedy PeqFitter.fit is kept in core but no longer used by the app.
+        // the fitter follows the user request (REW shelf rule + fewest filters), so the reference is the core
+        // search with default settings; the greedy PeqFitter.fit is kept in core but not used by the app.
         val pos = positions()
         val c = SessionMath.combine(pos, flat)
         val now = SessionMath.fit(c, flat, null)
@@ -459,7 +459,7 @@ class SavedSessionTest {
         val dflt = SessionMath.fit(c, flat, null)
         val loose = SessionMath.fit(c, flat.copy(flatnessDb = 3.0), null)
         println("flatness 0.5: ${tight.bands.size} filters rms %.2f | 1.5: ${dflt.bands.size} rms %.2f | 3.0: ${loose.bands.size} rms %.2f".format(tight.residualRmsDb, dflt.residualRmsDb, loose.residualRmsDb))
-        // v0.2.4: the goal only limits where filters may be added; the search then picks the fewest within tolerance.
+        // the goal only limits where filters may be added; the search then picks the fewest within tolerance.
         assertTrue(tight.searchTable.size >= dflt.searchTable.size && dflt.searchTable.size >= loose.searchTable.size, "a tighter goal tries at least as many filters")
         assertTrue(tight.bands.size >= loose.bands.size, "a tighter goal never uses fewer filters")
         listOf(tight, dflt, loose).forEach { assertTrue(it.summedEqMaxDb <= 0.0); assertTrue(EqCurve.maxSummedDb(it.bands, 48_000.0) <= 0.0) }
@@ -667,7 +667,7 @@ class SavedSessionTest {
         } finally { client.close(); fake.stop() }
     }
 
-    // ------------------------------------------------------------ v0.2.8: bands run low to high frequency
+    // ------------------------------------------------------------ bands run low to high frequency
 
     private fun freqs(l: List<Band>) = l.map { it.frequency }
     private fun ascending(l: List<Double>) = l == l.sorted()

@@ -8,7 +8,7 @@ import kotlin.math.ln
 import kotlin.math.log2
 import kotlin.math.pow
 
-/** v0.2.5: points with combined SNR < 10 dB are excluded from the fit. */
+/** Points with combined SNR < 10 dB are excluded from the fit. */
 class FitExclusionTest {
     private val grid = LogGrid.create(10.0, 24_000.0, 48)
     private fun bump(f: Double, f0: Double, oct: Double, db: Double) = db * exp(-0.5 * (log2(f / f0) / oct).pow(2))

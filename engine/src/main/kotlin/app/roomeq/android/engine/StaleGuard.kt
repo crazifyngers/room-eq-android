@@ -48,7 +48,7 @@ object StaleGuard {
     private fun others(editor: DspEditor, cfg: JsonObject, ours: Int?): List<JsonElement> =
         editor.filters(cfg).filterIndexed { i, _ -> i != ours }.map { sortBands(it) }
 
-    /** v0.2.8: a parametric_eq filter's bands compare as a set sorted by frequency (the same bands in another order are not a change). */
+    /** A parametric_eq filter's bands compare as a set sorted by frequency (the same bands in another order are not a change). */
     private fun sortBands(f: JsonElement): JsonElement {
         val o = f as? JsonObject ?: return f
         val bands = o["bands"] as? JsonArray ?: return f

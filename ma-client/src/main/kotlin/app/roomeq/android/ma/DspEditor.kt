@@ -35,7 +35,7 @@ data class EqBand(
 /**
  * The filter this app owns: one parametric_eq filter (ParametricEQFilter, dsp.py:90-118) with its bands and preamp.
  *
- * v0.3.1 [perChannelPreamp] ("FL"/"FR" -> dB; empty for mono and Combined): Music Assistant 2.10.15 helpers/dsp.py:85-107 applies
+ * [perChannelPreamp] ("FL"/"FR" -> dB; empty for mono and Combined): Music Assistant 2.10.15 helpers/dsp.py:85-107 applies
  * `preamp` alone as one `volume` filter when every per-channel value is 0, and otherwise a `pan=stereo` filter whose gain per side is
  * `preamp + per_channel_preamp[side]` (dsp.py:96-98; a side that is not listed counts 0). So the total gain of a side is always
  * preamp + per_channel_preamp[side]. models 1.1.205 dsp.py:105-109 refuses ALL as a key and values outside -60..60 dB.
@@ -126,11 +126,11 @@ data class DspEdit(
     val dspWasDisabled: Boolean,
     /** False when the edit changes nothing (for example "disable ours" with no filter of ours present). */
     val changed: Boolean,
-    /** v0.2.8: ownership of the app's high-pass filter after this edit (keyed [DspEditor.hpKey]); null when the edit leaves none. */
+    /** Ownership of the app's high-pass filter after this edit (keyed [DspEditor.hpKey]); null when the edit leaves none. */
     val hpFingerprint: OurFingerprint? = null,
     /** The ownership key of the app's high-pass when this edit removed that filter (its record goes with it on commit), else null. */
     val hpRemovedKey: String? = null,
-    /** v0.2.8: the other-EQ filters this edit switches off (positions in [updated]). Empty with [OtherEqMode.KEEP] and when none was on. */
+    /** The other-EQ filters this edit switches off (positions in [updated]). Empty with [OtherEqMode.KEEP] and when none was on. */
     val switchedOff: List<SwitchedOffFilter> = emptyList(),
     /** Other-EQ filters that are on in [updated] (left running), described. */
     val keptOther: List<String> = emptyList(),
@@ -204,7 +204,7 @@ class DspEditor(private val store: FingerprintStore = InMemoryFingerprintStore()
     fun restoreOwnership(playerId: String, snap: DspSnapshot, restored: JsonObject): String {
         store.clearPending(playerId)
         store.clearPending(hpKey(playerId))
-        // the app's high-pass (v0.2.8): back to what that config had; a config without a record of it (v0.2.7 and earlier) had none
+        // the app's high-pass: back to what that config had; a config without a record of it (v0.2.7 and earlier) had none
         val hpFp = if (snap.ownershipKnown) snap.hpFingerprint else null
         if (hpFp == null) store.remove(hpKey(playerId)) else store.put(hpFp)
         if (snap.ownershipKnown) {
@@ -283,7 +283,7 @@ class DspEditor(private val store: FingerprintStore = InMemoryFingerprintStore()
         } else {
             // the correction filter goes before the app's level-match gain (when there is one), else before the first safety_limiter
             val limiter = tailIndex(playerId, fl)
-            // v0.2.8: our high-pass, when there is one, sits directly before the correction filter
+            // our high-pass, when there is one, sits directly before the correction filter
             val hpAt = locateHp(playerId, live, resolve = false)
             index = if (hpAt != null) hpAt + 1 else if (limiter >= 0) limiter else fl.size
             fl.add(index, newFilter); inserted = true
@@ -298,7 +298,7 @@ class DspEditor(private val store: FingerprintStore = InMemoryFingerprintStore()
     }
 
     /**
-     * v0.3.1: Apply with the session's conditions in ONE write (one undo entry): the app's high-pass set to [hp] and the speaker's other EQ
+     * Apply with the session's conditions in ONE write (one undo entry): the app's high-pass set to [hp] and the speaker's other EQ
      * set to [otherEq] exactly as [withSetup] does it, then this app's filter written as [withOurs] does it. Used when the applied state
      * ([app.roomeq.android.ma.DspEditor.hashOf] of the filter, high-pass, other EQ) differs from the curve the user picked in more than
      * the bands, so after the Apply the speaker is what the Apply sheet listed.
@@ -324,7 +324,7 @@ class DspEditor(private val store: FingerprintStore = InMemoryFingerprintStore()
             switchedOff = setup.switchedOff, keptOther = setup.keptOther)
     }
 
-    // ---------------------------------------------------------------- v0.2.8 high-pass
+    // ---------------------------------------------------------------- high-pass
 
     /** The key the ownership record of the app's high-pass is stored under (the same stores as the EQ's, another key). */
     fun hpKey(playerId: String) = playerId + HP_SUFFIX
@@ -428,7 +428,7 @@ class DspEditor(private val store: FingerprintStore = InMemoryFingerprintStore()
         return DspEdit(updated, live, oursIdx, oursFp, false, forceOn, changed, hpFp, if (hpRemoved) hpKey(playerId) else null, switched, kept, adopted)
     }
 
-    // ---------------------------------------------------------------- v0.2.8 other EQ
+    // ---------------------------------------------------------------- other EQ
 
     /** Every other-EQ filter of [config] (on or off), in chain order: not the app's correction filter, not the app's high-pass. Read-only. */
     fun otherEqFilters(playerId: String, config: JsonObject): List<OtherEqFilter> {
@@ -592,7 +592,7 @@ class DspEditor(private val store: FingerprintStore = InMemoryFingerprintStore()
     /**
      * Full chain for a preset "<Speaker> - req - <Curve>": the live config with our filter present and enabled and DSP on.
      * apply_preset copies the whole config and forces DSP enabled (dsp.py:85-98), so the speaker's other filters must be in it.
-     * v0.4: the app's level-match gain is always in it, SWITCHED OFF, at [gainDb] (0 dB by default, or the matched value the preset already
+     * The app's level-match gain is always in it, SWITCHED OFF, at [gainDb] (0 dB by default, or the matched value the preset already
      * stores), directly before the safety limiter (see [LevelGain]); a gain filter of ours found elsewhere in [live] is moved there.
      * Returns null when no filter of ours is in the chain.
      */
@@ -655,7 +655,7 @@ class DspEditor(private val store: FingerprintStore = InMemoryFingerprintStore()
         return LevelGain.place(rest, enabled = false, gainDb = gainDb, replaceSlot = false).first
     }
 
-    // ---------------------------------------------------------------- v0.4 level-match gain
+    // ---------------------------------------------------------------- level-match gain
 
     /** The key the ownership record of the app's level-match gain is stored under (the same stores as the EQ's, another key). */
     fun gainKey(playerId: String) = playerId + GAIN_SUFFIX
@@ -787,7 +787,7 @@ class DspEditor(private val store: FingerprintStore = InMemoryFingerprintStore()
          */
         fun hashOf(filter: JsonObject): String = sha256(bandText(filter, sorted = true) { JsonCanon.formatNumber(it) })
 
-        /** v0.2.8: the v0.2.7 hash (canonical numbers, bands in stored order): accepted by [locate] so a chain an older build wrote in fitter order is still ours. */
+        /** The v0.2.7 hash (canonical numbers, bands in stored order): accepted by [locate] so a chain an older build wrote in fitter order is still ours. */
         fun inOrderHashOf(filter: JsonObject): String = sha256(bandText(filter) { JsonCanon.formatNumber(it) })
 
         /** The v0.2.0 hash (numbers through Double.toString): still accepted by [locate] so an existing fingerprint is not orphaned. */
@@ -797,7 +797,7 @@ class DspEditor(private val store: FingerprintStore = InMemoryFingerprintStore()
             fun num(e: JsonElement?): String = fmt((e as? JsonPrimitive)?.doubleOrNull ?: 0.0)
             val sb = StringBuilder()
             sb.append("preamp=").append(num(filter["preamp"])).append(';')
-            // v0.3.1: the per-side preamps of a stereo filter. Only written when one is not 0, so the text (and the hash) of every mono or
+            // the per-side preamps of a stereo filter. Only written when one is not 0, so the text (and the hash) of every mono or
             // Combined filter is exactly what older versions stored: their fingerprints keep matching.
             val pcp = (filter["per_channel_preamp"] as? JsonObject)?.mapNotNull { (k, v) -> (v as? JsonPrimitive)?.doubleOrNull?.let { k to it } }
                 ?.filter { it.second != 0.0 }?.sortedBy { it.first }.orEmpty()

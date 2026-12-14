@@ -53,7 +53,7 @@ import org.robolectric.shadows.ShadowDialog
 import java.io.File
 
 /**
- * v0.3.1 part 5: every new or changed screen and sheet at phone size (412 x 915 dp, 420 dpi), light and dark, into
+ * Every new or changed screen and sheet at phone size (412 x 915 dp, 420 dpi), light and dark, into
  * build/screenshots-0.2.9/<light|dark>/v031-*.png, plus a contact sheet per theme (built one image at a time). Fixtures are neutral
  * ("Living Room", "Speaker 2"); nothing reaches Music Assistant.
  */

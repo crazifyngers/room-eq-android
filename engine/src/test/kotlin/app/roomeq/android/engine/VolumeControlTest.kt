@@ -15,7 +15,7 @@ import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 
-/** v0.2.8: the volume control: the rules (pure) and the engine's write, read-back and session-volume update against the fake server. */
+/** The volume control: the rules (pure) and the engine's write, read-back and session-volume update against the fake server. */
 class VolumeControlTest {
     private val pid = PID
     private val stimuli = StimulusSet.of("https://ha.example.invalid/local/room-eq/", StimulusSpec.pinkPeriod(48_000), "c370a5a9cf2c4e57", "f6b6c587f6a4366d")

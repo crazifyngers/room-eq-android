@@ -6,7 +6,7 @@ import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 
-/** v0.4: the level-match flow against a fake Music Assistant and a simulated room (no sound, no real speaker). */
+/** The level-match flow against a fake Music Assistant and a simulated room (no sound, no real speaker). */
 class LevelMatchEngineTest {
     private val fix = LevelMatchFixture()
     private lateinit var room: LevelRoom

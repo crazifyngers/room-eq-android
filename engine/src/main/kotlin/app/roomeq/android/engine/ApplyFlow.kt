@@ -28,17 +28,17 @@ class ApplyReadback(val filterIndex: Int, val stored: List<Band>, val maxSummedD
     /** True when Music Assistant's DSP was off for the speaker and this Apply turned it on. */
     val dspTurnedOn: Boolean = false,
 ) {
-    /** v0.3.1: the summed maximum of each side (bands + its gain); key null for mono. */
+    /** The summed maximum of each side (bands + its gain); key null for mono. */
     val maxSummedBySide: Map<Side?, Double> get() = eq.summedMaxDb(rateHz)
 }
 
 /** An Apply refused before anything was written (the speaker is untouched). */
 class ApplyRefused(message: String) : IllegalStateException(message)
 
-/** v0.3.1: the session's conditions an Apply also sets (when the applied state says they differ): the app's high-pass and the other-EQ mode. */
+/** The session's conditions an Apply also sets (when the applied state says they differ): the app's high-pass and the other-EQ mode. */
 class ApplyConditions(val highPass: HighPass?, val otherEq: OtherEqMode)
 
-/** The write of this app's own filter and its read-back (the v0.2.2 Apply rules), shared by the live session and saved sessions. */
+/** The write of this app's own filter and its read-back (the Apply rules), shared by the live session and saved sessions. */
 object ApplyFlow {
     /** Refusals before anything is written. */
     fun check(bands: List<Band>, summedEqMaxDb: Double, rateHz: Double): String? = when {
@@ -75,7 +75,7 @@ object ApplyFlow {
         return null
     }
 
-    /** v0.3.1: [check] for each side of [eq]: its bands plus its gain must stay at or below 0 dB on the fine grid (EqCurve.maxSummedDb). */
+    /** [check] for each side of [eq]: its bands plus its gain must stay at or below 0 dB on the fine grid (EqCurve.maxSummedDb). */
     fun check(eq: AppEq, rateHz: Double): String? {
         if (!eq.stereo) return check(eq.bands, EqCurve.maxSummedDb(eq.bands, rateHz), rateHz)
         if (eq.bands.isEmpty() && eq.right!!.isEmpty()) return "No filters to apply; nothing was changed on the speaker."
@@ -103,9 +103,9 @@ object ApplyFlow {
         apply(conn, dsp, editor, playerId, speaker, AppEq(bands), label, rateHz)
 
     /**
-     * v0.3.1: [eq] mono (channel ALL, preamp 0, exactly as before) or per side (FL / FR bands, per-side preamp) in the one filter. With
+     * [eq] mono (channel ALL, preamp 0) or per side (FL / FR bands, per-side preamp) in the one filter. With
      * [conditions] the app's high-pass and the other-EQ mode are set in the same write (one undo entry). The read-back must hold the same bands
-     * on each side and the same per-side gain. A stereo [eq] is checked ([check]) before anything is written; a mono one by the caller, as before.
+     * on each side and the same per-side gain. A stereo [eq] is checked ([check]) before anything is written; a mono one by the caller.
      */
     fun apply(conn: MaConnection, dsp: DspService, editor: DspEditor, playerId: String, speaker: String, eq: AppEq, label: String, rateHz: Double, conditions: ApplyConditions? = null,
         remove: List<SwitchedOffFilter> = emptyList(), presetCurve: String? = null,
@@ -132,7 +132,7 @@ object ApplyFlow {
         val stored = AppEq.fromFilter(editor.filters(live)[idx] as JsonObject)
             ?: throw IllegalStateException("read-back: this app's filter on $speaker now holds a band type this app does not know (edited in Music Assistant while writing?)")
         if (!appEqEquivalent(stored, eq)) throw IllegalStateException("read-back differs from what was written")
-        // v0.3.6: the whole chain, with this app's EQ on, is saved as the speaker's preset "<speaker> - req - <curve>" (the caller has asked before overwriting)
+        // the whole chain, with this app's EQ on, is saved as the speaker's preset "<speaker> - req - <curve>" (the caller has asked before overwriting)
         var preset: MaDspPreset? = null; var presetError: String? = null
         if (presetCurve != null) try { preset = dsp.savePreset(playerId, speaker, presetCurve) } catch (e: Exception) { presetError = e.message ?: e.javaClass.simpleName }
         return ApplyReadback(idx, stored.bands, stored.summedMaxDb(rateHz).values.max(), stored, rateHz, w.edit.removed, preset, presetError, ratesNote, w.edit.dspWasDisabled)
@@ -144,7 +144,7 @@ object ApplyFlow {
     class SettleResult(val state: Settled, val text: String)
 
     /**
-     * v0.3.1: after an apply that failed (a dropped socket between the save and its read-back, for one), reads the speaker's chain again, on
+     * After an apply that failed (a dropped socket between the save and its read-back, for one), reads the speaker's chain again, on
      * a new connection if needed, and says plainly what is there: the filter that was being written, or not. An interrupted apply is never
      * left as an unexplained error. Reads only; it writes nothing.
      */

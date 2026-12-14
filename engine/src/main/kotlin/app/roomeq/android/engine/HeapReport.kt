@@ -3,7 +3,7 @@ package app.roomeq.android.engine
 import java.util.concurrent.ConcurrentHashMap
 
 /**
- * v0.3.5.2: what is in the Java heap, in a few lines, for the crash report, the high-heap report and the session log. The app
+ * What is in the Java heap, in a few lines, for the crash report, the high-heap report and the session log. The app
  * registers a probe per big holder (Music Assistant traffic, test-sound files, FFT caches, the session's data, the logs); each probe
  * returns one short line and must not allocate much, because it also runs when the heap is full.
  */

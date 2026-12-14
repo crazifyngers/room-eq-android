@@ -18,15 +18,15 @@ import org.junit.jupiter.api.Test
 import java.io.File
 
 /**
- * v0.3.1 speed work: the fit of the real example sessions in src/test/resources/sessions must give the same filters TO THE LAST BIT as the fitter before the
+ * Speed work: the fit of the real example sessions in src/test/resources/sessions must give the same filters TO THE LAST BIT as the fitter before the
  * speed changes. The golden files in test resources (fit-golden/) were written by the fitter of main fe7bdb6 (before part 2) with
  * ROOMEQ_GOLDEN_WRITE=<dir>; every number is printed with Double.toString (exact round trip), so any change in any bit fails.
  *  - Examples 1 and 3: session files, fitted the way the app does (SessionMath.fit on Retune.combine, every spot,
  *    the session's own settings), without a time limit so the search always runs to its end.
  *  - Example 4: an old-format export (not readable as a session), so its exported combined curve, target and SNR
  *    are fitted with the core search and the session's fit numbers (the scratch study's input).
- * v0.3.3: the fit range's low edge is now the speaker's measured low-end roll-off (and the high-pass), so the goldens of examples 1 and 3 were
- * rewritten with that range (an intended change at the low end; example 4's core search is unchanged and its golden is the same).
+ * The fit range's low edge is the speaker's measured low-end roll-off (and the high-pass), so the goldens of examples 1 and 3 hold
+ * fits over that range (example 4's core search does not use it).
  * ROOMEQ_PERF=1 also prints the wall time of each fit (single and all threads).
  */
 class RealSessionFitGoldenTest {
@@ -50,8 +50,8 @@ class RealSessionFitGoldenTest {
     }
 
     /**
-     * v0.3.1 (part 3): the built-in "Harman" became the consensus approximation (an intended change of results).
-     * These goldens pin the SPEED changes, so they fit with the curve they were written with: the pre-0.3.1 Harman, kept here only for that.
+     * These goldens pin the SPEED changes, so they fit with the curve they were written with: the pre-0.3.1 Harman (before the
+     * built-in one became the consensus approximation), kept here only for that.
      */
     private val harmanBefore031 = object : app.roomeq.android.core.target.TargetCurve {
         private val ls = Band(app.roomeq.android.core.fit.BandType.LOW_SHELF, 105.0, 6.6, 0.7071)

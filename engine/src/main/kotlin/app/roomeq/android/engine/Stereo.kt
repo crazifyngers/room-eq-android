@@ -18,7 +18,7 @@ import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.abs
 
 /*
- * v0.3.1 stereo speakers (design: stereo-design.md). A session measures in one of three channel modes:
+ * Stereo speakers (design: stereo-design.md). A session measures in one of three channel modes:
  *  - MONO: the player plays one channel (Music Assistant output_channels mono/left/right): today's flow, one correction on ALL.
  *  - COMBINED: a stereo player measured with both sides playing (one box, or a pair measured together): today's flow, one correction on ALL.
  *  - INDIVIDUAL: a left/right pair, each spot measures the left side then the right (the other side silent); every result and fit is per side and the
@@ -235,7 +235,7 @@ class SideLevelDifference(val perSpotDb: List<Double>, val meanDb: Double, val s
 // ---------------------------------------------------------------------------------------------------------------------- the EQ the app writes
 
 /**
- * What one Apply writes into the app's single parametric_eq filter. Mono / Combined: [right] null, [bands] on channel ALL, preamp 0 (as before 0.3.1).
+ * What one Apply writes into the app's single parametric_eq filter. Mono / Combined: [right] null, [bands] on channel ALL, preamp 0.
  * Individual: [bands] are the LEFT side (FL) and [right] the right side (FR); [gainDb] the per-side gain (the level-match trim, <= 0 dB).
  * Bands are sorted low to high within each side, left side first ([toOurEq]).
  */
@@ -292,7 +292,7 @@ fun appEqEquivalent(a: AppEq, b: AppEq): Boolean {
 }
 
 /**
- * v0.3.1: the side check of a spot's two blocks (section 3): the repeat difference is the larger of the two compression checks' largest
+ * The side check of a spot's two blocks (section 3): the repeat difference is the larger of the two compression checks' largest
  * |sweep 1 - 1b| (first spot), the band starts no lower than where either side rolls off.
  */
 fun MeasurementEngine.SidePair.sideCheck(): SideCheck {

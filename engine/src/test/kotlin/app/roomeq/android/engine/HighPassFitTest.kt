@@ -17,7 +17,7 @@ import kotlin.math.pow
 import kotlin.math.sqrt
 
 /**
- * v0.2.8: the fit with the protective high-pass. The measurement contains the filter (it was on for every sweep), so the fit compares it
+ * The fit with the protective high-pass. The measurement contains the filter (it was on for every sweep), so the fit compares it
  * with target x high-pass, starts no lower than the cutoff, and never places a band against the roll-off. Host only.
  */
 class HighPassFitTest {

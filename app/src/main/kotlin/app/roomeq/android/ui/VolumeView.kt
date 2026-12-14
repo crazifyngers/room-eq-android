@@ -14,7 +14,7 @@ import app.roomeq.android.core.DisplayFmt
 import app.roomeq.android.engine.VolumeRules
 
 /**
- * v0.2.8: the speaker's volume on the session screen. "-" and "+" move it by one; the slider and the number box only prepare a value
+ * The speaker's volume on the session screen. "-" and "+" move it by one; the slider and the number box only prepare a value
  * that "Set volume" writes. All writing, asking and reading back is the screen's (the callbacks); this view only shows what it is given:
  * the volume Music Assistant reports, why the control is locked, and the last result or error. Nothing here plays anything.
  */

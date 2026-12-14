@@ -32,7 +32,7 @@ import kotlin.math.pow
 import kotlin.math.sin
 import kotlin.math.sqrt
 
-/** v0.2.7: the three fit choices, the toggle, Apply from the selected one, and saved sessions. Host only: no live Music Assistant. */
+/** The three fit choices, the toggle, Apply from the selected one, and saved sessions. Host only: no live Music Assistant. */
 class FitChoicesEngineTest {
     private val pid = "up_test1"
     private val grid = LogGrid.forSampleRate(48_000)

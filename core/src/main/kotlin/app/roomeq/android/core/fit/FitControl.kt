@@ -8,7 +8,7 @@ class FitCancelled : RuntimeException("The fit was stopped") {
 }
 
 /**
- * v0.2.7: how a running [PeqFitter.search] is steered from outside (any thread).
+ * How a running [PeqFitter.search] is steered from outside (any thread).
  *  - [cancel]: stop at once, throw [FitCancelled]; nothing is returned.
  *  - [finishNow] ("Use the best fit so far"): stop adding filters and widening; select from the fits already done.
  *  - [timeLimitMs] (optional, null = wait for the search): does the same as [finishNow] when it runs out.
@@ -49,7 +49,7 @@ data class FitProgress(
     val widenStep: Int = 0,
     val widenTotal: Int = 0,
     /**
-     * v0.3.1: an estimate of how much of the whole fit is done, 0..1 (NaN: unknown). The search's share is the slowest layout's filter
+     * An estimate of how much of the whole fit is done, 0..1 (NaN: unknown). The search's share is the slowest layout's filter
      * steps done, each step weighted by its filter count to the power 1.5 (fitted to the host's timing); widening is the
      * last [WIDEN_SHARE] of the bar. A search that stops early (no more filter helps) jumps ahead; it is an estimate, not a promise.
      */

@@ -56,7 +56,7 @@ class ComparisonOutcome(
 )
 
 /**
- * v0.4 comparison of two presets of a set at the same loudness: SIGHTED A/B (the user knows which preset plays) or BLIND ABX
+ * Comparison of two presets of a set at the same loudness: SIGHTED A/B (the user knows which preset plays) or BLIND ABX
  * (core [AbxSession]; X is A or B, hidden).
  *
  * Switching. EVERY press of A, B or X runs the identical sequence: [DspService.switchComparison] of the target preset with the app's level-match

@@ -176,7 +176,7 @@ class LevelMatchResult internal constructor(
 class LevelMatchSaved(val atMs: Long, val presetNames: List<String>)
 
 /**
- * v0.4 level matching of the presets of a speaker's set. Blocking: call from a worker thread. Nothing here plays sound by itself: the UI
+ * Level matching of the presets of a speaker's set. Blocking: call from a worker thread. Nothing here plays sound by itself: the UI
  * calls [run] only after the user confirmed the test sounds at the session's volume ([LevelMatchRequest.volume]).
  *
  * For each preset of [DspService.listPresetSet]: the preset is loaded with the level-match gain OFF (0 dB), the band-limited pink noise

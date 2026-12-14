@@ -67,7 +67,7 @@ class SessionsActivity : Activity() {
         setPadding(dp(14), dp(12), dp(14), dp(12)); minimumHeight = dp(48)
         isClickable = true
         setOnClickListener { startActivity(Intent(this@SessionsActivity, SessionActivity::class.java).putExtra("id", s.id)) }
-        // v0.3.1: long-press deletes (after a red confirmation); the speaker is not touched
+        // long-press deletes (after a red confirmation); the speaker is not touched
         setOnLongClickListener { askDelete(s); true }
         tag = "session-card-" + s.id
         addView(LinearLayout(context).apply {

@@ -20,7 +20,7 @@ import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
-/** v0.2.7: the fit's optional time limit in the Advanced settings: off by default, 30 s when switched on, validated, shown again. */
+/** The fit's optional time limit in the Advanced settings: off by default, 30 s when switched on, validated, shown again. */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
 class FitTimeLimitFormTest {

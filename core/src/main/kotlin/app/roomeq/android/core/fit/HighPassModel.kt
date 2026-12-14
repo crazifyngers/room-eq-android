@@ -4,7 +4,7 @@ import kotlin.math.PI
 import kotlin.math.cos
 
 /**
- * v0.2.8: the response of Music Assistant's built-in high-pass filter (a `high_low_pass` DSP filter, mode high_pass), so the fit can
+ * The response of Music Assistant's built-in high-pass filter (a `high_low_pass` DSP filter, mode high_pass), so the fit can
  * compare a measurement that already contains it with the target, and never place a band against its roll-off.
  *
  * Music Assistant builds the filter as a cascade of second-order Butterworth sections (server 2.10.15 helpers/dsp.py:231-243):

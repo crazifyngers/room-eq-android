@@ -56,14 +56,14 @@ class FitSearchResult(
     val all: List<FitOption>,
     val structuresTried: List<FitStructure>,
     val notes: List<String>,
-    /** v0.2.7: the same selection with the second leftover-peak allowance ([FitConfig.maxWorseGoalDb]), and before its broadest-Q pass. */
+    /** The same selection with the second leftover-peak allowance ([FitConfig.maxWorseGoalDb]), and before its broadest-Q pass. */
     val chosenGoal: FitOption = chosen,
     val chosenGoalBeforeBroadQ: FitOption = chosenBeforeBroadQ,
-    /** v0.2.7: how long the search took (ms), and how it ended when it did not run to the end. */
+    /** How long the search took (ms), and how it ended when it did not run to the end. */
     val durationMs: Long = 0,
     val stop: FitStop? = null,
 ) {
-    /** v0.2.7: one fit per filter count (N = 0 included): the lowest weighted RMS of every structure tried at that count. */
+    /** One fit per filter count (N = 0 included): the lowest weighted RMS of every structure tried at that count. */
     fun tableAllStructures(): List<FitOption> = all.groupBy { it.n }.map { (_, v) -> v.minBy { it.weightedRmsDb } }.sortedBy { it.n }
 
     /** N vs fit for one structure, ascending N (the chosen structure by default). */
@@ -73,7 +73,7 @@ class FitSearchResult(
 }
 
 
-/** v0.2.7: the search was ended early ("Use the best fit so far" or the time limit). */
+/** The search was ended early ("Use the best fit so far" or the time limit). */
 class FitStop(
     val byTimeLimit: Boolean,
     /** Every layout that was still searching had finished fits up to this many filters. */

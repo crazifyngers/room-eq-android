@@ -16,7 +16,7 @@ import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
 
 /**
- * v0.4, what a session keeps of its level matches and listening comparisons. Stored in the session file and the export as the top-level
+ * What a session keeps of its level matches and listening comparisons. Stored in the session file and the export as the top-level
  * `comparison` section (additive: an older file has none and opens as before).
  *
  * A blind run's X sequence is in no record until the run is over: a [ComparisonRunRecord] is made only from a finished (or ended) run,

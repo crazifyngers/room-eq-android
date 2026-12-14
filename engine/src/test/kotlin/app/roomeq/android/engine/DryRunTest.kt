@@ -149,7 +149,7 @@ class DryRunTest {
         assertTrue(EqCurve.maxSummedDb(stored, 48_000.0) <= 0.0)
         val preset = dsp.savePreset(pid, "Living Room", settings.target.name)!!
         assertEquals("Living Room - req - Flat", preset.name)
-        assertEquals(4, filters(preset.config).size)   // the chain plus the app's level-match gain, switched off (v0.4)
+        assertEquals(4, filters(preset.config).size)   // the chain plus the app's level-match gain, switched off
         assertEquals(1, fake.presets.size)
     }
 
@@ -161,7 +161,7 @@ class DryRunTest {
         room.position = 0
         val playsBefore = room.plays; val eventsBefore = events.size
         val p = engine.measureSpot(pid, "MLP refine", true, 3, null, 2000, compressionCheck = true)
-        // v0.2.7: Refine runs with this app's EQ on, so the compression check is skipped (no extra sweeps, nothing written to Music Assistant)
+        // Refine runs with this app's EQ on, so the compression check is skipped (no extra sweeps, nothing written to Music Assistant)
         assertEquals(3, room.plays - playsBefore)
         assertEquals(app.roomeq.android.core.analysis.CompressionStatus.SKIPPED, p.compression!!.status)
         assertFalse(p.compression!!.fired); assertNull(p.quietSweep); assertNull(p.repeatSweep)

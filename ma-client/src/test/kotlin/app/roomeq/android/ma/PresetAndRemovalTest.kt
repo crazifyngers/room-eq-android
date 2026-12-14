@@ -11,7 +11,7 @@ import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 
-/** v0.3.6: the preset name "<speaker> - req - <curve>", and Apply deleting only the filters the app itself switched off. */
+/** The preset name "<speaker> - req - <curve>", and Apply deleting only the filters the app itself switched off. */
 class PresetAndRemovalTest {
     private lateinit var fake: FakeMaServer
     private lateinit var conn: MaConnection

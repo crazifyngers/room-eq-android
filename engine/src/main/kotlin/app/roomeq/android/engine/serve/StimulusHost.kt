@@ -50,7 +50,7 @@ class StimulusHost(
     @Volatile private var bundle: StimulusStore.Bundle? = null
     /** What the running server serves: the current bundle's files (replaced when the rate or the sides change; the server reads it live). */
     private val served = java.util.concurrent.ConcurrentHashMap<String, ByteArray>()
-    /** v0.4: the level-match noise being served next to the bundle's files (one at a time; kept when the bundle is replaced). */
+    /** The level-match noise being served next to the bundle's files (one at a time; kept when the bundle is replaced). */
     private var levelNoise: StimulusStore.Entry? = null
     private var lastTouch = 0L
     private var watchdog: ScheduledExecutorService? = null
@@ -75,7 +75,7 @@ class StimulusHost(
 
     /**
      * before a fresh check of the files while nothing is served: the layouts to check, and the files in memory are let go first,
-     * so the check's copy is not held next to the old one (v0.3.5: two bundles at once, 26-130 MB at 48 kHz).
+     * so the check's copy is not held next to the old one (two bundles at once: 26-130 MB at 48 kHz).
      */
     private fun releaseForCheck(rate: Int): Set<StimulusLayout> {
         val keys = bundle?.takeIf { it.rate == rate }?.layouts?.keys ?: setOf(StimulusLayout.MONO)
@@ -92,7 +92,7 @@ class StimulusHost(
     }
 
     /**
-     * v0.4: the URL of the level-match noise for [spec] on the running server (started when needed, like [urls]): generated on first use,
+     * The URL of the level-match noise for [spec] on the running server (started when needed, like [urls]): generated on first use,
      * cached by content hash in the store and served next to the sweeps; the URL carries the first 12 hex digits of its sha256 (`?v=`).
      */
     @Synchronized override fun levelNoiseUrl(spec: app.roomeq.android.engine.LevelNoiseSpec): String {
@@ -114,7 +114,7 @@ class StimulusHost(
     private val servedTotal = java.util.concurrent.atomic.AtomicInteger()
     private fun onServed(st: ServeStat) { served0 += st; servedTotal.incrementAndGet(); while (served0.size > 200) runCatching { served0.removeAt(0) } }
     override fun servedStats(): List<ServeStat> = served0.toList()
-    /** v0.3.5.2: every answer counted, also past the 200 kept (servedSince used a list size that stopped at 200). */
+    /** Every answer counted, also past the 200 kept. */
     override fun servedCount(): Int = servedTotal.get()
 
     /** Sizes of what this holds, for the heap report. Not synchronized: it must answer while [urls] is busy making files (and in the crash handler). */
@@ -131,7 +131,7 @@ class StimulusHost(
         lastTouch = now()
         var s = server
         if (s != null && !s.isRunning) { server = null; s = null }
-        // v0.3.5.2: the server (and its fresh check of the files) first, the bundle after: holding the old bundle in a local while the
+        // The server (and its fresh check of the files) first, the bundle after: holding the old bundle in a local while the
         // check made the new one kept two copies in memory at every serving window (26-260 MB)
         if (s == null) s = startServer(rate, setOf(StimulusLayout.MONO, layout))
         val b = bundle(rate, setOf(StimulusLayout.MONO, layout))

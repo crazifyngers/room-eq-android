@@ -11,7 +11,7 @@ import app.roomeq.android.ma.OtherEqFilter
 import app.roomeq.android.ma.OtherEqMode
 
 /**
- * v0.2.8: "Other EQ on this speaker" next to the high-pass: Switch off (default) or Keep, locked like the high-pass once a spot is kept, with what the
+ * "Other EQ on this speaker" next to the high-pass: Switch off (default) or Keep, locked like the high-pass once a spot is kept, with what the
  * speaker has (read-only, set by [setLive]) and the tick box that takes over the speaker's single high-pass as the app's. A setting only: nothing is
  * written to the speaker here.
  */

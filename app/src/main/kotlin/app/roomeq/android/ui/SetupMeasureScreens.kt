@@ -4,8 +4,8 @@ import android.app.Activity
 import app.roomeq.android.ui.Tone
 
 /*
- * v0.2.9 Setup and Measure screens (mockup functions setup() and measure()). Plain view builders: the activity gives the state and
- * gets the taps. The editors (bottom sheets) are the activity's: they host the 0.2.8 controls (volume, high-pass, other EQ).
+ * Setup and Measure screens (mockup functions setup() and measure()). Plain view builders: the activity gives the state and
+ * gets the taps. The editors (bottom sheets) are the activity's: they host the controls (volume, high-pass, other EQ).
  */
 
 /**
@@ -78,7 +78,7 @@ class MeasureState(
     val canRemove: Boolean,
     /** The mic has to be checked first (a line under the list). */
     val hint: String? = null,
-    /** v0.3.1, Individual: the side check after the first spot (red: a silent side, amber: both sides the same), null = nothing to say. */
+    /** Individual: the side check after the first spot (red: a silent side, amber: both sides the same), null = nothing to say. */
     val sideCheck: Pair<Tone, String>? = null,
     /** Its two buttons, the first keeps going ("Redo spot" / "Keep Individual"). */
     val sideActions: List<String> = emptyList(),
@@ -94,7 +94,7 @@ class MeasureActions(
     /** The last spot's ⋯ menu: "Remove this spot". The activity asks first. */
     val onRemove: () -> Unit = {},
     val onStop: () -> Unit = {},
-    /** v0.3.1: a side-check button ([MeasureState.sideActions] index). */
+    /** A side-check button ([MeasureState.sideActions] index). */
     val onSideAction: (Int) -> Unit = {},
     /** "Done measuring → Results". */
     val onDone: () -> Unit = {},

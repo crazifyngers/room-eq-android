@@ -15,7 +15,7 @@ import java.nio.ByteOrder
 import java.util.concurrent.atomic.AtomicBoolean
 import javax.net.ssl.SSLSocket
 
-/** v0.3.5: a test sound is delivered faster than real time while the analysis keeps every core busy, and the priorities are as designed. */
+/** A test sound is delivered faster than real time while the analysis keeps every core busy, and the priorities are as designed. */
 class ServingPriorityTest {
     private var server: StimulusServer? = null
     private val spin = AtomicBoolean(true)

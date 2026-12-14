@@ -3,7 +3,7 @@ package app.roomeq.android.engine
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
- * v0.3.1: counts the times Music Assistant's socket was lost ("MA socket lost: ..." events, for example Android's "Software caused
+ * Counts the times Music Assistant's socket was lost ("MA socket lost: ..." events, for example Android's "Software caused
  * connection abort" while the app was in the background). [JobRunner] compares the count before and after a step, so a step that
  * had to reconnect says so in plain words instead of leaving the drop as a bare line in the log.
  */

@@ -10,7 +10,7 @@ import kotlin.math.log10
 import kotlin.math.sin
 import kotlin.math.sqrt
 
-/** v0.3.1: rate conversion between a mic rate and a speaker rate keeps tones at their level and frequency, also when fed in pieces. */
+/** Rate conversion between a mic rate and a speaker rate keeps tones at their level and frequency, also when fed in pieces. */
 class RateConverterTest {
     private fun tone(f: Double, rate: Int, n: Int) = DoubleArray(n) { sin(2 * PI * f * it / rate) * 0.5 }
 

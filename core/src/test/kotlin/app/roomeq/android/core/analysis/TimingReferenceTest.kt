@@ -18,7 +18,7 @@ import kotlin.math.sin
 import kotlin.math.sqrt
 
 /**
- * v0.2.7 timing reference: detection, clock offset and correction on simulated captures.
+ * Timing reference: detection, clock offset and correction on simulated captures.
  *
  * The capture is built ANALYTICALLY: the played file is a closed-form signal (two 5-20 kHz log chirps and the 10 Hz-24 kHz log sweep, with
  * their fades), so the mic's samples are the formula evaluated at t = (n - delay) / ratio for any sub-sample delay and clock ratio. No
@@ -224,7 +224,7 @@ class TimingReferenceTest {
         assertEquals(Resample.CUTOFF, Resample.cutoffFor(48_000.0), 0.0)
     }
 
-    // ---------------------------------------------------------------- v0.3.5.5: the clock offset from two paths
+    // ---------------------------------------------------------------- the clock offset from two paths
     /**
      * A capture whose references meet different rooms: reference 1 is mostly a reflection ([refl1] at +[delay] samples), reference 2
      * mostly the direct sound. No clock offset, no lost sample. The strongest peaks and the cross-correlation of the two references then

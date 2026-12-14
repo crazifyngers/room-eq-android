@@ -14,7 +14,7 @@ import java.util.concurrent.Executor
 class JobRunner(
     private val log: EventLog,
     private val worker: Executor,
-    /** v0.3.1: counts lost Music Assistant sockets; a step during which one was lost is reported (log line, [lastDropNote]). */
+    /** Counts lost Music Assistant sockets; a step during which one was lost is reported (log line, [lastDropNote]). */
     private val drops: ConnectionDrops? = null,
     private val postToMain: (() -> Unit) -> Unit,
 ) {

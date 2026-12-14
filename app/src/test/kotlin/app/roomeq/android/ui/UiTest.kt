@@ -40,7 +40,7 @@ import org.robolectric.annotation.GraphicsMode
 import org.robolectric.shadows.ShadowDialog
 
 /**
- * v0.3.1 part 5 UI tests: delete flows (session from the main screen, curve with and without passes, newest pass only, on-speaker wording, Undo
+ * UI tests: delete flows (session from the main screen, curve with and without passes, newest pass only, on-speaker wording, Undo
  * after a delete), export to Downloads from the session menu, the Applied state, no auto-fit, stereo Setup gating and the 20-filter setting.
  * Nothing here reaches Music Assistant (preview mode).
  */
@@ -286,7 +286,7 @@ class UiTest {
         assertTrue(text(dialogRoot()).contains("Delete this refine pass?")); tapIn("delete")
         assertEquals(listOf(passes[0].id), a.sessionRecord!!.passesOf("curve-2").map { it.id })
         assertEquals("the curve opens after its pass is gone", "curve-2", a.curvesScreen.openNodeId)
-        // Undo history is on the phone by speaker, not by curve: the footer's Undo is still offered after a delete (it is no longer in the menu)
+        // Undo history is on the phone by speaker, not by curve: the footer's Undo is still offered after a delete (it is not in the menu)
         AppState.snapshots.push(app.roomeq.android.ma.DspSnapshot("up_living", "apply test", 1L, kotlinx.serialization.json.buildJsonObject {}))
         a.showScreen("curves"); assertEquals("curve-2", a.curvesScreen.openNodeId)
         tap(a.shellView.root, "header-menu")

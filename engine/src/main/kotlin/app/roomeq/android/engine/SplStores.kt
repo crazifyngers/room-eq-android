@@ -15,7 +15,7 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
 
-/** The offset a user's SPL meter gave for a mic (v0.3.7). One entry per mic id ([SplCalibration.micId]); stored in the app's key-value store. */
+/** The offset a user's SPL meter gave for a mic. One entry per mic id ([SplCalibration.micId]); stored in the app's key-value store. */
 class SplCalibrationStore(private val kv: KeyValuePort) {
     fun get(micId: String): SplCalibration? = runCatching {
         val o = Json.parseToJsonElement(kv.get(key(micId)) ?: return null).jsonObject

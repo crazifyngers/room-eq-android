@@ -18,7 +18,7 @@ import java.util.Locale
 import java.util.zip.GZIPOutputStream
 
 /**
- * v0.3.5.2: evidence when the Java heap runs full on the phone.
+ * Evidence when the Java heap runs full on the phone.
  *  - Probes for [HeapReport]: Music Assistant traffic, test-sound files, FFT caches, logs (the session screen adds its own).
  *  - On an OutOfMemoryError the crash report gets the heap summary and the session log's last lines ([CrashStore]), and a heap dump
  *    (hprof) is written to the app's files folder; only the last one is kept. The start screen offers it ("Save heap dump").

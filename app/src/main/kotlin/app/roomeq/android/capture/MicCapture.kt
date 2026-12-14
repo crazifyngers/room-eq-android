@@ -42,11 +42,11 @@ class MicCapture(private val ctx: Context, private val sink: (FloatArray, Int) -
     @Volatile var peak = 0.0; private set
     @Volatile var rmsDb = -200.0; private set
     @Volatile var error: String? = null; private set
-    /** v0.3.1: monotonic time (ns) right after the read that produced the block being handed to [sink] (the capture-gap check). */
+    /** Monotonic time (ns) right after the read that produced the block being handed to [sink] (the capture-gap check). */
     @Volatile var lastReadNanos = 0L; private set
-    /** v0.3.1: reads that returned an error code since [start] (each one may have lost samples). */
+    /** Reads that returned an error code since [start] (each one may have lost samples). */
     @Volatile var readErrors = 0; private set
-    /** v0.3.1: the capture thread's scheduling: "audio priority, nice -19 (was 0)". */
+    /** The capture thread's scheduling: "audio priority, nice -19". */
     @Volatile var threadText: String? = null; private set
     private val peakLock = Any()
     /** Block RMS history (dBFS), ~one entry per block. */
@@ -151,9 +151,8 @@ class MicCapture(private val ctx: Context, private val sink: (FloatArray, Int) -
     }
 
     /**
-     * v0.3.1: the capture thread runs at audio priority (THREAD_PRIORITY_URGENT_AUDIO, -19; THREAD_PRIORITY_AUDIO, -16, if that is
-     * refused), always above the sweep analysis (normal priority, nice 0) and the fit. Before 0.3.1 it was a plain Thread with no priority
-     * set: it inherited the Java priority of the thread that opened the mic (normal), so the kernel saw nice 0, the same as the UI.
+     * The capture thread runs at audio priority (THREAD_PRIORITY_URGENT_AUDIO, -19; THREAD_PRIORITY_AUDIO, -16, if that is
+     * refused), always above the sweep analysis (normal priority, nice 0) and the fit.
      */
     private fun raisePriority() {
         val tid = android.os.Process.myTid()
@@ -184,7 +183,7 @@ class MicCapture(private val ctx: Context, private val sink: (FloatArray, Int) -
                 }
                 lastReadNanos = System.nanoTime()
                 if (got < 0) {
-                    // v0.3.1: count every read error (the engine redoes a sweep that had one); a dead recorder ends the loop as before
+                    // Count every read error (the engine redoes a sweep that had one); a dead recorder ends the loop
                     readErrors++
                     error = "read error $got"
                     if (got == AudioRecord.ERROR_DEAD_OBJECT) break

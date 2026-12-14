@@ -29,17 +29,17 @@ import app.roomeq.android.ma.SnapshotStore
 object AppState {
     lateinit var prefs: SharedPreferences; private set
 
-    /** v0.3.1: the per-player answer "one speaker" / "left and right pair" (key `speaker_layout.<player id>`). */
+    /** The per-player answer "one speaker" / "left and right pair" (key `speaker_layout.<player id>`). */
     val speakerLayouts: app.roomeq.android.engine.SpeakerLayoutStore = object : app.roomeq.android.engine.SpeakerLayoutStore {
         override fun get(playerId: String): String? = prefs.getString("speaker_layout.$playerId", null)?.takeIf { app.roomeq.android.engine.SpeakerLayout.valid(it) }
         override fun put(playerId: String, layout: String) { require(app.roomeq.android.engine.SpeakerLayout.valid(layout)); prefs.edit().putString("speaker_layout.$playerId", layout).apply() }
     }
     lateinit var secure: SecureStore; private set
-    /** v0.4: the stored level match of each speaker's set and the "comparison running" marker (SharedPreferences, synchronous writes). */
+    /** The stored level match of each speaker's set and the "comparison running" marker (SharedPreferences, synchronous writes). */
     lateinit var kv: app.roomeq.android.engine.KeyValuePort; private set
     lateinit var presetWatcher: app.roomeq.android.engine.PresetSetWatcher; private set
     lateinit var comparisonMarker: app.roomeq.android.engine.ComparisonMarker; private set
-    /** v0.3.7: the offsets of meter calibrations (per mic) and the room noise of past sessions (per mic) for the gain-drift note. */
+    /** The offsets of meter calibrations (per mic) and the room noise of past sessions (per mic) for the gain-drift note. */
     lateinit var splCalibrations: app.roomeq.android.engine.SplCalibrationStore; private set
     lateinit var micDrift: app.roomeq.android.engine.MicDriftStore; private set
     lateinit var fingerprints: FingerprintStore; private set
@@ -57,7 +57,7 @@ object AppState {
     /** Every connect / reconnect / lost socket / failed connect since the app started, each stamped HH:mm:ss (goes into the export). */
     val connLog = EventLog(maxEntries = 300)
 
-    /** v0.3.1: counts lost sockets so a step that had to reconnect says so (see [ConnectionDrops]). */
+    /** Counts lost sockets so a step that had to reconnect says so (see [ConnectionDrops]). */
     val drops = app.roomeq.android.engine.ConnectionDrops()
 
     /**
@@ -87,7 +87,7 @@ object AppState {
         onOutOfMemory = { HeapEvidence.dumpNow(ctx) },
     )
 
-    /** v0.3.5.2: for the heap report. */
+    /** For the heap report. */
     fun stimuliMemoryText(): String = stimuliCache?.memoryText() ?: "none made yet"
 
     @Synchronized fun init(ctx: Context) {
@@ -118,7 +118,7 @@ object AppState {
             ),
             StimulusService.Hooks(appCtx), log = ::dspEvent, idleMs = 3 * 60_000L,
         )
-        // v0.3.5: the threads that serve the test sounds run at the platform's audio priority (set inside each thread)
+        // the threads that serve the test sounds run at the platform's audio priority (set inside each thread)
         app.roomeq.android.engine.Scheduling.audioHook = {
             try { android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_AUDIO); "audio priority" } catch (_: Exception) { "audio priority refused" }
         }
@@ -161,7 +161,7 @@ object AppState {
     fun dspService() = DspService(connection, editor, snapshots, onEvent = ::dspEvent)
 
     /**
-     * v0.4 safety: for each of [playerIds] switches the app's level-match gain off when a comparison left it on (an interrupted run, a dead
+     * Safety: for each of [playerIds] switches the app's level-match gain off when a comparison left it on (an interrupted run, a dead
      * process) and no comparison runs now. Blocking (one read of each speaker's DSP). The finding goes to the event log and, once, to the
      * screen ([SafetyNotice]). Called when the app connects to Music Assistant and when the Compare screen opens.
      */
@@ -174,7 +174,7 @@ object AppState {
     }
 
     /**
-     * Stimuli: made by the phone at the speaker's rate (v0.3.1: the engine sets it from Music Assistant before the first sound, see
+     * Stimuli: made by the phone at the speaker's rate (the engine sets it from Music Assistant before the first sound, see
      * MeasurementEngine.preflight); the pink period is read back out of the made file. Starts at the last rate used.
      */
     @Synchronized fun stimuli(): StimulusSet {
@@ -190,7 +190,7 @@ object AppState {
         get() = prefs.getInt("stim_rate", StimulusSpec.HOSTED_RATE)
         set(v) { prefs.edit().putInt("stim_rate", v).apply() }
 
-    /** v0.3.0: the phone makes the test sounds and serves them over https on the private network; the hosted folder is an optional fallback (off by default). */
+    /** The phone makes the test sounds and serves them over https on the private network; the hosted folder is an optional fallback (off by default). */
     lateinit var stimulusHost: StimulusHost; private set
 
     private val urlSource = object : UrlSource {
@@ -199,7 +199,7 @@ object AppState {
         override fun prepare(rate: Int) = current().prepare(rate)
         override fun hashes() = current().hashes()
         override fun lastUrls() = current().lastUrls()
-        // v0.3.5.2: forwarded (they were not, so the per-sweep "perf: served" lines and the slow-delivery warning never ran in the app)
+        // forwarded, so the per-sweep "perf: served" lines and the slow-delivery warning run in the app
         override fun servedStats() = current().servedStats()
         override fun servedCount() = current().servedCount()
     }

@@ -11,7 +11,7 @@ class SafetyResult(val switchedOff: Boolean, val message: String?, val failed: B
 }
 
 /**
- * v0.4 safety net: the app's level-match gain (a cut, for comparing presets at one loudness) must never stay on after a comparison.
+ * Safety net: the app's level-match gain (a cut, for comparing presets at one loudness) must never stay on after a comparison.
  * Call [check] when the app connects to a speaker and at app start: when the live DSP has the app's gain switched ON and no comparison is
  * running in this process (no marker, or a marker a dead process left: see [ComparisonMarker]), the gain is switched off (one save, only that
  * filter), the event is logged and the result tells the UI what to say. A comparison that really runs in this process is left alone, without

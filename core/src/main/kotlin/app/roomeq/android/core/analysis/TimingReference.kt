@@ -13,7 +13,7 @@ import kotlin.math.sin
 import kotlin.math.sqrt
 
 /**
- * v0.2.7: the measurement sweep with an acoustic timing reference before it and a second one after it, as one played file.
+ * The measurement sweep with an acoustic timing reference before it and a second one after it, as one played file.
  *
  * Layout (samples at [sampleRate]):
  *   lead silence | reference 1 | gap | [sweep.signal] (its own 0.5 s pre-silence, the 5 s log sweep, 1.0 s post-silence) | end gap |
@@ -433,7 +433,7 @@ object Resample {
         return 2 * fc * sinc * besselI0(BETA * sqrt(1 - r * r)) / besselI0(BETA)
     }
 
-    /** [kernel] with its own Kaiser [beta] (v0.3.1, [RateConverter]). */
+    /** [kernel] with its own Kaiser [beta] ([RateConverter]). */
     fun kernelWith(t: Double, half: Double, fc: Double, beta: Double): Double {
         val at = abs(t)
         if (at >= half) return 0.0

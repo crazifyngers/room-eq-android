@@ -51,7 +51,7 @@ sealed class MatchStatus {
 }
 
 /**
- * v0.4 re-match trigger. The stored match of a speaker (when it was made and which presets, with which content, it covered) lives in a
+ * Re-match trigger. The stored match of a speaker (when it was made and which presets, with which content, it covered) lives in a
  * [KeyValuePort]. A set whose membership or whose preset content (other than the level-match gain) changed since is "needs re-match";
  * [needsRematch] compares two snapshots (a curve applied or added, a preset deleted), [status] compares the set with the stored match.
  * The UI calls the flow itself: [onSetChanged] only decides and, when a re-match is due, starts it through the injected runner.

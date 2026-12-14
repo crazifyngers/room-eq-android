@@ -63,7 +63,7 @@ class PlaybackNotStartedException(message: String) : MaException(message)
 class CaptureDisturbedException(message: String) : Exception(message)
 
 /**
- * v0.3.1: a capture lost samples or got them late enough to lose them (the capture check, [CaptureHealth]: read errors, a step in the
+ * A capture lost samples or got them late enough to lose them (the capture check, [CaptureHealth]: read errors, a step in the
  * blocks' arrival times), or its timing references measured a clock offset far from the rest of the session (samples dropped or
  * repeated between them). That sweep is measured again ("redo sweep"); the reason is logged and exported with the sweep.
  */
@@ -103,11 +103,11 @@ class CaptureGapFacts(
     companion object { val CLOCK_OFFSET = CaptureGapFacts(0, 0, null, 0, null, null, clockOffsetOnly = true) }
 }
 
-/** v0.2.8: the speaker's high-pass is not the one this session was measured with (changed, switched off or removed in Music Assistant): nothing is played; set it back or start a new session. */
+/** The speaker's high-pass is not the one this session was measured with (changed, switched off or removed in Music Assistant): nothing is played; set it back or start a new session. */
 class SessionHighPassChangedException(message: String) : MaException(message)
 
 /**
- * v0.2.8: switching the high-pass on needs DSP on, and DSP is off for this speaker with filters in its chain that are not this app's:
+ * Switching the high-pass on needs DSP on, and DSP is off for this speaker with filters in its chain that are not this app's:
  * they would run during the measurement. Nothing was written. [plan] holds the exact chain that would run; the user confirms it
  * ([MeasurementEngine.prepare] with `chainConfirmed = true`) or stops.
  */
@@ -225,41 +225,41 @@ class MeasurementEngine(
     @Volatile private var playerName: String? = null
     /** RAW or REFINE, as set by [prepare]: what this app's EQ must be doing during a capture. Null before the first prepare. */
     @Volatile private var sessionKind: MeasureKind? = null
-    /** v0.2.8: the high-pass this session is measured with (set by [prepare]; null = none). Every capture checks it is still what the speaker has. */
+    /** The high-pass this session is measured with (set by [prepare]; null = none). Every capture checks it is still what the speaker has. */
     @Volatile var sessionHighPass: HighPass? = null
         private set
-    /** v0.2.8: what this session did with the speaker's other EQ, and the chain that runs during its sweeps (set by [prepare]; null before the first). */
+    /** What this session did with the speaker's other EQ, and the chain that runs during its sweeps (set by [prepare]; null before the first). */
     @Volatile var sessionOtherEq: OtherEqState? = null
         private set
 
     /**
-     * v0.2.8: the sample rate of the output stream Music Assistant reported at the stream check (until one was read: the rate the test
-     * sounds are made at, v0.3.1). The high-pass model uses it.
+     * The sample rate of the output stream Music Assistant reported at the stream check (until one was read: the rate the test
+     * sounds are made at). The high-pass model uses it.
      */
     val streamRateHz: Double
         get() = ((streamCheck?.fields?.get("output_format") as? JsonObject)?.get("sample_rate") as? JsonPrimitive)?.doubleOrNull?.takeIf { it in 8_000.0..768_000.0 }
             ?: stimuli.playRate.toDouble()
 
     /**
-     * v0.3.1: what Music Assistant reports about the speaker's sample rates and the rate the test sounds are made at (set by [preflight]
+     * What Music Assistant reports about the speaker's sample rates and the rate the test sounds are made at (set by [preflight]
      * through [readPlaybackRate]; null before). When [RatePick.needsConfirm] the UI shows [RatePick.reason] and the candidates and calls
      * [choosePlaybackRate] with the user's answer before the first sound.
      */
     @Volatile var ratePick: RatePick? = null
         private set
-    /** v0.3.1: true once the first capture of the session started: every spot of a session is measured at one rate. */
+    /** True once the first capture of the session started: every spot of a session is measured at one rate. */
     @Volatile var rateLocked = false
         private set
     /** The rate the microphone delivers (0 while it is not open). */
     val captureRate: Int get() = input.sampleRate
     /**
-     * v0.3.1: set once the user chose to measure on although Music Assistant resampled the test sound ([StreamResampledException]): what
+     * Set once the user chose to measure on although Music Assistant resampled the test sound ([StreamResampledException]): what
      * it did, for the export and the result screen. Null while that did not happen.
      */
     @Volatile var resampleAccepted: String? = null
         private set
 
-    /** v0.3.1: the rates this session is measured with, for the session file and the export (null before [readPlaybackRate] or a choice). */
+    /** The rates this session is measured with, for the session file and the export (null before [readPlaybackRate] or a choice). */
     fun sessionRate(): SessionRate? {
         val p = ratePick ?: return null
         val rc = streamCheck?.rate
@@ -271,7 +271,7 @@ class MeasurementEngine(
     }
 
     /**
-     * v0.3.1: reads the speaker's rates from Music Assistant (`config/players/get`, see [PlayerRates.fromConfig]), picks the test-sound rate
+     * Reads the speaker's rates from Music Assistant (`config/players/get`, see [PlayerRates.fromConfig]), picks the test-sound rate
      * by [NativeRate.pick] and makes the test sounds at it from now on. After the first capture the session's rate stays (a different
      * report is logged as a warning). A user's earlier choice for the same report is kept. A failed read counts as "not reported".
      */
@@ -282,7 +282,7 @@ class MeasurementEngine(
         }
         val reported = PlayerRates.fromConfig(cfg)
         progress("Music Assistant reports: ${reported.describe()}")
-        // v0.3.1: the speaker's channel setting comes in the same read (Setup's Speaker / Sweeps rows, see [channelPlan])
+        // The speaker's channel setting comes in the same read (Setup's Speaker / Sweeps rows, see [channelPlan])
         outputChannels = app.roomeq.android.ma.PlayerChannels.fromConfig(cfg)
         progress("Music Assistant output channels: ${outputChannels ?: "not reported (Music Assistant's default is stereo)"}")
         val prev = ratePick
@@ -302,22 +302,22 @@ class MeasurementEngine(
         return pick
     }
 
-    /** v0.3.1: Music Assistant's output_channels for the player, read with the rates ([readPlaybackRate]); null before that or when not reported. */
+    /** Music Assistant's output_channels for the player, read with the rates ([readPlaybackRate]); null before that or when not reported. */
     @Volatile var outputChannels: String? = null
         private set
 
     /**
-     * v0.3.1: Setup's channel rows from [outputChannels], the stored per-player answer ([layouts]) and the session's Sweeps choice [chosen].
+     * Setup's channel rows from [outputChannels], the stored per-player answer ([layouts]) and the session's Sweeps choice [chosen].
      * Reads nothing from the speaker (call [readPlaybackRate] first).
      */
     fun channelPlan(playerId: String, layouts: SpeakerLayoutStore, chosen: ChannelMode? = null): ChannelPlan =
         ChannelPlan.of(outputChannels, layouts.get(playerId), chosen)
 
-    /** v0.3.1: one Individual spot: the left block then the right block, mic held still between them; see [measureSpot]. */
+    /** One Individual spot: the left block then the right block, mic held still between them; see [measureSpot]. */
     class SidePair(val left: PositionResult, val right: PositionResult)
 
     /**
-     * v0.3.1, Individual sessions: one spot = [measureSpot] on the left side, then on the right side (the other side silent: the -L / -R test
+     * Individual sessions: one spot = [measureSpot] on the left side, then on the right side (the other side silent: the -L / -R test
      * sounds), each with its own sweeps, outlier rule, capture checks and redo. [compressionCheckSides] are the sides whose compression check
      * runs in this spot (the first spot: both, left then right, mic untouched). [beforeSide] is called before each block (e.g. "Right side next").
      */
@@ -336,7 +336,7 @@ class MeasurementEngine(
     }
 
     /**
-     * v0.3.1: the user's answer to the rate question (or their choice of another rate). Allowed until the first capture of the session.
+     * The user's answer to the rate question (or their choice of another rate). Allowed until the first capture of the session.
      * @throws IllegalStateException after the first capture.
      */
     fun choosePlaybackRate(rate: Int): RatePick {
@@ -373,10 +373,10 @@ class MeasurementEngine(
         // Repeat one/all loops the sound effect: nothing in Music Assistant exempts it (server queue_loader.py:509-535). Not changed here.
         progress("Reading the queue of ${p.name}")
         requireRepeatOff(p.name, conn.queue(playerId))
-        // v0.3.1: the test sounds are made at the speaker's own rate, as Music Assistant reports it
+        // The test sounds are made at the speaker's own rate, as Music Assistant reports it
         progress("Reading the speaker's sample rates")
         readPlaybackRate(playerId)
-        // v0.3.0: the phone makes the test sounds (first use per app version and rate) and serves them; a problem (no private network) shows here, before any sound
+        // The phone makes the test sounds (first use per app version and rate) and serves them; a problem (no private network) shows here, before any sound
         progress("Getting the test sounds ready")
         stimuli.prepare()
         val notes = ArrayList<String>()
@@ -432,7 +432,7 @@ class MeasurementEngine(
     val confirmedVolume: Double? get() = sessionVolume
 
     /**
-     * Sets the speaker's volume (v0.2.8; the user's own action from the volume control, never done by the engine by itself). One write,
+     * Sets the speaker's volume (the user's own action from the volume control, never done by the engine by itself). One write,
      * never retried; then Music Assistant is read back until it reports the asked level (up to [waitMs]: a device answers late). If the
      * test sounds were already confirmed, the session's volume becomes what the speaker reports (so the next preflight compares with it),
      * also when that is not what was asked. Plays nothing. The caller must not call it while a capture runs.
@@ -662,7 +662,7 @@ class MeasurementEngine(
         planSetup(playerId, kind, highPass, OtherEqMode.KEEP, false, null)
 
     /**
-     * v0.2.8: what [prepare] would do with the same arguments, read-only: the exact chain that will run, the other EQ switched off or kept, gains, an
+     * What [prepare] would do with the same arguments, read-only: the exact chain that will run, the other EQ switched off or kept, gains, an
      * adoption, notes. With [recordedOtherEq] (what the session being continued or refined saved) a changed other EQ is described in [SetupPlan.notes].
      */
     fun planSetup(playerId: String, kind: MeasureKind, highPass: HighPass?, otherEq: OtherEqMode, adoptHighPass: Boolean, recordedOtherEq: OtherEqState?): app.roomeq.android.ma.SetupPlan =
@@ -710,12 +710,12 @@ class MeasurementEngine(
         val result: SweepResult, val noiseRmsDbfs: Double, val signalRmsDbfs: Double, val latencyMs: Long,
         /** Set when stopping/clearing the queue after this capture failed: the test sound may still be queued. */
         val cleanupWarning: String? = null,
-        /** v0.2.5: harmonic distortion of this sweep (Farina) and the whole silence before its sound. */
+        /** Harmonic distortion of this sweep (Farina) and the whole silence before its sound. */
         val distortion: DistortionResult? = null,
         val silence: SilentStretch? = null,
-        /** v0.2.7: how long the analysis of this sweep took (ms of wall time, on the worker that did it). */
+        /** How long the analysis of this sweep took (ms of wall time, on the worker that did it). */
         val analysisMs: Long = 0,
-        /** v0.2.7: how the sweep was placed (timing reference and clock offset, or sound level). */
+        /** How the sweep was placed (timing reference and clock offset, or sound level). */
         val timing: SweepTiming? = null,
     )
 
@@ -726,30 +726,30 @@ class MeasurementEngine(
     private class RawCapture(
         /**
          * The whole recording as the mic delivered it (floats). The pre-roll is its first [playAt] samples. Kept as floats until the
-         * analysis takes it ([takeRecording]): a capture waiting for the analysis holds 4 bytes per sample instead of the 8 + 8 of
-         * v0.3.5's double recording and separate double pre-roll (48 kHz: about 2.7 MB instead of 6.6 MB).
+         * analysis takes it ([takeRecording]): a capture waiting for the analysis holds 4 bytes per sample instead of 8 + 8 for
+         * a double recording and a separate double pre-roll (48 kHz: about 2.7 MB instead of 6.6 MB).
          */
         samples: FloatArray, val noiseRmsDbfs: Double, val signalRmsDbfs: Double, val latencyMs: Long,
         val cleanupWarning: String?, val silentSec: Double, val hasSilentFloor: Boolean,
-        /** v0.2.7: timing reference 1 in [rec] (null: not found, the sweep is placed by the sound level), the matched filter's noise RMS. */
+        /** Timing reference 1 in [rec] (null: not found, the sweep is placed by the sound level), the matched filter's noise RMS. */
         val reference: ReferenceHit? = null, val refNoise: Double = 0.0,
         /** Where the play command was given in [rec] and when the sound was detected by level (ms after it). */
         val playAt: Int = 0, val levelOnsetMs: Double = 0.0,
-        /** v0.3.1: the sweep and layout at the capture rate the capture was analysed against. */
+        /** The sweep and layout at the capture rate the capture was analysed against. */
         val analysis: AnalysisStimulus,
-        /** v0.3.1: the capture check, and why an earlier capture of this sweep was thrown away (null: it was not). */
+        /** The capture check, and why an earlier capture of this sweep was thrown away (null: it was not). */
         val health: CaptureHealth? = null, val redo: String? = null,
     ) {
         private var samples: FloatArray? = samples
 
-        /** The pre-roll (the first [playAt] samples) in doubles: the values of v0.3.5's CaptureBuffer.copy(0, preEnd) (float to double is exact). */
+        /** The pre-roll (the first [playAt] samples) in doubles: float to double is exact. */
         @Synchronized fun preRoll(): DoubleArray {
             val s = samples ?: throw IllegalStateException("capture already analyzed")
             return DoubleArray(playAt.coerceIn(0, s.size)) { s[it].toDouble() }
         }
 
         /**
-         * The whole recording in doubles, the values of v0.3.5's CaptureBuffer.copy(). The floats are dropped here, so a capture is held
+         * The whole recording in doubles. The floats are dropped here, so a capture is held
          * once while it is analyzed. One call per capture (after [preRoll]).
          */
         @Synchronized fun takeRecording(): DoubleArray {
@@ -767,7 +767,7 @@ class MeasurementEngine(
      */
     fun measureSweep(playerId: String, cal: MicCal?, url: String = stimuli.sweepUrl): SweepCapture =
         try { analyse("", captureSweep(playerId, url), cal, announce = false) } catch (e: CaptureGapException) {
-            // v0.3.1: the timing references say samples were lost: measure the sweep once more
+            // The timing references say samples were lost: measure the sweep once more
             progress("Redo sweep: ${e.plainReason}")
             redoReason = e.message
             sleepCancellable(REDO_SETTLE_MS)
@@ -778,11 +778,11 @@ class MeasurementEngine(
         withRedo(playerId, if (url == stimuli.sweepUrl) "the sweep" else "the quieter sweep") { captureRaw(playerId, url) }
 
     /**
-     * v0.2.7: the played file has a timing reference before and after the sweep (REW's acoustic timing reference, see
+     * The played file has a timing reference before and after the sweep (REW's acoustic timing reference, see
      * [app.roomeq.android.core.analysis.ReferencedSweep]). After the sound is detected by level, the capture waits for the reference
      * ("Waiting for the timing reference", like REW's "Waiting for timing reference...") and finds it by matched filter; the recording
      * then runs until the second reference is in. When no reference is found within [REF_WAIT_SEC] of the sound, the sweep is placed by
-     * the sound level as before v0.2.7 (logged as such; no clock offset).
+     * the sound level (logged as such; no clock offset).
      */
     private fun captureRaw(playerId: String, url: String): RawCapture = guarded(playerId) { guard ->
         val an = analysisStimulus()
@@ -800,8 +800,8 @@ class MeasurementEngine(
         var cleanupWarning: String? = null
         val served0 = stimuli.servedCount()
         // heavy work (the analysis of the last sweep) steps back only while a test sound is being sent (StimulusServer), not for
-        // the whole capture: v0.3.5's whole-capture window left the analysis at background priority most of the time, recordings queued
-        // up behind it and the phone ran out of memory. The serving threads stay at audio priority, above the analysis.
+        // the whole capture: a whole-capture window would leave the analysis at background priority most of the time, recordings would queue
+        // up behind it and the phone would run out of memory. The serving threads stay at audio priority, above the analysis.
         input.start(buf::append)
         progress("Mic started (${DisplayFmt.hz(fs.toDouble())}); recording ${DisplayFmt.sec(PRE_ROLL_SEC)} of room noise before the sound")
         input.captureThreadText?.let { if (it != loggedCaptureThread) { loggedCaptureThread = it; progress("perf: capture thread $it") } }
@@ -814,9 +814,9 @@ class MeasurementEngine(
             val queue = awaitPlaying(playerId, url, guard)
             checkStream(playerId, url, guard, queue)
             progress("Waiting for the timing reference (${DisplayFmt.hzRange(TimingReference.F1_HZ, TimingReference.F2_HZ)} chirp)")
-            // v0.3.5.4: the search starts at the end of the pre-roll and is not tied to the level onset: a room noise 10 dB above the
-            // pre-roll used to trip the onset before the sound started and closed the window before the chirp arrived. It stops when the
-            // chirp is found (a whole chirp, scored on the same thresholds as before) or REF_SEARCH_SEC after the play command.
+            // The search starts at the end of the pre-roll and is not tied to the level onset: a room noise 10 dB above the
+            // pre-roll cannot trip the onset before the sound started and close the window before the chirp arrived. It stops when the
+            // chirp is found (a whole chirp, scored on its own thresholds) or REF_SEARCH_SEC after the play command.
             val searchEnd = preEnd + (REF_SEARCH_SEC * fs).toInt()
             while (true) {
                 waitSamples(buf, minOf(buf.size + fs / 2, searchEnd))
@@ -844,12 +844,12 @@ class MeasurementEngine(
             cleanupWarning = stopAndClear(player)
         }
         guard.disturbance?.let { throw CaptureDisturbedException(it) }
-        // v0.3.5: how the phone delivered this test sound (a warning when it was sent slower than it plays)
+        // How the phone delivered this test sound (a warning when it was sent slower than it plays)
         stimuli.servedSince(served0).forEach { st ->
             progress(st.text())
             if (st.slowerThanRealTime) { progress("Warning: ${st.warning()}"); cleanupWarning = listOfNotNull(cleanupWarning, st.warning().replaceFirstChar { it.uppercase() } + ".").joinToString(" ") }
         }
-        // v0.3.1: the capture check: no sweep is analysed from a recording that lost samples
+        // The capture check: no sweep is analysed from a recording that lost samples
         val health = buf.health(fs).withReadErrors(input.readErrors - errors0)
         progress("Capture check: ${health.text(fs)}" + (if (health.maxStallMs > 250) "; longest wait for the mic ${DisplayFmt.ms(health.maxStallMs)}" else ""))
         if (!health.ok) throw health.toException(fs)
@@ -868,16 +868,16 @@ class MeasurementEngine(
         )
     }
 
-    /** v0.3.1: why the next capture is a redo (set where a capture is thrown away, read by the capture that replaces it). */
+    /** Why the next capture is a redo (set where a capture is thrown away, read by the capture that replaces it). */
     @Volatile private var redoReason: String? = null
     @Volatile private var loggedCaptureThread: String? = null
 
-    /** v0.3.1: the clock offsets (ppm) of this session's sweeps so far, for the outlier check in [analyse]. */
+    /** The clock offsets (ppm) of this session's sweeps so far, for the outlier check in [analyse]. */
     private val sessionPpm = java.util.Collections.synchronizedList(ArrayList<Double>())
 
     /** A sweep's clock offset that says samples were lost or added between its timing references, or null when it is in line. */
     private fun ppmOutlier(ppm: Double, recordingComplete: Boolean): String? {
-        // v0.3.5.5: the recording's own check found no gap, so the offset is not blamed on the recording
+        // The recording's own check found no gap, so the offset is not blamed on the recording
         val cause = if (recordingComplete) "the capture check saw no gap (it cannot see a loss under 5\u00A0ms) and two ways of measuring the spacing agree, so samples were probably lost or added between the references, in the recording or in the speaker's stream" else "samples were probably lost during the sweep"
         if (kotlin.math.abs(ppm) > CHIRP_PPM_LIMIT) return "the timing references measured a clock offset of ${DisplayFmt.ppm(ppm)}, more than ${CHIRP_PPM_LIMIT.toInt()}\u00A0ppm: $cause"
         val seen = synchronized(sessionPpm) { sessionPpm.sorted() }
@@ -890,7 +890,7 @@ class MeasurementEngine(
     /**
      * The analysis of one capture (deconvolution, response, SNR, distortion): the slow part of a sweep (about 3 s on a desktop JVM,
      * over 20 s on the phone). The whole silence before the sound is stored with the SNR's own noise floor (the 3 s pre-roll through the
-     * same analysis, mic calibration subtracted): v0.2.6 deconvolved the whole silence a second time for a floor over the longer stretch.
+     * same analysis, mic calibration subtracted): the whole silence is not deconvolved a second time for a floor over the longer stretch.
      * [label] names the sweep in the log ("2", "1b"); blank outside a spot.
      */
     private fun analyse(label: String, raw: RawCapture, cal: MicCal?, announce: Boolean = true, spotName: String = ""): SweepCapture {
@@ -899,8 +899,8 @@ class MeasurementEngine(
         beforeAnalysis(label)
         checkCancel()
         val t0 = System.nanoTime()
-        // v0.2.7: cut the sweep's stretch out at the reference (same t=0 for every sweep) and undo the clock offset; else as before
-        // v0.3.1: everything at the capture rate (the sweep built at that rate when the speaker plays another, see StimulusSpec.analysisSweep)
+        // Cut the sweep's stretch out at the reference (same t=0 for every sweep) and undo the clock offset; else as before
+        // Everything at the capture rate (the sweep built at that rate when the speaker plays another, see StimulusSpec.analysisSweep)
         val fs = raw.analysis.captureRate
         // the doubles are made here, one capture at a time (the captures waiting for the analysis stay floats)
         val pre = raw.preRoll()
@@ -909,7 +909,7 @@ class MeasurementEngine(
         val (rec, timing) = raw.reference?.let { hit ->
             val layout = raw.analysis.referenced
             val clk = TimingReference.measureClock(whole!!, layout, hit, raw.refNoise)
-            // v0.3.5.5: a clock offset far from the session's others is only taken for lost samples when the capture check agrees. A complete
+            // A clock offset far from the session's others is only taken for lost samples when the capture check agrees. A complete
             // recording first gets the spacing of the two references measured a second way (their first arrivals, which a reflection that
             // is stronger in one reference than in the other cannot move); when the two ways disagree, the cross-correlation is
             // unreliable: the first arrivals' offset is used when it is in line with the session, and the sweep is not redone for it.
@@ -932,7 +932,7 @@ class MeasurementEngine(
         @Suppress("UNUSED_VALUE")
         whole = null   // with a timing reference only the aligned segment is analyzed: the whole recording can go now
         progress(if (label.isEmpty()) "Timing reference: ${timing.text()}" else "${prefix}timing of sweep $label: ${timing.text()}")
-        // v0.3.1: a clock offset far from the rest of the session means samples were lost or added between the references: redo the sweep.
+        // A clock offset far from the rest of the session means samples were lost or added between the references: redo the sweep.
         // The numbers go to the event log as a capture-check line (the banner does not show it) and with the exception (the exported redo
         // reason); the lines the screen shows use the exception's plain reason.
         timing.ppm?.let { ppm -> ppmOutlier(ppm, complete)?.let { why -> progress("Capture check: ${prefix}sweep $label: $why"); throw CaptureGapException(why, CaptureGapFacts.CLOCK_OFFSET) } }
@@ -941,7 +941,7 @@ class MeasurementEngine(
         val floor = if (raw.hasSilentFloor) a.noiseSmoothedDb?.let { n -> DoubleArray(grid.size) { n[it] - (cal?.dbAt(grid[it]) ?: 0.0) } } else null
         val ms = (System.nanoTime() - t0) / 1_000_000
         if (announce) progress("${prefix}analyzed sweep $label in ${DisplayFmt.sec(ms / 1000.0)}")
-        // v0.3.1: per-sweep timing for comparing phone runs (the session log goes into the export)
+        // Per-sweep timing for comparing phone runs (the session log goes into the export)
         progress("perf: ${prefix}sweep ${label.ifEmpty { "-" }} analysis $ms ms on ${ThreadInfo.current()}; ${heapText()}")
         timing.ppm?.let { sessionPpm += it }
         val t = raw.health?.let { timing.withCapture(it, raw.redo) } ?: timing
@@ -956,11 +956,11 @@ class MeasurementEngine(
 
     @Volatile private var currentWorker: AnalysisWorker? = null
 
-    /** v0.3.5.2: for the heap report: recordings waiting for the analysis and analysis threads alive. */
+    /** For the heap report: recordings waiting for the analysis and analysis threads alive. */
     fun memoryText(): String = "${currentWorker?.waiting() ?: 0} recordings waiting for the analysis, ${liveWorkers()} analysis threads"
 
     /**
-     * v0.3.5.2: a spot that was stopped or failed leaves its running analysis to finish by itself (core code cannot be interrupted),
+     * A spot that was stopped or failed leaves its running analysis to finish by itself (core code cannot be interrupted),
      * 20 s or more on a phone, with its 60-120 MB of work arrays. A new spot started at once (Retry) would run its own analysis next to
      * it. Wait (cancellable, at most [EARLIER_ANALYSIS_WAIT_MS]) until it has ended.
      */
@@ -985,10 +985,9 @@ class MeasurementEngine(
     private class AnalysisWorker {
         private val pending = AtomicInteger()
         private val pool = Executors.newSingleThreadExecutor { r ->
-            // v0.3.1 moved this thread from NORM_PRIORITY - 1 (ART: nice 10, background group) to normal priority, so the analysis of
-            // the last sweep competed on equal terms with the threads that serve the next test sound over https (also nice 0), and
-            // the speaker's stream ran late. since then it is a "heavy" thread of [Scheduling]: background priority while a test sound is
-            // being sent (v0.3.5: the whole capture), normal priority otherwise. Every capture is still checked for lost samples (CaptureHealth).
+            // At a fixed normal priority the analysis of the last sweep would compete on equal terms with the threads that serve the
+            // next test sound over https (also nice 0), and the speaker's stream would run late. So it is a "heavy" thread of
+            // [Scheduling]: background priority while a test sound is being sent, normal priority otherwise. Every capture is still checked for lost samples (CaptureHealth).
             lateinit var th: Thread
             th = Thread({ try { r.run() } finally { Fft.releaseScratch(); Scheduling.unregisterHeavy(th) } }, WORKER_PREFIX + seq.incrementAndGet()).apply { isDaemon = true }
             Scheduling.registerHeavy(th)
@@ -1034,22 +1033,22 @@ class MeasurementEngine(
      * 1c (6 dB quieter); only then come the nudges and sweeps 2 to n. 1b and 1c are not averaged; [CompressionCheck.judge] decides from
      * the three. A Refine measurement runs with this app's EQ on, so the check is skipped there and nothing extra is written to Music Assistant.
      *
-     * v0.2.7: each capture is analyzed on a background worker, one at a time, while the nudge countdown and the next sweep go on. Only
+     * Each capture is analyzed on a background worker, one at a time, while the nudge countdown and the next sweep go on. Only
      * the checks that decide a redo run before that (speaker volume and mute, queue, sound found, all inside the capture; clipping is
      * counted by the analysis and only warns). The spot's results are gathered when its last sweep is done ("analyzing spot" is logged only
      * if the worker is still busy then). A sweep whose analysis fails is measured once more, as one more step at the end of the spot.
-     * [pipeline] false analyses on this thread right after each capture, the v0.2.6 order (tests and timing).
-     * The per-frequency SNR replaces the old broadband "only X dB above room noise" warning (see SpotQuality); the broadband
+     * [pipeline] false analyses on this thread right after each capture (tests and timing).
+     * The per-frequency SNR takes the place of a broadband "only X dB above room noise" warning (see SpotQuality); the broadband
      * figures stay in the export.
      */
     fun measureSpot(
         playerId: String, name0: String, isMlp: Boolean, n: Int, cal: MicCal?, nudgePauseMs: Long,
         compressionCheck: Boolean = false, fitRangeHz: Pair<Double, Double> = 20.0 to 20_000.0, pipeline: Boolean = true,
-        /** v0.3.1 Individual: the side this spot block measures (its test sounds play only that side); null = mono / both sides. */
+        /** Individual: the side this spot block measures (its test sounds play only that side); null = mono / both sides. */
         side: Side? = null,
     ): PositionResult {
         opToken.set(current)   // a spot block belongs to the operation that is current when it starts
-        // v0.3.1: the progress lines say the side ("Spot 2 · Left: sweep 2 of 3"); the position keeps the spot's own name and its side
+        // The progress lines say the side ("Spot 2 · Left: sweep 2 of 3"); the position keeps the spot's own name and its side
         val name = if (side == null) name0 else "$name0 \u00B7 ${side.word}"
         val urls = stimuli.urls(side?.layout ?: StimulusLayout.MONO)
         val check = compressionCheck && sessionKind != MeasureKind.REFINE
@@ -1075,8 +1074,8 @@ class MeasurementEngine(
             }
             fun capture(s: Step, holdStill: Boolean = false): RawCapture {
                 checkCancel()
-                // at most MAX_WAITING_CAPTURES recordings wait for the analysis (v0.3.5 queued every sweep of a spot behind a slow
-                // analysis and the phone ran out of memory). Never inside the hold-still group (1, 1b, 1c), whose sweeps must follow at once.
+                // at most MAX_WAITING_CAPTURES recordings wait for the analysis (queueing every sweep of a spot behind a slow
+                // analysis ran the phone out of memory). Never inside the hold-still group (1, 1b, 1c), whose sweeps must follow at once.
                 if (worker != null && !holdStill) awaitBacklog(worker, name)
                 progress(when (s.role) {
                     Role.NORMAL -> "$name: sweep ${s.label} of $n"
@@ -1122,7 +1121,7 @@ class MeasurementEngine(
             worker?.shutdown()
             currentWorker = null
             // the FFT tables and the inverse-filter spectra are rebuilt on the next spot's first sweep (same values): between
-            // spots, and after the session, they no longer hold 20-60 MB
+            // spots, and after the session, they do not hold 20-60 MB
             Fft.releaseCaches()
         }
     }
@@ -1143,7 +1142,7 @@ class MeasurementEngine(
     }
 
     /**
-     * v0.2.8: a spot stopped after the compression check's three sweeps (1, 1b, 1c) were captured would lose that result with the
+     * A spot stopped after the compression check's three sweeps (1, 1b, 1c) were captured would lose that result with the
      * spot. Judge it from the analyses that finished and write it to the event log (it goes into the saved session's log and the
      * export). Best effort: nothing is judged when a sweep was not analyzed before the stop. Never throws.
      */
@@ -1193,7 +1192,7 @@ class MeasurementEngine(
         val ms = LinkedHashMap<String, Long>()
         for (j in jobs.indices) results[j]?.let { ms[jobs[j].step.label] = it.analysisMs }
         ms.putAll(extra)
-        // v0.2.7: one timing row per sweep, in the order they were played (a redone sweep carries its "(redo)" label)
+        // One timing row per sweep, in the order they were played (a redone sweep carries its "(redo)" label)
         val timing = jobs.indices.mapNotNull { results[it]?.timing }
         val byLevel = timing.filter { !it.found }.map { it.sweep }
         if (byLevel.isNotEmpty()) warnings += "The timing reference was not heard in sweep${if (byLevel.size > 1) "s" else ""} ${byLevel.joinToString(", ")}: " +
@@ -1226,7 +1225,7 @@ class MeasurementEngine(
      */
     fun measureMovingMic(
         playerId: String, name: String, isMlp: Boolean, seconds: Double, cal: MicCal?,
-        /** v0.3.1 Individual: the side the noise plays on (the -L / -R pink-noise file); null = mono / both sides. */
+        /** Individual: the side the noise plays on (the -L / -R pink-noise file); null = mono / both sides. */
         side: Side? = null,
         onProgress: (Double) -> Unit = {},
     ): PositionResult = withRedo(playerId, "the moving-mic capture") {
@@ -1240,7 +1239,7 @@ class MeasurementEngine(
         val pinkUrl = stimuli.urls(side?.layout ?: StimulusLayout.MONO).pink
         analysisStimulus()
         val fs = input.sampleRate
-        // v0.3.1: the analyser's FFT is one period of the played noise, so a capture at another rate is converted to the played rate first
+        // The analyser's FFT is one period of the played noise, so a capture at another rate is converted to the played rate first
         val playFs = stimuli.playRate
         val toPlay = if (fs != playFs) app.roomeq.android.core.analysis.RateConverter(fs, playFs) else null
         val stream = toPlay?.Stream()
@@ -1289,7 +1288,7 @@ class MeasurementEngine(
         rateLocked = true
         cleanupWarning?.let { warnings += it }
         val raw = acc.response(cal) ?: throw NoSignalException("No analysis frames were collected.")
-        // v0.2.5: per-RTA-band SNR from the 3 s captured before the pink noise started, through the same analyser (no dropped periods)
+        // Per-RTA-band SNR from the 3 s captured before the pink noise started, through the same analyser (no dropped periods)
         val noiseAcc = MovingMicAccumulator(stimuli.pinkPeriod, playFs, dropInitialPeriods = 0)
         noiseAcc.feed(buf.copy(0, preEnd).let { x -> toPlay?.convert(x) ?: x })
         val noiseResp = noiseAcc.response(cal)
@@ -1338,7 +1337,7 @@ class MeasurementEngine(
      * Runs one capture. If Music Assistant's connection breaks during it (closed by the server, dropped, no answer in time):
      * the capture was already aborted (mic stopped, queue stop+clear attempted in its finally), so reconnect, stop and clear
      * the queue again, and do the capture ONCE more from the start. A second failure, or a failure to reconnect, propagates.
-     * Only connection failures are retried here: a server error, no sound at the mic or a user stop end the measurement as before.
+     * Only connection failures are retried here: a server error, no sound at the mic or a user stop end the measurement.
      */
     private fun <T> withConnectionRetry(playerId: String, what: String, capture: () -> T): T {
         try {
@@ -1481,7 +1480,7 @@ class MeasurementEngine(
         streamCheck = r
         r.filtersLine()?.let { progress(it) }
         progress("Stream check: ${r.line()}")
-        // v0.3.1: never measure silently through Music Assistant's resampler
+        // Never measure silently through Music Assistant's resampler
         val rc = r.rate
         if (r.verdict != StreamVerdict.STOP && rc != null && rc.resampled) {
             if (resampleAccepted == null) {
@@ -1519,7 +1518,7 @@ class MeasurementEngine(
         progress("Measure anyway chosen: the session goes on without confirmation of how Music Assistant processes the test sound")
     }
 
-    /** v0.3.1: the plain-words stop message for a resampled test sound, with what MA did and the two ways on. */
+    /** The plain-words stop message for a resampled test sound, with what MA did and the two ways on. */
     private fun resampledMessage(speaker: String, rc: RateCheck): String {
         val k = NativeRate::khz
         val fix = rc.suggested?.let { s ->
@@ -1552,7 +1551,7 @@ class MeasurementEngine(
     }
 
     /**
-     * v0.3.1: the sweep at the mic's rate for the speaker's rate (the same when they match).
+     * The sweep at the mic's rate for the speaker's rate (the same when they match).
      * @throws CaptureRateTooLowException when the mic's rate cannot hold the sweep's top frequency.
      */
     private fun analysisStimulus(): AnalysisStimulus {
@@ -1607,18 +1606,18 @@ class MeasurementEngine(
     }
 
     companion object {
-        /** Room noise recorded before every test sound and used for the SNR (user request: 2-3 s; was 1 s up to v0.2.4). */
+        /** Room noise recorded before every test sound and used for the SNR (user request: 2-3 s). */
         const val PRE_ROLL_SEC = 3.0
         const val ONSET_DB = 10.0
         const val ONSET_TIMEOUT_MS = 20_000L
-        /** v0.2.7: how long after the sound is detected the capture waits before looking for the timing reference (it is 0.7 s long). */
+        /** How long after the sound is detected the capture waits before looking for the timing reference (it is 0.7 s long). */
         const val REF_WAIT_SEC = 2.0
-        /** v0.3.5.4: the timing reference is searched for from the end of the pre-roll until this long after the play command (a cold start of Music Assistant took 3.6 s). */
+        /** The timing reference is searched for from the end of the pre-roll until this long after the play command (a cold start of Music Assistant took 3.6 s). */
         const val REF_SEARCH_SEC = 8.0
-        /** v0.2.7: recorded after the second timing reference (its reflections). */
+        /** Recorded after the second timing reference (its reflections). */
         const val CAPTURE_TAIL_SEC = 0.25
 
-        /** v0.2.7: about how long a sweep records after its timing reference was found (the step checklist's countdown only). */
+        /** About how long a sweep records after its timing reference was found (the step checklist's countdown only). */
         fun recordSecondsAfterReference(st: StimulusSet): Double {
             val l = st.referenced
             return (l.spacing + l.reference.size).toDouble() / l.sampleRate + CAPTURE_TAIL_SEC - REF_WAIT_SEC
@@ -1636,9 +1635,9 @@ class MeasurementEngine(
         const val EARLIER_ANALYSIS_WAIT_MS = 90_000L
         /** the most recordings that may wait for the analysis before the next sweep waits instead (2 x 2.7 MB at 48 kHz). */
         const val MAX_WAITING_CAPTURES = 2
-        /** v0.3.1: a sweep whose timing references measure a clock offset beyond this (ppm) lost samples (real clocks are within +-100). */
+        /** A sweep whose timing references measure a clock offset beyond this (ppm) lost samples (real clocks are within +-100). */
         const val CHIRP_PPM_LIMIT = 250.0
-        /** v0.3.1: ... or one this far (ppm) from the median of the session's earlier sweeps (Speaker 2 0.3.0.1 spread -9 to +17 ppm). */
+        /** ... or one this far (ppm) from the median of the session's earlier sweeps (Speaker 2 spread -9 to +17 ppm). */
         const val CHIRP_PPM_DEVIATION = 60.0
         fun toDb(a: Double) = if (a > 0) 20 * log10(a) else -200.0
     }

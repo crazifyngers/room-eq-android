@@ -25,11 +25,11 @@ class FakeRoom(
     val latencySec: Double = 0.35,
     val noiseRmsDbfs: Double = -72.0,
     seed: Long = 1,
-    /** v0.2.7: the mic's clock against the speaker's (ppm; positive = the mic records more samples for the same sound). */
+    /** The mic's clock against the speaker's (ppm; positive = the mic records more samples for the same sound). */
     var clockPpm: Double = 0.0,
-    /** v0.2.7: each play starts up to this much later than [latencySec] (uniform, sub-sample). */
+    /** Each play starts up to this much later than [latencySec] (uniform, sub-sample). */
     var latencyJitterSec: Double = 0.0,
-    /** v0.3.1: the mic's rate; the speaker plays the file at [StimulusSet.playRate], which may differ. */
+    /** The mic's rate; the speaker plays the file at [StimulusSet.playRate], which may differ. */
     captureRate: Int = 48_000,
 ) : AudioInput, Clock {
     override val sampleRate = captureRate
@@ -41,23 +41,23 @@ class FakeRoom(
     var plays = 0; private set
     val dspAtPlay = mutableListOf<String>()
     val urls = mutableListOf<String>()
-    /** v0.2.5: a speaker that compresses: at full level (not the -6 dB file) its bass is this much lower (a low shelf at 100 Hz). */
+    /** A speaker that compresses: at full level (not the -6 dB file) its bass is this much lower (a low shelf at 100 Hz). */
     var compressDb = 0.0
-    /** v0.2.7: false = the timing references are not heard (a speaker without highs, or a file without them). */
+    /** False = the timing references are not heard (a speaker without highs, or a file without them). */
     var refsAudible = true
-    /** v0.3.5.4: when set, a 0.12 s burst of noise [transientAboveNoiseDb] over the room noise starts this long after the play command (before the sound). */
+    /** When set, a 0.12 s burst of noise [transientAboveNoiseDb] over the room noise starts this long after the play command (before the sound). */
     var transientAtSec: Double? = null
     var transientAboveNoiseDb = 12.0
-    /** v0.2.7: the latency of each play, in samples (sub-sample), for checks. */
+    /** The latency of each play, in samples (sub-sample), for checks. */
     val latencies = mutableListOf<Double>()
 
     /**
-     * v0.3.1: a capture fault on play number [onPlay] (1 = the first play), [atSec] after the play command: [dropSamples] samples recorded
+     * A capture fault on play number [onPlay] (1 = the first play), [atSec] after the play command: [dropSamples] samples recorded
      * but never delivered (an overrun), or the blocks of [holdMs] held back and then delivered all at once (late, nothing lost), or
      * [readErrors] read errors reported by the "microphone".
      */
     class Fault(val onPlay: Int, val atSec: Double, val dropSamples: Int = 0, val holdMs: Long = 0, val readErrors: Int = 0, val echoSamples: Int = 0) { var done = false }
-    // v0.3.5.5: [Fault.echoSamples] > 0 (on play [Fault.onPlay], atSec ignored): the first timing reference reaches the mic mostly as a
+    // [Fault.echoSamples] > 0 (on play [Fault.onPlay], atSec ignored): the first timing reference reaches the mic mostly as a
     // reflection that arrives that many samples after a weak direct sound, the second one as a direct sound (nothing is lost)
     val faults = mutableListOf<Fault>()
     private var errorCount = 0
@@ -67,14 +67,14 @@ class FakeRoom(
     override fun blockTimeNanos(): Long = now * 1_000_000L
 
     /**
-     * v0.3.1 stereo: the side a URL plays ("L" for a -L file, "R" for -R, null for mono). [sideRoom] gives that side its own room (null: [roomBands]),
+     * Stereo: the side a URL plays ("L" for a -L file, "R" for -R, null for mono). [sideRoom] gives that side its own room (null: [roomBands]),
      * [sideGainDb] its own level; the speaker's chain is applied per side (bands on ALL and on that side's channel, see [chainBands]).
      */
     var sideRoom: ((String) -> List<Band>?)? = null
     var sideGainDb: (String) -> Double = { 0.0 }
     fun sideOf(url: String): String? = when { url.contains("-L.wav") -> "L"; url.contains("-R.wav") -> "R"; else -> null }
 
-    /** Every enabled band of the enabled parametric_eq filters that acts on [side] ("L"/"R"; null = mono: every band, as before 0.3.1). */
+    /** Every enabled band of the enabled parametric_eq filters that acts on [side] ("L"/"R"; null = mono: every band). */
     fun chainBands(cfg: kotlinx.serialization.json.JsonObject, side: String?): List<Band> {
         if (side == null) return enabledChainBands(cfg)
         if ((cfg["enabled"] as? kotlinx.serialization.json.JsonPrimitive)?.content != "true") return emptyList()
@@ -143,7 +143,7 @@ class FakeRoom(
             if (compressDb != 0.0 && !m6) x = filter(x, Band(BandType.LOW_SHELF, 100.0, compressDb, 0.7071))
             if (clockPpm != 0.0 || frac != 0.0) x = Resample.segment(x, -frac / r, 1 / r, (x.size * r).toInt())
         } else {
-            // v0.3.1: the speaker's DSP runs at the file's rate; the speaker turns it into sound and the mic samples that at its own rate
+            // The speaker's DSP runs at the file's rate; the speaker turns it into sound and the mic samples that at its own rate
             // (and clock); the room acts on the sound, so it is applied at the mic's rate
             for (b in chain) x = filter(x, b, playRate)
             val conv = RateConverter(playRate, sampleRate)
@@ -152,7 +152,7 @@ class FakeRoom(
             if (compressDb != 0.0 && !m6) x = filter(x, Band(BandType.LOW_SHELF, 100.0, compressDb, 0.7071))
         }
         playing = DoubleArray(lat + x.size) { if (it < lat) 0.0 else x[it - lat] * g }
-        // v0.3.5.4: a room noise (not the test sound) before the sound starts
+        // A room noise (not the test sound) before the sound starts
         transientAtSec?.let { at ->
             val from = (at * sampleRate).toInt(); val a = 10.0.pow((noiseRmsDbfs + transientAboveNoiseDb) / 20)
             for (i in from until minOf(from + (0.12 * sampleRate).toInt(), lat)) playing!![i] += rnd.nextGaussian() * a
@@ -196,7 +196,7 @@ class FakeRoom(
             buf[i] = v.toFloat()
         }
         now += ms
-        // v0.3.1: capture faults (see [Fault])
+        // Capture faults (see [Fault])
         var out = buf
         if (p != null) for (f in faults) if (!f.done && f.onPlay == plays && pos >= (f.atSec * sampleRate).toLong() && startPos < pos) {
             f.done = true

@@ -26,7 +26,7 @@ class StreamCheckException(message: String, val result: StreamCheckResult) : MaE
 open class StreamUnconfirmedException(message: String, val result: StreamCheckResult) : MaException(message)
 
 /**
- * v0.3.1: Music Assistant played the test sound at another rate than it was made at (it resampled it, [RateCheck.resampled]). The
+ * Music Assistant played the test sound at another rate than it was made at (it resampled it, [RateCheck.resampled]). The
  * measurement does not go on silently through a resampler: it stops and the user chooses: make the test sounds at [RateCheck.suggested]
  * ([MeasurementEngine.choosePlaybackRate], before the first capture) or "Measure anyway" ([MeasurementEngine.acceptUnverifiedStream]).
  * A [StreamUnconfirmedException], so an app that only knows that one offers "Measure anyway" with this message.
@@ -34,7 +34,7 @@ open class StreamUnconfirmedException(message: String, val result: StreamCheckRe
 class StreamResampledException(message: String, result: StreamCheckResult, val rate: RateCheck) : StreamUnconfirmedException(message, result)
 
 /**
- * v0.3.1: the rates Music Assistant reports for the stream of a test sound made at [generated] Hz: the source it probed
+ * The rates Music Assistant reports for the stream of a test sound made at [generated] Hz: the source it probed
  * (streamdetails.audio_format, models streamdetails.py:78), the queue's PCM stage (audio_processing.queue_processing.pcm_format,
  * models audio_processing.py:71-80) and what it sends the speaker (outputs[].output_format, :98-107), plus its own bit-perfect flag
  * (outputs[].fidelity.bit_perfect; false also when DSP or a lower bit depth is in the path, server streams/audio_processing.py:811-866,
@@ -73,7 +73,7 @@ enum class StreamVerdict {
  */
 class DspExpectation(
     val config: JsonObject, val ours: JsonObject?, val kind: MeasureKind?,
-    /** v0.2.8: the app's high-pass filter in [config] (null when there is none) and whether the session is measured with one: it must be in the plan MA reports. */
+    /** The app's high-pass filter in [config] (null when there is none) and whether the session is measured with one: it must be in the plan MA reports. */
     val hp: JsonObject? = null, val hpExpected: Boolean = false,
 )
 
@@ -95,9 +95,9 @@ class StreamCheckResult(
     /** The values the verdict was made from (see [StreamCheck] for where each one comes from). */
     val fields: JsonObject,
     val currentItem: JsonObject?,
-    /** v0.2.8: the filters of the saved DSP config that were ON during this capture, in chain order ("parametric EQ (this app)"); null when not known. Empty: none ran. */
+    /** The filters of the saved DSP config that were ON during this capture, in chain order ("parametric EQ (this app)"); null when not known. Empty: none ran. */
     val activeFilters: List<String>? = null,
-    /** v0.3.1: the sample rates of the stream against the rate the test sound was made at; null when the check was not given that rate. */
+    /** The sample rates of the stream against the rate the test sound was made at; null when the check was not given that rate. */
     val rate: RateCheck? = null,
 ) {
     /** "Filters on during this capture (saved DSP config): high-pass ... (this app), safety limiter"; null when not known. */
@@ -155,7 +155,7 @@ class StreamCheckResult(
  * Reads what Music Assistant says about the stream it plays and decides whether it changed the test sound.
  *
  * Why: MA can normalise loudness, crossfade, loop a queue, or run a different DSP plan than the one saved, and any of these makes
- * a frequency-response measurement describe Music Assistant, not the room. v0.2.0 never looked.
+ * a frequency-response measurement describe Music Assistant, not the room.
  *
  * Field names, all for MA server 2.10.14, which pins music-assistant-models 1.1.205 (server pyproject.toml:29,
  * requirements_all.txt:54). Read with `player_queues/get {queue_id}` (server controllers/player_queues/controller.py:269-273 returns
@@ -207,7 +207,7 @@ object StreamCheck {
      */
     fun evaluate(
         queue: JsonObject?, url: String, speaker: String, expect: DspExpectation? = null, playerId: String? = null,
-        /** v0.3.1: the rate the test sound was made at; every rate MA reports for the stream is compared with it ([RateCheck]). */
+        /** The rate the test sound was made at; every rate MA reports for the stream is compared with it ([RateCheck]). */
         expectedRate: Int? = null,
     ): StreamCheckResult {
         val item = queue?.obj("current_item")
@@ -276,7 +276,7 @@ object StreamCheck {
         // output format
         val outFormat = out?.obj("output_format")
         val outRate = outFormat?.num("sample_rate")?.toInt()
-        // v0.3.1: the rates of every stage against the rate the file was made at (a resample is a warning here; the engine stops on it)
+        // the rates of every stage against the rate the file was made at (a resample is a warning here; the engine stops on it)
         val rateCheck = expectedRate?.let {
             RateCheck(it, sd?.obj("audio_format")?.num("sample_rate")?.toInt(), qp?.obj("pcm_format")?.num("sample_rate")?.toInt(), outRate,
                 out?.obj("fidelity")?.bool("bit_perfect"), outFormat?.str("content_type"))
@@ -329,7 +329,7 @@ object StreamCheck {
     }
 
     /**
-     * v0.2.8: the filters of the saved DSP config that run during a capture: the enabled ones of an enabled config (empty when DSP is off), in order,
+     * The filters of the saved DSP config that run during a capture: the enabled ones of an enabled config (empty when DSP is off), in order,
      * the app's two marked "(this app)". A filter that is switched off (other EQ the app switched off, this app's EQ in a raw measurement) is not listed,
      * and so cannot raise a problem.
      */
@@ -461,7 +461,7 @@ object StreamCheck {
             }
             null -> {}
         }
-        // v0.2.8: a session measured with the high-pass needs it in the plan Music Assistant applies (it changes the output the sweep is measured at)
+        // a session measured with the high-pass needs it in the plan Music Assistant applies (it changes the output the sweep is measured at)
         if (exp.hpExpected) {
             val hp = exp.hp
             if (hp == null || !enabledFlag(hp)) probs += "the high-pass of this session is not switched on in $speaker's DSP while a measurement runs" to "Switch the high-pass back on in $speaker's DSP, or start a new session."

@@ -30,7 +30,7 @@ class SavedCal(val name: String?, val headerLines: List<String>, val freqHz: Dou
 class FitParams(
     val settings: SessionSettings,
     val includedPositions: List<Int>,
-    /** v0.2.9: set for a refit of a refine pass ([RefinePass.id]): [includedPositions] then index that pass's spots, not the root's. */
+    /** Set for a refit of a refine pass ([RefinePass.id]): [includedPositions] then index that pass's spots, not the root's. */
     val passId: String? = null,
 )
 
@@ -52,23 +52,23 @@ class StoredFit(
     val warnings: List<String>,
     val apo: String,
     val calibrated: Boolean,
-    /** v0.2.4 search: "chosen" (fewest filters within tolerance, broadest Q) or "best"; "" for refine and older fits. */
+    /** Search: "chosen" (fewest filters within tolerance, broadest Q) or "best"; "" for refine and older fits. */
     val option: String = "",
     val structureLabel: String = "",
     val weightedRmsDb: Double = Double.NaN,
     val table: List<SearchRow> = emptyList(),
-    /** v0.2.7: the other choices (peaks within the second limit, most accurate); same id and params. Files before v0.2.7 hold at most the "best" one. */
+    /** The other choices (peaks within the second limit, most accurate); same id and params. Files before v0.2.7 hold at most the "best" one. */
     val alternatives: List<StoredFit> = emptyList(),
-    /** v0.2.7: how long the fit took (ms; 0 = not recorded) and, when it was ended early, the sentence the fit screen shows. */
+    /** How long the fit took (ms; 0 = not recorded) and, when it was ended early, the sentence the fit screen shows. */
     val durationMs: Long = 0,
     val stoppedEarly: String? = null,
-    /** v0.3.1, Individual sessions: this fit is the LEFT side's ([side] L) and [right] is the right side's fit of the same curve and settings. */
+    /** Individual sessions: this fit is the LEFT side's ([side] L) and [right] is the right side's fit of the same curve and settings. */
     val side: Side? = null,
     val right: StoredFit? = null,
-    /** v0.3.1: the per-side gain written with this fit (the level-match trim; empty = none). */
+    /** The per-side gain written with this fit (the level-match trim; empty = none). */
     val sideGainDb: Map<Side, Double> = emptyMap(),
 ) {
-    /** v0.2.9: the node of the session tree this fit belongs to ([Curve.id] or [RefinePass.id]); "" until [syncTree] places it. */
+    /** The node of the session tree this fit belongs to ([Curve.id] or [RefinePass.id]); "" until [syncTree] places it. */
     var nodeId: String = ""
 
     fun stats(): SessionMath.Stats = SessionMath.Stats(
@@ -77,7 +77,7 @@ class StoredFit(
     )
 
     /**
-     * v0.3.1: the bands of the choice [option] exactly as Apply writes them: a picked row ("picked_N") is that row of the table, any other key
+     * The bands of the choice [option] exactly as Apply writes them: a picked row ("picked_N") is that row of the table, any other key
      * [optionFit]. Every view (tree, export, Apply) takes the bands from here, so they cannot disagree.
      */
     fun optionBands(option: String): List<Band> {
@@ -86,7 +86,7 @@ class StoredFit(
         return optionFit(k).bands
     }
 
-    /** v0.3.1: the EQ the choice [option] writes: mono bands, or the left and right bands with the per-side gain. */
+    /** The EQ the choice [option] writes: mono bands, or the left and right bands with the per-side gain. */
     fun eqFor(option: String): AppEq {
         val r = right ?: return AppEq(optionBands(option))
         return AppEq(optionBands(option), r.optionBands(option), sideGainDb)
@@ -129,7 +129,7 @@ class SavedSession(
     val fits: MutableList<StoredFit> = mutableListOf(),
     val events: MutableList<SessionEvent> = mutableListOf(),
     var levelCheck: LevelCheck? = null,
-    /** v0.3.7: how the dB SPL numbers of this session were made (estimate from the Sens Factor, or calibrated with a meter) and the mic-drift note, if any; null: none (no Sens Factor, or an older file). */
+    /** How the dB SPL numbers of this session were made (estimate from the Sens Factor, or calibrated with a meter) and the mic-drift note, if any; null: none (no Sens Factor, or an older file). */
     var spl: SplRecord? = null,
     /** "Measure anyway" was chosen: what Music Assistant did not confirm. */
     var measureAnyway: String? = null,
@@ -139,59 +139,59 @@ class SavedSession(
     var phone: String = "",
     var captureInfo: String = "",
     var maServer: String = "",
-    /** v0.3.0: sha256 of the test sound files that were played (name -> hash); empty in sessions saved before 0.3.0. */
+    /** Sha256 of the test sound files that were played (name -> hash); empty in sessions saved before 0.3.0. */
     var stimuliSha256: Map<String, String> = emptyMap(),
-    /** v0.3.1: the sample rates the session was measured with; null for sessions saved before 0.3.1 (those were 48 kHz). */
+    /** The sample rates the session was measured with; null for sessions saved before 0.3.1 (those were 48 kHz). */
     var sampleRate: SessionRate? = null,
     /** True for a session read from a file made on another install (or before a reinstall). */
     var imported: Boolean = false,
     /** The format this session was read from ("room-eq-session-2" sessions have no distortion or compression data). */
     var readFormat: String = SessionFile.FORMAT,
-    /** v0.3.7: the distortion judging rule the file was saved with (1 when the file has none). It is always judged again with the current rule from the stored curves. */
+    /** The distortion judging rule the file was saved with (1 when the file has none). It is always judged again with the current rule from the stored curves. */
     var savedDistortionRule: Int = app.roomeq.android.core.analysis.Distortion.RULE_VERSION,
-    /** v0.2.8: what was done with the speaker's other EQ in this session (filters switched off, chain that ran); null before the first prepare and in older files. */
+    /** What was done with the speaker's other EQ in this session (filters switched off, chain that ran); null before the first prepare and in older files. */
     var otherEqState: OtherEqState? = null,
-    /** v0.2.8: false for a file saved before 0.2.8 (no record): it is read as "Keep". */
+    /** False for a file saved before 0.2.8 (no record): it is read as "Keep". */
     var otherEqRecorded: Boolean = true,
-    /** v0.2.9: the curves fitted to this session's raw sweeps (a branch each), in the order they were added. See SessionTree.kt. */
+    /** The curves fitted to this session's raw sweeps (a branch each), in the order they were added. See SessionTree.kt. */
     val curves: MutableList<Curve> = mutableListOf(),
-    /** v0.2.9: refine passes of all curves, in the order measured; each belongs to one curve and chains after that curve's previous pass. */
+    /** Refine passes of all curves, in the order measured; each belongs to one curve and chains after that curve's previous pass. */
     val passes: MutableList<RefinePass> = mutableListOf(),
-    /** v0.2.9: the compression check, a result of the session (spot 1 sweeps 1, 1b, 1c), not of a spot. Null: not run or not stored. */
+    /** The compression check, a result of the session (spot 1 sweeps 1, 1b, 1c), not of a spot. Null: not run or not stored. */
     var compressionCheck: CompressionCheck? = null,
-    /** v0.2.9: false for a session read from a v3 file (it was migrated), true for one written by this version. */
+    /** False for a session read from a v3 file (it was migrated), true for one written by this version. */
     var migratedFromV3: Boolean = false,
-    /** v0.3.1: mono / combined / individual (see Stereo.kt). Sessions saved before 0.3.1 read as mono (or combined when MA said stereo). */
+    /** Mono / combined / individual (see Stereo.kt). Sessions saved before 0.3.1 read as mono (or combined when MA said stereo). */
     var channelMode: ChannelMode = ChannelMode.MONO,
-    /** v0.3.1: Music Assistant's output_channels at the start of the session (null: not read, older file). */
+    /** Music Assistant's output_channels at the start of the session (null: not read, older file). */
     var outputChannels: String? = null,
-    /** v0.3.1: the user's answer for this player ("one" / "two_sides"), when asked. */
+    /** The user's answer for this player ("one" / "two_sides"), when asked. */
     var speakerLayout: String? = null,
-    /** v0.3.1, Individual: the check after the first spot (silent side / same sides), null before it ran. */
+    /** Individual: the check after the first spot (silent side / same sides), null before it ran. */
     var sideCheck: SideCheck? = null,
-    /** v0.3.1, Individual: the compression check of each side (run once per side at the start, mic untouched). */
+    /** Individual: the compression check of each side (run once per side at the start, mic untouched). */
     val compressionBySide: MutableMap<Side, CompressionCheck> = linkedMapOf(),
 ) {
-    /** v0.4: the level matches of this session's preset set, oldest first (see [ComparisonRecords.kt]). Empty in older files. */
+    /** The level matches of this session's preset set, oldest first (see [ComparisonRecords.kt]). Empty in older files. */
     val levelMatches: MutableList<LevelMatchRecord> = mutableListOf()
 
-    /** v0.3.7rc4: adds a level-match attempt (saved or not); an attempt with the same start time is replaced and only the newest [LEVEL_MATCH_ATTEMPTS_KEPT] are kept. */
+    /** Adds a level-match attempt (saved or not); an attempt with the same start time is replaced and only the newest [LEVEL_MATCH_ATTEMPTS_KEPT] are kept. */
     fun addLevelMatch(r: LevelMatchRecord) = levelMatches.addAttempt(r)
 
-    /** v0.4: the sighted A/B and blind ABX runs of this session, oldest first. Empty in older files. */
+    /** The sighted A/B and blind ABX runs of this session, oldest first. Empty in older files. */
     val comparisons: MutableList<ComparisonRunRecord> = mutableListOf()
 
-    /** v0.3.1: the positions of one side (Individual), or all of them (mono / Combined, [side] null). */
+    /** The positions of one side (Individual), or all of them (mono / Combined, [side] null). */
     fun positionsOf(side: Side?): List<PositionResult> = if (side == null) positions else positions.filter { it.side == side }
 
-    /** v0.3.1: indices into [positions] of one side's spots (all when [side] is null). */
+    /** Indices into [positions] of one side's spots (all when [side] is null). */
     fun indicesOf(side: Side?): List<Int> = positions.indices.filter { side == null || positions[it].side == side }
 
-    /** v0.3.1, Individual: the right-minus-left level difference over all spots (null when not Individual or no pair). */
+    /** Individual: the right-minus-left level difference over all spots (null when not Individual or no pair). */
     fun sideLevelDifference(): SideLevelDifference? =
         if (channelMode != ChannelMode.INDIVIDUAL) null else SideLevelDifference.of(positionsOf(Side.L), positionsOf(Side.R), settings.alignLowHz, settings.alignHighHz)
 
-    /** v0.3.1: the compression check of [side] (Individual) or of the session. */
+    /** The compression check of [side] (Individual) or of the session. */
     fun compressionOf(side: Side?): CompressionCheck? = if (side == null) compressionCheck else compressionBySide[side]
 
     /** Shown for a session saved before 0.2.8: its measurements were taken with the speaker's other EQ left on. */
@@ -220,7 +220,7 @@ class SavedSession(
     val applied: Boolean get() = events.lastOrNull { it.type == EVENT_APPLY || it.type == EVENT_UNDO }?.type == EVENT_APPLY
 
     companion object {
-        /** v0.2.7: a fit started, finished, was cancelled or ended early (detail = the log line). */
+        /** A fit started, finished, was cancelled or ended early (detail = the log line). */
         const val EVENT_FIT = "fit"
         const val EVENT_APPLY = "apply"
         const val EVENT_UNDO = "undo"
@@ -228,7 +228,7 @@ class SavedSession(
         const val EVENT_STALE = "stale-guard"
         /** The compression check fired and the user chose: detail "kept anyway: ..." or "stopped: ...". */
         const val EVENT_COMPRESSION = "compression"
-        /** v0.2.8: the user switched filters this app had switched off back on (detail = what was switched on / not found). */
+        /** The user switched filters this app had switched off back on (detail = what was switched on / not found). */
         const val EVENT_OTHER_EQ_ON = "other-eq-on"
     }
 }
@@ -239,11 +239,11 @@ class SessionSummary(
     val status: SessionStatus, val positions: Int, val targetName: String, val applied: Boolean, val fits: Int, val appVersion: String,
     /** The option key the last Apply wrote (see [SessionMath.OPTION_TIGHT]; "chosen" and "best" of v0.2.6 files read as the new keys), or null. */
     val appliedOption: String? = null,
-    /** v0.2.7: the same in words, "Fewest filters, peaks within 1.5 dB (5 filters)" (null in older files). */
+    /** The same in words, "Fewest filters, peaks within 1.5 dB (5 filters)" (null in older files). */
     val appliedLabel: String? = null,
-    /** v0.3.1: the number of curves (null in files before the tree). */
+    /** The number of curves (null in files before the tree). */
     val curves: Int? = null,
-    /** v0.3.1: when the EQ on the speaker (by this session's records) was applied; null when nothing of this session is on it or in older files. */
+    /** When the EQ on the speaker (by this session's records) was applied; null when nothing of this session is on it or in older files. */
     val appliedAtMs: Long? = null,
 ) {
     /** \"New measurement\" / \"Refine\" (the Type of the session). */
@@ -278,7 +278,7 @@ object Retune {
     /** A fresh fit (RAW) or refine (REFINE sessions: the EQ that was on during the measurement is removed first, as in the live session). */
     fun fit(s: SavedSession, p: FitParams, control: FitControl? = null, progress: ((FitProgress) -> Unit)? = null): FitOutcome {
         val c = combine(s, p)
-        // v0.2.9: a refit of a refine pass refines the EQ that was on during that pass (v0.3.1: of the side its spots measured)
+        // A refit of a refine pass refines the EQ that was on during that pass (of the side its spots measured)
         p.passId?.let { pid -> return SessionMath.refine(c, p.settings, s.micCal, s.pass(pid)!!.appliedEq.side(sideOf(s, p) ?: Side.L)) }
         return when (s.kind) {
             MeasureKind.RAW -> SessionMath.fit(c, p.settings, s.micCal, control, progress)
@@ -289,10 +289,10 @@ object Retune {
         }
     }
 
-    /** v0.3.1: the one side all of [p]'s spots measured (Individual), else null. */
+    /** The one side all of [p]'s spots measured (Individual), else null. */
     fun sideOf(s: SavedSession, p: FitParams): Side? = positionsOf(s, p).map { it.side }.distinct().singleOrNull()
 
-    /** v0.3.1: [p] narrowed to the spots of [side] (indices into the same list: the root's or the pass's). */
+    /** [p] narrowed to the spots of [side] (indices into the same list: the root's or the pass's). */
     fun sideParams(s: SavedSession, p: FitParams, side: Side): FitParams {
         val from = s.positionsOf(p)
         val idx = p.includedPositions.filter { from.getOrNull(it)?.side == side }
@@ -300,13 +300,13 @@ object Retune {
         return FitParams(p.settings, idx, p.passId)
     }
 
-    /** v0.3.1: the two fits of an Individual curve and the per-side gain (level-match trim) they are applied with. */
+    /** The two fits of an Individual curve and the per-side gain (level-match trim) they are applied with. */
     class StereoOutcome(val left: FitOutcome, val right: FitOutcome, val paramsLeft: FitParams, val paramsRight: FitParams, val gainDb: Map<Side, Double>) {
         fun side(side: Side) = if (side == Side.L) left else right
     }
 
     /**
-     * v0.3.1, Individual sessions: fits each side to its own spots (its own averaged response and 0 dB line), left first, with the same settings
+     * Individual sessions: fits each side to its own spots (its own averaged response and 0 dB line), left first, with the same settings
      * ([SessionSettings.maxFilters] is per side). [progress] gets the side and its position (1 or 2 of 2) with the search's progress. The trim is the
      * [SideLevelDifference] of the spots used when [SessionSettings.matchSideLevels] is on and the data supports it, else none.
      * Only an explicit call fits: nothing in the engine starts a fit by itself.
@@ -340,7 +340,7 @@ object Retune {
     )
 }
 
-/** v0.3.1: the progress of one side's search in a two-side fit ("Left 1/2 · ..."). */
+/** The progress of one side's search in a two-side fit ("Left 1/2 · ..."). */
 class SideFitProgress(val side: Side, val index: Int, val total: Int, val progress: FitProgress) {
     fun text(elapsedMs: Long): String = "${side.word} $index/$total \u00B7 " + progress.text(elapsedMs)
 }

@@ -36,7 +36,7 @@ import kotlin.math.log10
 import kotlin.math.pow
 import kotlin.math.sqrt
 
-/** v0.2.9 "Refine this curve" as a pass inside the same session ([RefineFlow]), against the fake Music Assistant server and the simulated room. */
+/** "Refine this curve" as a pass inside the same session ([RefineFlow]), against the fake Music Assistant server and the simulated room. */
 class RefineFlowTest {
     private val pid = PID
     private val stimuli = StimulusSet.of("https://ha.example.invalid/local/room-eq/", StimulusSpec.pinkPeriod(48_000), "c370a5a9cf2c4e57", "f6b6c587f6a4366d")

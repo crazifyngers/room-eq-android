@@ -4,7 +4,7 @@ import app.roomeq.android.core.DisplayFmt
 import app.roomeq.android.ma.HighPass
 
 /**
- * The rules of the high-pass setting on the session screen (v0.2.8), free of Android so they are tested directly.
+ * The rules of the high-pass setting on the session screen, free of Android so they are tested directly.
  *
  * The high-pass changes what the amplifier is asked for and what the speaker plays, so the SNR, distortion and compression of every
  * spot are measured with it in place: it is chosen BEFORE the first spot and then fixed for the session (like the volume). To use another

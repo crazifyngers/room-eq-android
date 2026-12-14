@@ -7,7 +7,7 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.io.File
 
-/** v0.3.5.2: what the app records when the heap runs full. */
+/** What the app records when the heap runs full. */
 class HeapEvidenceTest {
     @TempDir lateinit var dir: File
 

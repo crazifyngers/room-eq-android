@@ -43,7 +43,7 @@ object FitGolden {
     }
 
     /**
-     * v0.2.8 sorts a fit's bands low to high; the golden files were written in fitter order (v0.2.6 era). The same bands in another
+     * A fit's bands are sorted low to high; the golden files were written in fitter order. The same bands in another
      * order are the same fit, so both texts are compared with each band block sorted by frequency (stable); every number stays as it was.
      */
     fun sortedBlocks(text: String): String {

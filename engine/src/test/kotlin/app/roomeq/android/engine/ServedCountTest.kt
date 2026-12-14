@@ -3,7 +3,7 @@ package app.roomeq.android.engine
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
 
-/** v0.3.5.2: the per-sweep serving lines kept working past the 200 deliveries the source keeps. */
+/** The per-sweep serving lines keep working past the 200 deliveries the source keeps. */
 class ServedCountTest {
     private class Source : UrlSource {
         val kept = ArrayList<ServeStat>(); var total = 0

@@ -9,7 +9,7 @@ import java.io.File
 import java.util.Calendar
 import java.util.TimeZone
 
-/** v0.2.7 review leftovers: US spelling in every user-visible string, and the number formats / line-break glue. */
+/** US spelling in every user-visible string, and the number formats / line-break glue. */
 class LeftoversTest {
     private val NB = "\u00A0"
 

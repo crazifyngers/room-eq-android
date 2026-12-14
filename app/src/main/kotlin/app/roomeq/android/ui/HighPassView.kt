@@ -10,7 +10,7 @@ import app.roomeq.android.engine.HighPassRules
 import app.roomeq.android.ma.HighPass
 
 /**
- * v0.2.8: the speaker's protective high-pass on the session screen: Off, 12 dB/oct Butterworth or 24 dB/oct Butterworth, and the cutoff in Hz
+ * The speaker's protective high-pass on the session screen: Off, 12 dB/oct Butterworth or 24 dB/oct Butterworth, and the cutoff in Hz
  * (typed; the app proposes no value). It is a setting only: nothing is written to the speaker here. The measurement writes it before the
  * first test sound (the speaker's DSP gets one filter of its own, apart from the 10-band correction filter), and it is locked once a spot has
  * been kept (every spot of a session is measured with the same one). [hint] is the measured low -6 dB point, shown when a spot exists.

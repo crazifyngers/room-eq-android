@@ -13,7 +13,7 @@ import org.junit.jupiter.api.Test
 import kotlin.math.sqrt
 import kotlin.random.Random
 
-/** v0.3.7: dB SPL from the Sens Factor or a meter calibration, the stores, the drift note, the session record and the export. */
+/** DB SPL from the Sens Factor or a meter calibration, the stores, the drift note, the session record and the export. */
 class SplEngineTest {
     private val pid = "player-1"
     private val settings = SessionSettings(pid, "Speaker 1", BuiltInTargets.FLAT, combineMode = CombineMode.SEAT)

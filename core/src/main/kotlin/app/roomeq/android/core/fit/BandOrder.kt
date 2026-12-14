@@ -1,7 +1,7 @@
 package app.roomeq.android.core.fit
 
 /**
- * v0.2.8: the order every EQ is shown, stored and written in: centre frequency ascending (a shelf by its corner frequency).
+ * The order every EQ is shown, stored and written in: centre frequency ascending (a shelf by its corner frequency).
  * Equal frequencies tie-break on gain, Q, type so the order is deterministic. Cascaded biquads add in dB, so order never
  * changes the response; [PeqFitter] sorts once, where a fit result is built, and loaders/writers apply it again to old data.
  */

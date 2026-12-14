@@ -9,7 +9,7 @@ import kotlin.math.log10
 import kotlin.math.pow
 import kotlin.math.sqrt
 
-/** v0.2.5: harmonic distortion (Farina), the -6 dB compression check, 3 s noise pre-roll, MLP re-measure over the fit range. */
+/** Harmonic distortion (Farina), the -6 dB compression check, 3 s noise pre-roll, MLP re-measure over the fit range. */
 class DistortionAndLevelTest {
     private val fs = 48000
     private val sweep = Stimulus.logSweep(fs)
@@ -177,7 +177,7 @@ class DistortionAndLevelTest {
         val r = CombinePositions.combine(listOf(mlp) + others)
         assertTrue(r.remeasureMlp, "bass-only low SNR must ask for a re-measure")
         assertTrue(r.remeasureReasons.any { "fit range" in it })
-        // the v0.2.4 scope (100 Hz-5 kHz) missed it
+        // the scope (100 Hz-5 kHz) missed it
         assertFalse(CombinePositions.combine(listOf(mlp) + others, snrScopeHz = 100.0..5000.0).remeasureMlp)
         // combined SNR: the MLP (weight 2) is used below 60 Hz with 5 dB, the others are fine there (40 dB)
         val c = r.snrDb!!

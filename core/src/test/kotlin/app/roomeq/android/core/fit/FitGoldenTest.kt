@@ -5,8 +5,8 @@ import org.junit.jupiter.api.Test
 import java.io.File
 
 /**
- * Results with no time pressure must be identical to the pre-v0.2.7-progress fitter. The golden files in
- * test resources were written by the fitter before the progress/cancel/speed-up change.
+ * Results with no time pressure must be identical to the golden files in
+ * test resources, which were written by the fitter before the progress/cancel/speed-up change.
  * FITGOLDEN_WRITE=<dir> writes new ones; FITGOLDEN_TIMES=<file> appends the search time of each case.
  */
 class FitGoldenTest {

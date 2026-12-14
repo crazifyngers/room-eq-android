@@ -34,7 +34,7 @@ import org.robolectric.annotation.GraphicsMode
 import org.robolectric.shadows.ShadowDialog
 import java.util.concurrent.Executor
 
-/** v0.4 Compare screens: hub states, the level-match dialogs, the A/B and blind screens, the safety notice. */
+/** Compare screens: hub states, the level-match dialogs, the A/B and blind screens, the safety notice. */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [35])

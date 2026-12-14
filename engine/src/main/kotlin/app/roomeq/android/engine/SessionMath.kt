@@ -32,14 +32,14 @@ object SessionMath {
     fun fitRange(cal: MicCal?): FitRange =
         if (cal != null) FitRange.of(cal.minHz, cal.maxHz).intersect(FitRange(10.0, 20_000.0)) else FitRange(20.0, 20_000.0)
 
-    /** v0.2.8: [fitRange] for a speaker with a protective high-pass: nothing below its frequency is fitted (the roll-off is the filter's, not an error). */
+    /** [fitRange] for a speaker with a protective high-pass: nothing below its frequency is fitted (the roll-off is the filter's, not an error). */
     fun fitRange(cal: MicCal?, highPass: HighPass?): FitRange {
         val r = fitRange(cal)
         return if (highPass == null) r else r.intersect(FitRange(highPass.frequencyHz, Double.MAX_VALUE))
     }
 
     /**
-     * v0.3.3: the range the fit and every low-SNR check cover: [fitRange] (mic calibration, high-pass) with its low edge raised to the
+     * The range the fit and every low-SNR check cover: [fitRange] (mic calibration, high-pass) with its low edge raised to the
      * measured low-end roll-off (the -6 dB point of [levelDb], see [app.roomeq.android.core.analysis.UsableRange]). Below that edge the
      * speaker is not playing, so a weak signal there is by design and not a measurement fault.
      */
@@ -49,18 +49,18 @@ object SessionMath {
         return r.intersect(FitRange(lf, Double.MAX_VALUE))
     }
 
-    /** v0.2.8: the high-pass's response (dB) on [f], zeros without one: Music Assistant's Butterworth sections at the stream's rate. */
+    /** The high-pass's response (dB) on [f], zeros without one: Music Assistant's Butterworth sections at the stream's rate. */
     fun highPassDb(f: DoubleArray, s: SessionSettings): DoubleArray =
         s.highPass?.let { HighPassModel.responseDb(f, it.slopeDb, it.frequencyHz, s.eqRateHz) } ?: DoubleArray(f.size)
 
-    /** v0.2.5: the MLP's low-SNR re-measure check covers the fit range of [cal] (20 Hz-20 kHz without one). */
+    /** The MLP's low-SNR re-measure check covers the fit range of [cal] (20 Hz-20 kHz without one). */
     fun combine(positions: List<PositionResult>, s: SessionSettings, cal: MicCal? = null): CombineResult =
-        // v0.3.3: the MLP's low-SNR check covers the effective range of the main spot (the first one without a main spot)
+        // The MLP's low-SNR check covers the effective range of the main spot (the first one without a main spot)
         CombinePositions.combine(positions.map { PositionInput(it.name, it.response, it.isMlp) }, s.combineMode, s.mlpWeight,
             (positions.firstOrNull { it.isMlp } ?: positions.first()).let { m -> effectiveRange(cal, s.highPass, m.response.freqHz, m.response.levelDb) }.let { it.lowHz..it.highHz })
 
     /**
-     * v0.2.8: the speaker's usable range for the session and where it came from: "combined" (the averaged response of two or more
+     * The speaker's usable range for the session and where it came from: "combined" (the averaged response of two or more
      * spots; [combined] when the fit already has it, else a plain combine) or "spot" (one spot). Nulls move between spots, the
      * roll-off does not, so the combined one is the session's figure; each spot keeps its own verdict. Null without a spot or a reference level.
      */
@@ -92,17 +92,17 @@ object SessionMath {
     private fun prepare(f: DoubleArray, levelDb: DoubleArray, s: SessionSettings, current: List<Band>?): Prepared {
         val sm = smootherFor(s.smoothingScale).smooth(f, levelDb)
         val rawEst = if (current == null) sm else { val eq = EqCurve.sumDb(current, f, s.eqRateHz); DoubleArray(f.size) { sm[it] - eq[it] } }
-        // v0.2.8: the measurement already contains the high-pass (it was on for every sweep), so the fit compares it with target x high-pass:
+        // The measurement already contains the high-pass (it was on for every sweep), so the fit compares it with target x high-pass:
         // the roll-off is never a dip to fill, and the 0 dB level alignment sees the same curve the measurement follows
         val hp = highPassDb(f, s)
         val curve = s.target.evaluate(f).let { t -> DoubleArray(t.size) { t[it] + hp[it] } }
         val shift = TargetLevel.offsetDb(f, rawEst, curve, s.alignLowHz, s.alignHighHz)
-        // (x + shift) + 0.0 == x + shift: with the default offset this is exactly the aligned target of v0.2.2
+        // (x + shift) + 0.0 == x + shift: with the default offset this is exactly the aligned target
         val target = DoubleArray(curve.size) { curve[it] + shift + s.levelOffsetDb }
         return Prepared(sm, rawEst, target, shift, TargetLevel.meanDb(f, target, s.alignLowHz, s.alignHighHz))
     }
 
-    /** The fitter settings of [s] (v0.2.4: shelf rule, shelf gain range, narrow bass, RMS tolerance). */
+    /** The fitter settings of [s] (shelf rule, shelf gain range, narrow bass, RMS tolerance). */
     fun fitConfig(s: SessionSettings, maxFilters: Int = s.maxFilters) = FitConfig(
         sampleRate = s.eqRateHz, maxFilters = maxFilters, maxBoostDb = s.maxBoostDb, flatnessDb = s.flatnessDb,
         allowLowShelf = s.allowLowShelf, allowHighShelf = s.allowHighShelf,
@@ -112,7 +112,7 @@ object SessionMath {
     )
 
     /**
-     * Fresh fit (v0.2.4): structure and count search, fewest filters within the RMS tolerance of the best, broadest Q.
+     * Fresh fit: structure and count search, fewest filters within the RMS tolerance of the best, broadest Q.
      * The outcome is the chosen fit; [FitOutcome.alternative] is "Best" (lowest weighted RMS) when it differs.
      */
     fun fit(combined: CombineResult, s: SessionSettings, cal: MicCal?, control: FitControl? = null, progress: ((FitProgress) -> Unit)? = null): FitOutcome {
@@ -123,7 +123,7 @@ object SessionMath {
         val sr = fitter.search(f, combined.levelDb, p.target, effectiveRange(cal, s.highPass, f, combined.levelDb), excludedMask(combined), ctl, progress)
         // One row per filter count, the best structure of that count (peaks only, or with a shelf). A choice is the search's fit for
         // its count made broader within its limits, so its numbers differ slightly from the search's row: the row of its count then
-        // shows the choice itself (v0.2.7: the table and the choice agree, and tapping the row gives the same filters). When two
+        // shows the choice itself (the table and the choice agree, and tapping the row gives the same filters). When two
         // choices have the same count, the first of (tight, goal, accurate) owns the row.
         val choices = listOf(sr.chosen, sr.chosenGoal, sr.best)
         val table = sr.tableAllStructures().map { row ->
@@ -138,11 +138,11 @@ object SessionMath {
         return assemble(MeasureKind.RAW, combined, s, p, tight, emptyList(), cal)
     }
 
-    // v0.2.7 option keys. Stored in session files; the words on screen come from [optionText].
+    // Option keys. Stored in session files; the words on screen come from [optionText].
     const val OPTION_TIGHT = "peaks_tight"      // fewest filters, leftover peak within the first limit (1.0 dB); the "chosen" fit of v0.2.4-v0.2.6
     const val OPTION_GOAL = "peaks_goal"        // fewest filters, leftover peak within the second limit (the flatness goal)
     const val OPTION_ACCURATE = "accurate"      // lowest error of every fit tried; "best" in v0.2.4-v0.2.6
-    /** v0.2.7: the option recorded for an Apply of a Refine fit (a Refine has one result, no choices). */
+    /** The option recorded for an Apply of a Refine fit (a Refine has one result, no choices). */
     const val OPTION_REFINE = "refine"
     private const val PICKED = "picked_"
 
@@ -201,7 +201,7 @@ object SessionMath {
     fun refine(combined: CombineResult, s: SessionSettings, cal: MicCal?, current: List<Band>): FitOutcome {
         val f = combined.freqHz
         val p = prepare(f, combined.levelDb, s, current)
-        // Refine is unchanged by the v0.2.4 search: it adjusts the existing filters (the narrow-bass Q limit still applies).
+        // Refine does not run the search: it adjusts the existing filters (the narrow-bass Q limit still applies).
         val fitter = PeqFitter(fitConfig(s, maxFilters = maxOf(s.maxFilters, current.size + s.refineMaxNewFilters)), smootherFor(s.smoothingScale))
         val r = fitter.refine(f, combined.levelDb, p.target, current, s.refineMaxNewFilters, effectiveRange(cal, s.highPass, f, combined.levelDb), excludedMask(combined))
         return outcome(MeasureKind.REFINE, combined, s, p, r, current, cal)
@@ -240,14 +240,14 @@ object SessionMath {
         val f = c.freqHz
         val eq = EqCurve.sumDb(r.bands, f, s.eqRateHz)
         val predicted = DoubleArray(f.size) { p.rawEst[it] + eq[it] }
-        // v0.3.1: the notes of a stored fit already hold the two notes below (a fit is stored with them), and [rebuild] passes those stored notes
+        // The notes of a stored fit already hold the two notes below (a fit is stored with them), and [rebuild] passes those stored notes
         // back in: each note is added only when it is not there yet, so showing a saved fit again never repeats one. distinct() also cleans
         // files saved by 0.2.8-0.3.0.1 that already hold a repeated note.
         val notes = r.notes.distinct().toMutableList()
         fun note(t: String) { if (t !in notes) notes += t }
         if (!calibrated) note("No mic calibration file loaded: this fit is relative to the mic's own response.")
         s.highPass?.let { note("The speaker's high-pass (${it.text()}) was on for every sweep: the target includes its roll-off and no filter is placed below ${it.frequencyText()}.") }
-        // v0.3.3: what lies below the fit range is outside it by design (not a measurement fault); say so once
+        // What lies below the fit range is outside it by design (not a measurement fault); say so once
         val micLow = fitRange(cal).lowHz
         if (lo > micLow * 1.0001) {
             val why = if (s.highPass != null && s.highPass.frequencyHz >= lo * 0.999) "the ${s.highPass.frequencyText()} high-pass" else "the speaker's low-end roll-off"

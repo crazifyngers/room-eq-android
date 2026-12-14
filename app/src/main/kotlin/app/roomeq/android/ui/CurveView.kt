@@ -12,7 +12,7 @@ import kotlin.math.ln
 import kotlin.math.max
 
 /**
- * Frequency-response graph (v0.2.6): a title, a log frequency axis 20 Hz-20 kHz with gridlines at 20, 50, 100, 200, 500, 1k, 2k, 5k,
+ * Frequency-response graph: a title, a log frequency axis 20 Hz-20 kHz with gridlines at 20, 50, 100, 200, 500, 1k, 2k, 5k,
  * 10k and 20k, a level axis with gridlines every 5 or 10 dB, axis labels, and a legend with a colour key for every trace and
  * shading under the plot. The height follows the width: about 230 dp of plot plus the title, axes and legend.
  */

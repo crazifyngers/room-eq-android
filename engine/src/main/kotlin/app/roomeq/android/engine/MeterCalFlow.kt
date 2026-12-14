@@ -20,7 +20,7 @@ class MeterCalRequest(
 class MeterCalMeasurement(val dbfs: Double, val noiseDbfs: Double, val peakDbfs: Double, val spreadDb: Double, val seconds: Double)
 
 /**
- * v0.3.7 optional meter calibration. Blocking: call from a worker thread, and only after the user pressed Start (the noise is loud: it plays at the
+ * Optional meter calibration. Blocking: call from a worker thread, and only after the user pressed Start (the noise is loud: it plays at the
  * volume the speaker has). It plays the phone's band-limited pink noise ([LevelNoiseSpec], the same generator the level match uses) on the
  * chosen speaker, records it with the mic, and stops and clears the speaker whatever happens. The volume is read before and after
  * and the run fails if it moved. It writes nothing to the speaker's DSP.

@@ -21,7 +21,7 @@ import org.junit.jupiter.api.io.TempDir
 import java.io.File
 
 /**
- * v0.2.7 export and log fixes, on fixtures built from the two real v0.2.6 sessions (kept as anonymised fixtures in test resources):
+ * Export and log fixes, on fixtures built from the two real v0.2.6 sessions (kept as anonymised fixtures in test resources):
  * RAW (example-room-1.json) and REFINE (example-room-2.json). No capture, no speaker, no Music Assistant.
  */
 class ExportFixesTest {
@@ -66,7 +66,7 @@ class ExportFixesTest {
     @Test
     fun `created time and id come from when the session was opened, not from the first event`(@TempDir dir: File) {
         val opened = 1_796_328_116_000L          // 3:01:56 PM
-        val firstEvent = 1_796_328_305_191L      // 3:05:05 PM: the compression choice that created the file before v0.2.7
+        val firstEvent = 1_796_328_305_191L      // 3:05:05 PM: the compression choice that created the file
         val p = raw.positions[0]
         val ss = SavedSession(FileSessionStore.newId(opened, raw.playerId), opened, firstEvent, "v0.2.7", 15, raw.playerId, raw.speakerName, "71",
             MeasureKind.RAW, SessionStatus.IN_PROGRESS, raw.settings)
@@ -247,10 +247,10 @@ class ExportFixesTest {
         raw.positions.forEachIndexed { i, p ->
             val rs = SpotQuality.ranges(p, limits)
             val snr = rs.filter { it.kind == "snr" }
-            // v0.3.3: the weak bass signal below the speaker's low-end roll-off (about 20 Hz here) is out of range by design, so it is not reported
+            // the weak bass signal below the speaker's low-end roll-off (about 20 Hz here) is out of range by design, so it is not reported
             val edge = SpotQuality.snrLowEdgeHz(p, raw.settings.highPass)
             assertTrue(snr.all { it.loHz >= edge - 1e-9 && it.worst < 20.0 }, "spot ${i + 1}: an SNR range below $edge Hz")
-            // v0.2.8: the H2 over its limit at 20 to 30 Hz is below the speaker's roll-off (judged from about 28 to 30 Hz): not a range
+            // the H2 over its limit at 20 to 30 Hz is below the speaker's roll-off (judged from about 28 to 30 Hz): not a range
             val u = SpotQuality.usableRange(p)!!
             assertTrue(rs.none { it.kind != "snr" && it.loHz < u.lfHz }, "spot ${i + 1}: a distortion range below ${u.lfHz} Hz: ${rs.map { SpotQuality.rangeText(it) + it.kind }}")
             assertTrue(rs.none { it.kind != "snr" && kotlin.math.log2(it.hiHz / it.loHz) < 1.0 / 3 - 1e-9 }, "spot ${i + 1}: a distortion range under 1/3 octave")
@@ -273,7 +273,7 @@ class ExportFixesTest {
         assertEquals(SpotQuality.ranges(p, raw.settings.distortionLimits, raw.settings.highPass, includeNotes = true).size, q.size)
         q.forEach { assertEquals(setOf("lo_hz", "hi_hz", "kind", "worst", "limit"), it.jsonObject.keys - "note") }
         val ownRanges = SpotQuality.ranges(p, raw.settings.distortionLimits)
-        val line = SpotQuality.rangesLine(p.name, ownRanges) ?: "Spot 1 (MLP): measurement quality: "   // v0.3.3: this spot has none under its own limits
+        val line = SpotQuality.rangesLine(p.name, ownRanges) ?: "Spot 1 (MLP): measurement quality: "   // this spot has none under its own limits
         val lineTight = SpotQuality.rangesLine(p.name, tight)!!
         assertTrue(line.startsWith("Spot 1 (MLP): measurement quality: "), line)
         assertTrue(Regex("H2 (distortion|note \\(normal at this level\\)) \\d+\\.\\d.to.\\d+\\.\\d.Hz \\(worst \\d+\\.\\d.%, limit 0\\.5.%\\)").containsMatchIn(lineTight), lineTight)

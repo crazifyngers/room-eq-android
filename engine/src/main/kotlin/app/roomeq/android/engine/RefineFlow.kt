@@ -16,7 +16,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 
 /**
- * v0.2.9 "Refine this curve" as a pass inside the SAME session (no REFINE-kind session is created), for a live or a saved session. No UI, no Android.
+ * "Refine this curve" as a pass inside the SAME session (no REFINE-kind session is created), for a live or a saved session. No UI, no Android.
  *
  * Order for the app: [readLive] -> [check] (show [ConditionCheck.message]; for each mismatch ask, then [restore]) -> [measurePass] (puts the curve's
  * EQ on the speaker if it is not, prepares REFINE, measures the spots) -> [recordPass] -> [refitPass]. The app saves the session after each step
@@ -38,7 +38,7 @@ class RefineFlow(
     class PutResult(
         val curveId: String, val nodeId: String, val fitId: String?, val option: String?, val bands: List<Band>,
         val written: Boolean, val readback: ApplyReadback?,
-        /** v0.3.1: the whole EQ put on (both sides for an Individual curve; [bands] is then the left side's). */
+        /** The whole EQ put on (both sides for an Individual curve; [bands] is then the left side's). */
         val eq: AppEq = AppEq(bands),
     ) {
         /** The apply event for the session's history (so [appliedNodeId] knows the node is on the speaker). Only meaningful when [written]. */
@@ -51,7 +51,7 @@ class RefineFlow(
 
     /** The spots of one pass, with the EQ that was on while they were measured. */
     class PassMeasurement(val curveId: String, val positions: List<PositionResult>, val appliedBands: List<Band>, val put: PutResult, val prepared: PrepareResult) {
-        /** v0.3.1: both sides of the EQ that was on (Individual), else [appliedBands]. */
+        /** Both sides of the EQ that was on (Individual), else [appliedBands]. */
         val appliedEq: AppEq get() = put.eq
     }
 
@@ -167,7 +167,7 @@ class RefineFlow(
         val out = ArrayList<PositionResult>()
         for ((i, sp) in spots.withIndex()) {
             beforeSpot(i, sp.first)
-            // v0.3.1: an Individual session refines each side: every spot measures the left side, then the right (no compression check)
+            // an Individual session refines each side: every spot measures the left side, then the right (no compression check)
             if (session.channelMode == ChannelMode.INDIVIDUAL) {
                 for (side in Side.entries) {
                     val p = if (s.mode == MeasureMode.SWEEP_SPOTS)
@@ -195,7 +195,7 @@ class RefineFlow(
      */
     fun recordPass(
         session: SavedSession, curveId: String, positions: List<PositionResult>, nowMs: Long, appliedBands: List<Band>? = null, recorder: SessionRecorder? = null,
-        /** v0.3.1: both sides of the EQ that was on ([PassMeasurement.appliedEq]); wins over [appliedBands]. */
+        /** Both sides of the EQ that was on ([PassMeasurement.appliedEq]); wins over [appliedBands]. */
         appliedEq: AppEq? = null,
     ): RefinePass {
         var pass: RefinePass? = null
@@ -213,7 +213,7 @@ class RefineFlow(
         recorder: SessionRecorder? = null, control: FitControl? = null, progress: ((FitProgress) -> Unit)? = null,
     ): StoredFit {
         val params = FitParams(settings, includedPositions, passId = pass.id)
-        // v0.3.1: an Individual pass refines each side's EQ on that side's spots (both fits stored as one, like a curve's)
+        // an Individual pass refines each side's EQ on that side's spots (both fits stored as one, like a curve's)
         if (session.channelMode == ChannelMode.INDIVIDUAL && pass.positions.any { it.side != null }) {
             val so = Retune.fitSides(session, params, control, progress?.let { cb -> { sp: SideFitProgress -> cb(sp.progress) } })
             if (recorder != null) return recorder.addStereoFit(so)

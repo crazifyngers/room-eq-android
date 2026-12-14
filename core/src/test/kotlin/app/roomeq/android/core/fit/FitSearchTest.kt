@@ -15,7 +15,7 @@ import kotlin.math.cos
 import kotlin.math.log10
 import kotlin.math.log2
 
-/** v0.2.4 search: REW shelf rule, fewest filters within tolerance of the best, broadest Q, ringing. */
+/** The search: REW shelf rule, fewest filters within tolerance of the best, broadest Q, ringing. */
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 class FitSearchTest {
     private val grid = SyntheticRoom.GRID

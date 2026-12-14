@@ -6,9 +6,9 @@ interface ChoiceStore { var key: String? }
 class MemoryChoiceStore(override var key: String? = null) : ChoiceStore
 
 /**
- * v0.2.7: which of the fits is on screen and used by Apply. The three toggle choices (most accurate, fewest filters with peaks
+ * Which of the fits is on screen and used by Apply. The three toggle choices (most accurate, fewest filters with peaks
  * within the first limit, ... within the second) are remembered as the last choice; a row picked from the filters-vs-error
- * table is a fourth, temporary one and is not remembered. The first default is the first-limit fit (what v0.2.4-v0.2.6 chose).
+ * table is a fourth, temporary one and is not remembered. The first default is the first-limit fit.
  */
 class FitChoiceState(private val store: ChoiceStore) {
     fun last(): String = store.key?.let { SessionMath.normaliseOption(it) }?.takeIf { it in SessionMath.TOGGLE_OPTIONS } ?: SessionMath.OPTION_TIGHT

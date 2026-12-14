@@ -4,7 +4,7 @@ import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 
 /**
- * The persisted "a comparison is running" marker (v0.4). It is written BEFORE the first switch of a comparison or level match and cleared
+ * The persisted "a comparison is running" marker. It is written BEFORE the first switch of a comparison or level match and cleared
  * AFTER the speaker was put back, so that [LevelGainSafety] can tell a comparison that is genuinely running in this process from one
  * a dead process left behind with the level-match gain on.
  *

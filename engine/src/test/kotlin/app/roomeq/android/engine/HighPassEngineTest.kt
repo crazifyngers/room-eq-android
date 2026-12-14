@@ -22,7 +22,7 @@ import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 
 /**
- * v0.2.8: the protective high-pass in the measurement engine: ON from the first sweep (RAW included), written with the 10-band EQ's
+ * The protective high-pass in the measurement engine: ON from the first sweep (RAW included), written with the 10-band EQ's
  * switch-off in ONE write, a DSP that is off asks first, every capture checks it is still there, the stream check wants it in Music
  * Assistant's plan, every spot records it, and undo puts the whole previous chain back.
  */

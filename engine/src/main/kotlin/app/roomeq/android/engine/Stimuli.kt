@@ -15,10 +15,10 @@ import java.security.MessageDigest
  * and new hosted files (MA caches its ffprobe result per URL for 30 days, so the URL also carries the sha256 prefix).
  */
 object StimulusSpec {
-    /** v2 (v0.2.7): the sweep files carry REW-style timing references (see [ReferencedSweep]); the pink noise is still v1. */
+    /** v2: the sweep files carry REW-style timing references (see [ReferencedSweep]); the pink noise is still v1. */
     const val VERSION = 2
     /**
-     * The rate of the files in the optional hosted folder (made by v0.2.x, 48 kHz mono only) and of the v0.2.x asset. Never used to choose
+     * The rate of the files in the optional hosted folder (48 kHz mono only) and of the asset. Never used to choose
      * the rate of a measurement: that comes from the speaker ([app.roomeq.android.ma.NativeRate]).
      */
     const val HOSTED_RATE = 48_000
@@ -29,7 +29,7 @@ object StimulusSpec {
     const val PINK_PERIOD = Stimulus.PINK_DEFAULT_PERIOD
 
     /**
-     * v0.3.1: samples in one pink-noise period at [rate]: 2^16 at 44.1/48 kHz (as v0.3.0), doubled per doubling of the rate, so a period
+     * Samples in one pink-noise period at [rate]: 2^16 at 44.1/48 kHz, doubled per doubling of the rate, so a period
      * stays about 1.4 s (0.7 Hz line spacing) at every rate. The analyser's FFT needs a power of two (Fft.kt).
      */
     fun pinkPeriodSamples(rate: Int): Int {
@@ -44,16 +44,15 @@ object StimulusSpec {
     }
 
     /**
-     * v0.2.7: what the app plays for a sweep: 0.5 s silence, the 5-20 kHz timing reference (0.7 s), 0.5 s, the v1 sweep signal unchanged
-     * (0.5 s silence, 5 s sweep, 1 s silence), 0.5 s, the timing reference again, 0.5 s. 9.9 s, 24-bit PCM. The 48 kHz mono name is the
-     * v0.3.0 name.
+     * What the app plays for a sweep: 0.5 s silence, the 5-20 kHz timing reference (0.7 s), 0.5 s, the v1 sweep signal unchanged
+     * (0.5 s silence, 5 s sweep, 1 s silence), 0.5 s, the timing reference again, 0.5 s. 9.9 s, 24-bit PCM.
      */
     fun sweepFile(rate: Int, layout: StimulusLayout = StimulusLayout.MONO) = "roomeq-sweep-${rateTag(rate)}-5s-ref-v2${layout.suffix}.wav"
     /** The same file 6 dB quieter (each PCM24 sample x 10^(-6/20), rounded half-even): sweep 1c of the compression check. */
     fun sweepM6File(rate: Int, layout: StimulusLayout = StimulusLayout.MONO) = "roomeq-sweep-${rateTag(rate)}-5s-ref-m6db-v2${layout.suffix}.wav"
     fun pinkFile(rate: Int, layout: StimulusLayout = StimulusLayout.MONO) = "roomeq-pink-${rateTag(rate)}-p${pinkPeriodSamples(rate)}-70s-v1${layout.suffix}.wav"
 
-    /** The hosted (v0.2.x, 48 kHz mono) names. */
+    /** The hosted (48 kHz mono) names. */
     val SWEEP_FILE = sweepFile(HOSTED_RATE)
     val SWEEP_M6_FILE = sweepM6File(HOSTED_RATE)
     val PINK_FILE = pinkFile(HOSTED_RATE)
@@ -63,12 +62,12 @@ object StimulusSpec {
     /** v1 sweep files (no timing reference): still generated and hosted, because sessions measured before v0.2.7 name them. */
     const val SWEEP_V1_FILE = "roomeq-sweep-48k-5s-v1.wav"
     const val SWEEP_M6_V1_FILE = "roomeq-sweep-48k-5s-m6db-v1.wav"
-    /** sha256 of [SWEEP_M6_V1_FILE] (936,044 bytes), as hosted since v0.2.5. */
+    /** sha256 of [SWEEP_M6_V1_FILE] (936,044 bytes), as hosted. */
     const val SWEEP_M6_V1_SHA256 = "4baff1cf8ce75dfaa82d876803f1a0b6f3dbd29cdf48aecf9f7945801a8bedaf"
-    /** Asset shipped in the APK up to v0.2.x: exactly one period of the hosted pink noise (FLOAT32). */
+    /** Asset: exactly one period of the hosted pink noise (FLOAT32). */
     const val PINK_PERIOD_ASSET = "roomeq-pink-period-v1.wav"
     /**
-     * sha256 of the v2 files the hosted folder holds (48 kHz mono, made by this generator on a server; the v0.3.0 test compares them
+     * sha256 of the v2 files the hosted folder holds (48 kHz mono, made by this generator on a server; the test compares them
      * sample for sample). The optional hosted fallback is only allowed when the phone made the same files.
      */
     val HOSTED_SHA256 = mapOf(
@@ -77,17 +76,17 @@ object StimulusSpec {
         PINK_FILE to "f6b6c587f6a4366d3ed2532efe3ea762e715e04898ec47ce7c61d6f09af1934f",
     )
 
-    /** The played sweep at [rate]: deterministic closed form (at 48 kHz exactly the v0.3.0 call). */
+    /** The played sweep at [rate]: deterministic closed form. */
     fun sweep(rate: Int): SweepStimulus = Stimulus.logSweep(sampleRate = rate, durationSec = SWEEP_SECONDS)
 
-    /** v0.2.7: the played sweep file: [sweep] between two timing references. */
+    /** The played sweep file: [sweep] between two timing references. */
     fun referenced(rate: Int): ReferencedSweep = TimingReference.layout(sweep(rate))
 
     /** Slow (~2 s on a server at 48 kHz): seeded clip-and-restore synthesis of one period at [rate]. */
     fun pinkPeriod(rate: Int): DoubleArray = Stimulus.periodicPink(sampleRate = rate, period = pinkPeriodSamples(rate))
 
     /**
-     * v0.3.1: the sweep as the analysis needs it when the mic records at [captureRate] and the speaker plays the file made at [playRate]:
+     * The sweep as the analysis needs it when the mic records at [captureRate] and the speaker plays the file made at [playRate]:
      * the same continuous signal (same start and end frequency, duration, fades and silences, all set in seconds) sampled at the capture
      * rate. Every length in the layout is a whole number of samples at 44.1, 48, 88.2, 96, 176.4 and 192 kHz, so both layouts line up in
      * time (the 5 ms chirp fades round to the nearest sample). Equal rates give exactly [sweep] (playRate).
@@ -108,7 +107,7 @@ class CaptureRateTooLowException(val playRate: Int, val captureRate: Int, val to
         "Use a microphone that records at ${app.roomeq.android.ma.NativeRate.khz(playRate)} or more, or choose a lower sample rate for the test sounds.",
 )
 
-/** v0.3.1: which channels a test sound plays on. Stereo files carry the signal on one side and exact digital silence on the other. */
+/** Which channels a test sound plays on. Stereo files carry the signal on one side and exact digital silence on the other. */
 enum class StimulusLayout(val suffix: String, val channels: Int) {
     MONO("", 1), LEFT("-L", 2), RIGHT("-R", 2);
 }
@@ -127,7 +126,7 @@ class StimulusUrls(
 }
 
 /**
- * Where the test-sound URLs come from. The phone's own server (v0.3.0: new random path every time it starts) or, as an optional
+ * Where the test-sound URLs come from. The phone's own server (new random path every time it starts) or, as an optional
  * fallback, the hosted folder. [urls] may make the files, start the server, and throw with a message for the user (no private address).
  */
 interface UrlSource {
@@ -138,9 +137,9 @@ interface UrlSource {
     fun hashes(): Map<String, String> = emptyMap()
     /** The URLs given out last (null before the first), without starting anything. For the export and error texts. */
     fun lastUrls(): StimulusUrls? = null
-    /** v0.3.5: how every test sound was delivered so far, oldest first (empty when the source cannot tell). */
+    /** How every test sound was delivered so far, oldest first (empty when the source cannot tell). */
     fun servedStats(): List<ServeStat> = emptyList()
-    /** v0.3.5.2: deliveries recorded so far, counting also those no longer kept in [servedStats] (it keeps the last 200). */
+    /** Deliveries recorded so far, counting also those no longer kept in [servedStats] (it keeps the last 200). */
     fun servedCount(): Int = servedStats().size
 }
 
@@ -150,7 +149,7 @@ class AnalysisStimulus(val playRate: Int, val captureRate: Int, val sweep: Sweep
 }
 
 /**
- * Stimuli as the app uses them: signals for analysis plus the URLs Music Assistant fetches. v0.3.1: the test sounds are made at
+ * Stimuli as the app uses them: signals for analysis plus the URLs Music Assistant fetches. The test sounds are made at
  * [playRate], the speaker's own rate (set with [useRate] before the first sound of a session); the analysis builds its sweep at the
  * mic's rate from the same generator ([analysis]).
  */
@@ -170,7 +169,7 @@ class StimulusSet(
 
     /** The played sweep at [playRate]. */
     val sweep: SweepStimulus get() = sweeps.computeIfAbsent(playRate) { StimulusSpec.sweep(it) }
-    /** v0.2.7: the played sweep file at [playRate] (timing references around [sweep]). */
+    /** The played sweep file at [playRate] (timing references around [sweep]). */
     val referenced: ReferencedSweep get() = analysis(playRate).referenced
     /** The sweep and layout for a capture at [captureRate] (equal rates: the played ones). */
     fun analysis(captureRate: Int): AnalysisStimulus {
@@ -187,7 +186,7 @@ class StimulusSet(
     /** The -6 dB sweep for the compression check. */
     val sweepM6Url: String get() = urls().sweepM6
     fun prepare() = source.prepare(playRate)
-    /** v0.3.5: how many test-sound deliveries the source has recorded, and the ones after the first [n]. */
+    /** How many test-sound deliveries the source has recorded, and the ones after the first [n]. */
     fun servedCount(): Int = source.servedCount()
     fun servedSince(n: Int): List<ServeStat> {
         val all = source.servedStats()
@@ -195,7 +194,7 @@ class StimulusSet(
         return all.takeLast(new)
     }
     fun hashes(): Map<String, String> = source.hashes()
-    /** v0.3.5.2: the signals held for the analysis, for the heap report (sweep signals and the pink periods; counts, not exact bytes). */
+    /** The signals held for the analysis, for the heap report (sweep signals and the pink periods; counts, not exact bytes). */
     fun memoryText(): String {
         val sweepDoubles = sweeps.values.sumOf { it.signal.size.toLong() } + analyses.values.sumOf { if (it.playRate != it.captureRate) it.sweep.signal.size.toLong() else 0L }
         val pinkDoubles = pinks.values.sumOf { it.size.toLong() }
@@ -210,7 +209,7 @@ class StimulusSet(
 
     companion object {
         /**
-         * Hosted folder [baseUrl] (must be https; 48 kHz mono files of v0.2.x). [sweepSha]/[pinkSha] are the hex sha256 of the hosted
+         * Hosted folder [baseUrl] (must be https; 48 kHz mono files). [sweepSha]/[pinkSha] are the hex sha256 of the hosted
          * files; their first 12 characters go into the query string so MA never reuses a cached probe of an older file at the same path.
          */
         fun of(baseUrl: String, pinkPeriod: DoubleArray, sweepSha: String, pinkSha: String, sweepM6Sha: String = StimulusSpec.SWEEP_M6_SHA256): StimulusSet {
@@ -252,7 +251,7 @@ object StimulusFiles {
         val sha256: String get() = sha256(bytes)
     }
 
-    /** The hosted (v0.2.x) file set at [StimulusSpec.HOSTED_RATE], as written by [main] for the hosted folder. */
+    /** The hosted file set at [StimulusSpec.HOSTED_RATE], as written by [main] for the hosted folder. */
     fun generate(): List<Generated> {
         val rate = StimulusSpec.HOSTED_RATE
         val sweep = StimulusSpec.sweep(rate)
@@ -272,7 +271,7 @@ object StimulusFiles {
     }
 
     /**
-     * v0.3.1: a 2-channel copy of a 44-byte-header mono PCM24 WAV with the signal on [layout]'s side and exact digital silence (zero
+     * A 2-channel copy of a 44-byte-header mono PCM24 WAV with the signal on [layout]'s side and exact digital silence (zero
      * bytes) on the other. The signal side's bytes are the mono file's bytes, so its samples are bit-identical.
      */
     fun stereo(mono: ByteArray, layout: StimulusLayout): ByteArray {

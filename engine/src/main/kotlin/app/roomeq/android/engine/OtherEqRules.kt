@@ -7,7 +7,7 @@ import app.roomeq.android.ma.SetupPlan
 import app.roomeq.android.ma.SwitchedOffFilter
 
 /**
- * v0.2.8: what a session recorded about the speaker's other EQ (the filters in its DSP list that change the frequency response and are not
+ * What a session recorded about the speaker's other EQ (the filters in its DSP list that change the frequency response and are not
  * this app's): the setting ([mode]), the filters this app switched off ([switchedOff], oldest first, no duplicates), the filters left running
  * ([kept], with their content hashes, for the stale-chain check), the chain that was active during the sweeps ([activeChain], one line per filter,
  * "(this app)" / "(other EQ, kept)" marked) and the config-level gains that were not 0 dB ([gains]).
@@ -28,7 +28,7 @@ data class OtherEqState(
     }
 }
 
-/** The rules and texts of the "Other EQ on this speaker" setting on the session screen (v0.2.8), free of Android so they are tested directly. */
+/** The rules and texts of the "Other EQ on this speaker" setting on the session screen, free of Android so they are tested directly. */
 object OtherEqRules {
     const val LABEL_OFF = "Switch off"
     const val LABEL_KEEP = "Keep"

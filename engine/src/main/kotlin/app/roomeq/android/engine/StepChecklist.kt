@@ -4,7 +4,7 @@ import app.roomeq.android.core.analysis.CompressionResult
 import kotlin.math.ceil
 
 /**
- * v0.2.7: the step checklist of one spot (sweeps or moving mic), for the sheet that opens when a spot starts.
+ * The step checklist of one spot (sweeps or moving mic), for the sheet that opens when a spot starts.
  *
  * It is built ONLY from what [MeasurementEngine] reports through its progress messages (the same lines the session log keeps), so a
  * step can never be shown as done before the engine said so. The plan (the list of steps still to come, shown as pending) comes from the
@@ -35,9 +35,9 @@ class StepPlan(
     val firstSpot: Boolean = false,
     /** True when the engine prepares the speaker first (this app's EQ switched off, or checked on for Refine): the session's first position. */
     val prepares: Boolean = false,
-    /** v0.2.8: the session's protective high-pass; the prepare row then also switches it on (and reads it back). */
+    /** The session's protective high-pass; the prepare row then also switches it on (and reads it back). */
     val highPass: app.roomeq.android.ma.HighPass? = null,
-    /** v0.2.8: what is done with the speaker's other EQ and which filters it concerns (described): the prepare row names them. Empty list: none, no text. */
+    /** What is done with the speaker's other EQ and which filters it concerns (described): the prepare row names them. Empty list: none, no text. */
     val otherEq: app.roomeq.android.ma.OtherEqMode = app.roomeq.android.ma.OtherEqMode.KEEP,
     val otherEqFilters: List<String> = emptyList(),
     /** How long the sound is recorded after its timing reference is found (the rest of the file): for the countdown only. */
@@ -86,7 +86,7 @@ internal object SweepSteps {
         SubDef("listen", "Listen to the room"),
         SubDef("play", "Play the sweep"),
         SubDef("detect", "Sound detected"),
-        // v0.2.7: REW-style timing reference before every sweep, 1b and 1c included
+        // REW-style timing reference before every sweep, 1b and 1c included
         SubDef("ref", "Timing reference found"),
         SubDef("record", "Record the sweep"),
         SubDef("stop", "Stop and clear the queue"),
@@ -139,7 +139,7 @@ class StepChecklist(val plan: StepPlan) {
         val subs = ArrayList<Sub>()
         /** The analysis of this capture, on the background worker. */
         var background: Sub? = null
-        /** v0.2.7: "found at 1234 ms, clock offset +42.3 ppm (corrected)", reported by the analysis. */
+        /** "found at 1234 ms, clock offset +42.3 ppm (corrected)", reported by the analysis. */
         var timing: String? = null
         val notes = ArrayList<String>()
     }
@@ -356,7 +356,7 @@ class StepChecklist(val plan: StepPlan) {
         rows.lastOrNull { it.kind == StepKind.CAPTURE && it.label == label && it.state != StepState.PENDING && it.state != StepState.FAILED }
             ?: rows.lastOrNull { it.kind == StepKind.CAPTURE && it.label == label && it.state != StepState.PENDING }
 
-    /** v0.2.7: the analysis placed the sweep: where the timing reference was and the clock offset (or that the sound level was used). */
+    /** The analysis placed the sweep: where the timing reference was and the clock offset (or that the sound level was used). */
     private fun timing(label: String, text: String) {
         val row = rowFor(label) ?: return
         row.timing = text
@@ -466,7 +466,7 @@ class StepChecklist(val plan: StepPlan) {
         val move = r.subs.firstOrNull { it.id == "move" && it.state == StepState.DONE }?.detail
         // a running or failed analysis has its own line under the sweep (with the reason): the folded line adds only a finished one
         val bg = r.background?.takeIf { it.state == StepState.DONE }?.detail
-        // v0.2.7: the timing reference row ("timing reference found at 1234 ms, clock offset +42.3 ppm (corrected)")
+        // The timing reference row ("timing reference found at 1234 ms, clock offset +42.3 ppm (corrected)")
         val ref = r.timing?.let { "timing reference $it" }
             ?: r.subs.firstOrNull { it.id == "ref" && it.state == StepState.WARN }?.let { "timing reference not found" }
             ?: r.subs.firstOrNull { it.id == "ref" && it.state == StepState.DONE }?.let { "timing reference found" }

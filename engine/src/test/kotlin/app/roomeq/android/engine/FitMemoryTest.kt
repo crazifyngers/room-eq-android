@@ -13,7 +13,7 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
 /**
- * v0.3.5.3: the fit's memory. A stereo speaker is two searches of up to 20 filters each, one after the other. The child JVM
+ * The fit's memory. A stereo speaker is two searches of up to 20 filters each, one after the other. The child JVM
  * ([FitMemoryChild]) runs both with a heap cap well under the phone's 256 MB and must finish without running out of memory.
  */
 class FitMemoryTest {

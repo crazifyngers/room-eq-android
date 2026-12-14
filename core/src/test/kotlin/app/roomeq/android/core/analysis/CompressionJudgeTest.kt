@@ -8,7 +8,7 @@ import kotlin.math.PI
 import kotlin.math.log2
 import kotlin.math.sin
 
-/** v0.2.7: the compression decision from sweep 1, 1b (repeat, mic not moved) and 1c (6 dB quieter), on synthetic responses. */
+/** The compression decision from sweep 1, 1b (repeat, mic not moved) and 1c (6 dB quieter), on synthetic responses. */
 class CompressionJudgeTest {
     private val grid = LogGrid.forSampleRate(48_000)
     private fun resp(snr: Double = 40.0, f: (Double) -> Double) = FrequencyResponse(grid, DoubleArray(grid.size) { f(grid[it]) }, DoubleArray(grid.size) { snr })
@@ -86,7 +86,7 @@ class CompressionJudgeTest {
         assertEquals(CompressionStatus.SKIPPED, CompressionStatus.of("skipped"))
     }
 
-    // ---- v0.2.8: judged only inside the speaker's usable range, and the report says the worst drop
+    // ---- judged only inside the speaker's usable range, and the report says the worst drop
 
     @Test fun `a compression below the speaker's roll-off is not judged`() {
         // the speaker is 6 dB down at about 33 Hz; below 33 Hz the full sweep comes out 3 dB under the quiet one (a driver at its limit)

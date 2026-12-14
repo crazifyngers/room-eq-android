@@ -33,7 +33,7 @@ class HubViews(
 )
 
 /**
- * v0.4 Compare screens: the hub (level match, A/B, blind test), the sighted A/B screen, the blind ABX screen with its result, and the
+ * Compare screens: the hub (level match, A/B, blind test), the sighted A/B screen, the blind ABX screen with its result, and the
  * level-match progress view. Pure views over the [Ui] column: state in, callbacks out. The title of a screen is the session header's
  * (speaker, with the screen's name under it): each screen reports its name through [head].
  */

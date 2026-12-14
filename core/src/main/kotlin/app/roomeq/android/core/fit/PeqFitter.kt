@@ -53,7 +53,7 @@ data class FitConfig(
     val rmsToleranceDb: Double = 0.3,
     /** ... and whose residual max <= best's max + this (dB), so a single big peak is never left uncorrected. */
     val maxWorseDb: Double = 1.0,
-    /** v0.2.7: the second leftover-peak allowance (default: the flatness goal), selected alongside [maxWorseDb]. */
+    /** The second leftover-peak allowance (default: the flatness goal), selected alongside [maxWorseDb]. */
     val maxWorseGoalDb: Double = 1.5,
     /** Fits at the chosen N within this weighted RMS (dB) count as tied; the lowest ringing score wins. */
     val tieDb: Double = 0.05,
@@ -225,7 +225,7 @@ class PeqFitter(
     }
 
     /**
-     * v0.2.4 fit: structure and count search with REW's shelf rule, fewest-filters selection and a broadest-Q pass.
+     * Fit: structure and count search with REW's shelf rule, fewest-filters selection and a broadest-Q pass.
      *
      * 1. Structures: peaks only, + low shelf, + high shelf, + both. A shelf is tried only if it is allowed and the
      *    residual (no EQ) stays on one side of the target for >= [FitConfig.shelfMinOctaves] at that end of the fit
@@ -238,7 +238,7 @@ class PeqFitter(
      * 4. Broadest Q: on the chosen fit, each peak's Q is lowered step by step (the others re-optimised) while weighted
      *    RMS stays within +[FitConfig.broadQRmsDb] and the residual max within +[FitConfig.broadQMaxDb] of that fit.
      *
-     * [excluded] (v0.2.5, on [frequencies]; null = none): points the fit ignores (combined SNR below 10 dB). They carry no weight,
+     * [excluded] (on [frequencies]; null = none): points the fit ignores (combined SNR below 10 dB). They carry no weight,
      * never set the fit range ends or a residual figure, and a peak filter is never centred on one: each peak's centre is held
      * inside the run of included points it was placed in.
      */
@@ -280,7 +280,7 @@ class PeqFitter(
             }
             val best = all.minBy { it.weightedRmsDb }
             val eps = 1e-9
-            // v0.2.7: the same selection twice, with two leftover-peak allowances (maxWorseDb, then maxWorseGoalDb).
+            // the same selection twice, with two leftover-peak allowances (maxWorseDb, then maxWorseGoalDb).
             fun select(allowDb: Double): FitOption {
                 val ok = all.filter {
                     it.weightedRmsDb <= best.weightedRmsDb + config.rmsToleranceDb + eps &&
@@ -292,7 +292,7 @@ class PeqFitter(
                 return atN.filter { it.weightedRmsDb <= lowest + config.tieDb + eps }.minBy { it.ringingScore }
             }
             class Broad(val option: FitOption, val note: String?, val truncated: Boolean)
-            // v0.2.7: widening must also stay inside the choice's own limits (error and peak against the most accurate fit),
+            // widening must also stay inside the choice's own limits (error and peak against the most accurate fit),
             // not only within the small widening margins of the unwidened fit.
             fun broadest(picked: FitOption, allowDb: Double, report: ((Int, Int) -> Unit)?): Broad {
                 if (!config.broadQ || picked.n == 0) return Broad(picked, null, false)
@@ -345,7 +345,7 @@ class PeqFitter(
             cb(FitProgress(FitPhase.SEARCH, structures[laggard], n[laggard], config.maxFilters, fraction = (1 - FitProgress.WIDEN_SHARE) * searchFraction()))
         }
         /**
-         * v0.3.1: the share of the search done. Each layout's share is its filter steps done, step N weighted by N^1.5 (fitted to the
+         * The share of the search done. Each layout's share is its filter steps done, step N weighted by N^1.5 (fitted to the
          * host's timing of the real sessions); layouts that run side by side are waited for, so the slowest one counts; layouts that run
          * one after another (fewer threads than layouts) add up.
          */
@@ -505,7 +505,7 @@ class PeqFitter(
         var slots = start.map { it.copy() }.toMutableList()
         val (rms0, max0) = metrics(p, slots)
         // Small margins so rounding to export precision does not push the finished fit past the limits.
-        // v0.2.7: and never past the choice's own limits ([rmsCap], [maxCap]); a step that would cross them is not taken.
+        // and never past the choice's own limits ([rmsCap], [maxCap]); a step that would cross them is not taken.
         val rmsLimit = min(rms0 + config.broadQRmsDb - 0.01, rmsCap - 0.01)
         val maxLimit = min(max0 + config.broadQMaxDb - 0.03, maxCap - 0.03)
         val order = slots.indices.filter { slots[it].fixed == null && !slots[it].isShelf() }.sortedByDescending { slots[it].q }
@@ -568,7 +568,7 @@ class PeqFitter(
         val nFit: Int
         val grid: EqGrid
         private val sqrtWCache: DoubleArray
-        /** v0.2.7: cancel / finish-now / time limit of a running search (null = none). */
+        /** Cancel / finish-now / time limit of a running search (null = none). */
         var ctl: FitControl? = null
 
         init {
@@ -642,10 +642,9 @@ class PeqFitter(
     /**
      * Projected Levenberg-Marquardt over (ln f, ln Q, gain) of every free slot.
      *
-     * v0.3.1: the same arithmetic in the same order as v0.3.0 (the bands of a fit are the same to the last bit: RealSessionFitGoldenTest),
-     * with the per-iteration garbage gone: the per-slot curves sit in an array indexed like [slots] (v0.3.0 kept a LinkedHashMap in
-     * [slots] order, so every sum still runs over the slots in that order), and the trial slots, trial curves, sums, normal matrix and
-     * damped system are allocated once per call and reused.
+     * The arithmetic runs in a fixed order (the bands of a fit are the same to the last bit: RealSessionFitGoldenTest),
+     * with no per-iteration garbage: the per-slot curves sit in an array indexed like [slots] (so every sum runs over the slots in
+     * that order), and the trial slots, trial curves, sums, normal matrix and damped system are allocated once per call and reused.
      */
     private fun optimise(p: Problem, slots: MutableList<Slot>) {
         val freeIdx = slots.indices.filter { slots[it].fixed == null }.toIntArray()
@@ -755,7 +754,7 @@ class PeqFitter(
             }
             var improved = false
             while (lambda < 1e10) {
-                // the same expression as v0.3.0 (the off-diagonal "+ 0.0" included: it turns -0.0 into +0.0, so it stays)
+                // keep this expression exact (the off-diagonal "+ 0.0" included: it turns -0.0 into +0.0, so it stays)
                 for (i in 0 until n) { val li = lhs[i]; val ai = a[i]; for (j in 0 until n) li[j] = ai[j] + if (i == j) lambda * ai[i] + 1e-9 else 0.0 }
                 for (i in 0 until n) rhs[i] = -gv[i]
                 if (!solve(lhs, rhs, delta)) { lambda *= 10; continue }
@@ -793,7 +792,7 @@ class PeqFitter(
         }
     }
 
-    /** Sum of squares in index order (what v0.3.0's `sumOf { it * it }` did). */
+    /** Sum of squares in index order (the same as `sumOf { it * it }`). */
     private fun sumSq(x: DoubleArray): Double { var s = 0.0; for (v in x) s += v * v; return s }
 
     /** Gaussian elimination with partial pivoting; null if singular. */
@@ -957,7 +956,7 @@ class PeqFitter(
         }
         val dense = worst(bands)
         check(!(peak > 0.0) && !(dense > 0.0) && !peak.isNaN() && !dense.isNaN()) { "The total EQ boost is above 0${DisplayFmt.NB}dB (${"%.4f".format(java.util.Locale.ROOT, maxOf(peak, dense))}${DisplayFmt.NB}dB); refusing to return it" }
-        bands = bands.sortedByFrequency() // v0.2.8: the one place a fit's order is decided (low to high)
+        bands = bands.sortedByFrequency() // the one place a fit's order is decided (low to high)
         val eqGrid = EqCurve.sumDb(bands, p.gridHz, fs)
         val residual = DoubleArray(p.nFit) { p.dev[it] + eqGrid[it] }
         val inRange = if (p.empty) DoubleArray(0) else (p.lo..p.hi).filter { !p.excl[it] }.map { residual[it] }.toDoubleArray()

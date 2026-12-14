@@ -12,7 +12,7 @@ import kotlin.math.sin
 class Fft private constructor(val size: Int) {
     private val cosTable = DoubleArray(size / 2) { cos(2.0 * PI * it / size) }
     private val sinTable = DoubleArray(size / 2) { sin(2.0 * PI * it / size) }
-    /** The bit reversal is computed as it is used (it was a table of 4 bytes per point: 4 MB at 2^20); the same permutation. */
+    /** The bit reversal is computed as it is used (no table of 4 bytes per point: 4 MB at 2^20); the same permutation. */
     private val bits = Integer.numberOfTrailingZeros(size)
 
     init { require(size >= 1 && size and (size - 1) == 0) { "FFT size must be a power of two, got $size" } }
@@ -30,8 +30,8 @@ class Fft private constructor(val size: Int) {
                 val ti = im[i]; im[i] = im[j]; im[j] = ti
             }
         }
-        // v0.3.1: the radix-2 stages two at a time (one pass over the data for stages len and 2*len): half the memory traffic.
-        // Every butterfly is the same arithmetic as the one-stage-per-pass loop of v0.3.0 (same twiddle index, same operations in the
+        // the radix-2 stages two at a time (one pass over the data for stages len and 2*len): half the memory traffic.
+        // Every butterfly is the same arithmetic as the one-stage-per-pass loop (same twiddle index, same operations in the
         // same order), so the output is bit for bit the same (FftTest checks 2^1..2^20 against that loop).
         var len = 2
         if (Integer.numberOfTrailingZeros(size) % 2 == 1) {   // an odd stage count: the first stage (len 2) on its own
@@ -112,8 +112,8 @@ class Fft private constructor(val size: Int) {
         /**
          * [a] convolved with two real signals at the cost of one convolution: b1 + i*b2 is transformed once, and since [a] is real
          * the real part of the result is a*b1 and the imaginary part a*b2 (equal to two [convolve] calls up to rounding).
-         * v0.2.7: the transform of b1 + i*b2 is the same for every sweep of a session (the inverse filters never change), so it is kept
-         * ([spectrumOf]), and the two work arrays of the product are reused per thread: the result is bit for bit the one of v0.2.6.
+         * The transform of b1 + i*b2 is the same for every sweep of a session (the inverse filters never change), so it is kept
+         * ([spectrumOf]), and the two work arrays of the product are reused per thread.
          */
         fun convolveTwo(a: DoubleArray, b1: DoubleArray, b2: DoubleArray): Pair<DoubleArray, DoubleArray> {
             require(b1.size == b2.size)
@@ -138,7 +138,7 @@ class Fft private constructor(val size: Int) {
         class Wrapped(val c: DoubleArray, val h: DoubleArray, val validFrom: Int, val validTo: Int)
 
         /**
-         * v0.3.1: [convolveTwo] with an FFT of nextPow2(max(a.size, b.size)) instead of nextPow2(a.size + b.size - 1) (2^19 instead of
+         * [convolveTwo] with an FFT of nextPow2(max(a.size, b.size)) instead of nextPow2(a.size + b.size - 1) (2^19 instead of
          * 2^20 for a 48 kHz sweep): the circular result equals the linear one except that the linear indices m..n-1 fold back onto
          * 0..n-m-1. The returned arrays have the linear length n; the folded head [0, n-m) and the tail [m, n) are set to 0.0 and
          * marked invalid ([Wrapped.validFrom], [Wrapped.validTo]); in between the values are the linear convolution up to rounding
@@ -191,7 +191,7 @@ class Fft private constructor(val size: Int) {
         private val work = ThreadLocal<Array<DoubleArray>>()
         /**
          * Two arrays of at least [m] doubles for this thread (contents undefined; only the first [m] are used); freed with [releaseScratch].
-         * One pair serves every size up to its own (the recording's 2^19 and the noise pass's 2^20 at 48 kHz used a pair each before).
+         * One pair serves every size up to its own (the recording's 2^19 and the noise pass's 2^20 at 48 kHz share a pair).
          */
         private fun scratch(m: Int): Array<DoubleArray> {
             work.get()?.let { if (it[0].size >= m) return it }
@@ -205,8 +205,8 @@ class Fft private constructor(val size: Int) {
         /**
          * Drops the shared tables ([of], 8 bytes per point: 4 MB at 2^19, 8 MB at 2^20)
          * spectra ([spectrumOf], 16 bytes per point, up to 4). They are rebuilt on the next use with the same values, so results do not
-         * change; the engine calls this when a spot ends. Before, they stayed for the life of the app, and spectra of an earlier
-         * session's inverse filters (kept by identity) took places the next session could not reuse.
+         * change; the engine calls this when a spot ends. Otherwise they stay for the life of the app, and spectra of an earlier
+         * session's inverse filters (kept by identity) take places the next session cannot reuse.
          */
         fun releaseCaches() { cache.clear(); synchronized(spectra) { spectra.clear() } }
 

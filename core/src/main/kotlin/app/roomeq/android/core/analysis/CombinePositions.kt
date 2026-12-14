@@ -49,7 +49,7 @@ class CombineResult(
  *    its median deviation > max(1.5 dB, 2 x median over positions of that) or > 25% of bands deviate by more than 4 dB;
  *  - level-align every position so its 500 Hz-2 kHz mean equals the average of the positions (distance must not act as a weight);
  *  - SNR gate: positions with SNR < 10 dB at a frequency are skipped there (unless none reaches it); the MLP is never gated but
- *    flagged for a re-measure when its SNR is < 10 dB over more than 10 % of [snrScopeHz] (v0.2.5: the whole fit range; it was 100 Hz-5 kHz);
+ *    flagged for a re-measure when its SNR is < 10 dB over more than 10 % of [snrScopeHz] (the whole fit range);
  *  - from 5 positions: drop the lowest and the highest per frequency (never the MLP in SEAT mode);
  *  - weighted POWER mean, SEAT mode weights the MLP [mlpWeight] (default 2.0, MA's value; user range 1-3; 3 has no source), ROOM all 1.
  * Differences from MA: outlier/trim DECISIONS use the 1/6-oct smoothed shapes but the averaging uses the unsmoothed input power

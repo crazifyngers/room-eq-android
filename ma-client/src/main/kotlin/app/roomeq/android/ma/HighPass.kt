@@ -10,7 +10,7 @@ import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.put
 
 /**
- * v0.2.8: the protective high-pass of a speaker, written as Music Assistant's own `high_low_pass` filter (HighLowPassFilter, models
+ * The protective high-pass of a speaker, written as Music Assistant's own `high_low_pass` filter (HighLowPassFilter, models
  * music_assistant_models/dsp.py:192-236): mode `high_pass`, cutoff [frequencyHz] (20-20000 Hz, validated by the server), slope
  * [slopeDb] 12 or 24 dB/octave (the server also accepts 48; not offered). The server builds it as Butterworth sections
  * (server 2.10.15 helpers/dsp.py:231-243): 12 dB/oct is one section of Q 0.7071, 24 dB/oct two (Q 0.5412 and 1.3066).

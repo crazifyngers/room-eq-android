@@ -11,7 +11,7 @@ import kotlin.math.log10
 import kotlin.math.log2
 import kotlin.math.sqrt
 
-/** v0.2.8 usable-range rule on synthetic responses (the real-data numbers are in the engine's UsableRangeRealDataTest). */
+/** Usable-range rule on synthetic responses (the real-data numbers are in the engine's UsableRangeRealDataTest). */
 class UsableRangeTest {
     private val f = LogGrid.forSampleRate(48_000).let { g -> DoubleArray(g.size) { g[it] } }
     private val room = { hz: Double -> -40.0 + 3.0 * kotlin.math.sin(2 * Math.PI * log2(hz) / 2.3) }
@@ -29,8 +29,8 @@ class UsableRangeTest {
     }
 
     @Test fun `v0_3_1 a treble roll-off does not limit the range at the top (no top rule)`() {
-        // v0.2.8-v0.3.0 cut judging half an octave below the -6 dB point of a top roll-off (here ~6 kHz); it was removed on request: the
-        // top of the judged range is the top of the data, and the SNR and the calibration range limit judging there instead
+        // judging is not cut half an octave below the -6 dB point of a top roll-off (here ~6 kHz): the top of the judged range is
+        // the top of the data, and the SNR and the calibration range limit judging there instead
         for (fc in listOf(4000.0, 8000.0, 14000.0)) {
             val r = find { room(it) + hp(it, 40.0) + lp(it, fc) }
             assertEquals(f.last(), r.hfHz, 1e-9, "low-pass at $fc Hz")

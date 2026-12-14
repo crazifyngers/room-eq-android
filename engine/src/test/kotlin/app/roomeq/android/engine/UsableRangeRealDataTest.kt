@@ -26,7 +26,7 @@ import kotlin.math.min
 import kotlin.math.sqrt
 
 /**
- * v0.2.8 usable-range rule on the three real example sessions (src/test/resources/sessions) (7 spots):
+ * Usable-range rule on the three real example sessions (src/test/resources/sessions) (7 spots):
  * example 1 RAW and example 2 REFINE (volume 71, v0.2.6) and example 3 (volume 93, v0.2.7, with the repeat and quiet sweeps).
  * No capture, no speaker, no Music Assistant.
  */
@@ -50,7 +50,7 @@ class UsableRangeRealDataTest {
             assertTrue(r.lfMinus6Hz in 19.6..21.6, "$n LF -6 dB ${r.lfMinus6Hz}")
             assertTrue(r.lfHz in 27.8..30.5, "$n start ${r.lfHz}")
             assertEquals(r.lfMinus6Hz * sqrt(2.0), r.lfHz, r.lfHz * 1e-5)
-            // v0.3.1: no top rule: the range runs to the top of the data
+            // no top rule: the range runs to the top of the data
             assertTrue(r.hfMinus6Hz.isNaN()); assertEquals(p.response.freqHz.last(), r.hfHz, 1e-9)
         }
     }
@@ -69,7 +69,7 @@ class UsableRangeRealDataTest {
     }
 
     /**
-     * v0.3.1 (a report on a session, v0.3.0.1): judging stopped at 5.92 kHz (top -6 dB at 8.37 kHz) while
+     * A report on a session: judging stopped at 5.92 kHz (top -6 dB at 8.37 kHz) while
      * the response was at or above the mid level from 5 to 20 kHz. That export is in the old format (not readable as a session), so the
      * range is worked out from its exported combined response, as the app did for "judged_range" (from = combined).
      */
@@ -133,7 +133,7 @@ class UsableRangeRealDataTest {
         assertNotNull(c.rangeText()); assertTrue(c.rangeText()!!.contains("rolling off"), c.rangeText())
     }
 
-    /** The ratio to the RAW fundamental at that frequency (what v0.2.7 judged), on the same 6 dB-above-noise rule as [DistortionResult.judgedRelativeDb]. */
+    /** The ratio to the RAW fundamental at that frequency, on the same 6 dB-above-noise rule as [DistortionResult.judgedRelativeDb]. */
     private fun rawRel(d: DistortionResult, k: Int) = DoubleArray(d.freqHz.size) { i ->
         val h = d.harmonicDb[k - 2][i]; val n = d.noiseDb[k - 2][i]
         if (h.isFinite() && !(n.isFinite() && h < n + Distortion.JUDGED_NOISE_MARGIN_DB)) h - d.fundamentalDb[i] else Double.NaN

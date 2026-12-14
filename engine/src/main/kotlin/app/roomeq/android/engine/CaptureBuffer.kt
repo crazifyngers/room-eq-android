@@ -5,7 +5,7 @@ import kotlin.math.sqrt
 
 /**
  * Thread-safe growing mono buffer fed by the capture thread; counts clipped samples.
- * v0.3.1: also notes when each block arrived ([timeNanos], read on the capture thread as the block is appended), so [health] can
+ * Also notes when each block arrived ([timeNanos], read on the capture thread as the block is appended), so [health] can
  * tell whether samples went missing between the microphone and the app (see [CaptureHealth]).
  */
 class CaptureBuffer(initialCapacity: Int = 1 shl 20, private val timeNanos: () -> Long = System::nanoTime) {
@@ -51,14 +51,14 @@ class CaptureBuffer(initialCapacity: Int = 1 shl 20, private val timeNanos: () -
         if (r > 0) 20 * log10(r) else -200.0
     }
 
-    /** v0.3.1: whether samples went missing while this buffer was filled, from the blocks' arrival times (see [CaptureHealth.of]). */
+    /** Whether samples went missing while this buffer was filled, from the blocks' arrival times (see [CaptureHealth.of]). */
     fun health(sampleRate: Int): CaptureHealth = synchronized(lock) { CaptureHealth.of(blockEnd.copyOf(blocks), blockAt.copyOf(blocks), sampleRate) }
 
     companion object { const val CLIP = 0.999f }
 }
 
 /**
- * v0.3.1 (user request: the analysis at normal priority must never cost a sweep its samples): what the arrival times of a capture's blocks say.
+ * What the arrival times of a capture's blocks say, so that the analysis at normal priority never costs a sweep its samples.
  *
  * Every block arrives after its last sample was recorded, so (arrival time - the time its last sample should have had, counting
  * samples from the first) has a lower edge that stays level while no sample is lost; a block that arrived late (the app was busy)

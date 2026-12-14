@@ -35,7 +35,7 @@ import app.roomeq.android.ui.KvList
 import app.roomeq.android.ui.Tone
 import app.roomeq.android.ui.Ui
 
-/** v0.1.0 "mic check": pick input, capture, live meter + RTA, load mic cal file, copy diagnostics. */
+/** The "mic check": pick input, capture, live meter + RTA, load mic cal file, copy diagnostics. */
 class MainActivity : Activity() {
     private val ui = Handler(Looper.getMainLooper())
     private lateinit var am: AudioManager

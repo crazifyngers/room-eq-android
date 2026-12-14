@@ -6,7 +6,7 @@ import app.roomeq.android.core.io.WavIo
 import app.roomeq.android.core.loudness.PinkNoise
 
 /**
- * The band-limited pink noise used to match the loudness of the presets of a set (v0.4). It is made on the phone by
+ * The band-limited pink noise used to match the loudness of the presets of a set. It is made on the phone by
  * [PinkNoise] (nothing is shipped), at the speaker's own rate ([rate]: the rate the sweeps use, [app.roomeq.android.ma.NativeRate] via
  * [StimulusSet.playRate]), between [loHz] (the speaker's high-pass or low-end roll-off) and [hiHz] (the top of the microphone
  * calibration). One period is tiled to a [fileSeconds] long file (24-bit PCM like the other test sounds) with a 50 ms fade at each end.

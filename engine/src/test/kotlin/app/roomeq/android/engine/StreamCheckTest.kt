@@ -152,7 +152,7 @@ class StreamCheckTest {
         assertEquals("flac", fmt["codec_type"]!!.jsonPrimitive.content)
         assertTrue(ok.warnings.isEmpty())
 
-        // v0.3.1: the rate is compared with the rate the file was made at (no rate given: nothing compared, nothing hard-coded)
+        // The rate is compared with the rate the file was made at (no rate given: nothing compared, nothing hard-coded)
         assertTrue(eval(queue(outputRate = 44100)).warnings.isEmpty())
         val odd = StreamCheck.evaluate(queue(outputRate = 44100), URL, "Living Room", expectedRate = 48_000)
         assertEquals(StreamVerdict.OK, odd.verdict, "a warning here; the engine stops on it (SampleRateEngineTest)")
@@ -372,7 +372,7 @@ class StreamCheckTest {
         assertEquals("3", r.toJson()["reported"]!!.jsonObject["dsp"]!!.jsonObject["filters"]!!.jsonPrimitive.content)
     }
 
-    // ------------------------------------------------------------------ v0.2.2: which filters Music Assistant would certainly keep
+    // ------------------------------------------------------------------ which filters Music Assistant would certainly keep
 
     private fun cfg(enabled: Boolean, vararg filters: String) =
         FakeMaServer.obj("""{"enabled":$enabled,"filters":[${filters.joinToString(",")}],"input_gain":0.0,"output_gain":0.0,"preset_id":null}""")

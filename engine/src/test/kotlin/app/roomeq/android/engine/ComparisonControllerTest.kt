@@ -16,7 +16,7 @@ import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import java.util.Random
 
-/** v0.4: sighted A/B and blind ABX against a fake Music Assistant. */
+/** Sighted A/B and blind ABX against a fake Music Assistant. */
 class ComparisonControllerTest {
     private val fix = LevelMatchFixture()
     private val kv = InMemoryKeyValue()

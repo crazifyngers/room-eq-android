@@ -110,7 +110,7 @@ class DspEditorTest {
         val e1 = ed.withOurs("p", exampleRoom(), ours1); ed.commit(e1)
         val raw = ed.withoutOurs("p", e1.updated)
         val cfg = ed.presetConfig("p", raw.updated)!!
-        // v0.4: the app's level-match gain (off, 0 dB) sits between our filter and the limiter
+        // the app's level-match gain (off, 0 dB) sits between our filter and the limiter
         assertEquals(4, cfg["filters"]!!.jsonArray.size)
         assertEquals(true, cfg["filters"]!!.jsonArray[1].jsonObject["enabled"]!!.jsonPrimitive.booleanOrNull)
         assertEquals("""{"enabled":false,"type":"gain","gain":0.0}""", cfg["filters"]!!.jsonArray[2].toString())
@@ -162,7 +162,7 @@ class DspServiceTest {
         val p1 = svc.savePreset("up4e", "Living Room", "Harman")!!
         assertEquals("Living Room - req - Harman", p1.name)
         val saved = fake.presets.getValue(p1.presetId!!)["config"]!!.jsonObject
-        assertEquals(4, saved["filters"]!!.jsonArray.size)      // v0.4: plus the level-match gain filter, off
+        assertEquals(4, saved["filters"]!!.jsonArray.size)      // plus the level-match gain filter, off
         // same name again updates the same preset rather than adding a second
         val p2 = svc.savePreset("up4e", "Living Room", "Harman")!!
         assertEquals(p1.presetId, p2.presetId); assertEquals(1, fake.presets.size)

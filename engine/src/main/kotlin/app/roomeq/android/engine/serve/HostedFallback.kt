@@ -11,7 +11,7 @@ import app.roomeq.android.engine.UrlSource
  * throws a message saying so, instead of measuring against a file the analysis does not match.
  */
 class HostedFallback(private val baseUrl: String, private val bundle: (Int) -> StimulusStore.Bundle, private val known: () -> Map<String, String>, private val hostedSha: Map<String, String> = StimulusSpec.HOSTED_SHA256) : UrlSource {
-    /** v0.3.1: the hosted folder holds 48 kHz mono files only; any other rate or a left/right file is refused with a message. */
+    /** The hosted folder holds 48 kHz mono files only; any other rate or a left/right file is refused with a message. */
     override fun urls(rate: Int, layout: app.roomeq.android.engine.StimulusLayout): StimulusUrls {
         StimulusSet.hostedRefusal(rate, layout)?.let { why ->
             return StimulusUrls("", "", "", listOf(StimulusUrls.SWEEP, StimulusUrls.SWEEP_M6, StimulusUrls.PINK).associateWith { why }).also { last = it }

@@ -17,16 +17,16 @@ import kotlin.math.floor
 import kotlin.math.min
 
 /**
- * What one position's capture says about the level it was measured at (v0.2.5): per-frequency SNR under 20 dB, harmonic distortion
+ * What one position's capture says about the level it was measured at: per-frequency SNR under 20 dB, harmonic distortion
  * over its limits, the -6 dB compression check, and a volume hint. Computed from the stored data and the CURRENT settings (the
  * distortion limits are settings), so a saved session shows it again with the same rules. Nothing here changes the volume.
  */
 object SpotQuality {
-    /** The speaker's usable range from this spot's own response (v0.2.8); null when the response has no reference level. */
+    /** The speaker's usable range from this spot's own response; null when the response has no reference level. */
     fun usableRange(p: PositionResult): UsableRange? = UsableRange.find(p.response.freqHz, p.response.levelDb)
 
     /**
-     * v0.3.3: the lowest frequency a low-SNR check counts for [p]: the higher of the high-pass frequency and the spot's own low-end
+     * The lowest frequency a low-SNR check counts for [p]: the higher of the high-pass frequency and the spot's own low-end
      * roll-off (-6 dB point). Below it the speaker is not playing by design, so a weak signal there is not a fault.
      */
     fun snrLowEdgeHz(p: PositionResult, highPass: app.roomeq.android.ma.HighPass?): Double =
@@ -42,7 +42,7 @@ object SpotQuality {
         /** Per-frequency SNR spans under 20 dB inside the fit range. */
         val lowSnr: List<FreqRun>,
         val distortionWarnings: List<DistortionWarning>,
-        /** Rule 2 (v0.3.7): bass H2 over its limit that is not a warning. Information only: never part of [lines] hint or [headroom]. */
+        /** Rule 2: bass H2 over its limit that is not a warning. Information only: never part of [lines] hint or [headroom]. */
         val distortionNotes: List<DistortionNote> = emptyList(),
         /** The compression warning (first spot), or null. */
         val compressionWarning: String?,
@@ -58,14 +58,14 @@ object SpotQuality {
         val summary: List<String> = emptyList(),
         /** The volume advice for the screen: [advice] without the SNR figures the SNR table already shows. */
         val screenAdvice: List<String> = emptyList(),
-        /** v0.2.8: the range the distortion warnings and the compression check judge (Hz), and the spot's own -6 dB points; null without a reference level. */
+        /** The range the distortion warnings and the compression check judge (Hz), and the spot's own -6 dB points; null without a reference level. */
         val usable: UsableRange? = null,
         val judgedLoHz: Double = Double.NaN,
         val judgedHiHz: Double = Double.NaN,
     )
 
     /**
-     * One continuous frequency range of one spot where the measurement is not trustworthy (v0.2.7): combined SNR under 20 dB
+     * One continuous frequency range of one spot where the measurement is not trustworthy: combined SNR under 20 dB
      * (kind "snr"; [red] when it also drops under 10 dB) or a harmonic over its limit ("h2", "h3", "h45" = the worse of H4 and H5).
      * [worst] is the lowest SNR (dB) or the highest harmonic level (% of the fundamental); [limit] the matching limit (the red SNR
      * limit 10 dB when [red], else 20 dB; the harmonic limit in %). Nothing here changes the fit.
@@ -97,7 +97,7 @@ object SpotQuality {
             }
         }
         p.distortion?.let { d ->
-            // v0.2.8: only inside the speaker's usable range, against the 1-octave smoothed fundamental, and only runs of >= 1/3 octave
+            // Only inside the speaker's usable range, against the 1-octave smoothed fundamental, and only runs of >= 1/3 octave
             val u = usableRange(p)
             val h2v = if (d.maxHarmonic >= 2) Distortion.verdicts(d, 2, limits, p.quietDistortion) else null
             fun add(kind: String, ks: List<Int>, limitPct: Double, want: ((Int) -> Boolean)? = null, note: Boolean = false) {
@@ -206,7 +206,7 @@ object SpotQuality {
             else "${harmonicName(w.k)} distortion is over its ${DisplayFmt.pct(w.limitPct, trim = true)} limit at ${SnrCheck.span(w.fromHz, w.toHz)} (up to ${DisplayFmt.pct(w.maxPct)} at ${hz(w.atHz)})."
         }
         comp?.let { lines += it }
-        // v0.2.7: two sweeps at one level with the mic held still differed by more than 1 dB, so the check says nothing either way
+        // Two sweeps at one level with the mic held still differed by more than 1 dB, so the check says nothing either way
         val shaky = p.compression?.takeIf { it.status == CompressionStatus.NOT_RELIABLE }
         if (shaky != null) lines += "${CompressionResult.NOT_RELIABLE_TEXT}."
         val adv = advice(p, f, snr, lo, hi, head, comp != null)

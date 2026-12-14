@@ -28,7 +28,7 @@ import kotlin.math.exp
 import kotlin.math.log2
 import kotlin.math.pow
 
-/** v0.3.1 part 5 fixtures: a stereo (Individual) session of a neutral "Living Room" speaker, the main screen's sessions, Applied states. */
+/** Fixtures: a stereo (Individual) session of a neutral "Living Room" speaker, the main screen's sessions, Applied states. */
 internal object FakeSession {
     private val zone = TimeZone.getTimeZone("America/New_York")
     fun at(h: Int, m: Int, day: Int = 5): Long = Calendar.getInstance(zone).apply { clear(); set(2026, Calendar.DECEMBER, day, h, m, 0) }.timeInMillis

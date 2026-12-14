@@ -7,7 +7,7 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
 /**
- * v0.3.1: the speaker's rates from `config/players/get` and the native-rate rule (Music Assistant 2.10.15 rules, cited
+ * The speaker's rates from `config/players/get` and the native-rate rule (Music Assistant 2.10.15 rules, cited
  * in [NativeRate]). Every case is a config shaped by [FakeMaServer.playerConfig], read back through a real client where it matters.
  */
 class PlayerRatesTest {

@@ -24,7 +24,7 @@ class FileSessionStore(private val dir: File) {
     @Synchronized fun text(id: String): String? = file(id).takeIf { it.isFile }?.readText()
 
     /**
-     * v0.3.1: removes the saved session's file (and a half-written temp file of it). Returns whether there was a session to delete.
+     * Removes the saved session's file (and a half-written temp file of it). Returns whether there was a session to delete.
      * It only touches this phone's files: nothing is sent to Music Assistant, so the speaker's EQ and the undo history stay as they are.
      */
     @Synchronized fun delete(id: String): Boolean {
@@ -72,12 +72,11 @@ class SessionRecorder(
     val session: SavedSession,
     private val now: () -> Long = System::currentTimeMillis,
     private val onError: (Throwable) -> Unit = {},
-    /** The live session log: every save keeps the file's log up to date, so nothing after the last position is lost (v0.2.7). */
+    /** The live session log: every save keeps the file's log up to date, so nothing after the last position is lost. */
     private val logSource: (() -> List<String>)? = null,
     /**
-     * v0.3.1: the log the session file already held when this recorder was made for a REOPENED saved session. It stays in front of what
-     * this opening logs, so reopening and leaving never replaces the measurement's own log (before 0.3.1 it was overwritten by the new
-     * opening's two or three lines, which is why a saved session's export had no measurement log).
+     * The log the session file already held when this recorder was made for a REOPENED saved session. It stays in front of what
+     * this opening logs, so reopening and leaving never replaces the measurement's own log.
      */
     private val priorLog: List<String> = emptyList(),
     /** Called after the session file was written (never after a refused or failed save): the caller then drops what it only held until the file had it. */
@@ -90,13 +89,13 @@ class SessionRecorder(
     @Volatile var deleted = false
         private set
 
-    /** v0.3.1: deletes this session's file for good. Never touches the speaker. A later save does nothing, so it cannot come back. */
+    /** Deletes this session's file for good. Never touches the speaker. A later save does nothing, so it cannot come back. */
     @Synchronized fun deleteSession(): Boolean { deleted = true; return store.delete(session.id) }
 
     @Synchronized fun addPosition(p: PositionResult) { session.positions += p; save() }
 
     /**
-     * v0.3.1, Individual: adds one spot's left and right blocks; the first block of each side carries its compression check (stored per side on the
+     * Individual: adds one spot's left and right blocks; the first block of each side carries its compression check (stored per side on the
      * session) and the first pair the side check ([SavedSession.sideCheck]).
      */
     @Synchronized fun addSidePair(pair: MeasurementEngine.SidePair) {
@@ -110,17 +109,17 @@ class SessionRecorder(
         save()
     }
 
-    /** v0.3.1: drops the last spot: its left and right blocks in an Individual session, else the last position. */
+    /** Drops the last spot: its left and right blocks in an Individual session, else the last position. */
     @Synchronized fun removeLastSpot() {
         if (session.channelMode != ChannelMode.INDIVIDUAL) { removeLastPosition(); return }
         repeat(2) { if (session.positions.lastOrNull()?.side != null) session.positions.removeLastOrNull() }
         if (session.positions.isEmpty()) { session.compressionBySide.clear(); session.sideCheck = null; store.delete(session.id) } else save()
     }
 
-    /** v0.3.1: deletes a curve with its passes ([SavedSession.removeCurve]) and saves. Never touches the speaker. */
+    /** Deletes a curve with its passes ([SavedSession.removeCurve]) and saves. Never touches the speaker. */
     @Synchronized fun removeCurve(curveId: String): Removed = session.removeCurve(curveId).also { save() }
 
-    /** v0.3.1: deletes the newest refine pass of [curveId] ([SavedSession.removeLastPass]) and saves. */
+    /** Deletes the newest refine pass of [curveId] ([SavedSession.removeLastPass]) and saves. */
     @Synchronized fun removeLastPass(curveId: String): Removed = session.removeLastPass(curveId).also { save() }
 
     @Synchronized fun removeLastPosition() {
@@ -136,7 +135,7 @@ class SessionRecorder(
         return f
     }
 
-    /** v0.3.1: records an Individual curve's two fits ([Retune.fitSides]) as one stored fit (left, with the right one attached). */
+    /** Records an Individual curve's two fits ([Retune.fitSides]) as one stored fit (left, with the right one attached). */
     @Synchronized fun addStereoFit(o: Retune.StereoOutcome, curveId: String? = null): StoredFit {
         val f = Retune.toStoredStereo(session.nextFitId(), now(), o)
         session.addFit(f, curveId)

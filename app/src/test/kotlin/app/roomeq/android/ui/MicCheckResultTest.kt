@@ -107,7 +107,7 @@ class MicCheckResultTest {
 
     @Test fun `stopped ending is the same dialog`() { check(session().micResultStopped(), "Mic check stopped", "You pressed Stop", "stopped before it finished", "nothing was saved") }
 
-    // ---------------------------------------------------------------- v0.3.5.5: the picker closes, the calibration state is green
+    // ---------------------------------------------------------------- the picker closes, the calibration state is green
     private fun shown() = ShadowDialog.getShownDialogs().filter { it.isShowing }
 
     private fun openPicker(a: SessionActivity) { a.openSetupSheet("mic"); settle(); assertTrue("the picker is open", a.micSheetOpen()) }

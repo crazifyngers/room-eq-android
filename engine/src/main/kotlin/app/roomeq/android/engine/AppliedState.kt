@@ -11,13 +11,13 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 
-/** v0.3.1: one thing an Apply would change on the speaker, in words for the Apply sheet. */
+/** One thing an Apply would change on the speaker, in words for the Apply sheet. */
 class ApplyChange(val kind: Kind, val side: Side?, val text: String) {
     enum class Kind { NOT_ON_SPEAKER, BANDS, GAIN, EQ_OFF, DSP_OFF, HIGH_PASS, OTHER_EQ }
 }
 
 /**
- * v0.3.1: is the selected curve / pass (and choice) the one on the speaker? [applied] when this app's filter read back from
+ * Is the selected curve / pass (and choice) the one on the speaker? [applied] when this app's filter read back from
  * Music Assistant holds exactly the bands (per side) and gains of that choice, is on, DSP is on, the app's high-pass is the session's and (other EQ
  * off sessions) no other EQ is running. Then Apply is greyed out and reads "Applied · 10:42 AM" ([atMs] from the session's Apply event; null when the
  * speaker holds it but this session has no record of when). Otherwise [changes] lists exactly what an Apply changes. Nothing here calls an applied
@@ -90,6 +90,6 @@ class AppliedState(val applied: Boolean, val atMs: Long?, val changes: List<Appl
     }
 }
 
-/** v0.3.1: the bands of a list in the order every view shows them: low to high (one side), left then right for a pair. */
+/** The bands of a list in the order every view shows them: low to high (one side), left then right for a pair. */
 fun AppEq.sortedBands(): List<Pair<Side?, Band>> =
     if (!stereo) bands.sortedByFrequency().map { null to it } else bands.sortedByFrequency().map { Side.L to it } + right!!.sortedByFrequency().map { Side.R to it }

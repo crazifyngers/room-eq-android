@@ -13,7 +13,7 @@ import org.junit.jupiter.api.Test
 import java.util.concurrent.CopyOnWriteArrayList
 
 /**
- * v0.2.8: the app's protective high-pass is a SECOND filter of its own (Music Assistant's `high_low_pass`, mode high_pass), separate from
+ * The app's protective high-pass is a SECOND filter of its own (Music Assistant's `high_low_pass`, mode high_pass), separate from
  * the 10-band correction filter, with its own ownership record. Real MaClient over TLS against the fake MA server.
  *
  * The JSON shape is the HighLowPassFilter dataclass of music_assistant_models 1.1.205 (dsp.py:192-236), which server 2.10.15 uses

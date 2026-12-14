@@ -117,7 +117,7 @@ class MaClientTest {
         assertFalse(c.isOpen)
     }
 
-    // ---- v0.2.1: a socket MA closed must be noticed at once, not after the command timeout --------------------------------
+    // ---- a socket MA closed must be noticed at once, not after the command timeout --------------------------------
 
     private fun waitUntil(ms: Long = 5_000, cond: () -> Boolean): Boolean {
         val end = System.nanoTime() + ms * 1_000_000

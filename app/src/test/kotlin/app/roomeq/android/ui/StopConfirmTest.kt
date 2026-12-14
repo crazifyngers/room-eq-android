@@ -25,7 +25,7 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 
-/** v0.2.8: both Stop buttons ask before they cancel a running spot (the Measure card's and the step sheet's). */
+/** Both Stop buttons ask before they cancel a running spot (the Measure card's and the step sheet's). */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
 class StopConfirmTest {

@@ -22,7 +22,7 @@ import org.junit.jupiter.api.TestInstance
 import kotlin.math.abs
 
 /**
- * v0.3.1: the speaker's rate is read from Music Assistant before measuring, the test sounds are made at it, a mic at
+ * The speaker's rate is read from Music Assistant before measuring, the test sounds are made at it, a mic at
  * another rate is analysed against a sweep built at the mic's rate (clock drift corrected by the timing chirps), the moving-mic capture is
  * converted to the played rate, and a resample by Music Assistant stops the measurement instead of passing silently.
  */
@@ -175,7 +175,7 @@ class SampleRateEngineTest {
         assertTrue(e.message!!.contains("Choose 44.1\u00A0kHz for the test sounds"), e.message)
         assertFalse(r.engine.rateLocked, "a stopped capture does not fix the rate")
         assertTrue(r.engine.streamCheck!!.warnings.any { it.startsWith("Music Assistant resampled the test sound") })
-        // the user picks MA's rate: a file made at 44.1 kHz now passes (MA reports 44.1 kHz at every stage)
+        // the user picks MA's rate: a file made at 44.1 kHz passes (MA reports 44.1 kHz at every stage)
         r.engine.choosePlaybackRate(44_100)
         fake.queueProvider = { playing(outputRate = 44_100, sourceRate = 44_100, pcmRate = 44_100) }
         val c = r.engine.measureSweep(pid, null)

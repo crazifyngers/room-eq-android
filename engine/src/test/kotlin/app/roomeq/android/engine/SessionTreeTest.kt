@@ -26,7 +26,7 @@ import kotlin.math.log10
 import kotlin.math.pow
 import kotlin.math.sqrt
 
-/** v0.2.9 session tree: curves after the sweeps, refine per curve, applied node, v4 file and the v3 migration, max boost, session-level compression. */
+/** Session tree: curves after the sweeps, refine per curve, applied node, v4 file and the v3 migration, max boost, session-level compression. */
 class SessionTreeTest {
     private val pid = "up_test1"
     private val grid = LogGrid.forSampleRate(48_000)

@@ -3,7 +3,7 @@ package app.roomeq.android.engine
 import java.io.File
 
 /**
- * v0.3.1: how the current thread is scheduled, for the session log's "perf:" lines (so a phone run can be compared with the host).
+ * How the current thread is scheduled, for the session log's "perf:" lines (so a phone run can be compared with the host).
  * The Java priority, and on Linux and Android the kernel's nice value of this thread (field 19 of /proc/thread-self/stat; Android puts
  * nice 10 and above in the background group, on the small cores of a big.LITTLE phone).
  */

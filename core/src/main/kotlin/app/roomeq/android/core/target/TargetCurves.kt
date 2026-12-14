@@ -73,7 +73,7 @@ object BuiltInTargets {
     }
 
     /**
-     * Harman in-room target, consensus approximation (v0.3.1). The Olive/Welti/McMullin AES 2013 target itself is not freely published,
+     * Harman in-room target, consensus approximation. The Olive/Welti/McMullin AES 2013 target itself is not freely published,
      * so this is our own fit (0.056 dB RMS, 0.11 dB max) of two RBJ shelves to the median of six free approximations: audioheritage
      * "Harman Curve.txt", davidemerson/audio-configurations harman_house_curve.txt (MIT), Julio21-ai "Harman prefered curve.txt",
      * Nono Tuning Tool "Harman", teolbb/curveforge olive_welti_inroom (MIT) and the joachimth/mk3-reference-loudspeaker rule (MIT).
@@ -81,7 +81,7 @@ object BuiltInTargets {
      * evaluated with the same RBJ shelves Music Assistant uses, at 48 kHz.
      *
      * The name is "Harman" (older saves say "Harman 2013"; [LegacyNames] maps them): saved sessions store the target by name, so a saved Harman curve refitted with this version uses
-     * this curve (its stored fit keeps the bands it was fitted with). Before 0.3.1 it was +6.6 dB @105 Hz and -2.4 dB @2.5 kHz, Q 0.7071.
+     * this curve (its stored fit keeps the bands it was fitted with).
      */
     fun harman2013(sampleRate: Double): TargetCurve = object : TargetCurve {
         private val ls = Band(BandType.LOW_SHELF, 100.5, 6.47, 0.652)

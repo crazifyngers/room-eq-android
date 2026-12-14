@@ -7,7 +7,7 @@ import app.roomeq.android.engine.Side
 import kotlin.math.abs
 
 /**
- * v0.3.1: what the Applied state of a curve / pass looks like to the screen. [state] is [AppliedState.compare] of the speaker's DSP as read
+ * What the Applied state of a curve / pass looks like to the screen. [state] is [AppliedState.compare] of the speaker's DSP as read
  * at [readAtMs] (null: the speaker could not be read yet, [readError] says why); [have] is this app's EQ found on the speaker (null: none);
  * [want] the EQ the selected choice writes.
  */
@@ -18,7 +18,7 @@ class AppliedView(val state: AppliedState?, val have: AppEq?, val want: AppEq, v
 /** One line of the band list in the Apply sheet: [kind] '+' added, '-' removed, '~' changed, '=' the same. */
 class DiffLine(val kind: Char, val side: Side?, val text: String)
 
-/** v0.3.1: band by band, old against new, per side (the Apply sheet). Bands match by type and frequency (within 1 %). */
+/** Band by band, old against new, per side (the Apply sheet). Bands match by type and frequency (within 1 %). */
 object ApplyDiff {
     private fun same(a: Band, b: Band) = a.type == b.type && abs(a.frequency - b.frequency) <= 0.01 * b.frequency
     private fun equal(a: Band, b: Band) = same(a, b) && abs(a.gain - b.gain) < 0.05 && abs(a.q - b.q) < 0.05

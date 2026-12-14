@@ -29,7 +29,6 @@ class SessionAudioInput(ctx: Context) : AudioInput {
     }
     override fun stop() { sink = null }
 
-    // v0.3.1: the capture-gap check and the session log's "perf:" line
     companion object {
         fun idOf(d: AudioDeviceInfo) = InputDeviceId(d.id, d.productName.toString(), AudioInputs.typeName(d), AudioInputs.isUsb(d))
     }

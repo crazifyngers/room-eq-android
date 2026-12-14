@@ -22,7 +22,7 @@ import org.junit.jupiter.api.TestInstance
 import kotlin.math.abs
 
 /**
- * v0.3.1 (comment 235): every sweep's capture is checked for lost or late samples (read errors, the blocks' arrival times against the
+ * Every sweep's capture is checked for lost or late samples (read errors, the blocks' arrival times against the
  * sample count, and the timing references' clock offset against the session's); a capture that lost samples is measured again, and
  * the check is logged and exported per sweep (capture_gaps, samples_expected, samples_got, chirp_ppm). The simulated microphone
  * drops samples, holds blocks back or reports read errors on purpose.

@@ -9,7 +9,7 @@ import kotlin.math.sin
 import kotlin.math.sqrt
 
 /**
- * v0.3.1: band-limited sample-rate conversion between two rates (Kaiser-windowed sinc, [HALF] taps a side, kernel in input samples),
+ * Band-limited sample-rate conversion between two rates (Kaiser-windowed sinc, [HALF] taps a side, kernel in input samples),
  * for a capture made at another rate than the test sound (the moving-mic analyser needs the capture at the played rate, because its
  * FFT length must be exactly one period of the played noise).
  *

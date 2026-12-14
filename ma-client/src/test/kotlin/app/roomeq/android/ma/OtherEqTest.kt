@@ -14,7 +14,7 @@ import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 
 /**
- * v0.2.8 "Other EQ on this speaker": Switch off / Keep, high-pass adoption and re-enable. The JSON is the shape Music Assistant 2.10.15 returns
+ * "Other EQ on this speaker": Switch off / Keep, high-pass adoption and re-enable. The JSON is the shape Music Assistant 2.10.15 returns
  * (music_assistant_models 1.1.205 dsp.py): DSPConfig {enabled, filters, input_gain, output_gain, preset_id}; every filter {enabled, type, ...}.
  */
 class OtherEqTest {

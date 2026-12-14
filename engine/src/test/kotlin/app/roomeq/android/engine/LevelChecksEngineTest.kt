@@ -24,7 +24,7 @@ import org.junit.jupiter.api.BeforeAll
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.TestInstance
 
-/** v0.2.5 through the engine: 3 s pre-roll, distortion per spot, the -6 dB compression check, moving-mic SNR, the v3 session file. */
+/** Through the engine: 3 s pre-roll, distortion per spot, the -6 dB compression check, moving-mic SNR, the v3 session file. */
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 class LevelChecksEngineTest {
     private val pid = "up_test1"

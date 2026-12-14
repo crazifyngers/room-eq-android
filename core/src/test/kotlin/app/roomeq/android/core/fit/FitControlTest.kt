@@ -8,7 +8,7 @@ import org.junit.jupiter.api.Assertions.fail
 import org.junit.jupiter.api.Test
 import java.util.concurrent.atomic.AtomicLong
 
-/** v0.2.7: progress, Cancel, "Use the best fit so far" and the optional time limit of [PeqFitter.search]. */
+/** Progress, Cancel, "Use the best fit so far" and the optional time limit of [PeqFitter.search]. */
 class FitControlTest {
     private val c = FitGolden.exampleRoom()
     private fun fitter() = PeqFitter(FitConfig(sampleRate = 48_000.0))
@@ -43,7 +43,7 @@ class FitControlTest {
         val t = six.copy(fraction = Double.NaN).text(42_000)
         assertEquals("Fitting: ${six.structure.label.replaceFirstChar { it.lowercase() }}, 6 of 10 filters · 0:42", t)
         assertEquals("Fitting: peaks only, 9 filters · widening filter 3 of 7 · 1:05", FitProgress(FitPhase.WIDEN, FitStructure.PEAKS, 9, 10, 3, 7).text(65_000))
-        // v0.3.1: every report carries a done fraction that never goes back and ends in the widening share; with it the text has an estimate
+        // every report carries a done fraction that never goes back and ends in the widening share; with it the text has an estimate
         val fr = seen.map { it.fraction }
         assertTrue(fr.all { it in 0.0..1.0 }, "$fr")
         assertTrue(widen.all { it.fraction >= 1 - FitProgress.WIDEN_SHARE - 1e-12 }, "${widen.map { it.fraction }}")

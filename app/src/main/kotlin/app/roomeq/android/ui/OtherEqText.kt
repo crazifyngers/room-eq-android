@@ -8,7 +8,7 @@ import app.roomeq.android.ma.OtherEqMode
 import app.roomeq.android.ma.SetupPlan
 import app.roomeq.android.ma.SwitchedOffFilter
 
-/** v0.2.8: the texts and small rules of the "Other EQ" setting, the chain question and the re-enable action, free of Android so they are tested directly. */
+/** The texts and small rules of the "Other EQ" setting, the chain question and the re-enable action, free of Android so they are tested directly. */
 object OtherEqText {
     const val ITEM_OFF = "Switch off (default)"
     const val ITEM_KEEP = "Keep"

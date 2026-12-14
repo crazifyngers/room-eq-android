@@ -4,7 +4,7 @@ import app.roomeq.android.engine.SessionSummary
 import java.util.Calendar
 import java.util.TimeZone
 
-/** v0.3.1 main screen wording (host-testable, no Android views). */
+/** Main screen wording (host-testable, no Android views). */
 object HomeText {
     /** "Today 9:04 AM", "Yesterday 7:40 PM", "Dec 1, 4:15 PM" (12-hour, a non-breaking space before AM/PM). */
     fun whenText(ms: Long, nowMs: Long, zone: TimeZone = TimeZone.getDefault()): String {

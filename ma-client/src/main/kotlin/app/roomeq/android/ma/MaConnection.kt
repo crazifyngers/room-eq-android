@@ -11,8 +11,8 @@ import java.util.concurrent.CopyOnWriteArrayList
  * network) closed it, so nothing may hold on to a client: ask [connected] every time. It hands out the live client, or
  * opens a new one (new socket + auth) when there is none or its socket is no longer open.
  *
- * v0.2.0 kept the first client forever; after MA closed the socket (it closes sockets that miss its 25 s heartbeat, and a
- * backgrounded app is frozen) every call hung until its 30 s timeout and the failure was hidden.
+ * Holding on to the first client forever fails once MA closes the socket (it closes sockets that miss its 25 s heartbeat, and a
+ * backgrounded app is frozen): every call hangs until its 30 s timeout and the failure is hidden.
  *
  * Retry policy (only for connection failures, [MaConnectionException]; a server error such as an unknown player is
  * never retried):

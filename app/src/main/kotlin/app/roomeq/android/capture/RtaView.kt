@@ -8,7 +8,7 @@ import android.view.View
 import app.roomeq.android.ui.Pal
 import app.roomeq.android.ui.spF
 
-/** Live 1/3-octave bars, -100..0 dB, with a title, axis labels and frequency labels (v0.2.6). */
+/** Live 1/3-octave bars, -100..0 dB, with a title, axis labels and frequency labels. */
 class RtaView(ctx: Context) : View(ctx) {
     private companion object {
         /** ISO nominal 1/3-octave labels for the 31 bands 20 Hz-20 kHz. */

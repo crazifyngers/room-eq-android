@@ -9,7 +9,7 @@ class TargetCurvesTest {
     @Test
     fun `built-in curves have their published values`() {
         val h = BuiltInTargets.harman2013(48_000.0)
-        // v0.3.1: the consensus approximation. Expected values: the median of the six free approximations, 1/6-octave smoothed and
+        // the consensus approximation. Expected values: the median of the six free approximations, 1/6-octave smoothed and
         // normalised to 0 dB at 1 kHz, read at these grid points (Hz -> dB); the two-shelf fit must stay within 0.15 dB of each.
         val ref = h.db(1000.0)
         val consensus = listOf(20.0 to 6.712, 98.741 to 3.706, 197.699 to 1.082, 1010.526 to -0.008, 2023.276 to -0.763,

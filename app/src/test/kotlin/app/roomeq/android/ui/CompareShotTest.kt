@@ -33,7 +33,7 @@ import java.io.File
 import java.util.concurrent.Executor
 
 /**
- * v0.4 screenshots of every Compare screen, light and dark, at 412 x 915 dp (420 dpi): written to the release folder as
+ * Screenshots of every Compare screen, light and dark, at 412 x 915 dp (420 dpi): written to the release folder as
  * <nn>-<name>-<light|dark>.png. Screens are as long as their content (nothing is cut off at the fold); dialogs are shown over the dimmed screen.
  */
 @RunWith(RobolectricTestRunner::class)
@@ -130,8 +130,8 @@ class CompareShotTest {
     @Test @Config(qualifiers = "w412dp-h915dp-night-420dpi") fun fakeRoomDark() = fakeRoom("dark")
 
     /**
-     * The summary of a real level-match run against the fake Music Assistant and simulated room, on the set the rc4 run had (Uncorrected saved
-     * as a copy of Harman), after the app saved Uncorrected again: the levels differ as the filters predict. Also the hub that offers the repair.
+     * The summary of a real level-match run against the fake Music Assistant and simulated room, on a set with Uncorrected saved
+     * as a copy of Harman, after the app saved Uncorrected again: the levels differ as the filters predict. Also the hub that offers the repair.
      */
     private fun fakeRoom(tag: String) {
         val fix = app.roomeq.android.engine.LevelMatchFixture(setPreamps = mapOf("Harman" to -3.5, "B&K" to -3.3))

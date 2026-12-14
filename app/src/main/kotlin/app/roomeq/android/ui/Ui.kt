@@ -109,7 +109,7 @@ class Ui(private val a: Activity, private val log: EventLog = EventLog()) {
     /** Adds to [box] instead of the current card while [block] runs. */
     fun within(box: LinearLayout, block: () -> Unit) { val t = target; target = box; try { block() } finally { target = t } }
 
-    /** v0.2.9: empties the column for the next screen of the shell (the pinned banner stays). */
+    /** Empties the column for the next screen of the shell (the pinned banner stays). */
     fun reset() { col.removeAllViews(); target = col; scroll.scrollTo(0, 0) }
 
     fun rowCard(): RowCard = add(RowCard(a, pal))
@@ -387,7 +387,7 @@ class Ui(private val a: Activity, private val log: EventLog = EventLog()) {
     }
 
     /**
-     * v0.3.5.4: the one ending of a check (mic level check): a dialog titled by [outcome] that says at once what happened. Each
+     * The one ending of a check (mic level check): a dialog titled by [outcome] that says at once what happened. Each
      * [rows] entry reads "Pass" or "Fail" in words and colour, [note] says what to do next, [details] holds raw engine text
      * (under "Details"). Done is the expected (filled) button in every outcome; "Run again" ([again]) is the quiet alternative,
      * never filled, because a repeat is never the default. Never dismissed by a tap outside it.

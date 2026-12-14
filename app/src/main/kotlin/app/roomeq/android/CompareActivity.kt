@@ -71,7 +71,7 @@ import java.util.concurrent.Executor
 import java.util.concurrent.Executors
 
 /**
- * v0.4 Compare screen of one speaker: the hub (level match, A/B, blind test), the level-match run with its dialogs, the sighted A/B screen
+ * Compare screen of one speaker: the hub (level match, A/B, blind test), the level-match run with its dialogs, the sighted A/B screen
  * and the blind ABX screen with its result. Opened from the session menu and the main screen; also by the session screen when a curve was
  * applied or a preset deleted (extra [EXTRA_REMATCH]: the start dialog of the automatic re-match opens first; nothing plays without the user's "Start").
  *

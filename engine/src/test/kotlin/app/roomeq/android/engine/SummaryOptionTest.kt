@@ -6,7 +6,7 @@ import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
-/** v0.2.6: the Sessions list card shows which option the last Apply wrote, read from the file's summary. */
+/** The Sessions list card shows which option the last Apply wrote, read from the file's summary. */
 class SummaryOptionTest {
     private fun session() = SavedSession("id1", 1, 2, "0.2.6", 8, "pid", "Living Room", "30", MeasureKind.RAW, SessionStatus.ENDED,
         SessionSettings("pid", "Living Room", BuiltInTargets.FLAT))

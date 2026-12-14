@@ -16,7 +16,7 @@ import java.util.concurrent.atomic.AtomicLong
 import kotlin.concurrent.thread
 
 /**
- * v0.3.5.1 ran out of its 256 MB Java heap on the phone inside MaClient's parse of a Music Assistant message. A live 2.10.15 server
+ * The phone's 256 MB Java heap runs out inside MaClient's parse of a Music Assistant message. A live 2.10.15 server
  * sends every authenticated socket a 34 MB `tasks_updated` event every 30 s (see [MaTraffic]). These tests replay that traffic
  * through a real MaClient running in a child JVM capped at the phone's 256 MB, and check the heap stays flat.
  */

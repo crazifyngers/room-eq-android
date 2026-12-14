@@ -12,7 +12,7 @@ import org.junit.jupiter.api.Test
 import java.util.concurrent.CopyOnWriteArrayList
 
 /**
- * v0.2.2: an undo brings back a config AND the record of which filter in it is this app's. Without that, "apply, refine apply,
+ * An undo brings back a config AND the record of which filter in it is this app's. Without that, "apply, refine apply,
  * undo" left the restored filter unrecognised: a raw measurement left it on and the next Apply added a second filter.
  * Real MaClient over TLS against the fake MA server.
  */
@@ -189,7 +189,7 @@ class UndoOwnershipTest {
         svc().applyCorrection(pid, eqA, "apply A")
         store = InMemoryFingerprintStore()
         val ed2 = editor(); val s2 = svc(ed2)
-        s2.applyCorrection(pid, eqB, "apply B")                // inserts a second filter: A was not recognised (as before the fix)
+        s2.applyCorrection(pid, eqB, "apply B")                // inserts a second filter: A was not recognised
         val fp = store.get(pid)
         s2.undo(pid)
         assertEquals(fp, store.get(pid), "nothing matched: untouched")
