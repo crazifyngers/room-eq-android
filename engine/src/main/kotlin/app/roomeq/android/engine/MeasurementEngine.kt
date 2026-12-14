@@ -67,7 +67,13 @@ class CaptureDisturbedException(message: String) : Exception(message)
  * blocks' arrival times), or its timing references measured a clock offset far from the rest of the session (samples dropped or
  * repeated between them). That sweep is measured again ("redo sweep"); the reason is logged and exported with the sweep.
  */
-class CaptureGapException(message: String, /** The numbers behind [message] (null: none known); the plain-words error is built from these. */ val facts: CaptureGapFacts? = null) : Exception(message)
+class CaptureGapException(message: String, /** The numbers behind [message] (null: none known); the plain-words error is built from these. */ val facts: CaptureGapFacts? = null) : Exception(message) {
+    /**
+     * The reason in plain words, for the progress lines the screen shows (status banner, step sheet). [message] carries the sample counts
+     * and stays in the event log (the "Capture check:" line) and in the exported redo reason, never on the screen.
+     */
+    val plainReason: String get() = if (facts?.clockOffsetOnly == true) "the recording's timing did not match the test sound's" else "the microphone lost some samples"
+}
 
 /**
  * What a failed capture check found, as numbers: [lostSamples] over [gapCount] gaps seen in the blocks' arrival times (the first one at
@@ -744,7 +750,7 @@ class MeasurementEngine(
     fun measureSweep(playerId: String, cal: MicCal?, url: String = stimuli.sweepUrl): SweepCapture =
         try { analyse("", captureSweep(playerId, url), cal, announce = false) } catch (e: CaptureGapException) {
             // v0.3.1: the timing references say samples were lost: measure the sweep once more
-            progress("Redo sweep: ${e.message}")
+            progress("Redo sweep: ${e.plainReason}")
             redoReason = e.message
             sleepCancellable(REDO_SETTLE_MS)
             analyse("", captureSweep(playerId, url), cal, announce = false)
@@ -1275,6 +1281,9 @@ class MeasurementEngine(
 
     // ---------------------------------------------------------------- helpers
 
+    /** The reason of a discarded capture as the screen shows it: a capture gap in plain words (its counts stay in the log), anything else as it is. */
+    private fun reasonForScreen(e: Exception): String? = if (e is CaptureGapException) e.plainReason else e.message
+
     /**
      * Runs one capture with the two redo rules, each allowed once: a broken connection ([withConnectionRetry]) and a speaker that
      * changed under the capture (volume, mute: [CaptureDisturbedException]). Anything else ends the measurement.
@@ -1285,17 +1294,17 @@ class MeasurementEngine(
         } catch (e: Exception) {
             if (e !is CaptureDisturbedException && e !is CaptureGapException) throw e
             checkCancel()
-            progress("Discarding this capture: ${e.message}")
+            progress("Discarding this capture: ${reasonForScreen(e)}")
             progress("Redo: the queue was stopped and cleared; letting the room go quiet for ${REDO_SETTLE_MS / 1000}\u00A0s, then doing $what once more")
             redoReason = e.message
             sleepCancellable(REDO_SETTLE_MS)
             try {
                 return withConnectionRetry(playerId, what, capture)
             } catch (again: CaptureDisturbedException) {
-                progress("Discarding this capture again: ${again.message}")
+                progress("Discarding this capture again: ${reasonForScreen(again)}")
                 throw CaptureDisturbedException("${again.message}. This happened on two tries in a row: leave the speaker's volume and mute alone while it measures.")
             } catch (again: CaptureGapException) {
-                progress("Discarding this capture again: ${again.message}")
+                progress("Discarding this capture again: ${reasonForScreen(again)}")
                 throw CaptureGapException("${again.message}. The microphone lost samples on two tries in a row: keep the app on screen while it measures, close other apps, and try again.", again.facts)
             } finally { redoReason = null }
         }

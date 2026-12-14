@@ -122,13 +122,44 @@ class CaptureGapTest {
         val p = r.engine.measureSpot(pid, "Spot 1", true, 3, null, 500, pipeline = false)
         println(r.events.filter { "apture" in it || "Redo" in it || "Discarding" in it }.joinToString("\n"))
         assertEquals(4, r.room.plays, "sweep 2 played twice")
-        assertTrue(r.events.any { it.startsWith("Discarding this capture: 1 capture gap: about 4096 samples lost") }, r.events.toString())
+        assertTrue(r.events.any { it == "Discarding this capture: the microphone lost some samples" }, r.events.toString())
         assertTrue(r.events.any { it.startsWith("Redo:") })
         val t2 = p.timing.first { it.sweep == "2" }
         assertEquals(0, t2.captureGaps)
         assertNotNull(t2.redoReason); assertTrue(t2.redoReason!!.contains("4096 samples lost"), t2.redoReason)
         assertEquals(t2.redoReason, SessionFile.timingJson(p.timing)[1].jsonObject["redo_reason"]!!.jsonPrimitive.content)
         assertTrue(p.timing.filter { it.sweep != "2" }.all { it.redoReason == null && it.captureGaps == 0 })
+    }
+
+    @Test fun `a capture gap redone shows no sample counts on any line the screen shows, and keeps them in the log and the export`() {
+        val gap = Regex("samples (got|lost)|expected|capture gap")
+        for (faults in listOf(
+            listOf(FakeRoom.Fault(onPlay = 2, atSec = 4.0, dropSamples = 4096)),
+            listOf(FakeRoom.Fault(onPlay = 1, atSec = 4.0, dropSamples = 8192), FakeRoom.Fault(onPlay = 2, atSec = 4.0, dropSamples = 8192)),
+        )) {
+            val r = rig(*faults.toTypedArray())
+            val steps = StepChecklist(StepPlan("Spot 1", MeasureMode.SWEEP_SPOTS, MeasureKind.RAW, 2, firstSpot = true, prepares = false, title = "Spot 1"))
+            var t = 0L
+            val p = runCatching { r.engine.measureSpot(pid, "Spot 1", true, 2, null, 500, pipeline = false) }
+            // the lines the screen shows: every progress line except the "Capture check:" detail line the app keeps in the event log
+            val shown = r.events.filter { !it.startsWith("Capture check:") }
+            assertTrue(shown.any { it.startsWith("Discarding this capture") || it.startsWith("Redo sweep") }, shown.toString())
+            assertTrue(shown.none { gap.containsMatchIn(it) && !it.startsWith("perf:") && !it.contains("two tries in a row") }, shown.filter { gap.containsMatchIn(it) }.toString())
+            // the counts stay in the log through the capture-check line
+            assertTrue(r.events.any { it.startsWith("Capture check:") && "samples lost" in it && "samples got" in it }, r.events.toString())
+            // the step sheet's failed row carries the plain reason, not the numbers
+            for (m in r.events) { t += 500; steps.onProgress(m, t) }
+            val failed = steps.lines().filter { it.state == StepState.FAILED }
+            assertTrue(failed.isNotEmpty(), steps.lines().toString())
+            assertTrue(failed.none { gap.containsMatchIn(it.detail ?: "") }, failed.map { it.detail }.toString())
+            if (faults.size == 1) assertTrue(failed.any { it.detail == "the microphone lost some samples" }, failed.map { it.detail }.toString())
+            p.getOrNull()?.timing?.firstOrNull { it.redoReason != null }?.let { assertTrue(it.redoReason!!.contains("samples lost"), it.redoReason) }
+        }
+    }
+
+    @Test fun `the plain reason of a capture gap says nothing about counts, for a clock offset too`() {
+        assertEquals("the microphone lost some samples", CaptureGapException("1 capture gap: about 1824 samples lost at 3.2 s (402176 samples got, 404000 expected)", null).plainReason)
+        assertEquals("the recording's timing did not match the test sound's", CaptureGapException("x", CaptureGapFacts.CLOCK_OFFSET).plainReason)
     }
 
     @Test fun `blocks held back for 900 ms and then delivered in a burst lose nothing and are not redone`() {

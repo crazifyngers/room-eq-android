@@ -4,6 +4,7 @@ import android.content.Intent
 import android.os.Looper
 import app.roomeq.android.HomeActivity
 import app.roomeq.android.SessionActivity
+import app.roomeq.android.engine.CaptureGapException
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -39,6 +40,20 @@ class CaptureCheckBannerTest {
             shadowOf(Looper.getMainLooper()).idle()
             val shown = banner.text.toString()
             assertFalse(shown, "samples got" in shown || "got," in shown || "expected" in shown || "Capture check" in shown)
+        }
+    }
+
+    @Test fun `the redo lines for a capture gap, built from the exception the engine throws, show no sample counts on the banner`() {
+        val a = session()
+        val banner = a.uiView.banner
+        val gap = CaptureGapException("1 capture gap: about 1824 samples lost at 3.2 s (402176 samples got, 404000 expected)", null)
+        for (line in listOf("Discarding this capture: ${gap.plainReason}", "Discarding this capture again: ${gap.plainReason}", "Redo sweep: ${gap.plainReason}")) {
+            a.uiView.status("")
+            a.progress(line)
+            shadowOf(Looper.getMainLooper()).idle()
+            val shown = banner.text.toString()
+            assertTrue(shown, "microphone lost some samples" in shown)
+            assertFalse(shown, "samples got" in shown || "expected" in shown || "1824" in shown)
         }
     }
 }
