@@ -26,6 +26,8 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.After
+import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
@@ -47,6 +49,11 @@ import org.robolectric.shadows.ShadowDialog
 @Config(sdk = [35], qualifiers = "w412dp-h915dp-notnight-420dpi")
 class Ui031Test {
     private val controllers = ArrayList<ActivityController<*>>()
+    // The expected clock texts are New York times (Fake031.at). The app reads the default zone when it formats, so the test sets it
+    // for every test and puts it back; without this the file only passed on a machine whose own zone was New York.
+    private val savedZone = java.util.TimeZone.getDefault()
+    @Before fun useNewYorkClock() = java.util.TimeZone.setDefault(java.util.TimeZone.getTimeZone("America/New_York"))
+    @After fun restoreZone() = java.util.TimeZone.setDefault(savedZone)
     private fun settle() = shadowOf(Looper.getMainLooper()).idle()
     private fun done() { controllers.forEach { runCatching { it.pause().stop().destroy() } }; controllers.clear() }
     private fun text(v: View): String = (if (v is TextView) v.text.toString() + "\n" else "") + ((v as? ViewGroup)?.let { g -> (0 until g.childCount).joinToString("") { text(g.getChildAt(it)) } } ?: "")
@@ -123,7 +130,6 @@ class Ui031Test {
     // ------------------------------------------------------------------ Applied state
 
     @Test fun `Apply is greyed and reads Applied with its time when the speaker has the choice, else it opens the change list`() {
-        java.util.TimeZone.setDefault(java.util.TimeZone.getTimeZone("America/New_York"))
         val (s, out) = Fake.savedSession()
         val a = saved(s, out)
         var appliedNow = true
