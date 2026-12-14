@@ -325,6 +325,25 @@ class RefineFlowTest {
         assertTrue(dspIsOn())
     }
 
+    @Test fun `a failed re-read of the speaker's rates during a refine pass reaches the pass's event text`(@TempDir dir: File) {
+        val session = savedSession(FileSessionStore(dir), settings(OtherEqMode.KEEP))
+        val c2 = session.curves[1]
+        fake.fault("config/players/get", FakeMaServer.Fault.Error(9, "config broke"), times = 5)
+        val put = flow.putCurveOnSpeaker(session, c2.id, chainConfirmed = true)
+        assertTrue(put.written)
+        assertNotNull(put.readback!!.ratesNote)
+        val text = put.event(0).detail
+        assertTrue(text.startsWith("applied ${put.bands.size} filters for the refine measurement"), text)
+        assertTrue(text.contains("could not re-read the speaker's rates"), text)
+    }
+
+    @Test fun `a refine pass whose rates read fine has the plain event text`(@TempDir dir: File) {
+        val session = savedSession(FileSessionStore(dir), settings(OtherEqMode.KEEP))
+        val put = flow.putCurveOnSpeaker(session, session.curves[1].id, chainConfirmed = true)
+        assertNull(put.readback!!.ratesNote)
+        assertEquals("applied ${put.bands.size} filters for the refine measurement", put.event(0).detail)
+    }
+
     private object Json {
         fun parseObject(text: String): JsonObject = kotlinx.serialization.json.Json.parseToJsonElement(text).jsonObject
     }

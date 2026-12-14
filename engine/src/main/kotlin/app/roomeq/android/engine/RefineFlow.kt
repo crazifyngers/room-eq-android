@@ -42,7 +42,11 @@ class RefineFlow(
         val eq: AppEq = AppEq(bands),
     ) {
         /** The apply event for the session's history (so [appliedNodeId] knows the node is on the speaker). Only meaningful when [written]. */
-        fun event(nowMs: Long): SessionEvent = SessionEvent(nowMs, SavedSession.EVENT_APPLY, fitId, "applied ${bands.size} filters for the refine measurement", option)
+        fun event(nowMs: Long): SessionEvent = SessionEvent(
+            nowMs, SavedSession.EVENT_APPLY, fitId,
+            // the rate re-read's note (a failed read, or rates that differ) reaches the event log here: it is the only consumer of the read-back
+            "applied ${bands.size} filters for the refine measurement" + (readback?.ratesNote?.let { "; $it" } ?: ""), option,
+        )
     }
 
     /** The spots of one pass, with the EQ that was on while they were measured. */
