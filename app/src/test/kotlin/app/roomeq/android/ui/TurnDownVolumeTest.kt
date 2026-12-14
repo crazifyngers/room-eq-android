@@ -23,6 +23,7 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -116,7 +117,24 @@ class TurnDownVolumeTest {
         Thread.sleep(300); settle()
         assertEquals("no write", 0, sets().size); assertEquals("no measurement starts", 0, measuring()); assertEquals("nothing plays", 0, plays())
         val t = text(ShadowDialog.getLatestDialog().window!!.decorView)
-        assertTrue("the user is told: $t", "any further" in t || "failed" in t)
+        assertTrue("the user is told why, in the engine's words: $t", "cannot be turned down any further" in t && "Nothing was changed" in t)
+        assertFalse("not the generic text: $t", "Something went wrong" in t)
+    }
+
+    @Test fun `when the speaker was raised above the confirmed volume nothing is written and the sweep does not play`() {
+        val a = screen(live = 32)
+        // the test sounds were confirmed at 32 % (what the engine and the screen both hold); then someone raises the speaker
+        val engine = SessionActivity::class.java.getDeclaredField("engine").apply { isAccessible = true }.get(a) as MeasurementEngine
+        engine.confirmSession(engine.preflight(PID)); progress.clear()
+        SessionActivity::class.java.getDeclaredField("confirmed").apply { isAccessible = true }.set(a, true)
+        val d = compressionDialog(a)
+        fake!!.players[PID] = FakeMaServer.player(PID, "Living Room", volume = 80, powered = true)
+        turnDownButton(d).performClick()
+        until { ShadowDialog.getLatestDialog() !== d }
+        Thread.sleep(300); settle()
+        assertEquals("no write", 0, sets().size); assertEquals("no measurement starts", 0, measuring()); assertEquals("nothing plays", 0, plays())
+        val t = text(ShadowDialog.getLatestDialog().window!!.decorView)
+        assertTrue("the user is told it is above what was confirmed: $t", "you confirmed" in t && "Nothing was changed" in t)
     }
 
     @Test fun `Drop this spot writes nothing and starts nothing`() {

@@ -132,6 +132,23 @@ class VolumeControlTest {
         assertTrue(playsOrStops().isEmpty(), "nothing plays")
     }
 
+    @Test fun turnDownNeverEndsAboveTheVolumeTheSessionWasConfirmedAt() {
+        engine.confirmSession(engine.preflight(pid))   // confirmed at 32 %
+        fake.players[pid] = FakeMaServer.player(pid, "Living Room", volume = 80, powered = true)   // raised by someone meanwhile
+        val e = assertThrows(VolumeNotLowerException::class.java) { engine.turnDownSixDb(pid) }
+        assertTrue(e.message!!.contains("you confirmed") && e.message!!.contains("Nothing was changed"), e.message)
+        assertEquals(0, sets().size, "no write: half of 80 is 40, still above the confirmed 32")
+        assertTrue(playsOrStops().isEmpty(), "nothing plays")
+        assertEquals(32.0, engine.confirmedVolume, "the session volume is not moved")
+    }
+
+    @Test fun turnDownBelowTheConfirmedVolumeStillWorks() {
+        engine.confirmSession(engine.preflight(pid))   // confirmed at 32 %
+        fake.players[pid] = FakeMaServer.player(pid, "Living Room", volume = 10, powered = true)   // turned down meanwhile
+        assertEquals(5, engine.turnDownSixDb(pid).requested)
+        assertEquals(5.0, engine.confirmedVolume)
+    }
+
     @Test fun turnDownKeepsTheSessionVolumeInStep() {
         engine.confirmSession(engine.preflight(pid))
         engine.turnDownSixDb(pid)

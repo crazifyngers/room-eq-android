@@ -436,12 +436,19 @@ class MeasurementEngine(
      * "Turn down 6 dB" (the compression dialog): about 6 dB below the volume Music Assistant reports NOW, read in this same call, never
      * the one an earlier screen showed. So it can only lower the volume: when the speaker was turned down meanwhile, the result is
      * lower than that, and when it cannot go lower (1 % or less, or not reported) nothing is written ([VolumeNotLowerException]).
+     * Also refused when the result would not be below the volume the session was confirmed at (someone raised the speaker meanwhile):
+     * the button never leaves the speaker louder than the user agreed to, because the next capture plays with no further ask.
      * The percent-as-amplitude assumption is [VolumeRules.sixDbDown]'s.
      */
     fun turnDownSixDb(playerId: String, waitMs: Long = 2_500, pollMs: Long = 250): VolumeChange {
         val before = readForVolumeWrite(playerId)
         val to = VolumeRules.sixDbDown(before.volumeLevel)
             ?: throw VolumeNotLowerException("${before.name} is at ${DisplayFmt.volume(before.volumeText)} in Music Assistant: it cannot be turned down any further. Nothing was changed and nothing was played.")
+        sessionVolume?.let {
+            if (to >= it) throw VolumeNotLowerException(
+                "${before.name} is at ${DisplayFmt.volume(before.volumeText)} in Music Assistant, so 6 dB lower would still be above the ${DisplayFmt.volume(Math.round(it).toString())} you confirmed for this session. Nothing was changed and nothing was played. Set it back in Music Assistant, or start a new session.",
+            )
+        }
         return writeVolume(before, to, waitMs, pollMs)
     }
 

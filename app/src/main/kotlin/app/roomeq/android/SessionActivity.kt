@@ -261,7 +261,6 @@ class SessionActivity : Activity() {
     private val instr = MeasureInstruction()
     private var instruction: String? = null
     private var spotCard: SpotCard? = null
-    /** The signal level of a spot that was dropped for compression and measured again after "Turn down 6 dB": the next spot reports the real change against it. */
     /** The screen a Refine pass was started from: the pass runs on the Measure screen (where the spot card is) and goes back when it ends. */
     private var refineReturn: String? = null
     private var steps: StepChecklist? = null
@@ -1041,7 +1040,7 @@ class SessionActivity : Activity() {
         if (keepCard && spotCard != null) { spotCard?.endedFailed(); render() } else closeSpotCard()
     }
 
-    /** The spot is over (kept, dropped, stopped or failed): the card goes by itself and the Measure screen shows the spot as a row. */
+    /** The spot's card is dropped (a kept, dropped or stopped spot ends it by itself; a failed one is closed by the user or by the next spot): the Measure screen shows the spot as a row. */
     private fun closeSpotCard() {
         val had = spotCard != null
         spotCard?.close(); spotCard = null
@@ -1244,6 +1243,9 @@ class SessionActivity : Activity() {
     /** [dropped]: the spot dropped for "Turn down 6 dB and measure again", compared with the new one; it lives in this one run and nowhere else. */
     private fun measure(dropped: DroppedSpot? = null) {
         if (fromSaved) return
+        // a failed spot's card stays until the user acts; starting the next spot is that act (else it would sit there with no Stop, and its text could be read for the new run)
+        if (spotCard?.failedShown == true) closeSpotCard()
+        steps = null
         if (!micReady()) { ui.toast("Check the mic level first (Setup, Microphone)."); showScreen("setup"); return }
         setupBlocker()?.let { ui.toast(it); showScreen("setup"); return }
         val s = readSettings() ?: run { showScreen("setup"); return }
@@ -1379,7 +1381,7 @@ class SessionActivity : Activity() {
                 },
                 then = { ch ->
                     compressionChoice = "dropped, turned down 6 dB: %.1f dB at %.0f Hz".format(c.maxAbsDb, c.atHz)
-                    log.add("Compression: $name dropped; $speaker turned down from ${DisplayFmt.volume(Math.round(ch.before ?: 0.0).toString())} to ${DisplayFmt.volume(ch.requested.toString())} (about ${Fmt.dbU(6.0)}, assuming the percent follows amplitude) and measured again")
+                    log.add("Compression: $name dropped; $speaker turned down from ${DisplayFmt.volume(Math.round(ch.before!!).toString())} to ${DisplayFmt.volume(ch.requested.toString())} (about ${Fmt.dbU(6.0)}, assuming the percent follows amplitude) and measured again")
                     measure(dropped)
                 },
             ) { engine().turnDownSixDb(playerId) }
@@ -1394,7 +1396,7 @@ class SessionActivity : Activity() {
         ui.roleDialog("$speaker compresses at this volume", listOf(ui.dialogText(body).apply { setTextIsSelectable(true) }), buttons)
     }
 
-    private fun keepPosition(s: SessionSettings, name: String, isMlp: Boolean, p: PositionResult, dropped: DroppedSpot? = null) {
+    private fun keepPosition(s: SessionSettings, name: String, isMlp: Boolean, p: PositionResult, dropped: DroppedSpot?) {
         settingsUsed = settingsUsed ?: s
         recordPosition(s, p)
         if (isMlp) nextIsMlp = false
@@ -1469,7 +1471,7 @@ class SessionActivity : Activity() {
         rec.session.sideCheck?.takeIf { rec.session.positions.size == 2 }?.let { c -> log.add("Side check: ${c.kind.key}${c.text()?.let { t -> ": $t" } ?: ""}") }
     }
 
-    private fun keepPair(s: SessionSettings, name: String, isMlp: Boolean, pr: MeasurementEngine.SidePair, dropped: DroppedSpot? = null) {
+    private fun keepPair(s: SessionSettings, name: String, isMlp: Boolean, pr: MeasurementEngine.SidePair, dropped: DroppedSpot?) {
         settingsUsed = settingsUsed ?: s
         recordPair(s, pr)
         if (isMlp) nextIsMlp = false
@@ -2336,7 +2338,7 @@ class SessionActivity : Activity() {
     companion object {
         /** A progress line that starts like this is engine detail (sample counts): the event log keeps it, the status banner does not show it. */
         internal const val ENGINE_DETAIL_PREFIX = "Capture check:"
-        /** Advice, not a rule: Audyssey puts later positions within about 2 ft (60 cm) of the first at ear height; Dirac asks for at least 30 cm (12 in) between positions, spread in all three directions, away from walls. */
+        /** Advice, not a rule. The line quotes the Audyssey guidance only (later positions at ear height, within about 2 ft (60 cm) of the first); the back-wall part is general placement advice. Dirac's own rule (at least 30 cm between positions) is not quoted in it. */
         internal val NEXT_SPOT_ADVICE = "Next spot: put the mic at ear height, within about ${Fmt.withUnit("2", "ft")} (${Fmt.withUnit("60", "cm")}) of the main spot, and away from the back wall."
         internal const val HEAP_LOG_MS = 10_000L; internal const val RIGHT = ":R"; const val REQ_EXPORT = 13; const val REQ_CAL = 12; const val REQ_CURVE = 11; const val NOT_PLAYED = "(no test sound played yet in this session)" }
 }

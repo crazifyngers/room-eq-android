@@ -235,6 +235,19 @@ class MeasuringLoopTest {
         assertNull(a.spotCardView); assertNull(tag(a, "spot-card"))
     }
 
+    @Test @Config(qualifiers = "w412dp-h915dp-notnight-420dpi") fun `starting the next spot after a failed one drops the failed card and its stale checklist`() {
+        val a = live(); a.previewSession(Fake.liveSession(Fake.positions.take(2))); a.showScreen("measure")
+        val (m, instr) = spotRun("Spot 3", false, *gap)
+        val card = a.previewSpotCard(m, instr); settle()
+        m.failed("The microphone stopped delivering sound"); card.update(m, instr)
+        reflectSet(a, "previewBusy", false); endProgress(a, keepCard = true)
+        assertNotNull(a.spotCardView)
+        (tag(a, "measure") as Button).performClick(); settle()
+        assertNull("the old failed card is gone as the next spot starts", a.spotCardView); assertNull(tag(a, "spot-card"))
+        assertNull("the old checklist is not kept (a new run's failure cannot land on it)", SessionActivity::class.java.getDeclaredField("steps").apply { isAccessible = true }.get(a))
+        assertFalse("the failed text of the old spot is not on the screen", "The microphone stopped delivering sound" in screenText(a))
+    }
+
     @Test @Config(qualifiers = "w412dp-h915dp-notnight-420dpi") fun `a spot the user stopped closes its card by itself`() {
         val a = live(); a.previewSession(Fake.liveSession(Fake.positions.take(2))); a.showScreen("measure")
         val (m, instr) = spotRun("Spot 3", false, *gap)
