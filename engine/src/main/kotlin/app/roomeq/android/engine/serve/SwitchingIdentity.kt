@@ -17,13 +17,16 @@ class SwitchingIdentity(
 
     @Synchronized private fun pick(): TlsIdentity {
         chosen?.let { return it }
-        val c = try { probe(primary.sslContext()); primary } catch (t: Throwable) {
-            why = SelfCheck.describe(t)
-            log("Test sounds: the Android Keystore key cannot serve TLS on this phone ($why); using a key pair the app made itself")
-            fallback
-        }
+        val c = try { probe(primary.sslContext()); primary } catch (e: Exception) { useFallback(e) } catch (e: LinkageError) { useFallback(e) }
         chosen = c
         return c
+    }
+
+    /** A missing Keystore or Conscrypt class (a [LinkageError]) counts as "cannot serve" too. */
+    private fun useFallback(t: Throwable): TlsIdentity {
+        why = SelfCheck.describe(t)
+        log("Test sounds: the Android Keystore key cannot serve TLS on this phone ($why); using a key pair the app made itself")
+        return fallback
     }
 
     override fun sslContext(): SSLContext = pick().sslContext()

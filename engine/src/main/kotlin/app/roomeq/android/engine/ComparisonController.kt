@@ -260,7 +260,7 @@ class ComparisonController(
 
     /** Runs [step]; when it throws, the run ends: the speaker is put back (never the step repeated) and the failure is reported. */
     private inline fun guarded(step: () -> Unit) {
-        try { step() } catch (e: Throwable) {
+        try { step() } catch (e: Exception) {
             progress("Comparison: a step failed (${e.javaClass.simpleName}: ${e.message}); putting the speaker back")
             val ok = finishQuietly()
             throw ComparisonInterruptedException(
@@ -270,7 +270,7 @@ class ComparisonController(
         }
     }
 
-    private fun finishQuietly(): Boolean = try { finish(completed = false) ; !restoreFailed } catch (_: Throwable) { false }
+    private fun finishQuietly(): Boolean = try { finish(completed = false) ; !restoreFailed } catch (_: Exception) { false }
 
     private fun finish(completed: Boolean) {
         if (phase != Phase.RUNNING) return

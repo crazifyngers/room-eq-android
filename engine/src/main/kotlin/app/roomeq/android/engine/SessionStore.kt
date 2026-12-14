@@ -165,7 +165,7 @@ class SessionRecorder(
         (log ?: logSource?.invoke())?.let { session.log = fullLog(it) }
         if (session.positions.isEmpty()) return false
         session.updatedAtMs = now()
-        try { store.save(session) } catch (e: Throwable) { onError(e); return false }
+        try { store.save(session) } catch (e: Exception) { onError(e); return false }
         runCatching { onSaved() }.onFailure { onError(it) }
         return true
     }

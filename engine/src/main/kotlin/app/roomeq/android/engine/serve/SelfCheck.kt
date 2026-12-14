@@ -53,8 +53,11 @@ object SelfCheck {
             }
         } catch (e: NoPrivateAddressException) {
             CheckReport(false, e.message ?: "No private network address.")
-        } catch (t: Throwable) {
-            CheckReport(false, "Check failed while $step: ${describe(t)}")
+        } catch (e: Exception) {
+            CheckReport(false, "Check failed while $step: ${describe(e)}")
+        } catch (e: LinkageError) {
+            // a phone without the Keystore or Conscrypt classes (NoClassDefFoundError) gets a report, not a crash
+            CheckReport(false, "Check failed while $step: ${describe(e)}")
         }
     }
 

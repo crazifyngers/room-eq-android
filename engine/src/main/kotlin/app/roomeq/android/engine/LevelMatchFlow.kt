@@ -520,7 +520,7 @@ class LevelMatchFlow(
             dsp.endComparison(req.playerId, before)
             progress("Level match: the speaker's DSP is back as it was before")
             true
-        } catch (e: Throwable) {
+        } catch (e: Exception) {
             progress("Level match: could not put the speaker's DSP back: ${e.javaClass.simpleName}: ${e.message}")
             if (failure != null) failure.addSuppressed(e) else throw IllegalStateException(
                 "The level match finished, but putting ${req.speaker}'s DSP back failed (${e.message ?: e.javaClass.simpleName}). Check the DSP in Music Assistant; the app switches its level match gain off again when it next connects.", e,

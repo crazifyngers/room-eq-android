@@ -31,6 +31,7 @@ object HeapReport {
         sb.append("Threads: ").append(Thread.activeCount()).append(", analysis threads: ").append(analysisThreads()).append('\n')
         for (name in probes.keys.sorted()) {
             val p = probes[name] ?: continue
+            // Throwable: this runs inside the crash handler after an OutOfMemoryError, where a probe can run out of memory again
             val v = try { p() } catch (t: Throwable) { "(could not read: ${t.javaClass.simpleName})" }
             sb.append(name).append(": ").append(v).append('\n')
         }

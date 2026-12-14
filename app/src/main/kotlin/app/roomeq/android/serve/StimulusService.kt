@@ -26,7 +26,7 @@ class StimulusService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         // startForeground() FIRST, always: a service started with startForegroundService() that is stopped before this call crashes the app.
-        try { goForeground() } catch (t: Throwable) {
+        try { goForeground() } catch (t: Exception) {
             android.util.Log.w("RoomEq", "StimulusService: startForeground failed: ${t.javaClass.name}: ${t.message}")
             gate.commandRan(); stopSelf(); return START_NOT_STICKY
         }

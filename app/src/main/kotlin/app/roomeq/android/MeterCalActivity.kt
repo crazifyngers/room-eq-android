@@ -172,7 +172,7 @@ class MeterCalActivity : Activity() {
                 ui.main.post { ended(); askReading(m) }
             } catch (e: MeterCalCancelled) {
                 ui.main.post { ended(); showStopped() }
-            } catch (e: Throwable) {
+            } catch (e: Exception) {
                 log.error("Meter calibration", e)
                 val say = PlainError.say(e)
                 ui.main.post { ended(); showFailed(say.plain, say.details) }

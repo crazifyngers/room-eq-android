@@ -180,7 +180,7 @@ class StimulusHost(
         server = srv
         boundTo = addr.address
         log("Test sounds: certificate sha256 ${identity.fingerprint().take(16)}…, address ${addr.address.hostAddress} (${addr.link.name.lowercase()}${if (addr.active) ", active network" else ""})")
-        try { hooks.started() } catch (t: Throwable) { log("Test sounds: could not start the foreground service, serving without it while the screen is on: ${t.javaClass.simpleName}: ${t.message}") }
+        try { hooks.started() } catch (t: Exception) { log("Test sounds: could not start the foreground service, serving without it while the screen is on: ${t.javaClass.simpleName}: ${t.message}") }
         if (watchdog == null) {
             watchdog = Executors.newSingleThreadScheduledExecutor { r -> Thread(r, "roomeq-serve-watch").apply { isDaemon = true } }.also {
                 it.scheduleWithFixedDelay({ runCatching { check() } }, checkEveryMs, checkEveryMs, TimeUnit.MILLISECONDS)
@@ -208,6 +208,6 @@ class StimulusHost(
         log("Test sounds: stopping the server ($reason)")
         s.stop()
         watchdog?.shutdownNow(); watchdog = null
-        try { hooks.stopped() } catch (t: Throwable) { log("Test sounds: could not stop the foreground service: ${t.javaClass.simpleName}: ${t.message}") }
+        try { hooks.stopped() } catch (t: Exception) { log("Test sounds: could not stop the foreground service: ${t.javaClass.simpleName}: ${t.message}") }
     }
 }

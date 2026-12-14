@@ -186,7 +186,7 @@ class CompareActivity : Activity() {
                 val status = AppState.presetWatcher.status(playerId, SetSnapshot.of(list))
                 val st = CompareText.hub(speaker, list, status, AppState.presetWatcher, dsp.setProblem(playerId, list))
                 ui.main.post { entries = list; hubState = st; if (screen == "hub") showHub(); then?.invoke() }
-            } catch (e: Throwable) {
+            } catch (e: Exception) {
                 log.error("Reading the presets", e)
                 // plain words in the banner; the raw text is in the event log (log.error above)
                 ui.main.post { ui.status("Could not read the presets of $speaker. ${PlainError.say(e).plain}", Tone.ERROR) }
@@ -321,7 +321,7 @@ class CompareActivity : Activity() {
                 // stored at once as "finished": a record exists even if the app is closed before the user decides
                 storeAttempt(result.toRecord())
                 ui.main.post { matchStopped(); showResult(result, fl, then) }
-            } catch (e: Throwable) {
+            } catch (e: Exception) {
                 if (e !is LevelMatchCancelled) log.error("Level match", e)
                 // the flow made its record (and logged it) when it had started; otherwise make one here
                 val rec = f?.attempt ?: earlyAttempt(matchStartedAt, e, mic)
@@ -407,7 +407,7 @@ class CompareActivity : Activity() {
                 val saved = f.save(result, AppState.presetWatcher)
                 storeAttempt(result.toRecord(saved = true, savedAtMs = saved.atMs))
                 ui.main.post { ui.status("Saved the level match gains of ${saved.presetNames.size} presets.", Tone.OK); loadHub(then) }
-            } catch (e: Throwable) {
+            } catch (e: Exception) {
                 log.error("Saving the level match", e)
                 val say = PlainError.say(e)
                 ui.main.post { dialog = CompareDialogs.problem(ui, "The gains were not saved", say.plain, say.details); loadHub() }
@@ -435,7 +435,7 @@ class CompareActivity : Activity() {
                 ui.main.post { ui.status(""); lastKey = null; refreshRun() }
             } catch (e: NoMusicException) {
                 ui.main.post { runner = null; showNoMusic(a, b, mode, n) }
-            } catch (e: Throwable) {
+            } catch (e: Exception) {
                 log.error("Comparison", e)
                 val say = PlainError.say(e)
                 ui.main.post { runner = null; screen = "hub"; dialog = CompareDialogs.problem(ui, "The comparison did not start", say.plain, say.details); showHub() }
@@ -484,7 +484,7 @@ class CompareActivity : Activity() {
         exec.execute {
             try { step(r) } catch (e: MusicNotPlayingException) {
                 ui.main.post { dialog = CompareDialogs.problem(ui, "The music is not playing", "Press Play to resume the queue.", e.message) }
-            } catch (e: Throwable) {
+            } catch (e: Exception) {
                 log.error("Comparison", e)
                 val say = PlainError.say(e)
                 ui.main.post { dialog = CompareDialogs.problem(ui, "The comparison stopped", say.plain, say.details) }
