@@ -46,13 +46,13 @@ class Shell(private val a: Activity, val ui: Ui) {
     private val backButton = TextView(a).apply {
         text = "\u2039"; tag = "header-back"; contentDescription = "Back to the main screen"; textSize = 26f; setTextColor(pal.text); gravity = Gravity.CENTER
         minWidth = a.dp(48); minHeight = a.dp(48); isClickable = true; visibility = View.GONE
-        foreground = RippleDrawable(ColorStateList.valueOf(Color.argb(50, 128, 128, 128)), null, ColorDrawable(Color.WHITE))
+        foreground = RippleDrawable(ColorStateList.valueOf(pal.ripple), null, ColorDrawable(Color.WHITE))
     }
     /** v0.3.1: the session's ⋯ menu (hidden until [onMenu] is set). */
     private val menuButton = TextView(a).apply {
         text = "\u22EF"; tag = "header-menu"; contentDescription = "More"; textSize = 22f; setTypeface(typeface, Typeface.BOLD); setTextColor(pal.text2); gravity = Gravity.CENTER
         minWidth = a.dp(48); minHeight = a.dp(48); isClickable = true; visibility = View.GONE
-        foreground = RippleDrawable(ColorStateList.valueOf(Color.argb(50, 128, 128, 128)), null, ColorDrawable(Color.WHITE))
+        foreground = RippleDrawable(ColorStateList.valueOf(pal.ripple), null, ColorDrawable(Color.WHITE))
     }
     private val header = LinearLayout(a).apply {
         orientation = LinearLayout.VERTICAL; setPadding(a.dp(16), a.dp(4), a.dp(8), a.dp(10)); setBackgroundColor(pal.bg)
@@ -112,7 +112,7 @@ class Shell(private val a: Activity, val ui: Ui) {
             val on = item.key == select
             val v = FrameLayout(a).apply {
                 isClickable = true; contentDescription = item.label; tag = "bar-${item.key}"
-                foreground = RippleDrawable(ColorStateList.valueOf(Color.argb(50, 128, 128, 128)), null, ColorDrawable(Color.WHITE))
+                foreground = RippleDrawable(ColorStateList.valueOf(pal.ripple), null, ColorDrawable(Color.WHITE))
                 setOnClickListener { this@Shell.onSelect(item.key) }
                 addView(View(a).apply { setBackgroundColor(if (on) pal.accent else Color.TRANSPARENT) },
                     FrameLayout.LayoutParams(a.dp(40), a.dp(3), Gravity.TOP or Gravity.CENTER_HORIZONTAL))
@@ -187,7 +187,7 @@ class RowCard(private val a: Activity, private val pal: Pal) : LinearLayout(a) {
             if (tag != null) this.tag = tag
             if (onClick != null && enabled) {
                 isClickable = true
-                foreground = RippleDrawable(ColorStateList.valueOf(Color.argb(50, 128, 128, 128)), null, ColorDrawable(Color.WHITE))
+                foreground = RippleDrawable(ColorStateList.valueOf(pal.ripple), null, ColorDrawable(Color.WHITE))
                 setOnClickListener { onClick() }
             }
             if (onLongClick != null) setOnLongClickListener { onLongClick(); true }
@@ -214,7 +214,7 @@ class RowCard(private val a: Activity, private val pal: Pal) : LinearLayout(a) {
         if (more != null) r.addView(TextView(a).apply {
             text = "\u22EF"; textSize = 20f; setTypeface(typeface, Typeface.BOLD); setTextColor(pal.text2); gravity = Gravity.CENTER
             contentDescription = "More"; this.tag = tag?.let { "$it-more" }; minWidth = a.dp(48); minHeight = a.dp(48); isClickable = true
-            foreground = RippleDrawable(ColorStateList.valueOf(Color.argb(50, 128, 128, 128)), null, ColorDrawable(Color.WHITE))
+            foreground = RippleDrawable(ColorStateList.valueOf(pal.ripple), null, ColorDrawable(Color.WHITE))
             setOnClickListener { more() }
         }, LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginStart = a.dp(4) })
         if (chevron && onClick != null && enabled) r.addView(TextView(a).apply { text = "›"; textSize = 20f; setTextColor(pal.text2); setPadding(a.dp(8), 0, 0, 0) })
@@ -252,7 +252,7 @@ class RowCard(private val a: Activity, private val pal: Pal) : LinearLayout(a) {
         }
         val r = LinearLayout(a).apply {
             orientation = HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; minimumHeight = a.dp(56); setPadding(a.dp(14), a.dp(6), a.dp(14), a.dp(6)); this.tag = tag
-            if (enabled) { isClickable = true; foreground = RippleDrawable(ColorStateList.valueOf(Color.argb(50, 128, 128, 128)), null, ColorDrawable(Color.WHITE)); setOnClickListener { onToggle(!on) } } else alpha = 0.55f
+            if (enabled) { isClickable = true; foreground = RippleDrawable(ColorStateList.valueOf(pal.ripple), null, ColorDrawable(Color.WHITE)); setOnClickListener { onToggle(!on) } } else alpha = 0.55f
         }
         r.addView(LinearLayout(a).apply {
             orientation = VERTICAL
@@ -282,7 +282,7 @@ class RowCard(private val a: Activity, private val pal: Pal) : LinearLayout(a) {
             if (onClick != null) {
                 isClickable = true; minimumHeight = a.dp(48)
                 if (detail.isNullOrEmpty()) gravity = Gravity.CENTER_VERTICAL   // one line: centered in its 48 dp; with a detail line the dot stays on the title
-                foreground = RippleDrawable(ColorStateList.valueOf(Color.argb(50, 128, 128, 128)), null, ColorDrawable(Color.WHITE))
+                foreground = RippleDrawable(ColorStateList.valueOf(pal.ripple), null, ColorDrawable(Color.WHITE))
                 setOnClickListener { onClick() }
             }
         }

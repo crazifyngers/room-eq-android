@@ -65,6 +65,9 @@ class Pal(val dark: Boolean) {
      */
     val disabledBg = if (dark) Color.rgb(46, 52, 58) else Color.rgb(226, 229, 234)
     val disabledFg = if (dark) Color.rgb(150, 158, 168) else Color.rgb(102, 110, 121)
+    /** Ripple highlight of a tappable row or button: a mid grey that reads on both themes (the lighter one for rows and bars, the stronger for buttons). */
+    val ripple = Color.argb(50, 128, 128, 128)
+    val rippleStrong = Color.argb(60, 128, 128, 128)
     /** Faint hatch of the zone outside the fit range (over its tint). */
     val hatchOutside = if (dark) Color.argb(150, 170, 178, 190) else Color.argb(130, 90, 96, 106)
     /** Destructive button (delete): fill and the text on it. */
@@ -236,7 +239,7 @@ class TableView(ctx: Context, private val pal: Pal) : LinearLayout(ctx) {
         val row = LinearLayout(context).apply { orientation = HORIZONTAL; setBackgroundColor(bg) }
         if (onClick != null) {
             row.minimumHeight = context.dp(44); row.gravity = Gravity.CENTER_VERTICAL; row.isClickable = true
-            row.foreground = RippleDrawable(ColorStateList.valueOf(Color.argb(60, 128, 128, 128)), null, ColorDrawable(Color.WHITE))
+            row.foreground = RippleDrawable(ColorStateList.valueOf(pal.rippleStrong), null, ColorDrawable(Color.WHITE))
             row.setOnClickListener { onClick() }
         }
         val list = texts.mapIndexed { c, t ->
@@ -398,7 +401,7 @@ object Buttons {
         b.stateListAnimator = null
         b.setPadding(ctx.dp(14), ctx.dp(10), ctx.dp(14), ctx.dp(10))
         val content = if (primary) rounded(pal.accent, ctx.dpF(10)) else rounded(pal.card, ctx.dpF(10), pal.accent, ctx.dp(1))
-        b.background = RippleDrawable(ColorStateList.valueOf(Color.argb(60, 128, 128, 128)), content, null)
+        b.background = RippleDrawable(ColorStateList.valueOf(pal.rippleStrong), content, null)
         b.setTextColor(if (primary) pal.onAccent else pal.accent)
         b.setTypeface(Typeface.DEFAULT, if (primary) Typeface.BOLD else Typeface.NORMAL)   // a quiet button reused from a filled one drops the bold too
         stateful(b, pal, content, if (primary) pal.onAccent else pal.accent)
@@ -424,7 +427,7 @@ object Buttons {
             addState(intArrayOf(-android.R.attr.state_enabled), rounded(pal.disabledBg, ctx.dpF(10), pal.disabledFg, ctx.dp(1.5)))
             addState(intArrayOf(), content)
         }
-        b.background = RippleDrawable(ColorStateList.valueOf(Color.argb(60, 128, 128, 128)), states, null)
+        b.background = RippleDrawable(ColorStateList.valueOf(pal.rippleStrong), states, null)
         b.setTextColor(ColorStateList(arrayOf(intArrayOf(-android.R.attr.state_enabled), intArrayOf()), intArrayOf(pal.text2, fg)))
     }
 }
@@ -442,7 +445,7 @@ class ChoiceList(ctx: Context, private val pal: Pal) : LinearLayout(ctx) {
             val row = LinearLayout(context).apply {
                 orientation = HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; minimumHeight = context.dp(56)
                 setPadding(context.dp(8), context.dp(8), context.dp(12), context.dp(8)); isClickable = true
-                background = RippleDrawable(ColorStateList.valueOf(Color.argb(50, 128, 128, 128)), rounded(if (on) pal.selBg else pal.card, context.dpF(10), if (on) pal.accent else pal.stroke, context.dp(if (on) 2 else 1)), null)
+                background = RippleDrawable(ColorStateList.valueOf(pal.ripple), rounded(if (on) pal.selBg else pal.card, context.dpF(10), if (on) pal.accent else pal.stroke, context.dp(if (on) 2 else 1)), null)
                 setOnClickListener { onSelect(item.key) }
             }
             row.addView(RadioButton(context).apply {

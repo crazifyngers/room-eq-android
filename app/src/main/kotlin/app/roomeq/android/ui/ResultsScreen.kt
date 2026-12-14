@@ -227,7 +227,7 @@ class ResultsScreen(private val a: Activity, private val ui: Ui) {
 
     /** One box per tone (red first), the heading only in the first; each item taps to its tab or spot, some carry a button. */
     private fun attentionBlock(items: List<F>) {
-        val rippleColor = ColorStateList.valueOf(Color.argb(50, 128, 128, 128))
+        val rippleColor = ColorStateList.valueOf(pal.ripple)
         var k = 0
         var volumeButton = false   // the same fix for the volume advice and for compression: one button, on the first of them
         listOf(Tone.ERROR, Tone.WARN).map { t -> t to items.filter { it.tone == t } }.filter { it.second.isNotEmpty() }.forEachIndexed { g, (tone, list) ->
@@ -265,7 +265,7 @@ class ResultsScreen(private val a: Activity, private val ui: Ui) {
                 if ((f.volume || f.volumeFix) && fix != null && !volumeButton) box.addView(Button(a).apply {
                     text = act.volumeText; tag = "attention-volume-$k"
                     Buttons.style(this, pal, false)
-                    background = RippleDrawable(ColorStateList.valueOf(Color.argb(60, 128, 128, 128)), rounded(Color.TRANSPARENT, a.dpF(10), fg, a.dpF(1.5f).toInt()), null)
+                    background = RippleDrawable(ColorStateList.valueOf(pal.rippleStrong), rounded(Color.TRANSPARENT, a.dpF(10), fg, a.dpF(1.5f).toInt()), null)
                     setTextColor(fg); setTypeface(typeface, Typeface.BOLD)
                     setOnClickListener { fix() }
                 }.also { volumeButton = true }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = a.dp(6) })

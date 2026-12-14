@@ -4,36 +4,60 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import java.io.File
 
-/** Chart code gets every colour from [Pal]: no colour literals, no index into a colour array, in the files that draw charts, legends and chips. */
+/**
+ * Chart code gets every colour from [Pal]: no colour literals, no index into a colour array. Every Kotlin file of the app is scanned, so a new or
+ * renamed file is checked without anyone listing it; the only exceptions are the [Pal] definition and the exact strings of [allowed].
+ */
 class ChartColorSourcesTest {
-    private val root = File("src/main/kotlin/app/roomeq/android")
-    /** Files that draw charts, legends, chips or build their series. */
-    private val files = listOf("ui/CurveView.kt", "ui/ResultsScreen.kt", "ui/CurvesScreen.kt", "ui/CurveSheets.kt", "ui/ResultsView.kt", "SessionActivity.kt", "capture/RtaView.kt", "ui/Shell.kt")
+    private val root = File("src/main/kotlin")
     private val literal = Regex("Color\\.(rgb|argb|parseColor)\\(|\\bColor\\(|0x[0-9A-Fa-f]{6,8}\\b|\\.series\\[|pal\\.series|Color\\.(RED|GREEN|BLUE|YELLOW|CYAN|MAGENTA|GRAY|DKGRAY|LTGRAY)\\b")
-    /** Allowed exceptions, per file: the ripple highlight grey and the white/black contrast picks and transparent fills, none of them a chart colour. */
-    private val allowed = mapOf(
-        "ui/ResultsScreen.kt" to listOf("Color.argb(50, 128, 128, 128)", "Color.argb(60, 128, 128, 128)"),   // ripple highlight of a tappable row
-        "ui/Shell.kt" to listOf("Color.argb(50, 128, 128, 128)"),                                            // ripple highlight
-    )
 
-    @Test fun `no colour literal and no series index in chart, legend or chip code`() {
+    /** The file that defines [Pal]; the colour values live in its `class Pal(` block (first line of the class up to the closing brace in column 0) and nowhere else. */
+    private val palFile = "app/roomeq/android/ui/Widgets.kt"
+
+    /**
+     * Allowed exceptions, per file (path under src/main/kotlin), as exact strings that are cut out of a line before it is checked. Each entry needs a one-line
+     * reason; a path or string that no longer exists fails the test, so an entry cannot outlive its code. None are needed today: the ripple grey is [Pal.ripple].
+     */
+    private val allowed: Map<String, List<String>> = mapOf()
+
+    private fun kotlinFiles(): List<File> = root.walkTopDown().filter { it.isFile && it.extension == "kt" }.sortedBy { it.path }.toList()
+    private fun rel(f: File) = f.relativeTo(root).path.replace(File.separatorChar, '/')
+
+    @Test fun `no colour literal and no series index in any main source file`() {
         assertTrue(root.exists(), "source folder not found from ${File(".").absolutePath}")
-        val hits = ArrayList<String>()
-        for (name in files) {
-            val f = File(root, name)
-            if (!f.exists()) continue
+        val files = kotlinFiles().associateBy { rel(it) }
+        assertTrue(files.size > 20, "the scan found only ${files.size} Kotlin files under ${root.absolutePath}")
+
+        val problems = ArrayList<String>()
+        if (palFile !in files) problems += "$palFile: the file that defines Pal does not exist (renamed? update palFile)"
+        for ((path, strings) in allowed) {
+            val f = files[path]
+            if (f == null) { problems += "$path: named in the allow-list but does not exist (renamed or deleted? update or drop the entry)"; continue }
+            val text = f.readText()
+            for (s in strings) if (s !in text) problems += "$path: allow-list entry no longer occurs: $s"
+        }
+
+        var palStart = false; var palEnd = false
+        for ((path, f) in files) {
+            var inPal = false
             f.readLines().forEachIndexed { n, line ->
+                if (path == palFile) {
+                    if (line.startsWith("class Pal(")) { inPal = true; palStart = true }
+                    if (inPal) { if (line == "}") { inPal = false; palEnd = true }; return@forEachIndexed }
+                }
                 if (line.trimStart().let { it.startsWith("//") || it.startsWith("*") || it.startsWith("/*") }) return@forEachIndexed
                 var l = line
-                for (ok in allowed[name].orEmpty()) l = l.replace(ok, "")
-                literal.find(l)?.let { hits += "$name:${n + 1}: ${it.value}" }
+                for (ok in allowed[path].orEmpty()) l = l.replace(ok, "")
+                literal.find(l)?.let { problems += "$path:${n + 1}: colour literal or series index ${it.value}" }
             }
         }
-        assertTrue(hits.isEmpty(), hits.joinToString("\n"))
+        if (palFile in files && !(palStart && palEnd)) problems += "$palFile: the class Pal block was not found (start=$palStart, end=$palEnd)"
+        assertTrue(problems.isEmpty(), problems.joinToString("\n"))
     }
 
     @Test fun `Pal has no series array`() {
-        val text = File(root, "ui/Widgets.kt").readText()
+        val text = File(root, palFile).readText()
         assertTrue(!Regex("val series\\s*=").containsMatchIn(text), "Pal.series came back")
     }
 }

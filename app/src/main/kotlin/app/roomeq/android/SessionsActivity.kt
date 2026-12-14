@@ -63,7 +63,7 @@ class SessionsActivity : Activity() {
     private fun card(s: SessionSummary) = LinearLayout(this).apply {
         val pal = ui.pal
         orientation = LinearLayout.VERTICAL
-        background = android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(android.graphics.Color.argb(50, 128, 128, 128)), rounded(pal.card, dpF(12), pal.stroke, dp(1)), null)
+        background = android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(pal.ripple), rounded(pal.card, dpF(12), pal.stroke, dp(1)), null)
         setPadding(dp(14), dp(12), dp(14), dp(12)); minimumHeight = dp(48)
         isClickable = true
         setOnClickListener { startActivity(Intent(this@SessionsActivity, SessionActivity::class.java).putExtra("id", s.id)) }
