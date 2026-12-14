@@ -19,6 +19,18 @@ jobs:
           packages: platform-tools
       - name: Install SDK packages
         run: yes | sdkmanager "platforms;android-35" "build-tools;35.0.0" "platform-tools" > /dev/null
+      - name: Fetch Maven Central artifacts through Google's mirror
+        # Maven Central answers 429 (Too Many Requests) for large jars from
+        # this network. CI only: the project's own repositories are unchanged.
+        run: |
+          mkdir -p ~/.gradle/init.d
+          cat > ~/.gradle/init.d/central-mirror.gradle <<'GRADLE'
+          def mirror = 'https://maven-central.storage-download.googleapis.com/maven2/'
+          beforeSettings { settings ->
+              settings.pluginManagement.repositories.maven { name = 'CentralMirror'; url = mirror }
+              settings.dependencyResolutionManagement.repositories.maven { name = 'CentralMirror'; url = mirror }
+          }
+          GRADLE
       - name: Tests and lint
         run: ./gradlew --console=plain --continue :core:test :engine:test :ma-client:test :app:testDebugUnitTest :app:lintDebug
 
