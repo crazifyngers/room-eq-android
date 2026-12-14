@@ -24,10 +24,11 @@ import app.roomeq.android.engine.StepState
 /**
  * The spot that is being measured, as one card in the Measure screen (it replaced the full-screen step sheet). It shows the one instruction
  * the hands need (large), the current step with the time left, and Stop. The step log of the spot is under a closed "Details" row.
- * The card has no Close: the activity drops it when the spot ends and the spot appears as a row of the list.
+ * The card has no Close while the spot runs: the activity drops it when the spot ends and the spot appears as a row of the list.
+ * Only a spot that failed keeps its card ([endedFailed]) so the step that failed can be read; that card gets a quiet Close.
  * The lines come from [StepChecklist] only (the engine's own progress messages); this class draws them.
  */
-class SpotCard(private val a: Activity, private val pal: Pal, private val onStop: () -> Unit) {
+class SpotCard(private val a: Activity, private val pal: Pal, private val onClose: () -> Unit = {}, private val onStop: () -> Unit) {
     private val title = TextView(a).apply { textSize = 14f; setTypeface(typeface, Typeface.BOLD); setTextColor(pal.text2) }
     private val subtitle = TextView(a).apply { textSize = 12f; setTextColor(pal.text2); visibility = View.GONE }
     private val instruction = TextView(a).apply { textSize = 26f; setTypeface(typeface, Typeface.BOLD); setTextColor(pal.accent); tag = "spot-card-instruction" }
@@ -78,6 +79,17 @@ class SpotCard(private val a: Activity, private val pal: Pal, private val onStop
 
     /** The spot is over: the tick stops and the card is dropped by its owner. Safe to call twice. */
     fun close() { ticking = false; main.removeCallbacks(tick); (root.parent as? ViewGroup)?.removeView(root) }
+
+    /** The spot failed: the tick stops, Stop becomes a quiet Close, and the step log opens so the step that failed is on the screen. */
+    fun endedFailed() {
+        ticking = false; main.removeCallbacks(tick)
+        failedShown = true
+        stop.text = "Close"; stop.tag = "close"; stop.setOnClickListener { onClose() }
+        setDetailsOpen(true)
+    }
+
+    /** True once [endedFailed] ran: the card stays on the Measure screen after its job is over. */
+    var failedShown = false; private set
 
     fun setDetailsOpen(open: Boolean) {
         detailsOpen = open

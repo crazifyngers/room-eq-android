@@ -406,10 +406,32 @@ class MeasurementEngine(
      */
     fun setVolume(playerId: String, level: Int, waitMs: Long = 2_500, pollMs: Long = 250): VolumeChange {
         require(level in 0..100) { "volume must be 0-100" }
+        return writeVolume(readForVolumeWrite(playerId), level, waitMs, pollMs)
+    }
+
+    /**
+     * "Turn down 6 dB" (the compression dialog): about 6 dB below the volume Music Assistant reports NOW, read in this same call, never
+     * the one an earlier screen showed. So it can only lower the volume: when the speaker was turned down meanwhile, the result is
+     * lower than that, and when it cannot go lower (1 % or less, or not reported) nothing is written ([VolumeNotLowerException]).
+     * The percent-as-amplitude assumption is [VolumeRules.sixDbDown]'s.
+     */
+    fun turnDownSixDb(playerId: String, waitMs: Long = 2_500, pollMs: Long = 250): VolumeChange {
+        val before = readForVolumeWrite(playerId)
+        val to = VolumeRules.sixDbDown(before.volumeLevel)
+            ?: throw VolumeNotLowerException("${before.name} is at ${DisplayFmt.volume(before.volumeText)} in Music Assistant: it cannot be turned down any further. Nothing was changed and nothing was played.")
+        return writeVolume(before, to, waitMs, pollMs)
+    }
+
+    private fun readForVolumeWrite(playerId: String): MaPlayer {
         val before = conn.player(playerId)
         playerName = before.name
         before.requireUngrouped()   // MA sends a grouped player's volume command to the whole group
         if (!before.available) throw PreflightBlockedException("${before.name} is not available in Music Assistant: its volume cannot be set.")
+        return before
+    }
+
+    private fun writeVolume(before: MaPlayer, level: Int, waitMs: Long, pollMs: Long): VolumeChange {
+        val playerId = before.playerId
         progress("Setting the volume of ${before.name} to ${DisplayFmt.volume(level.toString())} (was ${DisplayFmt.volume(before.volumeText)})")
         conn.setVolume(playerId, level)
         var now = conn.player(playerId)

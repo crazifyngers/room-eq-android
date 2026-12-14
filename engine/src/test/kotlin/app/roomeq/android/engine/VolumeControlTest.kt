@@ -66,7 +66,11 @@ class VolumeControlTest {
     @Test fun bigJumpAsksAndASmallOneDoesNot() {
         assertNull(VolumeRules.question("Living Room", 32.0, 33, null))
         assertNull(VolumeRules.question("Living Room", 32.0, 42, null), "exactly 10 is not more than 10")
-        assertNull(VolumeRules.question("Living Room", null, 90, null), "nothing to compare with")
+        val unknown = VolumeRules.question("Living Room", null, 90, null)
+        assertNotNull(unknown, "an unknown current volume asks: nothing says the typed value is a small change")
+        assertEquals("Set Living Room to 90\u00A0%?", unknown!!.first)
+        assertTrue(unknown.second.contains("not known"), unknown.second)
+        assertNull(VolumeRules.stepped(null, 1), "a -/+ tap with no known volume does nothing, so it never writes")
         val q = VolumeRules.question("Living Room", 32.0, 93, null)!!
         assertEquals("Set Living Room to 93\u00A0%?", q.first)
         assertTrue(q.second.contains("jump of 61"), q.second)
@@ -88,6 +92,51 @@ class VolumeControlTest {
     @Test fun sixDbDownIsHalfThePercentAndNeverZeroOrUp() {
         assertEquals(20, VolumeRules.sixDbDown(40.0)); assertEquals(18, VolumeRules.sixDbDown(35.4)); assertEquals(1, VolumeRules.sixDbDown(2.0))
         assertNull(VolumeRules.sixDbDown(1.0), "cannot go lower than 1"); assertNull(VolumeRules.sixDbDown(0.0)); assertNull(VolumeRules.sixDbDown(null))
+    }
+
+    @Test fun aDroppedSpotIsComparedOnTheSideThatFired() {
+        val left = DroppedSpot(-20.0, Side.L); val right = DroppedSpot(-26.0, Side.R); val combined = DroppedSpot(-20.0, null)
+        assertEquals(-6.0, left.changeDb(-26.0, -40.0), 1e-9, "left fired: the new left is compared")
+        assertEquals(-5.0, right.changeDb(-30.0, -31.0), 1e-9, "right fired: the new right is compared, not the left")
+        assertEquals(-6.0, combined.changeDb(-26.0, null), 1e-9)
+        assertEquals(-4.0, right.changeDb(-30.0, null), 1e-9, "no right side measured: falls back to the only level there is")
+    }
+
+    // ---- turn down 6 dB
+    private fun playsOrStops() = fake.received.filter { it["command"]!!.jsonPrimitive.content in setOf("player_queues/play_media", "players/cmd/play", "players/cmd/stop") }
+
+    @Test fun turnDownGoesToHalfOfTheLiveVolumeAndPlaysNothing() {
+        val c = engine.turnDownSixDb(pid)
+        assertTrue(c.applied); assertEquals(16, c.requested); assertEquals(32.0, c.before)
+        assertEquals(1, sets().size)
+        assertTrue(playsOrStops().isEmpty(), "nothing plays")
+    }
+
+    @Test fun turnDownUsesTheVolumeNowNotTheOneAScreenShowedEarlier() {
+        // the dialog was opened at 40 % (it would offer 20 %); the speaker is turned down to 10 % before the tap
+        fake.players[pid] = FakeMaServer.player(pid, "Living Room", volume = 10, powered = true)
+        val c = engine.turnDownSixDb(pid)
+        assertEquals(5, c.requested, "half of the live 10 %, never the 20 % the dialog showed")
+        assertEquals(1, sets().size, "one write")
+        assertEquals("5", sets()[0]["args"]!!.jsonObject["volume_level"]!!.jsonPrimitive.content)
+        assertTrue(playsOrStops().isEmpty())
+    }
+
+    @Test fun turnDownRefusesWhenItCannotGoLowerAndWritesNothing() {
+        for (v in listOf(1, 0)) {
+            fake.players[pid] = FakeMaServer.player(pid, "Living Room", volume = v, powered = true)
+            val e = assertThrows(VolumeNotLowerException::class.java) { engine.turnDownSixDb(pid) }
+            assertTrue(e.message!!.contains("Nothing was changed"), e.message)
+        }
+        assertEquals(0, sets().size, "no write")
+        assertTrue(playsOrStops().isEmpty(), "nothing plays")
+    }
+
+    @Test fun turnDownKeepsTheSessionVolumeInStep() {
+        engine.confirmSession(engine.preflight(pid))
+        engine.turnDownSixDb(pid)
+        assertEquals(16.0, engine.confirmedVolume)
+        assertDoesNotThrow { engine.preflight(pid) }
     }
 
     // ---- the write

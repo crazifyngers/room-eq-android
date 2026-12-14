@@ -137,7 +137,8 @@ class MeasureScreen(private val a: Activity, private val ui: Ui, private val she
             val canGo = s.measureLabel.isNotBlank()
             // with a spot kept the filled button is the way forward (Results), measuring another spot is the quiet one
             val m = shell.footerButton(s.measureLabel, primary = !hasSpots) { act.onMeasure() }.also { it.tag = "measure"; it.isEnabled = s.canMeasure && !s.busy }
-            val d = shell.footerButton("Done measuring \u2192 Results") { act.onDone() }.also { it.tag = "done"; it.isEnabled = !s.busy }
+            // during an Individual side check the side-check buttons are the expected next step (one filled button), so Done is quiet then
+            val d = shell.footerButton("Done measuring \u2192 Results", primary = s.sideActions.isEmpty()) { act.onDone() }.also { it.tag = "done"; it.isEnabled = !s.busy }
             // a saved session cannot take new spots: its measure button has no label, so it is left out instead of drawn as an empty bar
             val buttons = if (hasSpots && canGo) listOf(d, m) else listOfNotNull(m.takeIf { canGo })
             shell.footer(*buttons.toTypedArray())

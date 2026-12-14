@@ -163,7 +163,7 @@ class MeasuringLoopTest {
         val a = live(); a.previewSession(Fake.liveSession(Fake.positions)); a.showScreen("measure"); settle()
         val t = screenText(a)
         val line = t.lines().first { it.startsWith("Next spot:") }
-        assertTrue(line, line.contains("1 to 2${NB}ft") && line.contains("30 to 60${NB}cm") && line.contains("ear height") && line.contains("walls"))
+        assertTrue(line, line.contains("2${NB}ft") && line.contains("60${NB}cm") && line.contains("ear height") && line.contains("main spot") && line.contains("back wall"))
         assertFalse("advice, not a rule: no 'must'", line.contains("must", true))
         assertFalse(t, t.contains("Move the mic between spots and stop whenever you like"))
         assertFalse("no planned count: $t", t.contains("spot 4") || t.contains("of 3") || t.contains("of 4"))
@@ -200,40 +200,66 @@ class MeasuringLoopTest {
         return ShadowDialog.getLatestDialog() as AlertDialog
     }
 
-    @Test @Config(qualifiers = "w412dp-h915dp-notnight-420dpi") fun `the compression dialog turns the volume down 6 dB and measures again only on that tap`() {
-        val a = live(); a.previewVolume(40.0); settle()
-        var wrote: Int? = null; var restarted = 0; var after: (() -> Unit)? = null
-        a.volumeWriter = { to, then -> wrote = to; after = then }
-        a.measureAgain = { restarted++ }
-        val d = reflectCompression(a)
-        val labels = buttons(d.window!!.decorView).map { it.text.toString() }
-        assertEquals(listOf("Keep anyway", "Turn down 6${NB}dB and measure again", "Drop this spot"), labels.sortedBy { listOf("Keep anyway", "Turn down 6${NB}dB and measure again", "Drop this spot").indexOf(it) })
-        assertEquals("the safe default is the filled one", DialogRole.EXPECTED, d.getButton(AlertDialog.BUTTON_POSITIVE).tag)
-        assertEquals("Drop this spot", d.getButton(AlertDialog.BUTTON_POSITIVE).text.toString())
-        assertNull("nothing is written or restarted by opening the dialog", wrote); assertEquals(0, restarted)
-        val turn = buttons(d.window!!.decorView).first { it.text.toString().startsWith("Turn down") }
-        assertEquals(DialogRole.ALTERNATIVE, turn.tag)
-        turn.performClick(); settle()
-        assertEquals("40 % goes to about half, as the amplitude rule says", 20, wrote)
-        assertEquals("the spot is measured again after the volume is written, not before", 0, restarted)
-        assertNotNull("the level of the dropped spot is kept to report the real change", a.droppedLevelDbfs)
-        after!!.invoke(); assertEquals(1, restarted)
-        assertEquals("the spot was dropped: nothing kept", 0, a.sessionRecord?.positions?.size ?: 0)
-    }
-
-    @Test @Config(qualifiers = "w412dp-h915dp-notnight-420dpi") fun `Drop this spot writes nothing and starts nothing`() {
-        val a = live(); a.previewVolume(40.0); settle()
-        var wrote = 0; var restarted = 0
-        a.volumeWriter = { _, _ -> wrote++ }; a.measureAgain = { restarted++ }
-        val d = reflectCompression(a)
-        d.getButton(AlertDialog.BUTTON_POSITIVE).performClick(); settle()
-        assertEquals(0, wrote); assertEquals(0, restarted); assertNull(a.droppedLevelDbfs)
-    }
-
     @Test @Config(qualifiers = "w412dp-h915dp-notnight-420dpi") fun `without a known volume the dialog offers no turn-down and says to do it in Setup`() {
         val a = live()
         val d = reflectCompression(a)
         assertTrue(buttons(d.window!!.decorView).none { it.text.toString().startsWith("Turn down") })
         assertTrue(text(d.window!!.decorView), "Setup, Volume" in text(d.window!!.decorView))
+    }
+
+    // ---- code review round 1 (R4, R5)
+
+    private fun reflectSet(a: SessionActivity, field: String, value: Any?) = SessionActivity::class.java.getDeclaredField(field).apply { isAccessible = true }.set(a, value)
+    private fun endProgress(a: SessionActivity, keepCard: Boolean) {
+        SessionActivity::class.java.declaredMethods.first { it.name == "endProgress" && it.parameterCount == 1 }.apply { isAccessible = true }.invoke(a, keepCard)
+        settle()
+    }
+
+    @Test @Config(qualifiers = "w412dp-h915dp-notnight-420dpi") fun `a spot that failed keeps its card with the failed step open until it is closed`() {
+        val a = live(); a.previewSession(Fake.liveSession(Fake.positions.take(2))); a.showScreen("measure")
+        val (m, instr) = spotRun("Spot 3", false, *gap)
+        val card = a.previewSpotCard(m, instr); settle()
+        m.failed("The microphone stopped delivering sound"); card.update(m, instr)
+        reflectSet(a, "previewBusy", false)
+        endProgress(a, keepCard = true)
+        assertNotNull("the card stays after a failure", a.spotCardView); assertNotNull(tag(a, "spot-card"))
+        val t = screenText(a)
+        assertEquals("This spot did not finish", card.instructionText)
+        assertTrue(t, "The microphone stopped delivering sound" in t)
+        assertTrue("the step log is open on the failed step", card.detailsShown)
+        assertNull("nothing is running, so no Stop", ShotKit.find(a.shellView.root) { it is Button && it.text.toString() == "Stop measuring" })
+        assertFalse("not ticking any more", card.running)
+        // the next spot can be started from the footer, and Close drops the card
+        assertNotNull(tag(a, "measure"))
+        (ShotKit.find(a.shellView.root) { it is Button && it.text.toString() == "Close" } as Button).performClick(); settle()
+        assertNull(a.spotCardView); assertNull(tag(a, "spot-card"))
+    }
+
+    @Test @Config(qualifiers = "w412dp-h915dp-notnight-420dpi") fun `a spot the user stopped closes its card by itself`() {
+        val a = live(); a.previewSession(Fake.liveSession(Fake.positions.take(2))); a.showScreen("measure")
+        val (m, instr) = spotRun("Spot 3", false, *gap)
+        a.previewSpotCard(m, instr); settle(); m.stopped()
+        reflectSet(a, "previewBusy", false)
+        endProgress(a, keepCard = false)
+        assertNull(a.spotCardView); assertNull(tag(a, "spot-card"))
+    }
+
+    @Test @Config(qualifiers = "w412dp-h915dp-notnight-420dpi") fun `Done measuring is the only filled button, and it is quiet while the side check asks something`() {
+        fun filled(b: Button) = b.typeface.isBold
+        val (s, out) = Fake031.stereoSession(withFit = false)
+        val first = app.roomeq.android.engine.SavedSession(s.id, s.createdAtMs, s.updatedAtMs, s.appVersion, s.appVersionCode, s.playerId, s.speakerName, s.volumeText, s.kind, s.status, s.settings, cal = s.cal, levelCheck = s.levelCheck)
+        first.channelMode = app.roomeq.android.engine.ChannelMode.INDIVIDUAL; first.outputChannels = "stereo"; first.speakerLayout = app.roomeq.android.engine.SpeakerLayout.TWO_SIDES
+        first.positions += s.positions.take(2); first.compressionBySide.putAll(s.compressionBySide)
+        first.sideCheck = app.roomeq.android.engine.SideCheck(app.roomeq.android.engine.SideCheck.Kind.SILENT_SIDE, app.roomeq.android.engine.Side.R, -31.0, 2.0, 1.0, 200.0, 5_000.0)
+        val a = live(); a.previewSession(first, out); a.showScreen("measure"); settle()
+        val actions = ShotKit.findAll(a.shellView.root, { (it.tag as? String)?.startsWith("side-action-") == true }).map { it as Button }
+        assertTrue("the side check offers actions", actions.isNotEmpty())
+        assertTrue("the first side-check action is the filled one", filled(actions[0]))
+        val done = tag(a, "done") as Button
+        assertFalse("Done measuring is quiet while a side-check button is the expected next step", filled(done))
+        assertEquals("one filled button on the screen", 1, (actions + done + (tag(a, "measure") as Button)).count { filled(it) })
+        // once the side check is answered (nothing to ask), Done measuring is the filled one again
+        first.sideCheck = null; a.render(); settle()
+        assertTrue(filled(tag(a, "done") as Button)); assertFalse(filled(tag(a, "measure") as Button))
     }
 }

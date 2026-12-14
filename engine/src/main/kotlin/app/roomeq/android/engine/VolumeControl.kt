@@ -1,11 +1,26 @@
 package app.roomeq.android.engine
 
 import app.roomeq.android.core.DisplayFmt
+import app.roomeq.android.ma.MaException
 
 /** What [MeasurementEngine.setVolume] did: [requested] was sent, [readBack] is what Music Assistant reports afterwards (null: it reports none). */
 class VolumeChange(val requested: Int, val before: Double?, val readBack: Double?) {
     /** True when the speaker now reports exactly what was asked for. */
     val applied: Boolean get() = readBack != null && Math.round(readBack) == requested.toLong()
+}
+
+/** "Turn down 6 dB" cannot go lower: the volume Music Assistant reports now is 1 % or less, or not reported. Nothing was written. */
+class VolumeNotLowerException(message: String) : MaException(message)
+
+/**
+ * The spot that was dropped before "Turn down 6 dB and measure again": its signal level, and the side that fired the compression
+ * check (null for a combined spot). Held by the one measurement run the button starts and passed on to its ending, never stored
+ * anywhere that outlives it, so a later spot can not be compared with a stale baseline.
+ */
+class DroppedSpot(val signalDbfs: Double, val side: Side?) {
+    /** The level change of the new spot against this one, on the same side: the right side's signal when the dropped spot was the right side. */
+    fun changeDb(newLeftDbfs: Double, newRightDbfs: Double?): Double =
+        (if (side == Side.R && newRightDbfs != null) newRightDbfs else newLeftDbfs) - signalDbfs
 }
 
 /** Music Assistant took the command but the speaker's volume is not what was asked: the message says what it reports now. */
@@ -39,20 +54,22 @@ object VolumeRules {
     /** A typed value as a volume 0-100, or null when it is not a whole number in that range. */
     fun parse(text: String): Int? = text.trim().removeSuffix("%").trim().toIntOrNull()?.takeIf { it in 0..100 }
 
-    fun isBigJump(current: Double?, target: Int) = current != null && Math.abs(target - Math.round(current)) > BIG_JUMP
+    /** A jump of more than [BIG_JUMP] steps. An unknown current volume counts as a big jump: nothing says the change is small, so it asks. */
+    fun isBigJump(current: Double?, target: Int) = current == null || Math.abs(target - Math.round(current)) > BIG_JUMP
 
     /**
      * The question to ask before writing [target], or null when none is needed. Only a jump of more than [BIG_JUMP] steps asks; a -/+ tap
-     * (1 step) never does, also after the test sounds were confirmed. The rule counts volume steps because Music Assistant's percent has
+     * (1 step) never does, also after the test sounds were confirmed. An unknown [current] volume asks too (a typed value is then not known to be small). The rule counts volume steps because Music Assistant's percent has
      * no fixed dB meaning (only its AirPlay players state one, 0.3 dB a step), so a dB limit could not be computed for most speakers.
      * [confirmedAt] (the volume of the confirmed test sounds) only adds the line that every spot of the session is measured at the new volume.
      */
     fun question(speaker: String, current: Double?, target: Int, confirmedAt: Double? = null): Pair<String, String>? {
         if (!isBigJump(current, target)) return null
         val to = DisplayFmt.volume(target.toString())
-        val from = DisplayFmt.volume(Math.round(current!!).toString())
+        val jump = if (current == null) "The volume of $speaker is not known now, so the size of this change is not either."
+            else "That is a jump of ${Math.abs(target - Math.round(current))} steps from ${DisplayFmt.volume(Math.round(current).toString())}."
         return "Set $speaker to $to?" to
-            "That is a jump of ${Math.abs(target - Math.round(current))} steps from $from." + (if (confirmedAt != null) " Every spot of this session will be measured at $to." else "")
+            jump + (if (confirmedAt != null) " Every spot of this session will be measured at $to." else "")
     }
 
     /**
