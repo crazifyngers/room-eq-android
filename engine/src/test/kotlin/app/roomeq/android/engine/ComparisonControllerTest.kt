@@ -96,6 +96,21 @@ class ComparisonControllerTest {
         assertFalse(fix.liveGainOn()); assertTrue(fix.liveEquals(fix.before)); assertNull(kv.get(markerKey()))
     }
 
+    @Test fun `an Error in a press puts the speaker back first and is rethrown unwrapped`() {
+        val oom = OutOfMemoryError("test: no heap left")
+        var failNextSwitchPause = false
+        val c = ComparisonController(
+            fix.dsp, ComparisonMarker(kv), random = Random(42), reconnect = { fix.conn.connected() }, onFinished = { finished += it },
+            pause = { ms -> if (failNextSwitchPause && ms == ComparisonController.SWITCH_PAUSE_MS) { failNextSwitchPause = false; throw oom } },
+        )
+        c.start(fix.pid, a, b, ComparisonMode.SIGHTED)
+        failNextSwitchPause = true   // B is saved with the gain on, then the pause after the switch runs out of memory
+        val thrown = assertThrows(OutOfMemoryError::class.java) { c.pressB() }
+        assertSame(oom, thrown, "the same Error, not wrapped")
+        assertFalse(fix.liveGainOn(), "gain off"); assertTrue(fix.liveEquals(fix.before), "endComparison(before) ran: ${fix.fake.dsp[fix.pid]}")
+        assertNull(kv.get(markerKey())); assertFalse(c.isRunning); assertEquals(1, finished.size)
+    }
+
     @Test fun `a lost connection restores after reconnecting and never repeats the failed switch`() {
         val c = controller()
         c.start(fix.pid, a, b, ComparisonMode.SIGHTED)

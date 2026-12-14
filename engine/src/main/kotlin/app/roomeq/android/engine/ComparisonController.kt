@@ -258,7 +258,11 @@ class ComparisonController(
         } finally { busy = false }
     }
 
-    /** Runs [step]; when it throws, the run ends: the speaker is put back (never the step repeated) and the failure is reported. */
+    /**
+     * Runs [step]; when it throws, the run ends: the speaker is put back (never the step repeated) and the failure is reported. An Error
+     * (OutOfMemoryError and the like) also puts the speaker back first, then goes on unwrapped to the crash handler: the app dies after it, so
+     * nothing else would restore the user's DSP.
+     */
     private inline fun guarded(step: () -> Unit) {
         try { step() } catch (e: Exception) {
             progress("Comparison: a step failed (${e.javaClass.simpleName}: ${e.message}); putting the speaker back")
@@ -267,6 +271,9 @@ class ComparisonController(
                 "The comparison stopped: ${e.message ?: e.javaClass.simpleName}. " + if (ok) "The speaker's DSP is back as it was and the level match gain is off."
                 else "The speaker's DSP could not be put back; the app switches the level match gain off the next time it connects.", ok, e,
             )
+        } catch (e: Error) {
+            try { finishQuietly() } catch (t: Throwable) { e.addSuppressed(t) }
+            throw e
         }
     }
 
