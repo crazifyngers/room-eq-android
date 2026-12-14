@@ -141,7 +141,7 @@ class ScreenshotTest {
         a.describe(Fake.players()[1], dsp)
         settle()
         shoot(a, "01-home", null)
-        full(a, "01-home")   // v0.3.1: the main screen's sheets are shot by V031ScreensTest
+        full(a, "01-home")   // v0.3.1: the main screen's sheets are shot by ScreensTest
     }
 
     private fun micCheck() {

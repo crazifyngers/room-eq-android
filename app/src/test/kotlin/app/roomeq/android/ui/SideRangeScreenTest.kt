@@ -69,15 +69,15 @@ class SideRangeScreenTest {
 
     /** The stereo fixture with every Right spot [dropDb] quieter, so the two sides sit on clearly different levels; fitted from those spots. */
     private fun stereo(dropDb: Double): Pair<SavedSession, Map<String, FitOutcome>> {
-        val (s, _) = Fake031.stereoSession(withFit = false)
+        val (s, _) = FakeSession.stereoSession(withFit = false)
         val quiet = s.positions.map { p ->
             if (p.side != Side.R) p else p.copy(response = FrequencyResponse(p.response.freqHz, DoubleArray(p.response.levelDb.size) { p.response.levelDb[it] - dropDb }, p.response.snrDb))
         }
         s.positions.clear(); s.positions += quiet
         val st = s.settings.copy(target = BuiltInTargets.harman2013(48_000.0))
-        val c = s.addCurve(st, Fake031.at(9, 10))
+        val c = s.addCurve(st, FakeSession.at(9, 10))
         val so = Retune.fitSides(s, FitParams(st, s.positions.indices.toList()))
-        s.addFit(Retune.toStoredStereo("fit-1", Fake031.at(9, 12), so), c.id)
+        s.addFit(Retune.toStoredStereo("fit-1", FakeSession.at(9, 12), so), c.id)
         return s to mapOf("fit-1" to so.left, "fit-1:R" to so.right)
     }
 

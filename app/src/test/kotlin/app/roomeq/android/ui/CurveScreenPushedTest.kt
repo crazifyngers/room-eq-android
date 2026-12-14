@@ -65,7 +65,7 @@ class CurveScreenPushedTest {
     private fun header(a: SessionActivity): ViewGroup = a.shellView.root.getChildAt(0) as ViewGroup
     private fun tagsOf(v: View, pred: (String) -> Boolean) = ShotKit.findAll(v, { (it.tag as? String)?.let(pred) == true }).map { it.tag as String }
 
-    private val takenAt get() = Fake031.at(9, 10)
+    private val takenAt get() = FakeSession.at(9, 10)
     /** The speaker's last undo entry; by default the apply of curve-1 (the label the app writes: `apply <curve name> (<how>)`). */
     private fun snapshot(label: String? = null, s: SavedSession? = null) =
         AppState.snapshots.push(DspSnapshot("up_living", label ?: "apply ${s!!.let { x -> x.displayName(x.curveOf("curve-1")!!) }} (saved session)", takenAt, Fake.dsp()))
@@ -89,7 +89,7 @@ class CurveScreenPushedTest {
         val c = Robolectric.buildActivity(SessionActivity::class.java, i); controllers += c
         return c.setup().get().also {
             if (undo) snapshot(undoLabel, s) else while (AppState.snapshots.pop("up_living") != null) { /* none left over from another test */ }
-            if (applied != null) it.previewApplied = { _, _, want -> if (applied) Fake031.applied(want) else Fake031.notApplied(AppEq(Fake031.older(want.bands)), want) }
+            if (applied != null) it.previewApplied = { _, _, want -> if (applied) FakeSession.applied(want) else FakeSession.notApplied(AppEq(FakeSession.older(want.bands)), want) }
             it.previewSaved(s, out); settle()
         }
     }

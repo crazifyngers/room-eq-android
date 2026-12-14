@@ -277,7 +277,7 @@ class MeasuringLoopTest {
 
     /** The Individual side-check session of the Done-measuring test and the shots: two spots, the right side quiet, the side check asking. */
     private fun sideCheckSession(): Pair<SavedSession, Map<String, FitOutcome>> {
-        val (s, out) = Fake031.stereoSession(withFit = false)
+        val (s, out) = FakeSession.stereoSession(withFit = false)
         val first = SavedSession(s.id, s.createdAtMs, s.updatedAtMs, s.appVersion, s.appVersionCode, s.playerId, s.speakerName, s.volumeText, s.kind, s.status, s.settings, cal = s.cal, levelCheck = s.levelCheck)
         first.channelMode = ChannelMode.INDIVIDUAL; first.outputChannels = "stereo"; first.speakerLayout = SpeakerLayout.TWO_SIDES
         first.positions += s.positions.take(2); first.compressionBySide.putAll(s.compressionBySide)

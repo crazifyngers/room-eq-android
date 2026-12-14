@@ -41,7 +41,7 @@ class ColourShotsTest {
         r.show(mono, 2, 0, "colours-results-distortion-all", tag)
 
         // Individual stereo: Left, Right, Both
-        val (ss, _) = Fake031.stereoSession(withFit = false)
+        val (ss, _) = FakeSession.stereoSession(withFit = false)
         fun combinedOf(sd: Side) = ss.positionsOf(sd).let { ps -> if (ps.size >= 2) SessionMath.combine(ps, Fake.settings, Fake.cal) else null }
         val both = Side.entries.mapNotNull { sd ->
             val c = combinedOf(sd); val one = ss.positionsOf(sd).singleOrNull()

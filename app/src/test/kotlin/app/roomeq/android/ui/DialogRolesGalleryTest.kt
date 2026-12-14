@@ -142,7 +142,7 @@ class DialogRolesGalleryTest {
     private fun plain(): Activity = build(Activity::class.java, null)
     private fun session(): SessionActivity = build(SessionActivity::class.java, intentOf(SessionActivity::class.java).putExtra("player_id", "up_living").putExtra("name", "Living Room").putExtra("kind", "RAW"))
     private fun sessions(): SessionsActivity = build(SessionsActivity::class.java, intentOf(SessionsActivity::class.java))
-    private fun home(): HomeActivity = build(HomeActivity::class.java, intentOf(HomeActivity::class.java)).also { it.nowMs = { Fake031.NOW } }
+    private fun home(): HomeActivity = build(HomeActivity::class.java, intentOf(HomeActivity::class.java)).also { it.nowMs = { FakeSession.NOW } }
     private fun compare(): CompareActivity = build(CompareActivity::class.java, intentOf(CompareActivity::class.java).putExtra("player_id", "up_living").putExtra("name", "Living Room")).also {
         it.exec = Executor { r -> r.run() }
         it.previewHub(CompareFixtures.matched(), CompareFixtures.entries); settle()
@@ -479,7 +479,7 @@ class DialogRolesGalleryTest {
             opened { s.deleteSession() }
         }
         g.step("delete-session-from-list", Expect("Delete this session?", positive = "Delete" to DESTRUCTIVE, negative = "Cancel" to CANCEL), make = ::sessions, via = "app: SessionsActivity.askDelete") { a ->
-            (a as SessionsActivity).askDelete(Fake031.summaries()[0])
+            (a as SessionsActivity).askDelete(FakeSession.summaries()[0])
         }
 
         fun whatText(): String {
@@ -514,19 +514,19 @@ class DialogRolesGalleryTest {
                 "Music Assistant's DSP is off for this speaker. Applying turns it on, which also turns on: parametric EQ with 5 bands; tone control (bass +2 dB, treble 0 dB).",
                 ok = "Apply and turn them on", cancel = "Cancel") {} }
         }
-        fun seedSnapshot() = AppState.snapshots.push(DspSnapshot("up_living", "apply Harman (raw)", Fake031.at(9, 14), Fake.dsp()))
+        fun seedSnapshot() = AppState.snapshots.push(DspSnapshot("up_living", "apply Harman (raw)", FakeSession.at(9, 14), Fake.dsp()))
         // SessionActivity.undo has no plain 'Undo?' question any more: the Undo button says what it restores, only the changed-speaker question below remains
         g.step("undo-live-changed", Expect("Undo?", positive = "Keep current settings" to EXPECTED, negative = "Undo anyway" to ALTERNATIVE), make = ::session, via = "app: UndoFlow.handle (the one helper of the start screen and the session)") { a ->
             opened { UndoFlow.handle((a as SessionActivity).uiView, UndoResult.LiveChanged("settings changed: input_gain"), undoForced = {}, onNothing = {}, onRestored = {}) }
         }
         g.step("undo-home", Expect("Undo the last change on $speaker?", positive = "Undo" to EXPECTED, negative = "Cancel" to CANCEL), replica = { a ->
-            opened { Ui(a).confirmFacts("Undo the last change on $speaker?", listOf("Restores the setup from before" to "apply Harman (raw)", "Saved" to FitText.dateTime(Fake031.at(9, 14)), "Active EQ bands then" to "4"),
+            opened { Ui(a).confirmFacts("Undo the last change on $speaker?", listOf("Restores the setup from before" to "apply Harman (raw)", "Saved" to FitText.dateTime(FakeSession.at(9, 14)), "Active EQ bands then" to "4"),
                 "If music is playing, Music Assistant restarts playback.", "Undo") {} }
         }, make = ::home, via = "app: HomeActivity.undo") { a ->
             val h = a as HomeActivity
             AppState.prefs.edit().putString("last_player", "up_living").commit()
             seedSnapshot()
-            h.showPlayers("2.10.15", "28", Fake031.players()); settle()
+            h.showPlayers("2.10.15", "28", FakeSession.players()); settle()
             opened { call(h, "undo") }
         }
         g.step("save-preset", Expect("Save preset?", positive = "Save" to EXPECTED, negative = "Cancel" to CANCEL), make = ::session, via = "REPLICA: Ui.confirm as in savePreset") { a ->

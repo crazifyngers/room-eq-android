@@ -295,7 +295,7 @@ class ResultsAttentionTest {
     }
 
     @Test @Config(qualifiers = "w412dp-h915dp-notnight-420dpi") fun activityIndividualListsTheRightSidesProblemWhileLeftIsShown() {
-        val (s, _) = Fake031.stereoSession(withFit = false)
+        val (s, _) = FakeSession.stereoSession(withFit = false)
         val ps = s.positions.toList(); s.positions.clear()
         s.positions += ps.map { if (it.side == app.roomeq.android.engine.Side.R) it.copy(clippedSamples = 12) else it.copy(clippedSamples = 0) }   // a problem on the Right side only
         val a = live(); a.previewSession(s); settle()

@@ -193,7 +193,7 @@ class CurvesScreenTest {
 
     /** Curve detail of an Individual pair: the Left and the Right chart on one level range, and the Compare-curves sheet with every curve in its own colour. */
     private fun pairShots(tag: String) {
-        val (ss, so) = Fake031.stereoSession()
+        val (ss, so) = FakeSession.stereoSession()
         val left = so["fit-1"]!!; val right = so["fit-1:R"]!!
         var r = rig(); r.screen.bind(CurvesState(ss, "Living Room", outcome = { left }, outcomeRight = { right }, highPassNote = "30 Hz high-pass"), actions(r.log)); r.screen.openNode("curve-1")
         shot(r, "pair-left", tag)
@@ -220,7 +220,7 @@ class CurvesScreenTest {
 
     /** The chart of a fitted curve carries the dashed target series and the goal band around it, from the outcome's own numbers. */
     private fun rangeCases() {
-        val (ss, so) = Fake031.stereoSession()
+        val (ss, so) = FakeSession.stereoSession()
         val left = so["fit-1"]!!; val right = so["fit-1:R"]!!
         fun lines(o: FitOutcome) = listOf(ChartRange.Line(o.freqHz, o.smoothedDb), ChartRange.Line(o.freqHz, o.predictedDb), ChartRange.Line(o.freqHz, o.targetDb))
         fun band(o: FitOutcome) = ChartRange.Band(o.freqHz, o.targetDb, o.flatnessDb)
@@ -266,7 +266,7 @@ class CurvesScreenTest {
         assertTargetAndGoal(chartOf(r), shown["curve-2"]!!)
         r.screen.openNode("curve-2-pass-1"); assertTargetAndGoal(chartOf(r), shown["curve-2-pass-1"]!!)
         // stereo: Left and Right
-        val (ss, so) = Fake031.stereoSession()
+        val (ss, so) = FakeSession.stereoSession()
         val left = so["fit-1"]!!; val right = so["fit-1:R"]!!
         r = rig(); r.screen.bind(CurvesState(ss, "Living Room", outcome = { left }, outcomeRight = { right }, highPassNote = "30 Hz high-pass"), actions(r.log)); r.screen.openNode("curve-1")
         assertTargetAndGoal(chartOf(r), left, "Left: ")

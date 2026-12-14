@@ -60,7 +60,7 @@ import java.io.File
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [35])
-class V031ScreensTest {
+class ScreensTest {
     @Test @Config(qualifiers = "w412dp-h915dp-notnight-420dpi") fun light() = shots("light")
     @Test @Config(qualifiers = "w412dp-h915dp-night-420dpi") fun dark() = shots("dark")
 
@@ -79,7 +79,7 @@ class V031ScreensTest {
     private fun home(): HomeActivity {
         val i = Intent(RuntimeEnvironment.getApplication(), HomeActivity::class.java).putExtra(HomeActivity.EXTRA_PREVIEW, true)
         val c = Robolectric.buildActivity(HomeActivity::class.java, i); controllers += c
-        return c.setup().get().also { it.nowMs = { Fake031.NOW }; settle() }
+        return c.setup().get().also { it.nowMs = { FakeSession.NOW }; settle() }
     }
     private fun live(name: String = "Living Room"): SessionActivity {
         val i = Intent(RuntimeEnvironment.getApplication(), SessionActivity::class.java).putExtra(HomeActivity.EXTRA_PREVIEW, true).putExtra("player_id", "up_living").putExtra("name", name)
@@ -107,19 +107,19 @@ class V031ScreensTest {
             val dsp = Fake.dsp()
             AppState.prefs.edit().putString("last_player", "up_living").commit()
             AppState.fingerprints.put(OurFingerprint("up_living", 0, DspEditor.hashOf(dsp["filters"]!!.jsonArray[0].jsonObject)))
-            AppState.snapshots.push(app.roomeq.android.ma.DspSnapshot("up_living", "apply Harman (raw)", Fake031.at(9, 14), dsp))
+            AppState.snapshots.push(app.roomeq.android.ma.DspSnapshot("up_living", "apply Harman (raw)", FakeSession.at(9, 14), dsp))
             AppState.maUrl = "https://music-assistant.local:8095"; AppState.stimulusBase = "https://music-assistant.local/room-eq/"
-            h.showPlayers("2.10.15", "28", Fake031.players())
-            h.describe(Fake031.players().first { it.playerId == "up_living" }, dsp)
-            h.previewSessions(Fake031.summaries()); settle()
+            h.showPlayers("2.10.15", "28", FakeSession.players())
+            h.describe(FakeSession.players().first { it.playerId == "up_living" }, dsp)
+            h.previewSessions(FakeSession.summaries()); settle()
             screen(h, h.shellView, "01-home")
             h.maSheet(); sheet(h, h.shellView, "02-home-music-assistant")
             h.speakerSheet(); sheet(h, h.shellView, "03-home-speaker")
-            h.previewSounds("All 3 test sounds are on this phone and play correctly", Fake031.at(9, 38))
+            h.previewSounds("All 3 test sounds are on this phone and play correctly", FakeSession.at(9, 38))
             h.soundsSheet(); sheet(h, h.shellView, "04-home-test-sounds")
             h.detailsSheet(); sheet(h, h.shellView, "05-home-details")
-            h.sessionMenu(Fake031.summaries()[1]); sheet(h, h.shellView, "06-home-session-menu")
-            h.askDelete(Fake031.summaries()[1]); sheet(h, h.shellView, "07-home-delete-session")
+            h.sessionMenu(FakeSession.summaries()[1]); sheet(h, h.shellView, "06-home-session-menu")
+            h.askDelete(FakeSession.summaries()[1]); sheet(h, h.shellView, "07-home-delete-session")
             done()
         }
         run {
@@ -137,27 +137,27 @@ class V031ScreensTest {
         val (s, out) = Fake.savedSession()
         s.syncTree()
         val h5 = s.settings.copy(target = BuiltInTargets.harman2013(48_000.0), flatnessDb = 2.0, maxBoostDb = 5.0)
-        val c = s.addCurve(h5, Fake031.at(19, 8, 3))
+        val c = s.addCurve(h5, FakeSession.at(19, 8, 3))
         val p = FitParams(h5, listOf(0, 1))
-        val o = Retune.fit(s, p); s.addFit(Retune.toStored("fit-3", Fake031.at(19, 9, 3), p, o), c.id)
+        val o = Retune.fit(s, p); s.addFit(Retune.toStored("fit-3", FakeSession.at(19, 9, 3), p, o), c.id)
         val out2 = HashMap(out); out2["fit-3"] = o
         s.curve("curve-2")?.let { h3 -> s.curve("curve-2")!!.settings = h3.settings.copy(maxBoostDb = 3.0) }
-        s.addRefinePass("curve-2", Fake031.at(19, 30, 3), Fake.positions.take(2), appliedBands = out["fit-2"]!!.bands)
-        s.addCurve(s.settings.copy(target = BuiltInTargets.BK_1974), Fake031.at(19, 35, 3))
+        s.addRefinePass("curve-2", FakeSession.at(19, 30, 3), Fake.positions.take(2), appliedBands = out["fit-2"]!!.bands)
+        s.addCurve(s.settings.copy(target = BuiltInTargets.BK_1974), FakeSession.at(19, 35, 3))
         return s to out2
     }
 
     private fun curves() {
         val (s, out) = monoWorld()
         val a = saved(s, out)
-        val applyAt = Fake031.at(19, 14, 3)
+        val applyAt = FakeSession.at(19, 14, 3)
         s.events += SessionEvent(applyAt, SavedSession.EVENT_APPLY, "fit-2", "applied Harman: 7 filters", s.chosenFit("curve-2")?.option)
         var mode = "applied"
         a.previewApplied = { id, key, want ->
             when {
                 id != "curve-2" -> null
-                mode == "applied" -> Fake031.applied(want, applyAt)
-                else -> Fake031.notApplied(AppEq(Fake031.older(want.bands)), want)
+                mode == "applied" -> FakeSession.applied(want, applyAt)
+                else -> FakeSession.notApplied(AppEq(FakeSession.older(want.bands)), want)
             }
         }
         a.showScreen("curves"); screen(a, a.shellView, "10-curves-tree")
@@ -211,7 +211,7 @@ class V031ScreensTest {
         }
         // a measured Individual session (live: the side check after the first spot)
         run {
-            val (s, out) = Fake031.stereoSession(withFit = false)
+            val (s, out) = FakeSession.stereoSession(withFit = false)
             val first = SavedSession(s.id, s.createdAtMs, s.updatedAtMs, s.appVersion, s.appVersionCode, s.playerId, s.speakerName, s.volumeText, s.kind, s.status, s.settings, cal = s.cal, levelCheck = s.levelCheck)
             first.channelMode = ChannelMode.INDIVIDUAL; first.outputChannels = "stereo"; first.speakerLayout = SpeakerLayout.TWO_SIDES
             first.positions += s.positions.take(2); first.compressionBySide.putAll(s.compressionBySide)
@@ -232,7 +232,7 @@ class V031ScreensTest {
         }
         // Results and Curves of a saved Individual session
         run {
-            val (s, out) = Fake031.stereoSession()
+            val (s, out) = FakeSession.stereoSession()
             val a = saved(s, out)
             a.showScreen("results"); a.resultsSide = 0; a.render(); screen(a, a.shellView, "42-results-left")
             a.resultsScreen.tab = 1; a.render(); screen(a, a.shellView, "43-results-left-quality", full = true)
@@ -241,7 +241,7 @@ class V031ScreensTest {
             a.resultsSide = 0
             val want = s.eqOf("curve-1")!!
             var applied = false
-            a.previewApplied = { id, _, w -> if (id != "curve-1") null else if (applied) Fake031.applied(w, Fake031.at(9, 16)) else Fake031.notApplied(AppEq(Fake031.older(w.bands), Fake031.older(w.right!!), emptyMap()), w,
+            a.previewApplied = { id, _, w -> if (id != "curve-1") null else if (applied) FakeSession.applied(w, FakeSession.at(9, 16)) else FakeSession.notApplied(AppEq(FakeSession.older(w.bands), FakeSession.older(w.right!!), emptyMap()), w,
                 listOf(ApplyChange(ApplyChange.Kind.HIGH_PASS, null, "High-pass: none \u2192 24 dB/oct Butterworth at 30 Hz (as measured).")))
             }
             a.showScreen("curves"); screen(a, a.shellView, "46-curves-tree-individual")

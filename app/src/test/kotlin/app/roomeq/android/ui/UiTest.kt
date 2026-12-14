@@ -47,9 +47,9 @@ import org.robolectric.shadows.ShadowDialog
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [35], qualifiers = "w412dp-h915dp-notnight-420dpi")
-class Ui031Test {
+class UiTest {
     private val controllers = ArrayList<ActivityController<*>>()
-    // The expected clock texts are New York times (Fake031.at). The app reads the default zone when it formats, so the test sets it
+    // The expected clock texts are New York times (FakeSession.at). The app reads the default zone when it formats, so the test sets it
     // for every test and puts it back; without this the file only passed on a machine whose own zone was New York.
     private val savedZone = java.util.TimeZone.getDefault()
     @Before fun useNewYorkClock() = java.util.TimeZone.setDefault(java.util.TimeZone.getTimeZone("America/New_York"))
@@ -75,7 +75,7 @@ class Ui031Test {
     private fun home(): HomeActivity {
         val i = Intent(RuntimeEnvironment.getApplication(), HomeActivity::class.java).putExtra(HomeActivity.EXTRA_PREVIEW, true)
         val c = Robolectric.buildActivity(HomeActivity::class.java, i); controllers += c
-        return c.setup().get().also { it.nowMs = { Fake031.NOW }; settle() }
+        return c.setup().get().also { it.nowMs = { FakeSession.NOW }; settle() }
     }
 
     // ------------------------------------------------------------------ main screen: recent sessions and delete
@@ -85,7 +85,7 @@ class Ui031Test {
         val ids = listOf("20261205-090400-p-0001", "20261204-194000-p-0002")
         for (id in ids) store.save(SavedSession(id, 1L, 1L, "v0.3.1", 22, "player-1", "Speaker 1", "40", MeasureKind.RAW, SessionStatus.ENDED, app.roomeq.android.engine.SessionSettings("player-1", "Speaker 1")))
         val h = home()
-        val list = Fake031.summaries().take(2).mapIndexed { k, s -> app.roomeq.android.engine.SessionSummary(ids[k], s.createdAtMs, s.updatedAtMs, s.speakerName, s.playerId, s.kind, s.status, s.positions, s.targetName, s.applied, s.fits, s.appVersion, curves = s.curves, appliedAtMs = s.appliedAtMs) }
+        val list = FakeSession.summaries().take(2).mapIndexed { k, s -> app.roomeq.android.engine.SessionSummary(ids[k], s.createdAtMs, s.updatedAtMs, s.speakerName, s.playerId, s.kind, s.status, s.positions, s.targetName, s.applied, s.fits, s.appVersion, curves = s.curves, appliedAtMs = s.appliedAtMs) }
         h.previewSessions(list)
         val root = h.shellView.root; lay(root)
         val t = text(root)
@@ -133,7 +133,7 @@ class Ui031Test {
         val (s, out) = Fake.savedSession()
         val a = saved(s, out)
         var appliedNow = true
-        a.previewApplied = { _, _, want -> if (appliedNow) Fake031.applied(want) else Fake031.notApplied(AppEq(Fake031.older(want.bands)), want) }
+        a.previewApplied = { _, _, want -> if (appliedNow) FakeSession.applied(want) else FakeSession.notApplied(AppEq(FakeSession.older(want.bands)), want) }
         a.showScreen("curves"); lay(a.shellView.root)
         val node = ShotKit.find(a.shellView.root) { (it.tag as? String)?.startsWith("node-") == true }!!.tag as String
         tap(a.shellView.root, node)
@@ -224,7 +224,7 @@ class Ui031Test {
     }
 
     @Test fun `Individual Results have Left, Right and Both chips and the level difference`() {
-        val (s, out) = Fake031.stereoSession()
+        val (s, out) = FakeSession.stereoSession()
         val a = saved(s, out)
         a.showScreen("results"); lay(a.shellView.root)
         val t = text(a.shellView.root).replace('\u00A0', ' ')
@@ -242,14 +242,14 @@ class Ui031Test {
         val (s, out) = Fake.savedSession()
         s.syncTree()
         val c = s.curves.first { it.id == "curve-2" }
-        s.addRefinePass(c.id, Fake031.at(10, 5, 3), Fake.positions.take(2), appliedBands = out["fit-2"]!!.bands)
-        s.addRefinePass(c.id, Fake031.at(10, 30, 3), Fake.positions.take(1), appliedBands = out["fit-2"]!!.bands)
+        s.addRefinePass(c.id, FakeSession.at(10, 5, 3), Fake.positions.take(2), appliedBands = out["fit-2"]!!.bands)
+        s.addRefinePass(c.id, FakeSession.at(10, 30, 3), Fake.positions.take(1), appliedBands = out["fit-2"]!!.bands)
         return s to out
     }
 
     @Test fun `a plain curve asks once, a curve with passes asks twice and names the passes`() {
         val (s, out) = passWorld()
-        s.events += SessionEvent(Fake031.at(19, 30, 3), SavedSession.EVENT_APPLY, "fit-1", "applied x: 5 filters", s.chosenFit("curve-1")?.option)
+        s.events += SessionEvent(FakeSession.at(19, 30, 3), SavedSession.EVENT_APPLY, "fit-1", "applied x: 5 filters", s.chosenFit("curve-1")?.option)
         val a = saved(s, out)
         a.showScreen("curves"); tap(a.shellView.root, "node-curve-1"); tap(a.shellView.root, "header-menu")
         val items = ShotKit.findAll(dialogRoot(), { (it.tag as? String)?.startsWith("menu-") == true && !(it.tag as String).endsWith("-label") }).map { it.tag as String }
