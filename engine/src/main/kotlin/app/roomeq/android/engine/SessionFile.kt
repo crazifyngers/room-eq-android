@@ -695,17 +695,7 @@ object SessionFile {
             },
             silences = (o["silences"] as? JsonArray)?.map { e -> e.jsonObject.let { x -> SilentStretch(x.dbl("s"), x.str("nf")?.let { unpackDoubles(it) }) } } ?: emptyList(),
             quietSweep = (o["quiet_sweep"] as? JsonObject)?.let { readResponse(it) },
-            compression = (o["compression"] as? JsonObject)?.let { c ->
-                CompressionResult(unpackDoubles(c.str("f")!!), unpackDoubles(c.str("diff")!!), c.dbl("max_db"), c.optDbl("at_hz") ?: Double.NaN, c.int("compared"), c.dbl("step_db"), c.dbl("limit_db"),
-                    repeatDb = c.str("repeat")?.let { unpackDoubles(it) },
-                    // a v0.2.5/v0.2.6 file has no repeat sweep: it was never judged by the new rule
-                    status = CompressionStatus.of(c.str("status")) ?: CompressionStatus.NOT_JUDGED, note = c.str("note"),
-                    maxRepeatDb = c.optDbl("max_repeat_db") ?: Double.NaN,
-                    judgedLoHz = c.optDbl("judged_lo_hz") ?: Double.NaN, judgedHiHz = c.optDbl("judged_hi_hz") ?: Double.NaN,
-                    lfMinus6Hz = c.optDbl("lf_minus6_hz") ?: Double.NaN, hfMinus6Hz = c.optDbl("hf_minus6_hz") ?: Double.NaN,
-                    marginAtWorstDb = c.optDbl("margin_at_worst_db") ?: Double.NaN, worstMarginDb = c.optDbl("worst_margin_db") ?: Double.NaN,
-                    fitLowHz = c.optDbl("fit_low_hz") ?: Double.NaN, fitHighHz = c.optDbl("fit_high_hz") ?: Double.NaN)
-            },
+            compression = (o["compression"] as? JsonObject)?.let { readCompression(it) },
             repeatSweep = (o["repeat_sweep"] as? JsonObject)?.let { readResponse(it) },
             analysisMs = (o["analysis_ms"] as? JsonObject)?.let { m -> m.entries.associate { (k, v) -> k to ((v as JsonPrimitive).longOrNull ?: 0L) } } ?: emptyMap(),
             timing = (o["timing"] as? JsonArray)?.let { readTiming(it) } ?: emptyList(),
