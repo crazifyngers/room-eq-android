@@ -46,7 +46,7 @@ class MicCapture(private val ctx: Context, private val sink: (FloatArray, Int) -
     @Volatile var lastReadNanos = 0L; private set
     /** Reads that returned an error code since [start] (each one may have lost samples). */
     @Volatile var readErrors = 0; private set
-    /** The capture thread's scheduling: "audio priority, nice -19". */
+    /** The capture thread's scheduling: "audio priority, nice -19 (was 0)". */
     @Volatile var threadText: String? = null; private set
     private val peakLock = Any()
     /** Block RMS history (dBFS), ~one entry per block. */

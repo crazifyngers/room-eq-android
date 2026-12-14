@@ -18,7 +18,7 @@ object StimulusSpec {
     /** v2: the sweep files carry REW-style timing references (see [ReferencedSweep]); the pink noise is still v1. */
     const val VERSION = 2
     /**
-     * The rate of the files in the optional hosted folder (48 kHz mono only) and of the asset. Never used to choose
+     * The rate of the files in the optional hosted folder (made by v0.2.x, 48 kHz mono only) and of the v0.2.x asset. Never used to choose
      * the rate of a measurement: that comes from the speaker ([app.roomeq.android.ma.NativeRate]).
      */
     const val HOSTED_RATE = 48_000
@@ -45,14 +45,15 @@ object StimulusSpec {
 
     /**
      * What the app plays for a sweep: 0.5 s silence, the 5-20 kHz timing reference (0.7 s), 0.5 s, the v1 sweep signal unchanged
-     * (0.5 s silence, 5 s sweep, 1 s silence), 0.5 s, the timing reference again, 0.5 s. 9.9 s, 24-bit PCM.
+     * (0.5 s silence, 5 s sweep, 1 s silence), 0.5 s, the timing reference again, 0.5 s. 9.9 s, 24-bit PCM. The 48 kHz mono name is the
+     * v0.3.0 name.
      */
     fun sweepFile(rate: Int, layout: StimulusLayout = StimulusLayout.MONO) = "roomeq-sweep-${rateTag(rate)}-5s-ref-v2${layout.suffix}.wav"
     /** The same file 6 dB quieter (each PCM24 sample x 10^(-6/20), rounded half-even): sweep 1c of the compression check. */
     fun sweepM6File(rate: Int, layout: StimulusLayout = StimulusLayout.MONO) = "roomeq-sweep-${rateTag(rate)}-5s-ref-m6db-v2${layout.suffix}.wav"
     fun pinkFile(rate: Int, layout: StimulusLayout = StimulusLayout.MONO) = "roomeq-pink-${rateTag(rate)}-p${pinkPeriodSamples(rate)}-70s-v1${layout.suffix}.wav"
 
-    /** The hosted (48 kHz mono) names. */
+    /** The hosted (v0.2.x, 48 kHz mono) names. */
     val SWEEP_FILE = sweepFile(HOSTED_RATE)
     val SWEEP_M6_FILE = sweepM6File(HOSTED_RATE)
     val PINK_FILE = pinkFile(HOSTED_RATE)
@@ -62,9 +63,9 @@ object StimulusSpec {
     /** v1 sweep files (no timing reference): still generated and hosted, because sessions measured before v0.2.7 name them. */
     const val SWEEP_V1_FILE = "roomeq-sweep-48k-5s-v1.wav"
     const val SWEEP_M6_V1_FILE = "roomeq-sweep-48k-5s-m6db-v1.wav"
-    /** sha256 of [SWEEP_M6_V1_FILE] (936,044 bytes), as hosted. */
+    /** sha256 of [SWEEP_M6_V1_FILE] (936,044 bytes), as hosted since v0.2.5. */
     const val SWEEP_M6_V1_SHA256 = "4baff1cf8ce75dfaa82d876803f1a0b6f3dbd29cdf48aecf9f7945801a8bedaf"
-    /** Asset: exactly one period of the hosted pink noise (FLOAT32). */
+    /** Asset shipped in the APK up to v0.2.x: exactly one period of the hosted pink noise (FLOAT32). */
     const val PINK_PERIOD_ASSET = "roomeq-pink-period-v1.wav"
     /**
      * sha256 of the v2 files the hosted folder holds (48 kHz mono, made by this generator on a server; the test compares them
@@ -76,7 +77,7 @@ object StimulusSpec {
         PINK_FILE to "f6b6c587f6a4366d3ed2532efe3ea762e715e04898ec47ce7c61d6f09af1934f",
     )
 
-    /** The played sweep at [rate]: deterministic closed form. */
+    /** The played sweep at [rate]: deterministic closed form (at 48 kHz exactly the v0.3.0 call). */
     fun sweep(rate: Int): SweepStimulus = Stimulus.logSweep(sampleRate = rate, durationSec = SWEEP_SECONDS)
 
     /** The played sweep file: [sweep] between two timing references. */
@@ -209,7 +210,7 @@ class StimulusSet(
 
     companion object {
         /**
-         * Hosted folder [baseUrl] (must be https; 48 kHz mono files). [sweepSha]/[pinkSha] are the hex sha256 of the hosted
+         * Hosted folder [baseUrl] (must be https; 48 kHz mono files of v0.2.x). [sweepSha]/[pinkSha] are the hex sha256 of the hosted
          * files; their first 12 characters go into the query string so MA never reuses a cached probe of an older file at the same path.
          */
         fun of(baseUrl: String, pinkPeriod: DoubleArray, sweepSha: String, pinkSha: String, sweepM6Sha: String = StimulusSpec.SWEEP_M6_SHA256): StimulusSet {
@@ -251,7 +252,7 @@ object StimulusFiles {
         val sha256: String get() = sha256(bytes)
     }
 
-    /** The hosted file set at [StimulusSpec.HOSTED_RATE], as written by [main] for the hosted folder. */
+    /** The hosted (v0.2.x) file set at [StimulusSpec.HOSTED_RATE], as written by [main] for the hosted folder. */
     fun generate(): List<Generated> {
         val rate = StimulusSpec.HOSTED_RATE
         val sweep = StimulusSpec.sweep(rate)

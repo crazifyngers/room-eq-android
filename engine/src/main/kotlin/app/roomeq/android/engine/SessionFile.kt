@@ -559,7 +559,7 @@ object SessionFile {
         if (s.curves.isEmpty()) s.curves += Curve("curve-1", s.createdAtMs, s.fits.lastOrNull()?.params?.settings ?: s.settings, legacy = s.rootIsLegacyRefine)
     }
 
-    /** Sorted low to high on load, so a session saved by an older build (fitter order) shows in that order. */
+    /** Sorted low to high on load, so a session saved by an older build (fitter order) shows sorted low to high too. */
     private fun readBands(a: JsonArray, rateHz: Double? = null) = a.mapIndexed { i, e ->
         val b = e as? JsonObject ?: throw SessionFileException("Band ${i + 1} is not an object.")
         val typeName = b.str("type") ?: throw SessionFileException("Band ${i + 1} has no \"type\".")

@@ -55,8 +55,8 @@ class DistortionResult(
 
     /** Harmonic k relative to the 1-octave smoothed fundamental (dB) where it is reported; NaN elsewhere. What is judged and warned about. */
     fun judgedRelativeDb(k: Int): DoubleArray {
-        // one array per harmonic, kept (4 x about 4 KB per spot). The Distortion tab asks for it once per frequency point and
-        // spot, and a fresh 540-point array each time would be about 46 MB of garbage per draw with 5 spots. Callers only read it.
+        // one array per harmonic, kept (4 x about 4 KB per spot). The Distortion tab once asked for it per frequency point and
+        // spot, and a fresh 540-point array each time was about 46 MB of garbage per draw with 5 spots. Callers only read it.
         val slot = k - 2
         judgedCache[slot]?.let { return it }
         val a = DoubleArray(freqHz.size) { i ->

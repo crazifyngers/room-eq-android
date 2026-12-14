@@ -98,7 +98,7 @@ class CompressionResult(
      */
     val judgedLoHz: Double = Double.NaN,
     val judgedHiHz: Double = Double.NaN,
-    /** The spot's own -6 dB points (Hz) the range came from; NaN when none was found or before v0.2.8 ([hfMinus6Hz] always NaN: no top rule). */
+    /** The spot's own -6 dB points (Hz) the range came from; NaN when none was found or before v0.2.8 ([hfMinus6Hz] always NaN for new measurements, as there is no top rule; older files may carry a value). */
     val lfMinus6Hz: Double = Double.NaN,
     val hfMinus6Hz: Double = Double.NaN,
     /** Margin (dB) to the limit at the worst drop: negative = under the limit. NaN before v0.2.8 or when nothing was compared. */

@@ -49,7 +49,7 @@ class AnalysisBenchTest {
         val (rec, pre) = capture()
         val t = ArrayList<Long>()
         repeat(4) { val t0 = System.nanoTime(); Deconvolve.analyse(rec, sweep, pre, null); t += (System.nanoTime() - t0) / 1_000_000 }
-        // [legacy] on this machine and this capture: [2912, 2957, 3422, 3349] ms (analyse + the second noise-floor deconvolution of silence())
+        // the legacy path below ([legacy]) on this machine and this capture: [2912, 2957, 3422, 3349] ms (analyse + the second noise-floor deconvolution of silence())
         println("BENCH v0.2.7 analyse per sweep ms (run 1 cold): $t")
         val grid = LogGrid.forSampleRate(fs)
         fun ms(label: String, f: () -> Unit) { val t0 = System.nanoTime(); f(); println("BENCH   $label: ${(System.nanoTime() - t0) / 1_000_000} ms") }
