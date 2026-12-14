@@ -557,7 +557,7 @@ class CompareActivity : Activity() {
         flow?.takeIf { matching }?.cancel()
         unwatchMic()
         input.close()
-        if (isFinishing) Thread { AppState.stimulusHost.stop("the compare screen was closed") }.start()
+        if (isFinishing) AppState.background.execute { AppState.stimulusHost.stop("the compare screen was closed") }
         ui.shutdown()
         super.onDestroy()
     }

@@ -60,6 +60,15 @@ object AppState {
     /** v0.3.1: counts lost sockets so a step that had to reconnect says so (see [ConnectionDrops]). */
     val drops = app.roomeq.android.engine.ConnectionDrops()
 
+    /**
+     * The screens' fire-and-forget work off the main thread (reads from the speaker, file writes, stopping the test-sound server):
+     * named daemon threads, reused, as many as there are tasks so a slow one never queues another. Tests may swap it.
+     */
+    @Volatile internal var background: java.util.concurrent.Executor = java.util.concurrent.Executors.newCachedThreadPool(object : java.util.concurrent.ThreadFactory {
+        private val n = java.util.concurrent.atomic.AtomicInteger()
+        override fun newThread(r: Runnable) = Thread(r, "roomeq-bg-${n.incrementAndGet()}").apply { isDaemon = true }
+    })
+
     /** The open session screen's log, if any: connection and DSP events are copied into it while it is open. */
     @Volatile var sessionLog: EventLog? = null
 

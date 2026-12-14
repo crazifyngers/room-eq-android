@@ -881,7 +881,7 @@ class SessionActivity : Activity() {
     internal fun dismissStopAsk() { stopDialog?.dismiss(); stopDialog = null }
 
     override fun onDestroy() {
-        if (isFinishing) Thread { AppState.stimulusHost.stop("the session screen was closed") }.start()
+        if (isFinishing) AppState.background.execute { AppState.stimulusHost.stop("the session screen was closed") }
         dismissStopAsk()
         tick.removeCallbacksAndMessages(null)
         app.roomeq.android.engine.HeapReport.unregister("This session")
@@ -1579,7 +1579,7 @@ class SessionActivity : Activity() {
         if (!intent.getBooleanExtra(HomeActivity.EXTRA_PREVIEW, false)) {
             reloadDevices()
             // what the speaker has now (silently; the re-enable offer needs it)
-            Thread { val r = runCatching { readOtherEq() }.getOrNull(); ui.main.post { if (r != null) { liveOtherEq = r.filters; render() } } }.start()
+            AppState.background.execute { val r = runCatching { readOtherEq() }.getOrNull(); ui.main.post { if (r != null) { liveOtherEq = r.filters; render() } } }
         }
     }
 
@@ -1843,11 +1843,11 @@ class SessionActivity : Activity() {
     /** An apply ended in an error: read the speaker again and say plainly whether the filter landed (reads only). */
     private fun settleAfterFailedApply(eq: AppEq) {
         val pid = playerId; val name = speaker
-        Thread {
+        AppState.background.execute {
             val r = runCatching { ApplyFlow.settle(AppState.connection, AppState.editor, pid, name, eq) }.getOrElse { log.error("Reading the speaker again after the failed apply", it); ApplyFlow.SettleResult(ApplyFlow.Settled.UNREADABLE, "The speaker could not be read again.") }
             log.add("apply interrupted: ${r.text}")
             ui.main.post { ui.status(r.text, if (r.state == ApplyFlow.Settled.LANDED) Tone.OK else Tone.WARN); render() }
-        }.start()
+        }
     }
 
     private fun savePreset(nodeId: String) {
@@ -1920,7 +1920,7 @@ class SessionActivity : Activity() {
                 log.add(t.reenableEventDetail(r))
                 recorder?.event(SavedSession.EVENT_OTHER_EQ_ON, null, t.reenableEventDetail(r))
                 // what the speaker has now decides whether the offer stays
-                Thread { val o = runCatching { readOtherEq() }.getOrNull(); ui.main.post { if (o != null) liveOtherEq = o.filters; render() } }.start()
+                AppState.background.execute { val o = runCatching { readOtherEq() }.getOrNull(); ui.main.post { if (o != null) liveOtherEq = o.filters; render() } }
                 render()
             }
         }
@@ -2098,7 +2098,7 @@ class SessionActivity : Activity() {
         if (intent.getBooleanExtra(HomeActivity.EXTRA_PREVIEW, false) || playerId.isEmpty() || readingDsp) return
         if (!force && liveDspTried != null && System.currentTimeMillis() - liveDspTried!! < 5_000) return
         readingDsp = true; liveDspTried = System.currentTimeMillis()
-        Thread {
+        AppState.background.execute {
             val r = runCatching { AppState.connection.getDsp(playerId) }
             ui.main.post {
                 readingDsp = false
@@ -2106,7 +2106,7 @@ class SessionActivity : Activity() {
                     .onFailure { liveDspError = PlainError.say(it).plain; log.error("Applied state: the speaker could not be read", it) }
                 if (!isDestroyed && screen == "curves") bindCurves()
             }
-        }.start()
+        }
     }
 
     /** The Applied state of [nodeId] with the choice [key]: compares what the speaker has with what that choice writes. */

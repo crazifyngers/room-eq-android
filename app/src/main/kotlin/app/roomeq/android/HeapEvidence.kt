@@ -51,7 +51,7 @@ object HeapEvidence {
     fun recordHigh(ctx: Context, fraction: Double, log: EventLog?) {
         val summary = HeapReport.summary()
         log?.add("Java heap above 80\u00A0% (${(fraction * 100).toInt()}\u00A0%): " + summary.trim().replace("\n", "; "))
-        Thread {
+        AppState.background.execute {
             runCatching {
                 val ts = SimpleDateFormat("yyyy-MM-dd HH:mm:ss 'UTC'", Locale.US).apply { timeZone = java.util.TimeZone.getTimeZone("UTC") }.format(Date())
                 val text = buildString {
@@ -61,7 +61,7 @@ object HeapEvidence {
                 }
                 highFile(ctx).writeText(CrashStore.redact(text).take(CrashStore.MAX_CHARS_OOM))
             }
-        }.start()
+        }
     }
 
     /** The saved high-heap report, or null. */

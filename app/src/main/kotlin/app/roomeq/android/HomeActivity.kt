@@ -171,7 +171,7 @@ class HomeActivity : Activity() {
 
     private fun saveDump(includeSensitive: Boolean) {
         Toast.makeText(this, "Saving the heap dump…", Toast.LENGTH_SHORT).show()
-        Thread {
+        AppState.background.execute {
             val r = runCatching { HeapEvidence.saveDump(this, includeSensitive) }
             runOnUiThread {
                 r.fold({ Toast.makeText(this, "Saved to $it", Toast.LENGTH_LONG).show() }, { e ->
@@ -181,7 +181,7 @@ class HomeActivity : Activity() {
                 })
                 render()
             }
-        }.start()
+        }
     }
 
     // ------------------------------------------------------------------------------------------------ sheets
@@ -351,10 +351,10 @@ class HomeActivity : Activity() {
     // ------------------------------------------------------------------------------------------------ data
 
     private fun loadSessions() {
-        Thread {
+        AppState.background.execute {
             val l = runCatching { AppState.sessionStore.list() }.getOrDefault(emptyList())
             ui.main.post { if (!isDestroyed) { sessions = l; render() } }
-        }.start()
+        }
     }
 
     /** Screenshot and UI tests: the sessions list as given. */
