@@ -1028,7 +1028,8 @@ class SessionActivity : Activity() {
         val next = instr.from(plain)
         if (next != null) instruction = next
         steps?.let { m -> m.onProgress(msg, System.currentTimeMillis()); spotCard?.update(m, instruction) }
-        if (next == null) ui.status(EventLog.plain(msg))
+        // the capture check's own sentence (sample counts) is engine detail: it stays in the event log, and a real capture gap reaches the user through PlainError
+        if (next == null && !msg.startsWith(ENGINE_DETAIL_PREFIX)) ui.status(EventLog.plain(msg))
     }
 
     /**
@@ -2333,6 +2334,8 @@ class SessionActivity : Activity() {
     }
 
     companion object {
+        /** A progress line that starts like this is engine detail (sample counts): the event log keeps it, the status banner does not show it. */
+        internal const val ENGINE_DETAIL_PREFIX = "Capture check:"
         /** Advice, not a rule: Audyssey puts later positions within about 2 ft (60 cm) of the first at ear height; Dirac asks for at least 30 cm (12 in) between positions, spread in all three directions, away from walls. */
         internal val NEXT_SPOT_ADVICE = "Next spot: put the mic at ear height, within about ${Fmt.withUnit("2", "ft")} (${Fmt.withUnit("60", "cm")}) of the main spot, and away from the back wall."
         internal const val HEAP_LOG_MS = 10_000L; internal const val RIGHT = ":R"; const val REQ_EXPORT = 13; const val REQ_CAL = 12; const val REQ_CURVE = 11; const val NOT_PLAYED = "(no test sound played yet in this session)" }

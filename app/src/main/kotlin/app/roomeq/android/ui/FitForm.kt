@@ -141,6 +141,9 @@ class FitForm(private val ui: Ui, private val kind: MeasureKind, card: Section, 
         with(ui) { combine.setItems(FitText.weightingOptions(w), sel) }
     }
 
+    /** Every text field of the form but the time limit (which follows its own checkbox): one list for the change watcher and for enabling, so a field cannot be left out of one. */
+    private val edits get() = listOfNotNull(mlp, maxFilters, maxBoost, newFilters, flatness, alignLow, alignHigh, offset, shelfCut, shelfBoost, tolerance, peakAllow, peakAllowGoal, distH2, distH3, distH45)
+
     /** Runs [cb] whenever a field changes (typing, ticking, picking). A spinner also reports its first pick, so compare values, not events. */
     fun onChange(cb: () -> Unit) {
         changed = cb
@@ -149,7 +152,7 @@ class FitForm(private val ui: Ui, private val kind: MeasureKind, card: Section, 
             override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
             override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
         }
-        listOfNotNull(mlp, maxFilters, newFilters, flatness, alignLow, alignHigh, offset, shelfCut, shelfBoost, tolerance, peakAllow, peakAllowGoal, timeLimit, distH2, distH3, distH45).forEach { it.addTextChangedListener(watcher) }
+        (edits + listOfNotNull(timeLimit)).forEach { it.addTextChangedListener(watcher) }
         listOfNotNull(lowShelf, highShelf, narrowBass).forEach { it.setOnCheckedChangeListener { _, _ -> cb() } }
         val pick = object : android.widget.AdapterView.OnItemSelectedListener {
             override fun onItemSelected(p: android.widget.AdapterView<*>?, v: View?, pos: Int, id: Long) = cb()
@@ -159,7 +162,7 @@ class FitForm(private val ui: Ui, private val kind: MeasureKind, card: Section, 
     }
 
     fun setEnabled(on: Boolean) {
-        listOfNotNull(mlp, maxFilters, newFilters, flatness, alignLow, alignHigh, offset, shelfCut, shelfBoost, tolerance, peakAllow, peakAllowGoal, distH2, distH3, distH45).forEach { it.isEnabled = on }
+        edits.forEach { it.isEnabled = on }
         listOfNotNull(lowShelf, highShelf, narrowBass, timeLimitOn).forEach { it.isEnabled = on }
         timeLimit?.isEnabled = on && timeLimitOn?.isChecked == true; timeLimit?.alpha = if (timeLimit?.isEnabled == true) 1f else 0.4f
         combine.isEnabled = on; smooth.isEnabled = on

@@ -112,7 +112,7 @@ class CurvesActions(
     val addCurve: (targetName: String, importText: String?) -> Unit = { _, _ -> },
     /** "Import a curve file…": the activity opens its file picker, then calls [CurvesScreen.curveImported]. */
     val pickCurveFile: () -> Unit = {},
-    /** "Fit this curve" / "Fit again": fit [nodeId] with these settings (the only way a fit starts). */
+    /** "Fit this curve" / "Fit with these settings": fit [nodeId] with these settings (the only way a fit starts). */
     val fitAgain: (nodeId: String, settings: SessionSettings) -> Unit = { _, _ -> },
     /** v0.3.1: a fit setting of an unfitted node changed (the activity keeps it with the curve). */
     val settingsChanged: (nodeId: String, settings: SessionSettings) -> Unit = { _, _ -> },

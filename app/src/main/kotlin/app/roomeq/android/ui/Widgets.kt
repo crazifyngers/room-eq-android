@@ -400,7 +400,7 @@ object Buttons {
         val content = if (primary) rounded(pal.accent, ctx.dpF(10)) else rounded(pal.card, ctx.dpF(10), pal.accent, ctx.dp(1))
         b.background = RippleDrawable(ColorStateList.valueOf(Color.argb(60, 128, 128, 128)), content, null)
         b.setTextColor(if (primary) pal.onAccent else pal.accent)
-        if (primary) b.setTypeface(b.typeface, Typeface.BOLD)
+        b.setTypeface(Typeface.DEFAULT, if (primary) Typeface.BOLD else Typeface.NORMAL)   // a quiet button reused from a filled one drops the bold too
         stateful(b, pal, content, if (primary) pal.onAccent else pal.accent)
     }
 

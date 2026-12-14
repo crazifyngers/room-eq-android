@@ -399,10 +399,34 @@ class CurvesScreenTest {
         val fs2 = r.screen.fitSettingsSheet("curve-2")
         (ShotKit.find(fs2.root) { it is android.widget.EditText && it.text.toString() == "10" } as android.widget.EditText).setText("")
         assertTrue(isFilled(ShotKit.tagged(fs2.root, "fit-again") as android.widget.Button, r.screen.pal.accent))
+        // a change to the boost limit alone counts too (it was once missing from the watched fields), and putting it back quiets the button
+        val fs3 = r.screen.fitSettingsSheet("curve-2")
+        val fit3 = ShotKit.tagged(fs3.root, "fit-again") as android.widget.Button
+        val boost = fieldAfter(fs3.root, "Largest boost of one filter (dB, above 0)")
+        assertFalse(isFilled(fit3, r.screen.pal.accent))
+        val boostWas = boost.text.toString()
+        boost.setText("4.5")
+        assertTrue("only the boost limit changed: Fit with these settings is filled", isFilled(fit3, r.screen.pal.accent))
+        boost.setText(boostWas)
+        assertFalse("boost limit put back: quiet again", isFilled(fit3, r.screen.pal.accent))
+        // a main-spot weight outside 1 to 3 says so in words, not Kotlin's "Failed requirement."
+        val fs4 = r.screen.fitSettingsSheet("curve-2")
+        fieldAfter(fs4.root, "Main spot weight (1 to 3)").setText("5")
+        clickIn(fs4, "fit-again")
+        val msg = (ShotKit.tagged(fs4.root, "fit-error") as android.widget.TextView).text.toString()
+        assertFalse(msg, "Failed requirement" in msg)
+        assertTrue(msg, "Main spot weight" in msg && "1 to 3" in msg)
         // an unfitted curve's sheet: "Save settings" is the expected step, filled
         val unfitted = r.screen.fitSettingsSheet("curve-2", fitNow = false)
         assertEquals("Save settings", (ShotKit.tagged(unfitted.root, "fit-again") as android.widget.Button).text.toString())
         assertTrue(isFilled(ShotKit.tagged(unfitted.root, "fit-again") as android.widget.Button, r.screen.pal.accent))
+    }
+
+    /** The EditText that follows the label [text] in its parent (the form's fields are a label, then the field). */
+    private fun fieldAfter(root: android.view.View, text: String): android.widget.EditText {
+        val label = ShotKit.find(root) { it is android.widget.TextView && it !is android.widget.EditText && it.text.toString() == text }!!
+        val parent = label.parent as android.view.ViewGroup
+        return parent.getChildAt(parent.indexOfChild(label) + 1) as android.widget.EditText
     }
 
     /** The rounded rectangle a sheet button is drawn with (Buttons.style / Buttons.danger: a ripple over a state list, the enabled look is state 1). */

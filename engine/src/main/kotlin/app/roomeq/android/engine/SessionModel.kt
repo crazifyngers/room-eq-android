@@ -92,10 +92,10 @@ data class SessionSettings(
         require(fitTimeLimitSec == null || fitTimeLimitSec in 5..3600) { "Time limit for fitting must be 5 to 3600 seconds" }
         require(sweepsPerSpot in 1..10) { "Sweeps per spot must be 1 to 10." }
         require(movingMicSeconds in 10.0..60.0) { "Moving-mic time must be ${DisplayFmt.sec(10.0)} to ${DisplayFmt.sec(60.0)} (the hosted pink-noise file is ${DisplayFmt.sec(70.0)} long)." }
-        require(mlpWeight in 1.0..3.0)
-        require(maxFilters in 1..20)
+        require(mlpWeight in 1.0..3.0) { "Main spot weight must be 1 to 3." }
+        require(maxFilters in 1..20) { "Maximum filters must be 1 to 20." }
         require(maxBoostDb.isFinite() && maxBoostDb > 0.0) { "Largest boost per filter must be above ${DisplayFmt.dbWhole(0.0)}." }
-        require(refineMaxNewFilters in 0..5)
+        require(refineMaxNewFilters in 0..5) { "New filters per refine must be 0 to 5." }
         require(flatnessDb in MIN_FLATNESS_DB..MAX_FLATNESS_DB) { "Flatness goal must be ${DisplayFmt.db(MIN_FLATNESS_DB)} to ${DisplayFmt.db(MAX_FLATNESS_DB)}." }
         require(alignLowHz >= 20.0 && alignHighHz <= 20_000.0 && alignHighHz >= alignLowHz * 1.5) { "The level-alignment range must lie inside ${DisplayFmt.hzRange(20.0, 20_000.0)} and be at least half an octave wide." }
         require(levelOffsetDb in -12.0..12.0) { "Level offset must be -12 to +12${DisplayFmt.NB}dB." }
