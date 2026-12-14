@@ -253,7 +253,7 @@ class DspService(
         if (!force && snap.written == null && !same(snap.config, before)) {
             val d = "this app has no record of what it wrote for this entry"
             onEvent("DSP: undo of \"${snap.label}\" not done: $d")
-            return UndoResult.LiveChanged(d, snap.label)
+            return UndoResult.LiveChanged(d)
         }
         if (!force && snap.written != null && !same(snap.config, before) && !same(snap.written, before)) {
             val d = describeChange(snap.written, before)
