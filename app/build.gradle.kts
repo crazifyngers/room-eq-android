@@ -52,7 +52,10 @@ android {
 
     testOptions {
         // the screenshot test (Robolectric) needs the app's resources (themes, values-night)
-        unitTests.isIncludeAndroidResources = true
+        unitTests {
+            isIncludeAndroidResources = true
+            all { it.maxHeapSize = "2g" }
+        }
     }
 
     compileOptions {
