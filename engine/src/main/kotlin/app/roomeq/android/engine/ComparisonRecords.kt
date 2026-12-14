@@ -132,7 +132,10 @@ data class LevelMatchRecord(
     val trustReference: String = "",
     /** How the attempt ended ([LevelMatchOutcome]); empty in a record made before 0.3.7rc4 (read it with [outcomeText]). */
     val outcome: String = "",
-    /** Why it was refused or failed, in the words the user saw; empty for a finished attempt. */
+    /**
+     * Why it was refused or failed: the exception's message, for the session log and the export; empty for a finished attempt. Mostly
+     * the words the user saw, but not always: a capture gap keeps its sample counts here, while the screen says it in plain words (PlainError).
+     */
     val reason: String = "",
     /** The microphone the attempt asked for (the one picked on the mic step) and, when it differs, the session's. */
     val requestedMic: String = "",

@@ -73,6 +73,17 @@ class CaptureGapException(message: String, /** The numbers behind [message] (nul
      * and stays in the event log (the "Capture check:" line) and in the exported redo reason, never on the screen.
      */
     val plainReason: String get() = if (facts?.clockOffsetOnly == true) "the recording's timing did not match the test sound's" else "the microphone lost some samples"
+
+    companion object {
+        /**
+         * The error that ends a measurement after the redo of a capture lost samples too: [again]'s message with the advice, and
+         * [again]'s numbers, so PlainError can still say how much was lost (without them it falls back to the generic sentence).
+         */
+        fun twiceInARow(again: CaptureGapException) = CaptureGapException(
+            "${again.message}. The microphone lost samples on two tries in a row: keep the app on screen while it measures, close other apps, and try again.",
+            again.facts,
+        )
+    }
 }
 
 /**
@@ -921,8 +932,10 @@ class MeasurementEngine(
         @Suppress("UNUSED_VALUE")
         whole = null   // with a timing reference only the aligned segment is analyzed: the whole recording can go now
         progress(if (label.isEmpty()) "Timing reference: ${timing.text()}" else "${prefix}timing of sweep $label: ${timing.text()}")
-        // v0.3.1: a clock offset far from the rest of the session means samples were lost or added between the references: redo the sweep
-        timing.ppm?.let { ppm -> ppmOutlier(ppm, complete)?.let { why -> progress("${prefix}sweep $label: $why"); throw CaptureGapException(why, CaptureGapFacts.CLOCK_OFFSET) } }
+        // v0.3.1: a clock offset far from the rest of the session means samples were lost or added between the references: redo the sweep.
+        // The numbers go to the event log as a capture-check line (the banner does not show it) and with the exception (the exported redo
+        // reason); the lines the screen shows use the exception's plain reason.
+        timing.ppm?.let { ppm -> ppmOutlier(ppm, complete)?.let { why -> progress("Capture check: ${prefix}sweep $label: $why"); throw CaptureGapException(why, CaptureGapFacts.CLOCK_OFFSET) } }
         val a = Deconvolve.analyse(rec, raw.analysis.sweep, pre, cal)
         val grid = a.result.response.freqHz
         val floor = if (raw.hasSilentFloor) a.noiseSmoothedDb?.let { n -> DoubleArray(grid.size) { n[it] - (cal?.dbAt(grid[it]) ?: 0.0) } } else null
@@ -1080,14 +1093,18 @@ class MeasurementEngine(
             }
             if (worker != null && !worker.idle()) progress("$name: analyzing spot\u2026")
             val results = arrayOfNulls<SweepCapture>(jobs.size)
-            val why = arrayOfNulls<String>(jobs.size)
-            for ((j, job) in jobs.withIndex()) await(job.future).fold({ results[j] = it }, { why[j] = "${it.javaClass.simpleName}: ${it.message}" })
+            val why = arrayOfNulls<String>(jobs.size)       // the failure as the log and the exported redo reason keep it
+            val whyShown = arrayOfNulls<String>(jobs.size)  // the same as the screen shows it: a capture gap in plain words, no counts
+            for ((j, job) in jobs.withIndex()) await(job.future).fold({ results[j] = it }, {
+                why[j] = "${it.javaClass.simpleName}: ${it.message}"
+                whyShown[j] = if (it is CaptureGapException) it.plainReason else why[j]
+            })
             val extra = LinkedHashMap<String, Long>()
             val redone = HashSet<String>()
             for ((j, job) in jobs.withIndex()) {
                 if (results[j] != null) continue
                 val s = job.step
-                progress("$name: analyzing sweep ${s.label} failed (${why[j]})")
+                progress("$name: analyzing sweep ${s.label} failed (${whyShown[j]})")
                 if (s.role != Role.NORMAL) continue   // 1b / 1c: the compression check is not judged; the spot does not need them
                 nudgePause(name, nudgePauseMs)
                 progress("$name: redo sweep ${s.label} of $n")
@@ -1308,11 +1325,11 @@ class MeasurementEngine(
             try {
                 return withConnectionRetry(playerId, what, capture)
             } catch (again: CaptureDisturbedException) {
-                progress("Discarding this capture again: ${reasonForScreen(again)}")
+                progress("Discarding this capture again: ${again.message}")
                 throw CaptureDisturbedException("${again.message}. This happened on two tries in a row: leave the speaker's volume and mute alone while it measures.")
             } catch (again: CaptureGapException) {
-                progress("Discarding this capture again: ${reasonForScreen(again)}")
-                throw CaptureGapException("${again.message}. The microphone lost samples on two tries in a row: keep the app on screen while it measures, close other apps, and try again.", again.facts)
+                progress("Discarding this capture again: ${again.plainReason}")
+                throw CaptureGapException.twiceInARow(again)
             } finally { redoReason = null }
         }
     }

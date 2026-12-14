@@ -123,6 +123,10 @@ class LevelRoom(
     val shifts = ArrayList<Double>()
     /** Called at every play (number from 1), after the level was fixed: a test changes the volume or throws here. */
     var onPlay: (Int) -> Unit = {}
+    /** Read errors the microphone reports during each play (by play number from 1): a capture gap the level match measures again. */
+    var readErrorsAt: (Int) -> Int = { 0 }
+    private var errors = 0
+    override val readErrors: Int get() = errors
 
     override fun start(sink: (FloatArray, Int) -> Unit) { this.sink = sink }
     override fun stop() { sink = null }
@@ -150,6 +154,7 @@ class LevelRoom(
         shifts += shift
         amp = 10.0.pow((baseDbfs + shift) / 20)
         playing = true; sincePlay = 0
+        errors += readErrorsAt(plays)
         onPlay(plays)
     }
 

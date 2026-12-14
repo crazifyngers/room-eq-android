@@ -184,4 +184,24 @@ class LevelMatchEngineTest {
         assertThrows(IllegalArgumentException::class.java) { flow().run(req()) }
         assertEquals(0, room.plays)
     }
+
+    @Test fun `a measurement that lost samples is measured once more, the line says it in plain words`() {
+        room.readErrorsAt = { n -> if (n == 1) 1 else 0 }
+        val r = flow().run(req())
+        assertTrue(r.matched)
+        assertEquals(10, room.plays, "the first measurement was played twice")
+        assertTrue(log.any { it.startsWith("Level match: ") && it.endsWith(": the microphone lost some samples; measuring it once more") }, log.toString())
+        // the sample counts are not on that line (they are in the error, for the log and the export, when it fails)
+        assertTrue(log.none { "read error" in it || "samples got" in it || "capture gap" in it }, log.filter { "read error" in it || "capture gap" in it }.toString())
+    }
+
+    @Test fun `a measurement that lost samples twice in a row ends the level match with the numbers of the second try`() {
+        room.readErrorsAt = { n -> if (n <= 2) 1 else 0 }
+        val e = assertThrows(CaptureGapException::class.java) { flow().run(req()) }
+        assertEquals(2, room.plays)
+        assertTrue(e.message!!.contains("two tries in a row"), e.message)
+        val f = e.facts
+        assertNotNull(f, "the facts of the second try were dropped")
+        assertEquals(1, f!!.readErrors); assertEquals(0L, f.lostSamples)
+    }
 }

@@ -12,6 +12,11 @@ import app.roomeq.android.engine.ConditionCheck
 import app.roomeq.android.engine.EventLog
 import app.roomeq.android.engine.HighPassChainNeedsConfirmException
 import app.roomeq.android.engine.LevelMatchCancelled
+import app.roomeq.android.engine.LevelMatchFixture
+import app.roomeq.android.engine.LevelMatchFlow
+import app.roomeq.android.engine.LevelMatchRequest
+import app.roomeq.android.engine.LevelRoom
+import app.roomeq.android.engine.VolumeReading
 import app.roomeq.android.engine.LevelMatchMicException
 import app.roomeq.android.engine.LevelMatchMicLostException
 import app.roomeq.android.engine.LevelMatchSetException
@@ -293,6 +298,21 @@ class PlainErrorTest {
         // a message that carries raw text is replaced by the fixed sentence
         val bad = PlainError.say(SessionFileException("The session file is damaged or incomplete: IllegalStateException: boom"))
         assertEquals("This file could not be read as a session. It may be damaged or from another app.", bad.plain)
+    }
+
+    @Test fun `a level match that lost samples on two tries in a row says what was lost, from the engine's own error`() {
+        // a real LevelMatchFlow against the fake speaker and room: the microphone reports a read error on the first two plays
+        val fix = LevelMatchFixture().also { it.up() }
+        try {
+            val room = LevelRoom(fix).apply { readErrorsAt = { n -> if (n <= 2) 1 else 0 } }
+            val flow = LevelMatchFlow(fix.dsp, room, room, { "https://192.0.2.7:1/s/t/${it.fileName()}" }, room, { VolumeReading(50.0, false) })
+            val e = runCatching { flow.run(LevelMatchRequest(fix.pid, fix.speaker, 50.0, rate = 48_000, loHz = 40.0, hiHz = 16_000.0, mic = LevelRoom.USB_MIC)) }.exceptionOrNull()
+            assertTrue(e is CaptureGapException, "$e")
+            assertEquals(
+                "The microphone failed to hand over data once while recording, so part of the sound may be missing. Keep this app on screen while it measures and close other apps, then try again.",
+                PlainError.say(e!!).plain,
+            )
+        } finally { fix.down() }
     }
 
     @Test fun `stops by the user read as a stop, not as a failure`() {

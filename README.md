@@ -115,7 +115,7 @@ Some serving tests use ffmpeg/ffprobe 7.x from `$ROOMEQ_FF_DIR` and need a priva
 
 ## Dialog button roles
 
-Every dialog in the app is built from one function, `Ui.roleDialog`, and every button in it has a role. The roles decide the look and the position of the button, so the dialogs behave the same everywhere.
+Every platform dialog (`AlertDialog`) in the app is built from one function, `Ui.roleDialog`, and every button in it has a role. Bottom sheets are the exception: `Sheet` (in `ui/Shell.kt`) builds its own `Dialog` and follows the same rule with its own buttons (see below). The roles decide the look and the position of the button, so the dialogs behave the same everywhere.
 
 ### The one rule
 
@@ -150,7 +150,7 @@ Bottom sheets (`Sheet`) follow the same rule with stacked buttons: `sheet.danger
 | Overwrite | Cancel `EXPECTED`, Overwrite `ALTERNATIVE` (`ui.confirmOverwrite`) |
 | Error | Close `EXPECTED`, Retry `ALTERNATIVE` (`ui.showError`) |
 
-The wrappers `confirm`, `confirmFacts`, `pickMany`, `confirmOverwrite`, `confirmDestructive`, `showError`, `resultDialog` and `runningDialog` in `ui/Ui.kt` already pick these roles. Use them when one fits.
+The wrappers `confirm`, `confirmFacts`, `confirmChain`, `pickMany`, `confirmOverwrite`, `confirmDestructive`, `showError`, `resultDialog` and `runningDialog` in `ui/Ui.kt`, and the level-match and blind-test dialogs in `CompareDialogs` (`ui/CompareScreens.kt`: `matchStart`, `matchResult`, `matchRefused`, `matchEnded`, `matchStop`, `blindStop`, `safety`, `problem`, `matchFirst`), already pick these roles. Use them when one fits.
 
 ### Adding a dialog
 

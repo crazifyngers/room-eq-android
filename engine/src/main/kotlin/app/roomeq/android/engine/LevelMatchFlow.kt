@@ -452,7 +452,7 @@ class LevelMatchFlow(
             progress("Level match: $label: ${e.plainReason}; measuring it once more")
             clock.sleep(2_000)
             try { capture(req, url, label) } catch (again: CaptureGapException) {
-                throw CaptureGapException("${again.message}. The microphone lost samples on two tries in a row: keep the app on screen while it measures, close other apps, and try again.", again.facts)
+                throw CaptureGapException.twiceInARow(again)
             }
         }
 

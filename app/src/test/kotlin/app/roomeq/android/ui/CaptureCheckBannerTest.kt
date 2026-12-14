@@ -4,7 +4,6 @@ import android.content.Intent
 import android.os.Looper
 import app.roomeq.android.HomeActivity
 import app.roomeq.android.SessionActivity
-import app.roomeq.android.engine.CaptureGapException
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -15,7 +14,11 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 
-/** The engine's "Capture check: ... (N samples got, M expected)" progress line stays in the event log; the status banner never shows it. */
+/**
+ * The engine's "Capture check: ..." progress lines (sample counts, a sweep's clock offset) stay in the event log; the status banner never
+ * shows them. That the engine's screen lines (Discarding this capture, Redo sweep, analyzing sweep N failed) carry no counts is tested
+ * on the engine's own output in CaptureGapTest.
+ */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
 class CaptureCheckBannerTest {
@@ -34,26 +37,14 @@ class CaptureCheckBannerTest {
         for (line in listOf(
             "Capture check: about 1824 samples lost at 2.1 s (402176 samples got, 404000 expected)",
             "Capture check: no samples lost (480000 got, 480000 expected); longest wait for the mic 310 ms",
+            // the clock-offset check of a sweep's timing references (MeasurementEngine.analyse): its numbers stay in the log too
+            "Capture check: Spot 1: sweep 3: the timing references measured a clock offset of +900\u00A0ppm, more than 250\u00A0ppm: samples were probably lost during the sweep",
         )) {
             a.uiView.status("")
             a.progress(line)
             shadowOf(Looper.getMainLooper()).idle()
             val shown = banner.text.toString()
-            assertFalse(shown, "samples got" in shown || "got," in shown || "expected" in shown || "Capture check" in shown)
-        }
-    }
-
-    @Test fun `the redo lines for a capture gap, built from the exception the engine throws, show no sample counts on the banner`() {
-        val a = session()
-        val banner = a.uiView.banner
-        val gap = CaptureGapException("1 capture gap: about 1824 samples lost at 3.2 s (402176 samples got, 404000 expected)", null)
-        for (line in listOf("Discarding this capture: ${gap.plainReason}", "Discarding this capture again: ${gap.plainReason}", "Redo sweep: ${gap.plainReason}")) {
-            a.uiView.status("")
-            a.progress(line)
-            shadowOf(Looper.getMainLooper()).idle()
-            val shown = banner.text.toString()
-            assertTrue(shown, "microphone lost some samples" in shown)
-            assertFalse(shown, "samples got" in shown || "expected" in shown || "1824" in shown)
+            assertFalse(shown, "samples got" in shown || "got," in shown || "expected" in shown || "Capture check" in shown || "ppm" in shown)
         }
     }
 }

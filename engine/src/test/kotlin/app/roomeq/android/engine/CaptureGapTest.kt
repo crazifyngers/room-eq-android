@@ -182,6 +182,39 @@ class CaptureGapTest {
         val e = runCatching { r.engine.measureSpot(pid, "Spot 1", true, 2, null, 500, pipeline = false) }.exceptionOrNull()
         assertTrue(e is CaptureGapException, "$e")
         assertTrue(e!!.message!!.contains("two tries in a row"), e.message)
+        // the second try's numbers travel with the error: PlainError builds its sentence from them (without them it says only the generic one)
+        val f = (e as CaptureGapException).facts
+        assertNotNull(f, "the facts of the second try were dropped")
+        assertEquals(1, f!!.gapCount); assertTrue(abs(f.lostSamples - 8192) <= 2, "${f.lostSamples}")
+        assertTrue(f.samplesGot!! < f.samplesExpected!!, "${f.samplesGot} of ${f.samplesExpected}")
+        assertTrue(r.events.contains("Discarding this capture again: the microphone lost some samples"), r.events.toString())
+    }
+
+    @Test fun `measureSweep - a sweep whose timing references say samples were lost is measured again, the redo line in plain words`() {
+        // 40 samples lost in the third sweep: too few for the arrival times, the clock offset (about 120 ppm off the first two) catches it
+        val r = rig(FakeRoom.Fault(onPlay = 3, atSec = 4.0, dropSamples = 40))
+        repeat(3) { r.engine.measureSweep(pid, null) }
+        assertEquals(4, r.room.plays, "the third sweep was played twice")
+        assertTrue(r.events.contains("Redo sweep: the recording's timing did not match the test sound's"), r.events.toString())
+        val shown = r.events.filter { !it.startsWith("Capture check:") }
+        assertTrue(shown.none { "measured a clock offset" in it || "probably lost" in it }, shown.filter { "clock offset" in it }.toString())
+        // the numbers stay in the log
+        assertTrue(r.events.any { it.startsWith("Capture check:") && "away from this session's other sweeps" in it }, r.events.toString())
+    }
+
+    @Test fun `a sweep redone for its clock offset in a spot - the failed analysis says it in plain words, the numbers stay in the log and the export`() {
+        for (pipeline in listOf(true, false)) {
+            val r = rig(FakeRoom.Fault(onPlay = 3, atSec = 4.0, dropSamples = 40))
+            val p = r.engine.measureSpot(pid, "Spot 1", true, 3, null, 500, pipeline = pipeline)
+            assertEquals(4, r.room.plays, "pipeline $pipeline")
+            assertTrue(r.events.contains("Spot 1: analyzing sweep 3 failed (the recording's timing did not match the test sound's)"), "pipeline $pipeline: ${r.events}")
+            val shown = r.events.filter { !it.startsWith("Capture check:") }
+            assertTrue(shown.none { "measured a clock offset" in it || "probably lost" in it || "CaptureGapException" in it },
+                "pipeline $pipeline: " + shown.filter { "clock offset" in it || "CaptureGap" in it })
+            assertTrue(r.events.any { it.startsWith("Capture check: Spot 1: sweep 3: the timing references measured a clock offset") }, r.events.toString())
+            val t3 = p.timing.first { it.redoReason != null }
+            assertTrue(t3.redoReason!!.contains("clock offset"), t3.redoReason)
+        }
     }
 
     @Test fun `a few samples lost between the timing references (too few for the arrival times) are caught by the clock offset`() {
