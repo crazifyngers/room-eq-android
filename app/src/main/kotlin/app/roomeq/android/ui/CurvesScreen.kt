@@ -527,18 +527,18 @@ class CurvesScreen(internal val a: Activity, internal val ui: Ui, internal val s
         return ChartRange.shared(rangeOf(l), rangeOf(r))
     }
 
-    private fun chart(o: FitOutcome, side: Side?, curveId: String, range: ChartRange.Range? = null) {
+    private fun chart(o: FitOutcome, side: Side?, curveId: String, yRange: ChartRange.Range? = null) {
         val g = ui.graph()
         g.tag = "chart"
-        g.yRange = range
-        val range = if (o.fitLowHz.isFinite() && o.fitHighHz.isFinite()) o.fitLowHz to o.fitHighHz else null
+        g.yRange = yRange
+        val fitSpan = if (o.fitLowHz.isFinite() && o.fitHighHz.isFinite()) o.fitLowHz to o.fitHighHz else null
         val who = side?.let { "${it.word}: " } ?: ""
         g.series = listOf(
             CurveView.Series("${who}measured", o.freqHz, o.smoothedDb, pal.measured, 2f, dashed = true),
             CurveView.Series("${who}predicted with this fit", o.freqHz, o.predictedDb, curveColor(curveId), 3f),
             CurveView.Series("${who}target", o.freqHz, o.targetDb, pal.target, 2f, dashed = true),
         )
-        g.fitRange = range
+        g.fitRange = fitSpan
         g.goal = CurveView.Goal(o.freqHz, o.targetDb, o.flatnessDb, "Goal band (± ${Fmt.dbU(o.flatnessDb)})")
         g.excluded = o.excludedSpans().filter { (x, y) -> y >= o.fitLowHz && x <= o.fitHighHz }
         val hp = state.highPassNote?.let { FitText.nbUnits(it).replace("/", "\u2060/\u2060") }

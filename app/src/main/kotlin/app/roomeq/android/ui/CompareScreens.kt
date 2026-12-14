@@ -138,7 +138,7 @@ object CompareScreens {
         }
         ui.add(LinearLayout(ctx).apply {
             orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
-            addView(TextView(ctx).apply { text = "Number of trials (${AbxPlan.MIN_TRIALS}\u00A0to\u00A0${AbxPlan.MAX_TRIALS})"; textSize = 14f; setTextColor(ui.pal.text) }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            addView(TextView(ctx).apply { text = "Number of trials (${AbxPlan.MIN_TRIALS}${NB}to${NB}${AbxPlan.MAX_TRIALS})"; textSize = 14f; setTextColor(ui.pal.text) }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
             addView(stepBtn("\u2212", "trials-minus", "Fewer trials", -1)); addView(value); addView(stepBtn("+", "trials-plus", "More trials", 1))
         }, top = 12)
         showN()
