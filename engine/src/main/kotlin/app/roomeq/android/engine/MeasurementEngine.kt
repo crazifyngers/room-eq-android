@@ -446,7 +446,7 @@ class MeasurementEngine(
             ?: throw VolumeNotLowerException("${before.name} is at ${DisplayFmt.volume(before.volumeText)} in Music Assistant: it cannot be turned down any further. Nothing was changed and nothing was played.")
         sessionVolume?.let {
             if (to >= it) throw VolumeNotLowerException(
-                "${before.name} is at ${DisplayFmt.volume(before.volumeText)} in Music Assistant, so 6 dB lower would still be above the ${DisplayFmt.volume(Math.round(it).toString())} you confirmed for this session. Nothing was changed and nothing was played. Set it back in Music Assistant, or start a new session.",
+                "${before.name} is at ${DisplayFmt.volume(before.volumeText)} in Music Assistant, so 6\u00A0dB lower would still be above the ${DisplayFmt.volume(Math.round(it).toString())} you confirmed for this session. Nothing was changed and nothing was played. Set it back in Music Assistant, or start a new session.",
             )
         }
         return writeVolume(before, to, waitMs, pollMs)
