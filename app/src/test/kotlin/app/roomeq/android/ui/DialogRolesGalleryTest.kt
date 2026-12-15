@@ -84,7 +84,7 @@ import java.util.concurrent.Executor
  *        - every visible button is at least 48 dp tall after layout;
  *  (4) checks how the button looks, read from the real view: EXPECTED = bold, `background` is a GradientDrawable whose `color` is pal.accent,
  *      text pal.onAccent; DESTRUCTIVE = bold, a GradientDrawable whose `color` is transparent (alpha 0, so neither pal.accent nor pal.danger
- *      as a fill), text pal.danger; CANCEL / ALTERNATIVE = no accent or danger fill, text pal.text2. (The red outline is not readable from a
+ *      as a fill), text pal.danger; CANCEL / ALTERNATIVE = no accent or danger fill, not bold, text pal.accent (a text button). (The red outline is not readable from a
  *      GradientDrawable: it is not checked here.)
  *  (5) saves the PNG (also when a rule is broken, so the picture can be looked at).
  * One failing dialog never stops the others: every problem is collected, written to _failures.txt, and the test FAILS at the end if there is any.
@@ -383,7 +383,8 @@ class DialogRolesGalleryTest {
                 }
                 CANCEL, ALTERNATIVE -> {
                     if (fill != null && Color.alpha(fill) != 0) bad("$role '${s.label}' has a fill (${"#%08X".format(fill)}); only EXPECTED is filled")
-                    if (b.currentTextColor != pal.text2) bad("$role '${s.label}' text is not pal.text2")
+                    if (b.currentTextColor != pal.accent) bad("$role '${s.label}' text is not pal.accent (a quiet text button)")
+                    if (b.typeface?.isBold == true) bad("$role '${s.label}' is bold; only EXPECTED and DESTRUCTIVE are")
                 }
             }
         }

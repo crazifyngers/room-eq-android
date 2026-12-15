@@ -5,11 +5,18 @@ import android.graphics.Canvas
 import android.graphics.DashPathEffect
 import android.graphics.Paint
 import android.graphics.Path
+import android.graphics.RectF
 import android.graphics.Typeface
+import android.view.MotionEvent
 import android.view.View
+import app.roomeq.android.ui.kit.ChartReadout
+import app.roomeq.android.ui.kit.Tokens
+import kotlin.math.abs
 import kotlin.math.ceil
+import kotlin.math.hypot
 import kotlin.math.ln
 import kotlin.math.max
+import kotlin.math.pow
 
 /**
  * Frequency-response graph: a title, a log frequency axis 20 Hz-20 kHz with gridlines at 20, 50, 100, 200, 500, 1k, 2k, 5k,
@@ -60,6 +67,21 @@ class CurveView(ctx: Context) : View(ctx) {
     /** Whose fit range / goal band these are (\"Fit 2\"); added to the legend text so a graph with several fits says which one it shows. */
     var rangeOwner: String? = null
         set(v) { field = v; requestLayout(); invalidate() }
+    /** The redesign's look (kit charts, see ui/kit/ChartKit): no frame or plot fill, faint labels, units at the top, the outside of the fit range hatched. */
+    var compact: Boolean = false
+        set(v) { field = v; requestLayout(); invalidate() }
+    /** A tap on the plot puts a crosshair there and reads out each named line at that frequency; a tap on it again, or outside the plot, clears it. */
+    var crosshairEnabled: Boolean = true
+    /** Where the crosshair is (Hz); null = none. Set by a tap, or in code. */
+    var crosshairHz: Double? = null
+        set(v) { field = v; contentDescription = v?.let { readoutText(it) }; invalidate() }
+    /** The level unit for the readout (\"dB\", \"%\"); null = the unit in brackets at the end of [yLabel]. */
+    var yUnit: String? = null
+
+    companion object {
+        /** A series is drawn [Series.width] * LINE_SCALE dp wide. */
+        const val LINE_SCALE = 0.75f
+    }
 
     private val d = ctx.resources.displayMetrics.density
     private fun px(dp: Float) = dp * d
@@ -89,7 +111,7 @@ class CurveView(ctx: Context) : View(ctx) {
         goal?.let { add(Item(it.label, pal.goalFill, false, 1, 0f)) }
         if (fitRange != null) {
             val who = rangeOwner?.let { " ($it)" } ?: ""
-            add(Item(rangeLabels?.first ?: "Inside the fit range$who", pal.rangeFill, false, 3, 0f))
+            if (!compact) add(Item(rangeLabels?.first ?: "Inside the fit range$who", pal.rangeFill, false, 3, 0f))   // the kit look does not tint the inside
             add(Item(rangeLabels?.second ?: "Outside the fit range$who", pal.outsideFill, false, 4, 0f))
         }
         if (excluded.isNotEmpty()) add(Item("Excluded: low SNR", pal.excludedFill, false, 2, 0f))
@@ -116,10 +138,12 @@ class CurveView(ctx: Context) : View(ctx) {
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         val w = MeasureSpec.getSize(widthMeasureSpec).takeIf { it > 0 } ?: px(360f).toInt()
         val legend = legendRows(w.toFloat()).size * legRowH + (if (items().isEmpty()) 0f else px(6f))
+        if (compact) { setMeasuredDimension(w, ceil(titleH + kitHeadH + kitPlotH + kitBelowH + legend).toInt()); return }
         setMeasuredDimension(w, ceil(titleH + px(4f) + plotH + belowH + legend).toInt())
     }
 
     override fun onDraw(c: Canvas) {
+        if (compact) { drawKit(c); return }
         val left = leftW; val top = titleH + px(4f); val w = width - left - rightW; val h = plotH
         if (w <= 0) return
         if (title.isNotEmpty()) c.drawText(title, 0f, px(18f), titleP)
@@ -189,7 +213,7 @@ class CurveView(ctx: Context) : View(ctx) {
         // traces
         c.save(); c.clipRect(left, top, left + w, top + h)
         for (s in series) {
-            line.color = s.color; line.strokeWidth = px(s.width * 0.75f)
+            line.color = s.color; line.strokeWidth = px(s.width * LINE_SCALE)
             line.pathEffect = if (s.dashed) DashPathEffect(floatArrayOf(px(6f), px(4f)), 0f) else null
             val p = Path(); var started = false
             for (i in s.f.indices) {
@@ -203,7 +227,14 @@ class CurveView(ctx: Context) : View(ctx) {
         if (empty) { val tw = legP.measureText(emptyText); legP.color = pal.text2; c.drawText(emptyText, left + (w - tw) / 2, top + h / 2, legP); legP.color = pal.text }
 
         // legend
-        var ly = top + h + belowH + px(6f)
+        drawLegend(c, top + h + belowH + px(6f), pal.text)
+        plotAt(left, top, w, h, lo, hi)
+        drawCrosshair(c)
+    }
+
+    /** The legend rows from [y] down, the labels in [textColor]. */
+    private fun drawLegend(c: Canvas, y: Float, textColor: Int) {
+        var ly = y
         for (row in legendRows(width.toFloat())) {
             var lx = 0f
             for (it in row) {
@@ -223,10 +254,10 @@ class CurveView(ctx: Context) : View(ctx) {
                     1 -> { fillP.color = it.color; c.drawRect(lx, cy - px(6f), lx + swatchW, cy + px(6f), fillP); c.drawRect(lx, cy - px(6f), lx + swatchW, cy + px(6f), frameP.apply { color = pal.grid }); frameP.color = pal.text2 }
                     // a tint is only visible over the plot background, so the swatch has one, and a frame that shows in both themes
                     3 -> swatch(c, lx, cy, it.color, hatched = false)
-                    4 -> swatch(c, lx, cy, it.color, hatched = false, light = true)
+                    4 -> if (compact) kitSwatch(c, lx, cy) else swatch(c, lx, cy, it.color, hatched = false, light = true)
                     2 -> swatch(c, lx, cy, it.color, hatched = true)
                 }
-                c.drawText(it.label, lx + swatchW + px(6f), cy + legP.textSize * 0.35f, legP)
+                legP.color = textColor; c.drawText(it.label, lx + swatchW + px(6f), cy + legP.textSize * 0.35f, legP); legP.color = pal.text
                 lx += swatchW + px(6f) + legP.measureText(it.label) + px(14f)
             }
             ly += legRowH
@@ -247,5 +278,192 @@ class CurveView(ctx: Context) : View(ctx) {
         val hh = y1 - y0; var hx = x0 - hh
         while (hx < x1) { c.drawLine(hx, y1, hx + hh, y0, p); hx += step }
         c.restore()
+    }
+
+    // ---------------------------------------------------------------- the kit look (compact) and the tap readout
+
+    private val kit get() = Tokens.of(pal.dark)
+    private val kitHeadH get() = px(20f)    // the axis titles above the plot
+    private val kitPlotH get() = px(180f)
+    private val kitBelowH get() = px(22f)   // the frequency labels
+    private val kitTickP = Paint().apply { isAntiAlias = true; textSize = ctx.spF(12); fontFeatureSettings = "tnum" }
+    private val kitGridP = Paint().apply { style = Paint.Style.STROKE }
+    private val kitHatchP = Paint().apply { isAntiAlias = true; style = Paint.Style.STROKE; strokeWidth = px(3f) }
+
+    /** The chart as the mockup draws it: hatch outside the fit range, light gridlines (0 a little heavier), faint labels, units on top. */
+    private fun drawKit(c: Canvas) {
+        val k = kit
+        kitTickP.color = k.faint; kitGridP.color = k.border; kitHatchP.color = k.hatchLine
+        val own = ChartRange.of(series, goal, yMax)
+        val range = yRange ?: own
+        val lo = range.lo; val hi = range.hi; val step = range.step
+        var widest = 0f
+        run { var v = lo; while (v <= hi + 1e-9) { widest = max(widest, kitTickP.measureText(Fmt.plain(if (v == 0.0) 0.0 else v))); v += step } }
+        val left = max(px(34f), widest + px(8f)); val top = titleH + kitHeadH; val w = width - left - px(8f); val h = kitPlotH
+        if (w <= 0) return
+        if (title.isNotEmpty()) c.drawText(title, 0f, px(18f), titleP)
+        fun x(f: Double) = left + (w * ln(f / fMin) / ln(fMax / fMin)).toFloat()
+        fun y(v: Double) = top + (h * (hi - v) / (hi - lo)).toFloat()
+
+        // units at the top corners
+        c.drawText(yLabel, 0f, top - px(6f), kitTickP)
+        val xl = "Frequency (Hz)"; c.drawText(xl, left + w - kitTickP.measureText(xl), top - px(6f), kitTickP)
+        // outside the fit range: hatched
+        fitRange?.let { (a, b) ->
+            if (a.isFinite() && b.isFinite() && b > a) {
+                val xa = x(a.coerceIn(fMin, fMax)); val xb = x(b.coerceIn(fMin, fMax))
+                if (xa > left) kitHatch(c, left, top, xa, top + h)
+                if (xb < left + w) kitHatch(c, xb, top, left + w, top + h)
+            }
+        }
+        for ((a, b) in excluded) {
+            if (!(b >= a) || b < fMin || a > fMax) continue
+            val xa = x(a.coerceIn(fMin, fMax)); val xb = max(x(b.coerceIn(fMin, fMax)), xa + px(4f))
+            fillP.color = pal.excludedFill; c.drawRect(xa, top, xb, top + h, fillP)
+            hatch(c, xa, top, xb, top + h)
+        }
+        // grid and labels
+        var lastEnd = -1f
+        for ((i, f) in ticks.withIndex()) {
+            kitGridP.strokeWidth = max(1f, px(0.7f)); c.drawLine(x(f), top, x(f), top + h, kitGridP)
+            val t = Fmt.hzTick(f); val tw = kitTickP.measureText(t)
+            val tx = when (i) { 0 -> x(f); ticks.size - 1 -> x(f) - tw; else -> x(f) - tw / 2 }
+            if (tx < lastEnd + px(3f)) continue
+            c.drawText(t, tx, top + h + px(16f), kitTickP); lastEnd = tx + tw
+        }
+        var v = lo
+        while (v <= hi + 1e-9) {
+            kitGridP.strokeWidth = if (v == 0.0) max(1f, px(1.1f)) else max(1f, px(0.7f))
+            c.drawLine(left, y(v), left + w, y(v), kitGridP)
+            val t = Fmt.plain(if (v == 0.0) 0.0 else v); c.drawText(t, left - px(5f) - kitTickP.measureText(t), y(v) + kitTickP.textSize * 0.35f, kitTickP)
+            v += step
+        }
+        // goal band
+        goal?.let { g ->
+            val p = Path(); var n = 0
+            for (i in g.f.indices) {
+                if (g.f[i] !in fMin..fMax || !g.centerDb[i].isFinite()) continue
+                val xx = x(g.f[i]); val yy = y((g.centerDb[i] + g.halfWidthDb).coerceIn(lo, hi))
+                if (n == 0) p.moveTo(xx, yy) else p.lineTo(xx, yy); n++
+            }
+            for (i in g.f.indices.reversed()) {
+                if (g.f[i] !in fMin..fMax || !g.centerDb[i].isFinite()) continue
+                p.lineTo(x(g.f[i]), y((g.centerDb[i] - g.halfWidthDb).coerceIn(lo, hi)))
+            }
+            if (n > 1) { p.close(); fillP.color = k.goalBand; c.drawPath(p, fillP) }
+        }
+        // lines
+        c.save(); c.clipRect(left, top - px(2f), left + w, top + h + px(2f))
+        for (s in series) {
+            line.color = s.color; line.strokeWidth = px(s.width * LINE_SCALE)
+            line.pathEffect = if (s.dashed) DashPathEffect(floatArrayOf(px(5f), px(4f)), 0f) else null
+            val p = Path(); var started = false
+            for (i in s.f.indices) {
+                if (s.f[i] !in fMin..fMax || s.db[i] < -150 || !s.db[i].isFinite()) { started = false; continue }
+                val xx = x(s.f[i]); val yy = y(s.db[i].coerceIn(lo, hi))
+                if (!started) { p.moveTo(xx, yy); started = true } else p.lineTo(xx, yy)
+            }
+            c.drawPath(p, line)
+        }
+        c.restore()
+        if (own.empty && yRange == null) { val tw = legP.measureText(emptyText); legP.color = k.muted; c.drawText(emptyText, left + (w - tw) / 2, top + h / 2, legP); legP.color = pal.text }
+        drawLegend(c, top + h + kitBelowH, k.muted)
+        plotAt(left, top, w, h, lo, hi)
+        drawCrosshair(c)
+    }
+
+    /** The mockup's hatch: the hatch fill with 3 dp stripes at 45 degrees, 6 dp apart. */
+    private fun kitHatch(c: Canvas, x0: Float, y0: Float, x1: Float, y1: Float) {
+        fillP.color = kit.hatchFill; c.drawRect(x0, y0, x1, y1, fillP)
+        kitHatchP.color = kit.hatchLine
+        hatch(c, x0, y0, x1, y1, kitHatchP, px(6f) * 1.4142f)
+    }
+
+    private fun kitSwatch(c: Canvas, lx: Float, cy: Float) {
+        val y0 = cy - px(6f); val y1 = cy + px(6f)
+        kitHatch(c, lx, y0, lx + swatchW, y1)
+        val old = frameP.color; frameP.color = kit.faint; c.drawRect(lx, y0, lx + swatchW, y1, frameP); frameP.color = old
+    }
+
+    // the plot as last drawn (for taps and the crosshair)
+    private val plot = RectF(); private var plotLo = 0.0; private var plotHi = 1.0
+
+    private fun plotAt(left: Float, top: Float, w: Float, h: Float, lo: Double, hi: Double) { plot.set(left, top, left + w, top + h); plotLo = lo; plotHi = hi }
+
+    private fun xAt(f: Double) = plot.left + (plot.width() * ln(f / fMin) / ln(fMax / fMin)).toFloat()
+    private fun yAt(v: Double) = plot.top + (plot.height() * (plotHi - v) / (plotHi - plotLo)).toFloat()
+
+    private class Reading(val name: String, val color: Int, val value: Double)
+
+    /** Each named line's value at [hz] (at most 5 lines), skipping lines that have no value there. */
+    private fun readings(hz: Double): List<Reading> = series.filter { it.name.isNotEmpty() }.mapNotNull { s ->
+        ChartReadout.valueAt(s.f, s.db, hz)?.let { Reading(s.name, s.color, it) }
+    }.take(5)
+
+    private fun unit() = yUnit ?: ChartReadout.unitOf(yLabel)
+
+    /** The readout in words (the crosshair's content description): "1.02 kHz: Average 3.4 dB, Target 1.0 dB". */
+    fun readoutText(hz: Double): String =
+        Fmt.hzU(hz) + ": " + readings(hz).joinToString(", ") { "${it.name} ${ChartReadout.format(it.value, unit())}" }.ifEmpty { "no line here" }
+
+    private val crossP = Paint().apply { isAntiAlias = true; strokeWidth = px(1f); style = Paint.Style.STROKE }
+    private val boxTextP = Paint().apply { isAntiAlias = true; textSize = ctx.spF(12); fontFeatureSettings = "tnum" }
+    private val boxHeadP = Paint().apply { isAntiAlias = true; textSize = ctx.spF(12); fontFeatureSettings = "tnum"; typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL) }
+
+    /** The crosshair: a vertical line, a dot on each named line, and a box with the frequency and each value. */
+    private fun drawCrosshair(c: Canvas) {
+        val hz = crosshairHz ?: return
+        if (hz !in fMin..fMax || plot.width() <= 0f) return
+        val k = kit
+        val xx = xAt(hz)
+        crossP.color = k.ink; crossP.style = Paint.Style.STROKE; c.drawLine(xx, plot.top, xx, plot.bottom, crossP)
+        val rows = readings(hz)
+        for (r in rows) {
+            val yy = yAt(r.value.coerceIn(plotLo, plotHi))
+            crossP.style = Paint.Style.FILL; crossP.color = k.surface; c.drawCircle(xx, yy, px(4.5f), crossP)
+            crossP.color = r.color; c.drawCircle(xx, yy, px(3f), crossP)
+        }
+        val unit = unit()
+        val head = Fmt.hzU(hz)
+        val lines = rows.map { "${it.name}  ${ChartReadout.format(it.value, unit)}" }
+        val pad = px(8f); val lineH = px(17f); val key = px(10f)
+        boxTextP.color = k.ink; boxHeadP.color = k.ink
+        val bw = pad * 2 + max(boxHeadP.measureText(head), (lines.maxOfOrNull { boxTextP.measureText(it) } ?: 0f) + key + px(6f))
+        val bh = pad * 2 + lineH * (1 + lines.size) - px(4f)
+        var bx = if (xx + px(8f) + bw <= plot.right) xx + px(8f) else xx - px(8f) - bw
+        bx = bx.coerceIn(plot.left, max(plot.left, plot.right - bw))
+        val by = plot.top + px(4f)
+        val box = RectF(bx, by, bx + bw, by + bh)
+        crossP.style = Paint.Style.FILL; crossP.color = k.surface; c.drawRoundRect(box, px(8f), px(8f), crossP)
+        crossP.style = Paint.Style.STROKE; crossP.color = k.border; c.drawRoundRect(box, px(8f), px(8f), crossP)
+        var ty = by + pad + boxHeadP.textSize * 0.8f
+        c.drawText(head, bx + pad, ty, boxHeadP)
+        for ((i, l) in lines.withIndex()) {
+            ty += lineH
+            crossP.style = Paint.Style.FILL; crossP.color = rows[i].color
+            c.drawRect(bx + pad, ty - boxTextP.textSize * 0.35f - px(1.5f), bx + pad + key, ty - boxTextP.textSize * 0.35f + px(1.5f), crossP)
+            c.drawText(l, bx + pad + key + px(6f), ty, boxTextP)
+        }
+    }
+
+    private var downX = 0f; private var downY = 0f
+
+    override fun onTouchEvent(e: MotionEvent): Boolean {
+        if (!crosshairEnabled || series.isEmpty()) return super.onTouchEvent(e)
+        when (e.actionMasked) {
+            MotionEvent.ACTION_DOWN -> { downX = e.x; downY = e.y }
+            MotionEvent.ACTION_UP -> if (hypot(e.x - downX, e.y - downY) <= px(12f)) { tap(e.x, e.y); performClick() }
+        }
+        return true
+    }
+
+    override fun performClick(): Boolean { super.performClick(); return true }
+
+    /** A tap at ([x], [y]): on the plot it moves the crosshair there, or clears it when it is already there; outside the plot it clears it. */
+    fun tap(x: Float, y: Float) {
+        if (plot.width() <= 0f || x < plot.left || x > plot.right || y < plot.top - px(8f) || y > plot.bottom + px(8f)) { crosshairHz = null; return }
+        val cur = crosshairHz
+        if (cur != null && abs(xAt(cur) - x) < px(24f)) { crosshairHz = null; return }
+        crosshairHz = fMin * (fMax / fMin).pow(((x - plot.left) / plot.width()).toDouble())
     }
 }

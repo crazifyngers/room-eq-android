@@ -2,7 +2,6 @@ package app.roomeq.android.ui
 
 import android.content.Context
 import android.content.res.ColorStateList
-import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.ColorDrawable
@@ -20,59 +19,66 @@ import android.widget.LinearLayout
 import android.widget.RadioButton
 import android.widget.TextView
 import app.roomeq.android.engine.Side
+import app.roomeq.android.ui.kit.Tokens
 
-/** Colours of the light and dark theme (the theme follows the system's dark mode). */
+/**
+ * Colours of the light and dark theme (the theme follows the system's dark mode), by the names the screens use. Every value comes from
+ * the design tokens ([Tokens], ui/kit/Tokens.kt); only the per-kind chart palettes (spots, sides, curve slots) and a few tints are set
+ * here, and they are chosen to pass the same contrast and distinctness tests.
+ */
 class Pal(val dark: Boolean) {
-    val bg = if (dark) Color.rgb(18, 20, 23) else Color.rgb(244, 245, 247)
-    val card = if (dark) Color.rgb(30, 34, 38) else Color.WHITE
-    val stroke = if (dark) Color.rgb(52, 58, 64) else Color.rgb(221, 225, 230)
-    val text = if (dark) Color.rgb(232, 234, 237) else Color.rgb(27, 31, 36)
-    val text2 = if (dark) Color.rgb(169, 176, 186) else Color.rgb(84, 92, 104)
-    val accent = if (dark) Color.rgb(106, 176, 240) else Color.rgb(25, 103, 170)
-    val onAccent = if (dark) Color.rgb(8, 24, 40) else Color.WHITE
-    val headerBg = if (dark) Color.rgb(42, 48, 54) else Color.rgb(236, 239, 243)
-    val stripe = if (dark) Color.rgb(35, 40, 45) else Color.rgb(248, 249, 251)
-    val selBg = if (dark) Color.rgb(20, 46, 72) else Color.rgb(222, 236, 250)
-    val infoBg = if (dark) Color.rgb(20, 38, 56) else Color.rgb(232, 241, 251)
-    val infoFg = if (dark) Color.rgb(191, 219, 247) else Color.rgb(22, 62, 102)
-    val infoLine = if (dark) Color.rgb(70, 120, 170) else Color.rgb(120, 165, 210)
-    val warnBg = if (dark) Color.rgb(58, 46, 10) else Color.rgb(255, 244, 214)
-    val warnFg = if (dark) Color.rgb(255, 217, 112) else Color.rgb(102, 70, 0)
-    val warnLine = if (dark) Color.rgb(160, 120, 20) else Color.rgb(224, 168, 0)
-    val errBg = if (dark) Color.rgb(61, 23, 23) else Color.rgb(253, 231, 231)
-    val errFg = if (dark) Color.rgb(255, 180, 180) else Color.rgb(138, 28, 28)
-    val errLine = if (dark) Color.rgb(190, 70, 70) else Color.rgb(214, 69, 69)
-    val okBg = if (dark) Color.rgb(20, 48, 30) else Color.rgb(230, 245, 234)
-    val okFg = if (dark) Color.rgb(160, 225, 175) else Color.rgb(20, 90, 40)
-    val okLine = if (dark) Color.rgb(60, 140, 80) else Color.rgb(90, 170, 110)
+    private val t = Tokens.of(dark)
+    val bg = t.bg
+    val card = t.surface
+    val stroke = t.border
+    val text = t.ink
+    val text2 = t.muted
+    val accent = t.accent
+    val onAccent = t.onAccent
+    val headerBg = t.surface2
+    val stripe = t.surface2
+    val selBg = t.accentContainer
+    val infoBg = t.surface2
+    val infoFg = t.ink
+    val infoLine = t.border
+    val warnBg = t.warnContainer
+    val warnFg = t.warn
+    val warnLine = t.warn
+    val errBg = t.dangerContainer
+    val errFg = t.danger
+    val errLine = t.danger
+    val okBg = t.surface2
+    val okFg = t.ok
+    val okLine = t.ok
     /** Plot colours. */
-    val plotBg = if (dark) Color.rgb(24, 27, 31) else Color.WHITE
-    val grid = if (dark) Color.rgb(60, 66, 74) else Color.rgb(222, 226, 231)
-    val ink = if (dark) Color.rgb(240, 240, 240) else Color.rgb(20, 20, 20)
-    val measured = if (dark) Color.rgb(170, 176, 184) else Color.rgb(120, 126, 134)
-    val target = if (dark) Color.rgb(110, 210, 110) else Color.rgb(34, 139, 34)
-    val goalFill = if (dark) Color.argb(70, 80, 190, 80) else Color.argb(55, 44, 160, 44)
-    /** Inside the fitted range vs outside it: over [plotBg] the two tints differ by a contrast ratio of at least 1.5:1 in both themes (see ChartColorsTest). */
-    val rangeFill = if (dark) Color.argb(50, 120, 180, 240) else Color.argb(22, 31, 119, 180)
-    val outsideFill = if (dark) Color.argb(120, 0, 0, 0) else Color.argb(120, 100, 100, 100)
+    val plotBg = t.surface
+    val grid = t.border
+    val ink = t.seriesMeasured
+    /** The measured line of a fit chart: ink (one meaning per colour: measured is always ink). */
+    val measured = t.seriesMeasured
+    val target = t.seriesTarget
+    val goalFill = t.goalBand
+    /** Inside the fitted range is not tinted; outside it is the hatch fill: over [plotBg] the two differ by at least 1.5:1 in both themes (see WidgetsTest). */
+    val rangeFill = Color.TRANSPARENT
+    val outsideFill = t.hatchFill
     val excludedFill = if (dark) Color.argb(90, 150, 150, 150) else Color.argb(70, 110, 110, 110)
     /** Hatch lines of the low-SNR zones (opaque, so they show on both fills). */
-    val hatch = if (dark) Color.rgb(205, 210, 218) else Color.rgb(70, 76, 86)
+    val hatch = if (dark) Color.rgb(0xC9, 0xCE, 0xC9) else t.muted
     /**
      * Disabled button: fill, outline and label. The outline ([disabledFg], 1.5 dp) is at least 3:1 against [card] (the edge of a control, WCAG 1.4.11),
      * the label ([text2]) at least 4.5:1 on [disabledBg] (WCAG 1.4.3); grey outline and grey label, no accent, so it still reads as not active
      * (see WidgetsTest).
      */
-    val disabledBg = if (dark) Color.rgb(46, 52, 58) else Color.rgb(226, 229, 234)
-    val disabledFg = if (dark) Color.rgb(150, 158, 168) else Color.rgb(102, 110, 121)
+    val disabledBg = t.surface3
+    val disabledFg = t.muted
     /** Ripple highlight of a tappable row or button: a mid grey that reads on both themes (the lighter one for rows and bars, the stronger for buttons). */
     val ripple = Color.argb(50, 128, 128, 128)
     val rippleStrong = Color.argb(60, 128, 128, 128)
-    /** Faint hatch of the zone outside the fit range (over its tint). */
-    val hatchOutside = if (dark) Color.argb(150, 170, 178, 190) else Color.argb(130, 90, 96, 106)
-    /** Destructive button (delete): fill and the text on it. */
-    val danger = if (dark) Color.rgb(240, 100, 100) else Color.rgb(198, 40, 40)
-    val onDanger = if (dark) Color.rgb(40, 6, 6) else Color.WHITE
+    /** The stripes of the zone outside the fit range (over its fill). */
+    val hatchOutside = t.hatchLine
+    /** Destructive button (delete): its outline and text, and the text on a red fill. */
+    val danger = t.danger
+    val onDanger = t.onDanger
     /**
      * Chart line colours: one named mapping per series kind, defined here and nowhere else (chart code never writes a colour).
      * Every colour is at least 3:1 against [plotBg] in both themes (WCAG 1.4.11, graphical objects; see ChartColorsTest).
@@ -92,9 +98,9 @@ class Pal(val dark: Boolean) {
     val spotCount get() = spotColors.size
 
     /** Harmonic lines of the distortion chart; the dashed limit of a harmonic uses the same colour. */
-    val h2 = if (dark) Color.rgb(255, 120, 100) else Color.rgb(200, 55, 35)         // red
-    val h3 = if (dark) Color.rgb(235, 190, 60) else Color.rgb(150, 105, 0)          // amber
-    val h45 = if (dark) Color.rgb(130, 160, 255) else Color.rgb(60, 90, 200)        // indigo
+    val h2 = t.seriesH2                                                                // orange
+    val h3 = t.seriesH3                                                                // blue
+    val h45 = if (dark) Color.rgb(208, 178, 248) else Color.rgb(140, 95, 185)       // purple
     /** The harmonic colour for H[order]: 2, 3, and 4 or more (H4 and H5 share one line). */
     fun harmonic(order: Int): Int = when { order <= 2 -> h2; order == 3 -> h3; else -> h45 }
 
@@ -108,15 +114,15 @@ class Pal(val dark: Boolean) {
         if (dark) Color.rgb(255, 140, 40) else Color.rgb(200, 95, 0),      // orange
         if (dark) Color.rgb(208, 178, 248) else Color.rgb(140, 95, 185),   // purple
         if (dark) Color.rgb(240, 110, 150) else Color.rgb(190, 40, 100),   // raspberry
-        if (dark) Color.rgb(60, 200, 190) else Color.rgb(0, 122, 122),     // teal
+        if (dark) Color.rgb(80, 200, 80) else Color.rgb(44, 140, 44),      // green (teal is the predicted line and the goal band)
         if (dark) Color.rgb(200, 140, 120) else Color.rgb(140, 86, 75),    // brown
         if (dark) Color.rgb(235, 190, 60) else Color.rgb(150, 105, 0),     // gold
     )
-    /** The colour of a curve by its stable slot (see [CurveSlots]); never green (the target) or grey (the measured trace). */
+    /** The colour of a curve by its stable slot (see [CurveSlots]); never teal (the goal band) or grey and ink (the target and the measured trace). */
     fun curve(slot: Int): Int = curveColors[Math.floorMod(slot, curveColors.size)]
     val curveSlotCount get() = curveColors.size
-    /** The dashed limit line of the compression chart (the warning amber, dark enough on the plot). */
-    val limitLine = if (dark) Color.rgb(235, 190, 60) else Color.rgb(150, 105, 0)
+    /** The dashed limit line of the compression chart (the warning amber). */
+    val limitLine = t.warn
 
     /** Every colour a chart line can have, by name (the contrast and distinctness tests walk this). */
     fun chartLines(): Map<String, Int> = buildMap {
@@ -127,10 +133,10 @@ class Pal(val dark: Boolean) {
         put("Combined (ink)", ink); put("Noise floor (text2)", text2); put("Measured", measured); put("Target", target)
         put("Compression difference (accent)", accent); put("Compression limit", limitLine)
     }
-    val red = if (dark) Color.rgb(240, 100, 100) else Color.rgb(214, 39, 40)
+    val red = t.danger
 
     companion object {
-        fun isDark(ctx: Context) = (ctx.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
+        fun isDark(ctx: Context) = Tokens.isDark(ctx)
         fun of(ctx: Context) = Pal(isDark(ctx))
     }
 }

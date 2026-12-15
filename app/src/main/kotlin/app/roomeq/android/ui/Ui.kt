@@ -24,6 +24,7 @@ import android.widget.Toast
 import app.roomeq.android.engine.EventLog
 import app.roomeq.android.engine.JobRunner
 import app.roomeq.android.engine.MeasurementCancelled
+import app.roomeq.android.ui.kit.Tokens
 import java.util.concurrent.Executors
 
 /**
@@ -335,8 +336,8 @@ class Ui(private val a: Activity, private val log: EventLog = EventLog()) {
         val body = LinearLayout(a).apply { orientation = LinearLayout.VERTICAL; parts.forEach { addView(it) } }
         if (details != null) body.addView(detailsExpander(details), LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = a.dp(12) })
         val v = LinearLayout(a).apply {
-            orientation = LinearLayout.VERTICAL; setPadding(a.dp(24), a.dp(20), a.dp(24), a.dp(4))
-            addView(TextView(a).apply { text = title; textSize = 20f; setTypeface(typeface, Typeface.BOLD); setTextColor(pal.text); setPadding(0, 0, 0, a.dp(12)) })
+            orientation = LinearLayout.VERTICAL; setPadding(a.dp(24), a.dp(22), a.dp(24), a.dp(4))
+            addView(TextView(a).apply { text = title; textSize = Tokens.Type.TITLE; typeface = Tokens.Type.medium; setTextColor(pal.text); setPadding(0, 0, 0, a.dp(10)) })
             if (details != null) addView(ScrollView(a).apply { addView(body) }) else addView(body)
         }
         val b = AlertDialog.Builder(a).setView(v)
@@ -347,17 +348,20 @@ class Ui(private val a: Activity, private val log: EventLog = EventLog()) {
         slots.getOrNull(2)?.let { x -> b.setNeutralButton(x.label) { _, _ -> x.onClick() } }
         val d = b.create()
         d.setCancelable(cancelable)
-        d.window?.setBackgroundDrawable(rounded(pal.card, a.dpF(16), pal.stroke, a.dp(1)))   // before show: the surface never depends on the show listener having run
+        // the redesign's dialog (Tokens): 26 dp corners on the card surface; EXPECTED a filled teal pill, DESTRUCTIVE a red outline pill, the quiet roles teal text
+        val surface = { rounded(pal.card, a.dpF(Tokens.Radius.SHEET), pal.stroke, a.dp(1)) }
+        d.window?.setBackgroundDrawable(surface())   // before show: the surface never depends on the show listener having run
         d.setOnShowListener {
-            d.window?.setBackgroundDrawable(rounded(pal.card, a.dpF(16), pal.stroke, a.dp(1)))
+            d.window?.setBackgroundDrawable(surface())
             listOf(AlertDialog.BUTTON_POSITIVE, AlertDialog.BUTTON_NEGATIVE, AlertDialog.BUTTON_NEUTRAL).zip(slots).forEach { (which, x) ->
                 d.getButton(which)?.apply {
                     tag = x.role
-                    isAllCaps = false; textSize = 15f; minHeight = a.dp(48); minimumHeight = a.dp(48)
+                    isAllCaps = false; textSize = Tokens.Type.ROW_LABEL; minHeight = a.dp(48); minimumHeight = a.dp(48); stateListAnimator = null
+                    val pill = a.dpF(Tokens.Radius.BUTTON)
                     when (x.role) {
-                        DialogRole.EXPECTED -> { setTypeface(typeface, Typeface.BOLD); background = rounded(pal.accent, a.dpF(10)); setTextColor(pal.onAccent); setPadding(a.dp(20), a.dp(8), a.dp(20), a.dp(8)) }
-                        DialogRole.DESTRUCTIVE -> { setTypeface(typeface, Typeface.BOLD); background = rounded(Color.TRANSPARENT, a.dpF(10), pal.danger, a.dp(2)); setTextColor(pal.danger); setPadding(a.dp(20), a.dp(8), a.dp(20), a.dp(8)) }
-                        else -> { setTypeface(Typeface.DEFAULT); background = null; setTextColor(pal.text2) }
+                        DialogRole.EXPECTED -> { setTypeface(Typeface.DEFAULT, Typeface.BOLD); background = rounded(pal.accent, pill); setTextColor(pal.onAccent); setPadding(a.dp(22), a.dp(8), a.dp(22), a.dp(8)) }
+                        DialogRole.DESTRUCTIVE -> { setTypeface(Typeface.DEFAULT, Typeface.BOLD); background = rounded(Color.TRANSPARENT, pill, pal.danger, a.dp(1)); setTextColor(pal.danger); setPadding(a.dp(22), a.dp(8), a.dp(22), a.dp(8)) }
+                        else -> { typeface = Tokens.Type.medium; background = null; setTextColor(pal.accent); setPadding(a.dp(12), a.dp(8), a.dp(12), a.dp(8)) }
                     }
                 }
             }
