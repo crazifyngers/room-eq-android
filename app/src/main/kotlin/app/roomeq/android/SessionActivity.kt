@@ -94,37 +94,24 @@ import app.roomeq.android.ma.OtherEqMode
 import app.roomeq.android.ui.ApplyFacts
 import app.roomeq.android.ui.CompareBack
 import app.roomeq.android.ui.BarItem
-import app.roomeq.android.ui.Callouts
-import app.roomeq.android.ui.ChartRange
-import app.roomeq.android.ui.SideRange
-import app.roomeq.android.ui.CurvesActions
 import app.roomeq.android.ui.CurvesScreen
-import app.roomeq.android.ui.CurvesState
 import app.roomeq.android.ui.DialogButton
 import app.roomeq.android.ui.DialogRole
 import app.roomeq.android.ui.PlainError
 import app.roomeq.android.ui.Fmt
 import app.roomeq.android.ui.FitText
-import app.roomeq.android.ui.KvList
-import app.roomeq.android.ui.MeasureActions
 import app.roomeq.android.ui.MeasureInstruction
-import app.roomeq.android.ui.MeasureScreen
-import app.roomeq.android.ui.MeasureState
 import app.roomeq.android.ui.SpotCard
 import app.roomeq.android.ui.menuItem
 import app.roomeq.android.ui.menuSheet
 import app.roomeq.android.ui.RefineBlock
 import app.roomeq.android.ui.RestoreAction
-import app.roomeq.android.ui.ResultsActions
 import app.roomeq.android.ui.ResultsScreen
-import app.roomeq.android.ui.ResultsState
-import app.roomeq.android.ui.SetupActions
-import app.roomeq.android.ui.SetupRow
-import app.roomeq.android.ui.SetupScreen
-import app.roomeq.android.ui.SetupState
 import app.roomeq.android.ui.Shell
+import app.roomeq.android.ui.MeasureTab
+import app.roomeq.android.ui.ResultsTab
+import app.roomeq.android.ui.EqTab
 import app.roomeq.android.ui.Sheet
-import app.roomeq.android.ui.SpotRow
 import app.roomeq.android.ui.Tone
 import app.roomeq.android.ui.Ui
 import app.roomeq.android.ui.dp
@@ -136,36 +123,42 @@ import java.util.Date
 import java.util.Locale
 
 /**
- * One session in four short screens with a bottom bar (Setup, Measure, Results, Curves). The same screens open a saved session
- * (extra "id") and a new one (extras "player_id", "name"): a saved session shows Setup as "Measured with", and its Results and Curves
- * work in full, including Add a curve and Refine.
+ * One session in three tabs with a bottom bar (Measure, Results, EQ; redesign 2026-12), and a curve pushed over the EQ tab. The same tabs open a
+ * saved session (extra "id") and a new one (extras "player_id", "name"): a saved session's Measure shows its spots and the "Measured with" line,
+ * and its Results and EQ work in full, including Add a curve and Refine. Results and EQ are greyed until the first spot is kept.
+ *
+ * This class is the shell, the lifecycle and the state the tabs share (the measuring, fitting, apply and undo operations they call). Each tab's
+ * screen is its own class: [MeasureTab] (with the "Before you measure" checklist and its sheets), [ResultsTab], [EqTab] (the tree) and
+ * [app.roomeq.android.ui.CurveScreen] (the pushed curve). Back goes curve → EQ tab → the speaker's page → the speakers list.
  *
  * The raw sweeps are measured once; curves are added afterwards (each fitted to the same sweeps), and "Refine this curve" puts that curve's EQ
  * on the speaker, measures with it on and adds a pass under it, in the same session ([RefineFlow]).
  */
 class SessionActivity : Activity() {
-    private lateinit var ui: Ui
+    internal lateinit var ui: Ui
     private lateinit var shell: Shell
-    private lateinit var setupScreen: SetupScreen
-    private lateinit var measureScreen: MeasureScreen
-    private lateinit var results: ResultsScreen
-    private lateinit var curves: CurvesScreen
-    private var screen = "setup"
-    private var playerId: String = ""
-    private var speaker: String = ""
+    internal lateinit var measureTab: MeasureTab
+    internal lateinit var resultsTab: ResultsTab
+    internal lateinit var eqTab: EqTab
+    internal lateinit var results: ResultsScreen
+    internal lateinit var curves: CurvesScreen
+    /** The tab shown: "measure", "results" or "eq" (a curve open on the EQ tab is pushed over it, see [openCurveNode]). */
+    private var screen = "measure"
+    internal var playerId: String = ""
+    internal var speaker: String = ""
     /** The id of the saved session this screen opened (null: a new session on the speaker). */
     private var savedId: String? = null
-    private val fromSaved get() = savedId != null
+    internal val fromSaved get() = savedId != null
     private lateinit var am: AudioManager
-    private lateinit var input: SessionAudioInput
+    internal lateinit var input: SessionAudioInput
 
-    // setup controls (views, hosted in bottom sheets)
+    // checklist controls (views, hosted in bottom sheets of the Measure tab)
     private lateinit var volumeView: app.roomeq.android.ui.VolumeView
-    private lateinit var highPassView: app.roomeq.android.ui.HighPassView
-    private lateinit var otherEqView: app.roomeq.android.ui.OtherEqView
-    private lateinit var volumeHolder: LinearLayout
-    private lateinit var hpHolder: LinearLayout
-    private lateinit var oeqHolder: LinearLayout
+    internal lateinit var highPassView: app.roomeq.android.ui.HighPassView
+    internal lateinit var otherEqView: app.roomeq.android.ui.OtherEqView
+    internal lateinit var volumeHolder: LinearLayout
+    internal lateinit var hpHolder: LinearLayout
+    internal lateinit var oeqHolder: LinearLayout
 
     private val tick = android.os.Handler(android.os.Looper.getMainLooper())
     private var lastKey: Any? = null
@@ -192,7 +185,7 @@ class SessionActivity : Activity() {
             tick.postDelayed(this, HEAP_LOG_MS)
         }
     }
-    private val fitTick = object : Runnable { override fun run() { if (fitRun != null) { if (screen == "curves" && !updateFitProgress()) bindCurves(); tick.postDelayed(this, 500) } } }
+    private val fitTick = object : Runnable { override fun run() { if (fitRun != null) { if (screen == "eq" && !updateFitProgress()) eqTab.bind(); tick.postDelayed(this, 500) } } }
 
     /**
      * While a fit runs, the progress bar and text of the Curves screen are updated in place: a view tree rebuilt twice a second (each a few
@@ -208,44 +201,44 @@ class SessionActivity : Activity() {
         text.text = run.text() ?: "Fitting…"
         return true
     }
-    private var fitRun: FitRun? = null
+    internal var fitRun: FitRun? = null
+    /** The node whose fit runs now (null: none). */
+    internal var fittingNode: String? = null
     /** What the user chose when the compression check fired ("kept anyway: ..." / "stopped: ..."), for the export. */
-    private var compressionChoice: String? = null
+    internal var compressionChoice: String? = null
 
-    private var devices: List<AudioDeviceInfo> = emptyList()
-    private var deviceIdx = 0
-    private var cal: MicCal? = null
-    private var calName: String? = null
+    internal var devices: List<AudioDeviceInfo> = emptyList()
+    internal var deviceIdx = 0
+    internal var cal: MicCal? = null
+    internal var calName: String? = null
     /** Why the stored calibration file for the chosen input could not be used (null: none stored, or it is fine). */
-    private var calError: String? = null
-    private var micSheet: Sheet? = null
+    internal var calError: String? = null
     /** The speaker volume Music Assistant reported at the last preflight ("?" until the first read worked). */
     private var volume: String = "?"
     /** The volume as Music Assistant last reported it. */
-    private var volumeNow: Double? = null
-    private var settingVolume = false
+    internal var volumeNow: Double? = null
+    internal var settingVolume = false
     private var volumeResult: Pair<Tone, String>? = null
     private var chainConfirmed = false
     internal var chainDialog: AlertDialog? = null
-    private var liveOtherEq: List<app.roomeq.android.ma.OtherEqFilter>? = null
+    internal var liveOtherEq: List<app.roomeq.android.ma.OtherEqFilter>? = null
     private var confirmedPlan: app.roomeq.android.ma.SetupPlan? = null
     private var volumeKey: Any? = null
 
     // Stereo: the Sweeps answer of this session (a left and right pair), the side check dismissed, the Results side (0 left, 1 right, 2 both)
-    private var chosenSweeps: ChannelMode? = null
-    private var sideCheckAck = false
+    internal var chosenSweeps: ChannelMode? = null
+    internal var sideCheckAck = false
     internal var resultsSide = 0
-    private val verdicts by lazy { ResultsScreen(this, ui) }
-    private val combinedBySide = HashMap<Side, Pair<Int, CombineResult?>>()
+    internal val verdicts by lazy { ResultsScreen(this, ui) }
 
-    // mode
-    private var modeMoving = false
-    private var sweeps = 3
-    private var mmSeconds = 45.0
-    private var nextIsMlp = true
+    // method
+    internal var modeMoving = false
+    internal var sweeps = 3
+    internal var mmSeconds = 45.0
+    internal var nextIsMlp = true
 
-    private var engine: MeasurementEngine? = null
-    private var level: LevelCheck? = null
+    internal var engine: MeasurementEngine? = null
+    internal var level: LevelCheck? = null
     private var confirmed = false
     @Volatile private var prep: PrepareResult? = null
     private var settingsUsed: SessionSettings? = null
@@ -253,29 +246,24 @@ class SessionActivity : Activity() {
     private var applied = false
     /** The saved record of this session: created when the first spot is kept (new session) or loaded (saved one). */
     private var recorder: SessionRecorder? = null
-    private val session: SavedSession? get() = recorder?.session
-    private val positions: List<PositionResult> get() = session?.positions ?: emptyList()
+    internal val session: SavedSession? get() = recorder?.session
+    internal val positions: List<PositionResult> get() = session?.positions ?: emptyList()
     /** Every event of this session, each stamped "h:mm:ss AM"; this is the `events` list of the export. Errors land here too. */
-    private val log = EventLog()
+    internal val log = EventLog()
     private val openedAtMs = System.currentTimeMillis()
     private val instr = MeasureInstruction()
     private var instruction: String? = null
-    private var spotCard: SpotCard? = null
+    internal var spotCard: SpotCard? = null
     /** The screen a Refine pass was started from: the pass runs on the Measure screen (where the spot card is) and goes back when it ends. */
     private var refineReturn: String? = null
     private var steps: StepChecklist? = null
 
     /** The fits as computed (primary outcome with its alternatives), by fit id; shown option and the refine check by node. */
-    private val outcomes = HashMap<String, FitOutcome>()
-    private val shownOpt = HashMap<String, String>()
-    private var refineBlock: RefineBlock? = null
+    internal val outcomes = HashMap<String, FitOutcome>()
+    internal val shownOpt = HashMap<String, String>()
+    internal var refineBlock: RefineBlock? = null
     private var refineCheck: ConditionCheck? = null
     private var refineCurve: String? = null
-    private var combined: CombineResult? = null
-    private var combineError: String? = null
-    private var combinedFor: Int = -1
-    private var computingOutcomes = false
-    private var previewFit = false
 
     private val calPrefs by lazy { getSharedPreferences("cal", MODE_PRIVATE) }
     private val dateFmt get() = SimpleDateFormat("h:mm a", Locale.US)
@@ -292,8 +280,8 @@ class SessionActivity : Activity() {
         ui = Ui(this, log)
         shell = Shell(this, ui)
         AppState.sessionLog = log
-        setupScreen = SetupScreen(this, ui, shell); measureScreen = MeasureScreen(this, ui, shell)
         results = ResultsScreen(this, ui); curves = CurvesScreen(this, ui, shell)
+        measureTab = MeasureTab(this); resultsTab = ResultsTab(this); eqTab = EqTab(this)
         log.add("session opened: ${if (fromSaved) "saved session $savedId" else "$speaker ($playerId)"}, app ${BuildConfigCompat.version(this)} (code ${BuildConfigCompat.versionCode(this)}), screen kept on")
 
         // the setting views live in holders until a sheet shows them
@@ -321,16 +309,20 @@ class SessionActivity : Activity() {
         tick.postDelayed(heapTick, HEAP_LOG_MS)
         if (!intent.getBooleanExtra(HomeActivity.EXTRA_PREVIEW, false)) {
             if (fromSaved) openSaved() else { reloadDevices(); readPlayer() }
+            AppState.lastPlayer = intent.getStringExtra("player_id")?.let { id -> id to (intent.getStringExtra("name") ?: id) } ?: AppState.lastPlayer
         }
     }
 
     // ---------------------------------------------------------------- screens
 
+    /** Shows tab [key] ("measure", "results", "eq"); Results and EQ wait for the first spot. */
     internal fun showScreen(key: String) { screen = key; render() }
 
     // ---- hooks for the screenshot and UI tests (nothing is measured, saved or sent)
     private var previewMic = false
     internal val screenKey: String get() = screen
+    /** The curve pushed over the EQ tab (null: none). */
+    internal val openCurveId: String? get() = openCurveNode()
     internal val nextSpotIsMainSpot: Boolean get() = nextIsMlp
     internal val sessionRecord: SavedSession? get() = session
     internal val resultsScreen: ResultsScreen get() = results
@@ -346,63 +338,59 @@ class SessionActivity : Activity() {
         recorder = SessionRecorder(AppState.sessionStore, s, onError = {}, onSaved = { CompareBridge.commit(s.id) })
         cal = s.micCal ?: cal; calName = s.cal?.name ?: calName; level = s.levelCheck ?: level; volume = s.volumeText; volumeNow = s.volumeText.trim().removeSuffix("%").trim().toDoubleOrNull()
         settingsUsed = if (s.positions.isEmpty()) null else s.settings
-        s.syncTree(); combinedFor = -1; render()
+        s.syncTree(); resultsTab.invalidate(); render()
     }
     internal fun previewOtherEq(filters: List<app.roomeq.android.ma.OtherEqFilter>?, gains: List<String>, adoptable: Pair<Int, HighPass>?, mode: OtherEqMode = OtherEqMode.OFF) {
         otherEqView.set(mode); applyOtherEqRead(OtherEqRead(filters, gains, adoptable)); render()
     }
     internal fun previewLiveOtherEq(filters: List<app.roomeq.android.ma.OtherEqFilter>?) { liveOtherEq = filters; render() }
 
-    /** Redraws the header, the bar and the screen that is shown. */
+    /** Redraws the header, the bar and the tab that is shown (the pushed curve, when one is open on the EQ tab). */
     internal fun render() {
         if (!::shell.isInitialized) return
+        // Results and EQ are greyed until a spot is kept: a tab that has nothing yet falls back to Measure
+        if (positions.isEmpty() && screen != "measure") screen = "measure"
         refreshHeader()
-        val rs = resultsState()
-        if (rs != null) results.setState(rs, resultsActions())
+        val rs = resultsTab.state()
+        if (rs != null) results.setState(rs, resultsTab.actions())
         when (screen) {
-            "setup" -> setupScreen.bind(setupState(), setupActions())
-            "measure" -> measureScreen.bind(measureState(), measureActions())
-            "results" -> if (rs == null) { ui.reset(); ui.caption("Nothing measured yet. Measure the first spot on the Measure screen."); shell.footer() } else { val acts = resultsActions(); results.bind(rs, acts); shell.footer(shell.footerButton("Fit a curve") { acts.onFitCurve?.invoke() }.apply { tag = "fit-a-curve"; isEnabled = !(ui.busy || previewBusy) }) }
-            "curves" -> bindCurves()
+            "measure" -> measureTab.bind()
+            "results" -> resultsTab.bind(rs)
+            "eq" -> eqTab.bind()
         }
-        shell.bar(barItems(), screen) { showScreen(it) }
+        // inside a pushed curve the bar is gone: Back returns to the EQ tab
+        shell.bar(if (openCurveNode() != null) emptyList() else barItems(), screen) { showScreen(it) }
     }
 
-    /** The volume button of Results: the volume control while the conditions can still be set; once a spot is kept the volume is fixed for the session, so it starts a new session instead. */
-    private fun resultsActions() = ResultsActions(
-        onVolume = if (conditionsEditable()) { { showScreen("setup") } } else { { newSessionWithOtherConditions() } },
-        volumeText = if (conditionsEditable()) ResultsActions.VOLUME_GO else ResultsActions.VOLUME_NEW_SESSION,
-        onSide = { i -> resultsSide = i; render() }, onFitCurve = { fitACurve() })
-
-    /** The Results footer: the Curves screen on its tree, with the Add a curve sheet open. */
-    private fun fitACurve() {
+    /** "Fit a curve" (Results): the EQ tab on its tree, with the Add a curve sheet open. */
+    internal fun fitACurve() {
         if (ui.busy || previewBusy) return
-        showScreen("curves")
+        showScreen("eq")
         if (curves.openNodeId != null) curves.showTree()
         curves.showAddCurve()
     }
 
     private fun barItems(): List<BarItem> {
-        val res = if (positions.isEmpty()) null else results.badge()
+        val has = positions.isNotEmpty()
+        val res = if (!has) null else results.badge()
         val cur = session?.curves?.size?.takeIf { it > 0 }
         return listOf(
-            BarItem("setup", "Setup", "\u2699"),
-            BarItem("measure", "Measure", "\u25C9", if (positions.isNotEmpty()) "\u2713" else null, Tone.OK),
-            BarItem("results", "Results", "\u25A4", res?.first, res?.second ?: Tone.OK),
-            BarItem("curves", "Curves", "\u224B", cur?.toString(), Tone.OK),
+            BarItem("measure", "Measure", "\u25C9", if (has) "\u2713" else null, Tone.OK),
+            BarItem("results", "Results", "\u25A4", res?.first, res?.second ?: Tone.OK, enabled = has),
+            BarItem("eq", "EQ", "\u224B", cur?.toString(), Tone.OK, enabled = has),
         )
     }
 
     /** The curve open on the Curves screen (the header then shows it), or null. */
-    private fun openCurveNode(): String? = if (screen == "curves") curves.openNodeId?.takeIf { session?.node(it) != null } else null
+    private fun openCurveNode(): String? = if (screen == "eq") curves.openNodeId?.takeIf { session?.node(it) != null } else null
 
-    /** The header's ‹: from an open curve one step back to the tree of curves, from anywhere else back to the main screen. */
-    private fun headerBack() { if (openCurveNode() != null) curves.showTree() else leaveToHome() }
+    /** The header's ‹: from an open curve one step back to the EQ tab, from any tab back to the speaker's page. */
+    private fun headerBack() { if (openCurveNode() != null) curves.showTree() else leaveSession() }
 
     private fun refreshHeader() {
         val s = session
         val open = openCurveNode()
-        shell.backDescription(if (open != null) "Back to all curves" else "Back to the main screen")
+        shell.backDescription(if (open != null) "Back to all curves" else "Back to the speaker")
         if (open != null) {
             // the curve's name as the title, "<speaker> · session <time>" under it (no pill)
             shell.header(curves.nodeName(open), null, "${speaker.ifEmpty { "Session" }} · session ${FitText.timeShort(s?.createdAtMs ?: openedAtMs)}")
@@ -413,24 +401,25 @@ class SessionActivity : Activity() {
         val vol = if (s != null && !conditionsEditable() && s.volumeText != "?") DisplayFmt.volume(s.volumeText) else volumeNow?.let { DisplayFmt.volume(Math.round(it).toString()) } ?: DisplayFmt.volume(volume)
         val hp = if (s != null && !conditionsEditable()) s.settings.highPass?.let { hpShort(it) } ?: "none" else runCatching { highPassView.value() }.getOrNull()?.let { hpShort(it) } ?: "none"
         val oeq = if (s != null && !conditionsEditable()) (if (s.settings.otherEq == OtherEqMode.OFF) "off" else "kept") else (if (otherEqView.mode == OtherEqMode.OFF) "off" else "kept")
-        shell.header(title, pill, if (screen == "setup") null else "volume $vol · high-pass $hp · other EQ $oeq")
+        // the Measure tab shows the conditions itself (the checklist, then the Measured with line)
+        shell.header(title, pill, if (screen == "measure") null else "volume $vol · high-pass $hp · other EQ $oeq")
     }
 
-    private fun hpShort(h: HighPass) = (if (h.frequencyHz == Math.rint(h.frequencyHz)) h.frequencyHz.toInt().toString() else h.frequencyHz.toString()).let { "$it\u00A0Hz · ${h.slopeDb}\u00A0dB" }
+    internal fun hpShort(h: HighPass) = (if (h.frequencyHz == Math.rint(h.frequencyHz)) h.frequencyHz.toInt().toString() else h.frequencyHz.toString()).let { "$it\u00A0Hz · ${h.slopeDb}\u00A0dB" }
     private fun OtherEqTextHp(h: HighPass) = app.roomeq.android.ui.OtherEqText.hp(h)
 
     /** "44.1 kHz (from Music Assistant)" (a Setup fact). */
-    private fun rateValue(r: app.roomeq.android.engine.SessionRate): String {
+    internal fun rateValue(r: app.roomeq.android.engine.SessionRate): String {
         val how = when (r.source) { app.roomeq.android.engine.SessionRate.MUSIC_ASSISTANT -> "from Music Assistant"; app.roomeq.android.engine.SessionRate.CONFIRMED -> "confirmed by you"; else -> "not confirmed" }
         return app.roomeq.android.ma.NativeRate.khz(r.playHz) + " ($how)" + if (r.resampled == true) ", resampled by Music Assistant" else ""
     }
 
     /** Volume, high-pass and other EQ can be edited until the first spot is kept (then they are "Measured with"). */
-    private fun conditionsEditable() = fromSaved.not() && positions.isEmpty() && session?.passes.isNullOrEmpty()
+    internal fun conditionsEditable() = fromSaved.not() && positions.isEmpty() && session?.passes.isNullOrEmpty()
 
     // ---------------------------------------------------------------- setup
 
-    private fun micReady() = previewMic || (level != null && input.isOpen)
+    internal fun micReady() = previewMic || (level != null && input.isOpen)
 
     /** The calibration file's state as one tone and line: green with a check mark when a valid file is loaded, amber when there is none, red with the reason when it cannot be used. */
     internal class CalStatus(val tone: Tone, val value: String, val line: String)
@@ -461,139 +450,19 @@ class SessionActivity : Activity() {
         return SplScale.choose(cal?.sensFactorDb, currentMicId()?.let { AppState.splCalibrations.get(it) })
     }
     private fun splRecord(): SplRecord? = splScale()?.let { SplRecord.of(it, currentMicId(), driftNote) }
-    private fun shownDriftNote(): String? = session?.spl?.driftNote ?: driftNote
+    internal fun shownDriftNote(): String? = session?.spl?.driftNote ?: driftNote
     /** " (≈ 57 dB SPL, estimate)" after a dBFS number, or "" when dB SPL is not available. */
     private fun splAfter(dbfs: Double): String = splScale()?.takeIf { dbfs.isFinite() && dbfs > -150.0 }?.let { " (${it.text(dbfs)})" } ?: ""
 
-    private fun setupState(): SetupState {
-        val dev = devices.getOrNull(deviceIdx)
-        val micSub = (dev?.let { AudioInputs.label(it) } ?: "No input chosen")
-        val sessionRows = listOf(
-            SetupRow("spk", "Speaker", null, speaker.ifEmpty { "…" }, editable = false),
-        ) + channelRows() + listOf(
-            SetupRow("mic", "Microphone", micSub, if (micReady()) "Ready" else "Not checked", editable = !fromSaved || true, tone = if (micReady()) Tone.OK else Tone.WARN),
-            calStatus().let { cs -> SetupRow("cal", "Mic calibration", if (cs.tone == Tone.OK) CalNames.shown(calName, cal?.headerLines?.firstOrNull()) else if (cs.tone == Tone.ERROR) calError else "Load the mic's file for a real result", cs.value, tone = cs.tone) },
-            SetupRow("mode", "Mode", if (modeMoving) "Pink noise while you move the mic, ${mmSeconds.toInt()} s" else "$sweeps sweeps per spot", if (modeMoving) "Moving mic" else "Spots", editable = conditionsEditable() || positions.isEmpty()),
-        )
-        val locked = !conditionsEditable()
-        val s = session
-        val hpNow = runCatching { highPassView.value() }
-        val hpText = hpNow.getOrNull()?.let { hpShort(it) } ?: if (hpNow.isFailure) "Cutoff missing" else "Off"
-        val oeqOff = otherEqView.mode == OtherEqMode.OFF
-        val offCount = liveOtherEq?.count { it.enabled }?.let { n -> (n - if (otherEqView.adopt) 1 else 0).coerceAtLeast(0) }
-        val conditions = listOf(
-            SetupRow("vol", "Volume", null, volumeNow?.let { DisplayFmt.volume(Math.round(it).toString()) } ?: "?"),
-            SetupRow("hp", "High-pass", if (otherEqView.adopt) "Uses the speaker's existing filter" else null, hpText, tone = if (hpNow.isFailure) Tone.WARN else Tone.NEUTRAL),
-            SetupRow("oeq", "Other EQ", if (oeqOff && offCount != null && offCount > 0) "$offCount filter${if (offCount == 1) "" else "s"} will be switched off" else null, if (oeqOff) "Switch off" else "Keep"),
-        ) + listOfNotNull(ratePick()?.let { pk ->
-            // read from Music Assistant when the session opens; an ambiguous rate is confirmed in its sheet before the first sweep
-            val ask = pk.needsConfirm && !pk.userConfirmed && engine?.rateLocked != true
-            val r = engine?.sessionRate()
-            SetupRow("rate", "Sample rate", if (ask) "Music Assistant does not say which rate is the speaker's own: confirm it" else null,
-                if (ask) "Confirm ${app.roomeq.android.ma.NativeRate.khz(pk.rate)}" else r?.let { rateValue(it) } ?: app.roomeq.android.ma.NativeRate.khz(pk.rate), editable = ask,
-                tone = if (ask || r?.resampled == true) Tone.WARN else Tone.NEUTRAL)
-        })
-        val facts = if (s == null) emptyList() else measuredFacts(s)
-        return SetupState(sessionRows, conditions, facts, locked, busy = ui.busy || previewBusy, saved = fromSaved)
-    }
-
-    private fun setupActions() = SetupActions(
-        onRow = { tag -> openSetupSheet(tag) },
-        onContinue = { showScreen("measure") },
-        onNewSession = { newSessionWithOtherConditions() },
-    )
-
     /** "New session with other conditions": a fresh screen for the same speaker (this session stays saved as it is). */
+    /** The Measure tab's "New session with other conditions" and Results' "New session at a lower volume". */
+    internal fun startNewSession() = newSessionWithOtherConditions()
+
     private fun newSessionWithOtherConditions() {
         if (ui.busy) { ui.toast("Wait for the measurement to end."); return }
         val go = { startActivity(Intent(this, SessionActivity::class.java).putExtra("player_id", playerId).putExtra("name", speaker)); finish() }
         if (needsRestore()) ui.confirm("Leave this session?", restoreText(), "Turn it back on and leave") { endSession(then = go) } else go()
     }
-
-    internal fun openSetupSheet(tag: String) {
-        when (tag) {
-            "mic", "cal" -> micSheet()
-            "mode" -> modeSheet()
-            "vol" -> holderSheet("Volume", null, listOf(volumeHolder), "Done") { refreshVolume(force = true) }.also { refreshVolume(force = true) }
-            "hp" -> holderSheet("High-pass", null, listOf(hpHolder), "Done")
-            "oeq" -> holderSheet("Other EQ on this speaker", null, listOf(oeqHolder), "Done")
-            "layout" -> layoutSheet()
-            "sweeps" -> sweepsSheet()
-            "rate" -> rateSheet()
-        }
-    }
-
-    /** A bottom sheet that hosts [holders] (views built once, moved in and out); closing hands them back and redraws. */
-    private fun holderSheet(title: String, text: String?, holders: List<View>, done: String, onClose: () -> Unit = {}): Sheet {
-        refreshHighPass()
-        val sh = ui.sheet().title(title).text(text)
-        holders.forEach { h -> (h.parent as? ViewGroup)?.removeView(h); sh.add(h, top = 0) }
-        sh.primary(done) { sh.dismiss() }
-        sh.onDismiss = { holders.forEach { h -> (h.parent as? ViewGroup)?.removeView(h) }; onClose(); render() }
-        return sh.show()
-    }
-
-    private fun modeSheet() {
-        val sh = ui.sheet().title("Mode")
-        var moving = modeMoving
-        fun numberField(v: String) = android.widget.EditText(this).apply {
-            setText(v); inputType = android.text.InputType.TYPE_CLASS_NUMBER; isSingleLine = true; textSize = 16f
-            setTextColor(ui.pal.text); minHeight = dp(48)
-        }
-        val sweepsEdit = numberField(sweeps.toString())
-        val mmEdit = numberField(mmSeconds.toInt().toString())
-        val mlp = CheckBox(this).apply { text = "The next spot is the main spot"; isChecked = nextIsMlp; textSize = 14f; setTextColor(ui.pal.text) }
-        fun draw() {
-            sh.body.removeAllViews()
-            sh.option("Spots (sweeps)", "A few sweeps per spot, the mic nudged a few inches between them.", on = !moving, tag = "mode-spots") { moving = false; draw() }
-            sh.option("Moving mic (pink noise)", "Pink noise plays while you move the mic slowly around the listening area.", on = moving, tag = "mode-moving") { moving = true; draw() }
-            sh.note(if (moving) "Moving-mic time (seconds)" else "Sweeps per spot")
-            (if (moving) mmEdit else sweepsEdit).let { e -> (e.parent as? ViewGroup)?.removeView(e); sh.add(e) }
-            if (positions.none { it.isMlp }) sh.add(mlp)
-            sh.note(FitText.MLP_DEFINITION, top = 4)
-        }
-        draw()
-        sh.primary("Done") {
-            sweepsEdit.text.toString().toIntOrNull()?.takeIf { it in 1..10 }?.let { sweeps = it }
-            mmEdit.text.toString().toDoubleOrNull()?.takeIf { it in 5.0..300.0 }?.let { mmSeconds = it }
-            modeMoving = moving; nextIsMlp = mlp.isChecked
-            sh.dismiss()
-        }
-        sh.onDismiss = { render() }
-        sh.show()
-    }
-
-    private fun micSheet() {
-        val sh = ui.sheet().title("Microphone")
-        fun draw() {
-            sh.body.removeAllViews()
-            if (devices.isEmpty()) sh.note("No audio input found. Plug in the USB mic.")
-            devices.forEachIndexed { i, d -> sh.option(AudioInputs.label(d), null, on = i == deviceIdx, tag = "mic-$i") { if (input.isOpen && positions.isNotEmpty()) ui.toast("The mic stays as it is for the whole session (fixed gain).") else { deviceIdx = i; loadCal(); draw() } } }
-            val c = cal
-            val cs = calStatus()
-            sh.add(Callouts.callout(this, ui.pal, cs.tone, cs.line, plain = true).apply { tag = "cal-status" }, top = 10)
-            level?.let { l ->
-                val sc = splScale()
-                val kv = KvList(this, ui.pal).apply { set(listOf("Room noise (RMS)" to Fmt.dbfsU(l.noiseRmsDbfs), "Peak" to Fmt.dbfsU(l.peakDbfs)) + (if (sc != null) listOf("Room noise (${sc.unitTag()})" to sc.text(l.noiseRmsDbfs).substringBefore(" (")) else emptyList()) + listOf("Clipped samples" to l.clippedSamples.toString(), "Sample rate" to Fmt.hzU(l.sampleRate.toDouble()))) }
-                sh.add(kv, top = 10)
-                shownDriftNote()?.let { n -> sh.add(Callouts.callout(this, ui.pal, Tone.WARN, n, plain = true).apply { tag = "drift-note" }, top = 8) }
-                sh.note(if (l.warnings.isEmpty()) "Keep the mic gain and the speaker volume the same for the whole session." else l.warnings.joinToString(" "), top = 6)
-            }
-        }
-        draw()
-        sh.secondary("Load calibration file") { pick(REQ_CAL) }
-        if (!fromSaved) sh.secondary("Calibrate dB SPL with an SPL meter") { startActivity(MeterCalActivity.intent(this, playerId, speaker, device()?.let { AudioInputs.key(it) })) }
-        sh.primary("Check the mic level (no sound)") { levelCheck() }
-        sh.onDismiss = { micSheet = null; render() }
-        micSheet = sh
-        sh.show()
-    }
-
-    /** Called after the level check or a calibration file: redraws the mic sheet when it is open. */
-    internal fun closeMicSheet() { micSheet?.let { micSheet = null; it.dismiss() } }
-    /** True while the mic picker is open (tests). */
-    internal fun micSheetOpen() = micSheet?.isShowing == true
-    private fun refreshMicSheet() { micSheet?.takeIf { it.isShowing }?.let { micSheet() } }
 
     /** The setting views' locks (a spot is running); only the high-pass hint is shown now, once a spot exists. */
     internal fun refreshHighPass() {
@@ -614,152 +483,16 @@ class SessionActivity : Activity() {
 
     // ---------------------------------------------------------------- measure screen
 
-    private fun spotName(name: String) = if (SpotNames.isMain(name)) SpotNames.plain(name) + " · main spot" else name
-    private fun spotName(p: PositionResult) = spotName(p.name)
+    internal fun spotName(name: String) = if (SpotNames.isMain(name)) SpotNames.plain(name) + " · main spot" else name
+    internal fun spotName(p: PositionResult) = spotName(p.name)
 
-    private fun measureState(): MeasureState {
-        val s = session
-        val busy = ui.busy || previewBusy
-        val measuring = busy && !settingVolume
-        val rows = positions.mapIndexed { i, p ->
-            val (tone, text) = results.verdict(i)
-            SpotRow(spotName(p), listOfNotNull(if (p.mode == MeasureMode.SWEEP_SPOTS) "${p.sweeps.size} sweeps" else "moving mic", text.takeIf { tone != Tone.OK && it.isNotEmpty() }).joinToString(" · "), if (tone == Tone.OK) "\u2713" else "!", if (tone == Tone.OK) Tone.OK else Tone.WARN)
-        }
-        val canAdd = !fromSaved && (s == null || s.passes.isEmpty())
-        val canRemove = !fromSaved && positions.isNotEmpty() && s?.passes.isNullOrEmpty() && s?.fits.isNullOrEmpty()
-        val hint = when {
-            fromSaved -> "This is a saved session: the spots stay as measured. New spots or other conditions are a new session. Refine a curve from the Curves screen."
-            s != null && s.passes.isNotEmpty() -> "A refine pass has been measured: more spots would not match it. Start a new session to measure more."
-            !micReady() && positions.isEmpty() -> "Check the mic on the Setup screen first."
-            positions.isEmpty() && setupBlocker() != null -> setupBlocker()
-            else -> null
-        }
-        val first = positions.isEmpty()
-        val gate = positions.isEmpty() && setupBlocker() != null
-        val sc = s?.sideCheck?.takeIf { !fromSaved && !sideCheckAck && s.channelMode == ChannelMode.INDIVIDUAL && positions.size == 2 && s.passes.isEmpty() && s.fits.isEmpty() }
-        val rows2 = if (s?.channelMode == ChannelMode.INDIVIDUAL) sideRows() else rows
-        val card = spotCard.takeIf { measuring || it?.failedShown == true }
-        val advice = NEXT_SPOT_ADVICE.takeIf { !measuring && !first && canAdd }
-        return MeasureState(rows2, busy, measuring, if (first) (if (modeMoving) "Measure moving mic" else "Measure the first spot") else (if (modeMoving) "Measure another moving mic" else "Measure another spot"),
-            canMeasure = canAdd && !busy && !gate, canRemove = canRemove && !busy, hint = hint,
-            sideCheck = sc?.text()?.let { (if (sc.kind == app.roomeq.android.engine.SideCheck.Kind.SILENT_SIDE) Tone.ERROR else Tone.WARN) to it }, sideActions = sc?.actions() ?: emptyList(),
-            card = card, nextSpotAdvice = advice,
-        ).let { if (!canAdd) MeasureState(rows2, busy, measuring, "", false, canRemove, hint, card = card) else it }
-    }
-
-    private fun measureActions() = MeasureActions(
-        onSpot = { i -> resultsSide = 0; render(); results.openSpot(i); showScreen("results") },
-        onMeasure = { measure() },
-        onRemove = { openSpotMenu() },
-        onStop = { askStop() },
-        onDone = { showScreen("results") },
-        onSideAction = { i -> sideCheckAction(i) },
-    )
-
-    /** The last spot's ⋯ menu: it holds Remove, which asks before anything is deleted (the recorder cannot bring a removed spot back, so no Undo). */
-    internal fun openSpotMenu(): Sheet? {
-        if (ui.busy || positions.isEmpty()) return null
-        val last = positions.last()
-        val name = spotName(last.name)
-        return ui.sheet().title(name).text("Its sweeps and results are part of this session.").also { sh ->
-            sh.danger("Remove this spot") { sh.dismiss(); askRemoveLastSpot() }
-            sh.secondary("Cancel")
-        }.show()
-    }
-
-    internal fun askRemoveLastSpot(): AlertDialog? {
-        if (ui.busy || positions.isEmpty()) return null
-        val name = spotName(positions.last().name)
-        return ui.confirmDestructive("Remove $name?", "Its sweeps and results are deleted from this session.", ok = "Remove", cancel = "Keep") { removeLastSpot() }
-    }
-
-    private fun removeLastSpot() {
+    internal fun removeLastSpot() {
         if (ui.busy || positions.isEmpty()) return
         recorder?.removeLastSpot()
         if (positions.none { it.isMlp }) nextIsMlp = true   // the main spot is gone: the next spot is the main spot again
         if (positions.isEmpty()) { session?.compressionCheck = null; settingsUsed = null }
-        combinedFor = -1; combinedBySide.clear()
+        resultsTab.invalidate()
         render()
-    }
-
-    // ---------------------------------------------------------------- results screen
-
-    private fun streamNotes(): List<Pair<Tone, String>> = buildList {
-        val r = engine?.streamCheck
-        if (r != null) {
-            if (r.verdict == StreamVerdict.UNVERIFIED) add(Tone.WARN to "Stream check UNVERIFIED: what Music Assistant does to the test sound could not be seen, so this result is not confirmed to be free of normalization or a wrong DSP plan. (${r.line()})")
-            else add((if (r.verdict == StreamVerdict.OK) Tone.INFO else Tone.WARN) to "Stream check: ${r.line()}")
-        }
-        if (engine?.measureAnyway != null) add(Tone.WARN to "Measured anyway: you chose to go on although Music Assistant did not report how it processed the test sound, so $speaker's EQ may not have been in the path. Treat this result as unconfirmed.")
-        session?.measureAnyway?.takeIf { engine == null }?.let { add(Tone.WARN to "Measured anyway: Music Assistant did not confirm its processing ($it).") }
-        session?.olderFormatNote?.let { add(Tone.INFO to it) }
-        session?.otherEqNote?.let { add(Tone.INFO to it) }
-    }
-
-    private fun resultsState(): ResultsState? {
-        val s = session ?: return null
-        if (s.positions.isEmpty()) return null
-        if (s.channelMode == ChannelMode.INDIVIDUAL) return sideResultsState(s)
-        val st = s.settings
-        if (combinedFor != s.positions.size) {
-            combinedFor = s.positions.size; combined = null; combineError = null
-            if (s.positions.size >= 2) runCatching { SessionMath.combine(s.positions, st, cal) }
-                .onFailure { log.error("Combining the spots", it); combineError = PlainError.say(it).plain }
-                .getOrNull()?.let { combined = it }
-        }
-        val comp = s.compressionCheck ?: s.positions.firstNotNullOfOrNull { p -> p.compression?.let { c -> CompressionCheck(c, p.quietSweep, p.repeatSweep) } }
-        val choice = compressionChoice ?: s.events.lastOrNull { it.type == SavedSession.EVENT_COMPRESSION }?.detail
-        val top = if (s.channelMode == ChannelMode.COMBINED && app.roomeq.android.ma.PlayerChannels.isStereo(s.outputChannels) && (s.outputChannels != null || s.speakerLayout != null))
-            listOf(Triple(Tone.INFO, "Both sides played together", app.roomeq.android.engine.COMBINED_RESULTS_NOTE.removePrefix("Combined: both sides played together. "))) else emptyList()
-        return ResultsState(s.positions, st, SessionMath.rangeHz(cal), speaker, combined, combineError, comp, choice, streamNotes() + splNotes(), topNotes = top + driftTop(), spl = splScale())
-    }
-
-    /** How the dB SPL numbers were made, as a note in the full quality table. */
-    private fun splNotes(): List<Pair<Tone, String>> = splScale()?.let { listOf(Tone.INFO to it.methodLine()) } ?: emptyList()
-    private fun driftTop(): List<Triple<Tone, String, String>> = if (splScale() == null) emptyList() else shownDriftNote()?.let { listOf(Triple(Tone.WARN, "Mic gain", "$it The room noise differs from earlier sessions of this mic by more than ${Fmt.withUnit("6", "dB")}.")) } ?: emptyList()
-
-    /** Individual: the Results of one side (Left / Right chips), or Both (the two averaged responses overlaid). */
-    private fun sideResultsState(s: SavedSession): ResultsState {
-        val st = s.settings
-        val side = if (resultsSide == 1) Side.R else Side.L
-        fun combinedOf(sd: Side): CombineResult? {
-            val ps = s.positionsOf(sd)
-            combinedBySide[sd]?.takeIf { it.first == ps.size }?.let { return it.second }
-            val c = if (ps.size >= 2) runCatching { SessionMath.combine(ps, st, cal) }.onFailure { log.error("Combining the ${sd.word.lowercase()} spots", it) }.getOrNull() else null
-            combinedBySide[sd] = ps.size to c
-            return c
-        }
-        val ps = s.positionsOf(side)
-        val choice = compressionChoice ?: s.events.lastOrNull { it.type == SavedSession.EVENT_COMPRESSION }?.detail
-        fun compOf(sd: Side) = s.compressionOf(sd) ?: s.positionsOf(sd).firstNotNullOfOrNull { p -> p.compression?.let { c -> CompressionCheck(c, p.quietSweep, p.repeatSweep) } }
-        val comp = compOf(side)
-        // each side's own spots, for the Needs attention block: a problem on the side whose chip is not selected is listed too, named by its side
-        val sideStates = Side.entries.map { sd ->
-            sd.word to ResultsState(s.positionsOf(sd), st, SessionMath.rangeHz(cal), speaker, combinedOf(sd), null, compOf(sd), choice, emptyList(), sideChips = true, sideSel = if (sd == Side.R) 1 else 0, sideName = sd.word, spl = splScale())
-        }
-        val top = listOfNotNull(s.sideLevelDifference()?.let { d -> Triple(Tone.INFO, "Level difference", d.text()) },
-            s.sideCheck?.text()?.takeIf { fromSaved || sideCheckAck }?.let { Triple(Tone.WARN, "Side check", it) })
-        val both = if (resultsSide != 2) emptyList() else Side.entries.mapNotNull { sd ->
-            val c = combinedOf(sd); val one = s.positionsOf(sd).singleOrNull()
-            val (f, db) = when { c != null -> c.freqHz to c.levelDb; one != null -> one.response.freqHz to one.response.levelDb; else -> return@mapNotNull null }
-            app.roomeq.android.ui.CurveView.Series(sd.word, f, SessionMath.smoother.smooth(f, db), ui.pal.side(sd), 2.5f)
-        }
-        return ResultsState(ps, st, SessionMath.rangeHz(cal), speaker, combinedOf(side), null, comp, choice, streamNotes() + splNotes(), sideChips = true, sideSel = resultsSide, topNotes = top + driftTop(), both = both,
-            sideRange = sideRange(s, ::combinedOf), sideName = side.word, spl = splScale(), sideStates = sideStates)
-    }
-
-    private var sideRangeCache: Pair<List<Int>, ChartRange.Range>? = null
-
-    /**
-     * The level axis of the Left, Right and Both charts: it holds every spot (smoothed), every spot's noise floor and each side's combined
-     * response of BOTH sides, so switching the side chip never changes the scale and the two sides are compared by eye. Kept until a spot is added or replaced.
-     */
-    private fun sideRange(s: SavedSession, combinedOf: (Side) -> CombineResult?): ChartRange.Range? {
-        val key = Side.entries.flatMap { sd -> s.positionsOf(sd).map { System.identityHashCode(it) } + listOf(-1) }
-        sideRangeCache?.takeIf { it.first == key }?.let { return it.second }
-        val r = SideRange.of(Side.entries.flatMap { s.positionsOf(it) }, Side.entries.map { combinedOf(it) }) ?: return null
-        sideRangeCache = key to r
-        return r
     }
 
     // ---------------------------------------------------------------- the speaker (read, volume, other EQ)
@@ -811,7 +544,7 @@ class SessionActivity : Activity() {
 
     private fun volumeLock() = app.roomeq.android.engine.VolumeRules.fixedNote(positions.size, ui.busy || previewBusy)
 
-    private fun refreshVolume(force: Boolean = false) {
+    internal fun refreshVolume(force: Boolean = false) {
         if (!::volumeView.isInitialized) return
         val lock = if (settingVolume) null else volumeLock()
         val key = listOf(volumeNow, lock, settingVolume, volumeResult)
@@ -858,7 +591,7 @@ class SessionActivity : Activity() {
 
     private var stopDialog: AlertDialog? = null
     /** Screenshot test only: pretend a measurement is running (the harness never starts a real job). */
-    private var previewBusy = false
+    internal var previewBusy = false
     internal fun previewMeasuring(on: Boolean) { previewBusy = on; render() }
 
     internal fun askStop(): AlertDialog? {
@@ -895,7 +628,8 @@ class SessionActivity : Activity() {
 
     @Deprecated("Activity back")
     override fun onBackPressed() {
-        if (screen == "curves" && curves.openNodeId != null) { curves.showTree(); return }
+        // Back goes one level up: a curve to the EQ tab, a tab to the speaker's page (never past it)
+        if (openCurveNode() != null) { curves.showTree(); return }
         if (needsRestore()) ui.confirm("Leave the session?", restoreText(), "Turn it back on and leave") { endSession() }
         else { input.close(); @Suppress("DEPRECATION") super.onBackPressed() }
     }
@@ -910,9 +644,9 @@ class SessionActivity : Activity() {
         loadCal(); render()
     }
 
-    private fun device() = devices.getOrNull(deviceIdx)
+    internal fun device() = devices.getOrNull(deviceIdx)
 
-    private fun loadCal() {
+    internal fun loadCal() {
         val d = device()
         val t = d?.let { calPrefs.getString("text." + AudioInputs.key(it), null) }
         calError = null
@@ -924,17 +658,17 @@ class SessionActivity : Activity() {
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 1); return
         }
-        closeMicSheet()   // the picker closes when the check starts; whatever the ending, only its result dialog is left on screen
+        measureTab.closeMicSheet()   // the picker closes when the check starts; whatever the ending, only its result dialog is left on screen
         micRunning = ui.runningDialog("Checking the mic", "Listening for ${Fmt.withUnit("3", "s")}. Stay quiet until this finishes.") { engine?.cancel() }
         ui.run("Checking the mic", {
             if (!input.isOpen && !input.open(device())) throw MicOpenException(input.error ?: "could not open the mic")
             engine().levelCheck(3.0)
-        }, retry = { levelCheck() }, always = { micRunning?.dismiss(); micRunning = null; closeMicSheet() }, handled = { e -> micCheckFailed(e); true }) { l -> micCheckDone(l) }
+        }, retry = { levelCheck() }, always = { micRunning?.dismiss(); micRunning = null; measureTab.closeMicSheet() }, handled = { e -> micCheckFailed(e); true }) { l -> micCheckDone(l) }
     }
 
     /** The mic check ended with a result: every ending closes the picker and shows its own dialog, with nothing left open behind it. */
     internal fun micCheckDone(l: LevelCheck) {
-        closeMicSheet()
+        measureTab.closeMicSheet()
         level = l
         ui.status("")
         log.add("Level check: room noise ${Fmt.dbfsU(l.noiseRmsDbfs)}${splAfter(l.noiseRmsDbfs)}, peak ${Fmt.dbfsU(l.peakDbfs)}${splAfter(l.peakDbfs)}, ${l.clippedSamples} clipped samples, ${Fmt.hzU(l.sampleRate.toDouble())}")
@@ -959,7 +693,7 @@ class SessionActivity : Activity() {
 
     /** The mic check was stopped or could not run. */
     internal fun micCheckFailed(e: Throwable) {
-        closeMicSheet()
+        measureTab.closeMicSheet()
         micResult = when {
             e is MeasurementCancelled -> micResultStopped()
             e is MicOpenException -> micResultFailed("The microphone could not be opened. Check that it is plugged in and that no other app is using it.", "${EventLog.className(e)}: ${e.message}")
@@ -1020,7 +754,7 @@ class SessionActivity : Activity() {
 
     override fun onRequestPermissionsResult(code: Int, perms: Array<out String>, res: IntArray) {
         if (res.firstOrNull() == PackageManager.PERMISSION_GRANTED) levelCheck()
-        else { closeMicSheet(); micResult = micResultFailed("The microphone permission was not allowed. Allow it in the phone's app settings, then run the check again."); log.error("Microphone permission", IllegalStateException("not allowed")); ui.status("Microphone permission: not allowed", Tone.ERROR) }
+        else { measureTab.closeMicSheet(); micResult = micResultFailed("The microphone permission was not allowed. Allow it in the phone's app settings, then run the check again."); log.error("Microphone permission", IllegalStateException("not allowed")); ui.status("Microphone permission: not allowed", Tone.ERROR) }
     }
 
     @Synchronized private fun engine(): MeasurementEngine = engine ?: run {
@@ -1064,35 +798,19 @@ class SessionActivity : Activity() {
     /** Screenshot / UI tests: Music Assistant's output_channels as if read. */
     internal var previewOutputChannels: String? = null
     internal fun previewChannels(outputChannels: String?, sweeps: ChannelMode? = null) { previewOutputChannels = outputChannels; chosenSweeps = sweeps; render() }
-    private fun channelsRead() = engine?.outputChannels != null || previewOutputChannels != null || ratePick() != null
+    internal fun channelsRead() = engine?.outputChannels != null || previewOutputChannels != null || ratePick() != null
 
     /** The mode of the session: its own once measured, else the Setup rows' answer (null = not answered yet). */
     private fun planMode(): ChannelMode? = session?.takeIf { it.positions.isNotEmpty() }?.channelMode ?: currentPlan().mode
 
     /** Why the first spot cannot start yet (Setup rows not answered, sample rate not confirmed), or null. */
-    private fun setupBlocker(): String? {
+    internal fun setupBlocker(): String? {
         if (fromSaved || positions.isNotEmpty()) return null
         val p = currentPlan()
-        if (channelsRead() && p.needsLayout) return "Choose the speaker type in Setup first (one speaker, or a left and right pair)."
-        if (channelsRead() && p.needsSweeps) return "Choose the sweeps in Setup first (Individual or Combined)."
-        if (ratePick()?.let { it.needsConfirm && !it.userConfirmed } == true && engine?.rateLocked != true) return "Confirm the sample rate in Setup first."
+        if (channelsRead() && p.needsLayout) return "Choose the speaker type first (Before you measure, Speaker type: one speaker, or a left and right pair)."
+        if (channelsRead() && p.needsSweeps) return "Choose how the speakers are measured first (Before you measure, Speakers: Individual or Combined)."
+        if (ratePick()?.let { it.needsConfirm && !it.userConfirmed } == true && engine?.rateLocked != true) return "Confirm the sample rate first (Before you measure, Sample rate)."
         return null
-    }
-
-    /** Setup's channel rows before the first spot (design section 2); after it they are "Measured with" facts. */
-    private fun channelRows(): List<SetupRow> {
-        if (!conditionsEditable()) return emptyList()
-        val oc = engine?.outputChannels ?: previewOutputChannels
-        if (!channelsRead()) return listOf(SetupRow("channels", "Speaker channels", null, "Read when the session opens", editable = false))
-        if (!app.roomeq.android.ma.PlayerChannels.isStereo(oc)) return listOf(SetupRow("channels", "Speaker channels", "Music Assistant setting", oc!!.replaceFirstChar { it.uppercase() }, editable = false))
-        val layout = AppState.speakerLayouts.get(playerId)
-        val rows = ArrayList<SetupRow>()
-        rows += SetupRow("layout", "Speaker type", "One speaker, or a left and right pair",
-            when (layout) { app.roomeq.android.engine.SpeakerLayout.ONE -> "One speaker"; app.roomeq.android.engine.SpeakerLayout.TWO_SIDES -> "Left and right pair"; else -> "Choose" },
-            tone = if (layout == null) Tone.WARN else Tone.NEUTRAL)
-        if (layout == app.roomeq.android.engine.SpeakerLayout.TWO_SIDES) rows += SetupRow("sweeps", "Sweeps", if (chosenSweeps == ChannelMode.INDIVIDUAL) "Each spot: left, then right" else null,
-            when (chosenSweeps) { ChannelMode.INDIVIDUAL -> "Individual"; ChannelMode.COMBINED -> "Combined"; else -> "Choose" }, tone = if (chosenSweeps == null) Tone.WARN else Tone.NEUTRAL)
-        return rows
     }
 
     /** "Measured with" channel facts of a measured session (nothing for a file from before 0.3.1). */
@@ -1104,81 +822,9 @@ class SessionActivity : Activity() {
         }
     }
 
-    internal fun layoutSheet(): Sheet {
-        val sh = ui.sheet().title("Speaker type").text(app.roomeq.android.engine.ChannelPlan.LAYOUT_QUESTION + " Music Assistant sends stereo to it; this is remembered for $speaker.")
-        sh.root.tag = "sheet-layout"
-        var pick = AppState.speakerLayouts.get(playerId)
-        lateinit var done: android.widget.Button
-        fun draw() {
-            sh.body.removeAllViews()
-            sh.option("Left and right pair", "Two drivers or boxes that play different sides.", on = pick == app.roomeq.android.engine.SpeakerLayout.TWO_SIDES, tag = "layout-pair") { pick = app.roomeq.android.engine.SpeakerLayout.TWO_SIDES; draw() }
-            sh.option("One speaker", "One box; both channels play the same thing (most single smart speakers).", on = pick == app.roomeq.android.engine.SpeakerLayout.ONE, tag = "layout-one") { pick = app.roomeq.android.engine.SpeakerLayout.ONE; draw() }
-            done.isEnabled = pick != null
-        }
-        done = sh.primary("Done", enabled = pick != null) {
-            pick?.let { AppState.speakerLayouts.put(playerId, it); log.add("Speaker type: ${if (it == app.roomeq.android.engine.SpeakerLayout.ONE) "one speaker" else "left and right pair"} (remembered for $speaker)") }
-            if (pick == app.roomeq.android.engine.SpeakerLayout.ONE) chosenSweeps = null
-            sh.dismiss()
-        }.also { it.tag = "done" }
-        draw()
-        sh.onDismiss = { render() }
-        return sh.show()
-    }
-
-    internal fun sweepsSheet(): Sheet {
-        val sh = ui.sheet().title("Sweeps").text("How each spot measures the left and right sides.")
-        sh.root.tag = "sheet-sweeps"
-        var pick = chosenSweeps
-        lateinit var done: android.widget.Button
-        fun draw() {
-            sh.body.removeAllViews()
-            sh.option("Individual (left, then right) · recommended", app.roomeq.android.engine.ChannelPlan.INDIVIDUAL_TEXT, on = pick == ChannelMode.INDIVIDUAL, tag = "sweeps-individual") { pick = ChannelMode.INDIVIDUAL; draw() }
-            sh.option("Combined (both at once)", app.roomeq.android.engine.ChannelPlan.COMBINED_TEXT, on = pick == ChannelMode.COMBINED, tag = "sweeps-combined") { pick = ChannelMode.COMBINED; draw() }
-            done.isEnabled = pick != null
-        }
-        done = sh.primary("Done", enabled = pick != null) { chosenSweeps = pick; pick?.let { log.add("Sweeps: ${it.key}") }; sh.dismiss() }.also { it.tag = "done" }
-        draw()
-        sh.onDismiss = { render() }
-        return sh.show()
-    }
-
-    /** The rate-confirm sheet (part 1's RatePick): what Music Assistant reports, the candidates, "Use <rate>". Before the first sweep only. */
-    /** Screenshot / UI tests: a rate pick as if read from Music Assistant. */
+    /** Screenshot / UI tests: a rate pick as if read from Music Assistant (the Measure tab's Sample rate sheet confirms a real one). */
     internal var previewRatePick: app.roomeq.android.ma.RatePick? = null
-    private fun ratePick() = engine?.ratePick ?: previewRatePick
-
-    internal fun rateSheet(): Sheet? {
-        val e = engine
-        val pk = ratePick() ?: return null
-        val sh = ui.sheet().title("Sample rate").text("The test sounds should be made at the rate $speaker plays natively, so Music Assistant does not resample them. ${pk.reason.replaceFirstChar { it.uppercase() }}.")
-        sh.root.tag = "sheet-rate"
-        var pick = pk.rate
-        fun draw() {
-            sh.body.removeAllViews()
-            sh.note("What Music Assistant reports", top = 0)
-            sh.add(TextView(this).apply { text = reportedText(pk.reported); textSize = 14f; setTextColor(ui.pal.text); setTextIsSelectable(true) })
-            pk.warnings.forEach { w -> sh.add(Callouts.callout(this, ui.pal, Tone.WARN, w)) }
-            sh.note("Rate for the test sounds")
-            (listOf(pk.rate) + pk.candidates).distinct().forEach { r ->
-                sh.option(app.roomeq.android.ma.NativeRate.khz(r), if (r == pk.rate) "Suggested from what Music Assistant reports" else null, on = pick == r, tag = "rate-$r") { pick = r; draw() }
-            }
-        }
-        draw()
-        sh.primary("Use the selected rate") {
-            runCatching { (e ?: throw IllegalStateException("not connected")).choosePlaybackRate(pick) }.onSuccess { log.add("Sample rate confirmed by you: ${app.roomeq.android.ma.NativeRate.khz(pick)}") }.onFailure { err -> val say = PlainError.say(err); ui.showError("Sample rate", say.plain, details = say.details) }
-            sh.dismiss()
-        }.tag = "rate-use"
-        sh.secondary("Cancel").tag = "cancel"
-        sh.onDismiss = { render() }
-        return sh.show()
-    }
-
-    /** What Music Assistant reports about the speaker's rates, in plain words (the raw line stays in the log and the export). */
-    private fun reportedText(r: app.roomeq.android.ma.PlayerRates): String {
-        val list = r.supported?.joinToString(", ") { "${app.roomeq.android.ma.NativeRate.khz(it.rate)} (${it.bits}-bit)" }
-        return (if (list == null) "It does not list the rates this speaker takes." else "Rates this speaker takes: $list.") +
-            (r.flowModeSampleRate?.let { " Stream rate setting: $it." } ?: "")
-    }
+    internal fun ratePick() = engine?.ratePick ?: previewRatePick
 
     /** Music Assistant resampled the test sound: say what it did, and offer its rate (a new set of test sounds), measuring anyway, or stopping. */
     private fun askResampled(name: String, e: app.roomeq.android.engine.StreamResampledException, again: () -> Unit) {
@@ -1200,32 +846,8 @@ class SessionActivity : Activity() {
             buttons, details = e.rate.text())
     }
 
-    /** Measure rows of an Individual session: one per spot, with its left and right verdicts. */
-    private fun sideRows(): List<SpotRow> {
-        val s = session ?: return emptyList()
-        val st = s.settings
-        val bySide = Side.entries.associateWith { side ->
-            val ps = s.positionsOf(side)
-            verdicts.setState(ResultsState(ps, st, SessionMath.rangeHz(cal), speaker, null, null, s.compressionOf(side), null, emptyList(), spl = splScale()))
-            ps.indices.map { verdicts.verdict(it) }
-        }
-        val names = s.positionsOf(Side.L).map { it.name }
-        return names.mapIndexed { k, n ->
-            val l = bySide[Side.L]!!.getOrNull(k); val r = bySide[Side.R]!!.getOrNull(k)
-            // one problem per side (the full list is on Results); "and N more" instead of a bare "+N"
-            fun problem(v: Pair<Tone, String>?): String? = v?.takeIf { it.first != Tone.OK && it.second.isNotEmpty() }?.second?.let { t ->
-                val more = Regex(""" · \+(\d+)$""").find(t)?.groupValues?.get(1)?.toIntOrNull() ?: 0
-                val list = t.replace(Regex(""" · \+\d+$"""), "").split(" · ")
-                list.first() + (if (list.size - 1 + more > 0) " and ${list.size - 1 + more} more" else "")
-            }
-            fun part(w: String, v: Pair<Tone, String>?, p: PositionResult?) = "$w: ${p?.let { if (it.mode == MeasureMode.SWEEP_SPOTS) "${it.sweeps.size} sweeps" else "moving mic" } ?: "-"}${problem(v)?.let { ", $it" } ?: ", OK"}"
-            val ok = l?.first == Tone.OK && r?.first == Tone.OK
-            SpotRow(spotName(s.positionsOf(Side.L)[k]), part("Left", l, s.positionsOf(Side.L).getOrNull(k)) + "\n" + part("Right", r, s.positionsOf(Side.R).getOrNull(k)), if (ok) "\u2713" else "!", if (ok) Tone.OK else Tone.WARN)
-        }.also { if (names.isEmpty()) return emptyList() }
-    }
-
     /** The side-check callout's buttons (design section 3): keep going, or redo / switch (switching discards the spot; nothing is written). */
-    private fun sideCheckAction(i: Int) {
+    internal fun sideCheckAction(i: Int) {
         val c = session?.sideCheck ?: return
         when (c.kind) {
             app.roomeq.android.engine.SideCheck.Kind.SILENT_SIDE -> if (i == 0) { log.add("Side check: redo spot"); removeLastSpot(); measure() }
@@ -1250,14 +872,14 @@ class SessionActivity : Activity() {
     // ---------------------------------------------------------------- measure
 
     /** [dropped]: the spot dropped for "Turn down 6 dB and measure again", compared with the new one; it lives in this one run and nowhere else. */
-    private fun measure(dropped: DroppedSpot? = null) {
+    internal fun measure(dropped: DroppedSpot? = null) {
         if (fromSaved) return
         // a failed spot's card stays until the user acts; starting the next spot is that act (else it would sit there with no Stop, and its text could be read for the new run)
         if (spotCard?.failedShown == true) closeSpotCard()
         steps = null
-        if (!micReady()) { ui.toast("Check the mic level first (Setup, Microphone)."); showScreen("setup"); return }
-        setupBlocker()?.let { ui.toast(it); showScreen("setup"); return }
-        val s = readSettings() ?: run { showScreen("setup"); return }
+        if (!micReady()) { ui.toast("Check the mic level first (Before you measure, Mic level)."); showScreen("measure"); return }
+        setupBlocker()?.let { ui.toast(it); showScreen("measure"); return }
+        val s = readSettings() ?: run { showScreen("measure"); return }
         val first = settingsUsed
         if (first != null && (first.mode != s.mode || first.sweepsPerSpot != s.sweepsPerSpot)) {
             ui.toast("Mode and sweeps per spot are fixed once the first spot is measured."); return
@@ -1371,7 +993,7 @@ class SessionActivity : Activity() {
         val from = volumeNow?.let { DisplayFmt.volume(Math.round(it).toString()) }
         val turnDown = if (down != null && from != null) "Turn down 6${Fmt.NB}dB and measure again" else null
         val body = "${finding.replaceFirstChar { it.uppercase() }}." + if (turnDown != null) "\n\nTurning down sets $speaker from $from to about ${DisplayFmt.volume(down.toString())} (half of its volume when you tap), an estimate of 6${Fmt.NB}dB lower; the result of the new spot says how much quieter it really was." else
-            "\n\nTo measure lower, turn $speaker down in Setup, Volume, and measure this spot again."
+            "\n\nTo measure lower, turn $speaker down in Before you measure, Volume, and measure this spot again."
         val dropped = DroppedSpot(p.signalRmsDbfs, p.side)
         val buttons = ArrayList<DialogButton>()
         buttons += DialogButton("Keep anyway", DialogRole.ALTERNATIVE) {
@@ -1398,8 +1020,8 @@ class SessionActivity : Activity() {
         // dropping the spot is the safe default; keeping a compressed measurement is the "do it anyway"
         buttons += DialogButton("Drop this spot", DialogRole.EXPECTED) {
             compressionChoice = "stopped: %.1f dB at %.0f Hz".format(c.maxAbsDb, c.atHz)
-            log.add("Compression: stopped, $name dropped; turn $speaker down (Setup, Volume) and measure again")
-            ui.status("$name not kept: $speaker compresses at this volume. Turn it down in Setup, Volume and measure again.", Tone.WARN)
+            log.add("Compression: stopped, $name dropped; turn $speaker down (Before you measure, Volume) and measure again")
+            ui.status("$name not kept: $speaker compresses at this volume. Turn it down in Before you measure, Volume and measure again.", Tone.WARN)
             render()
         }
         ui.roleDialog("$speaker compresses at this volume", listOf(ui.dialogText(body).apply { setTextIsSelectable(true) }), buttons)
@@ -1409,7 +1031,7 @@ class SessionActivity : Activity() {
         settingsUsed = settingsUsed ?: s
         recordPosition(s, p)
         if (isMlp) nextIsMlp = false
-        combinedFor = -1
+        resultsTab.invalidate()
         ui.status("$name done. ${droppedNote(dropped, p.signalRmsDbfs, null)}".trimEnd())
         render()
     }
@@ -1484,7 +1106,7 @@ class SessionActivity : Activity() {
         settingsUsed = settingsUsed ?: s
         recordPair(s, pr)
         if (isMlp) nextIsMlp = false
-        combinedFor = -1; combinedBySide.clear()
+        resultsTab.invalidate()
         ui.status("$name done (left and right). ${droppedNote(dropped, pr.left.signalRmsDbfs, pr.right.signalRmsDbfs)}".trimEnd())
         render()
     }
@@ -1573,9 +1195,11 @@ class SessionActivity : Activity() {
         compressionChoice = s.events.lastOrNull { it.type == SavedSession.EVENT_COMPRESSION }?.detail
         highPassView.set(s.settings.highPass); otherEqView.set(s.settings.otherEq)
         s.syncTree()
-        combinedFor = -1
-        screen = if (s.fits.isNotEmpty()) "curves" else "results"
+        resultsTab.invalidate()
+        screen = if (s.fits.isNotEmpty()) "eq" else if (s.positions.isNotEmpty()) "results" else "measure"
         render()
+        // Export from the speaker page's session menu: the session opens and saves its export once (Downloads/RoomEQ)
+        if (intent.getStringExtra(EXTRA_THEN) == THEN_EXPORT) { intent.removeExtra(EXTRA_THEN); export() }
         if (!intent.getBooleanExtra(HomeActivity.EXTRA_PREVIEW, false)) {
             reloadDevices()
             // what the speaker has now (silently; the re-enable offer needs it)
@@ -1585,83 +1209,16 @@ class SessionActivity : Activity() {
 
     // ---------------------------------------------------------------- curves screen
 
-    private fun bindCurves() {
-        val s = session
-        if (s == null) {
-            ui.reset(); shell.footer()
-            ui.caption("Curves come after the sweeps: measure the spots first (Measure), then add a curve here. Each curve is fitted to the same sweeps.")
-            return
-        }
-        ensureOutcomes()
-        val run = fitRun
-        val undoSnap = AppState.snapshots.last(playerId)
-        curves.bind(CurvesState(
-            session = s, speaker = speaker,
-            outcome = { id -> s.chosenFit(id)?.let { outcomes[it.id] } },
-            shownOption = { id -> shownOpt[id] },
-            fitProgressText = run?.text(), fittingNodeId = fittingNode, busy = ui.busy || previewBusy,
-            canUndo = undoSnap != null, undoBeforeMs = undoSnap?.takenAtMillis,
-            undoIsApplyOf = { id -> app.roomeq.android.ui.UndoOffer.isApplyOf(undoSnap?.label, s.curveOf(id)?.let { c -> s.displayName(c) }) }, reenableOffered = remainingOff().isNotEmpty(),
-            otherEqLine = otherEqLine(), highPassNote = s.settings.highPass?.let { "${OtherEqTextHp(it)} high-pass" },
-            applyFacts = { id -> applyFacts(id) }, refineBlock = refineBlock, live = !fromSaved,
-            outcomeRight = { id -> s.chosenFit(id)?.takeIf { it.right != null }?.let { outcomes[it.id + RIGHT] } },
-            fitFraction = run?.fraction() ?: Double.NaN,
-            applied = { id, key -> appliedView(id, key) },
-            fitRangeHz = SessionMath.rangeHz(cal),
-            measuredWith = measuredFacts(s).filter { it.first != "Sample rate" },
-            sideLevel = s.sideLevelDifference(),
-        ), curvesActions())
-        if (curves.openNodeId != null && liveDsp == null && liveDspTried == null) readLiveDsp()
-    }
-
-    private var fittingNode: String? = null
-    private val failedOutcomes = HashSet<String>()
-
-    /** Rebuilds (in the background, no fitting) the curves of every stored fit that has no outcome yet, then redraws. */
-    private fun ensureOutcomes() {
-        val s = session ?: return
-        if (computingOutcomes || s.fits.all { (it.id in outcomes && (it.right == null || it.id + RIGHT in outcomes)) || it.id in failedOutcomes }) return
-        computingOutcomes = true
-        ui.run("Showing the fits", {
-            s.fits.toList().forEach { f ->
-                if (f.id !in outcomes) runCatching { Retune.show(s, f) }.onSuccess { outcomes[f.id] = it }.onFailure { failedOutcomes += f.id; log.error("Showing ${f.id}", it) }
-                // the right side of an Individual fit
-                f.right?.let { r -> if (f.id + RIGHT !in outcomes) runCatching { Retune.show(s, r) }.onSuccess { outcomes[f.id + RIGHT] = it }.onFailure { failedOutcomes += f.id; log.error("Showing ${f.id} (right)", it) } }
-            }
-            true
-        }, always = { computingOutcomes = false }) { if (screen == "curves") bindCurves() }
-    }
-
-    private fun curvesActions() = CurvesActions(
-        addCurve = { name, text -> addCurve(name, text) },
-        pickCurveFile = { pick(REQ_CURVE) },
-        fitAgain = { id, st -> fitNode(id, st) },
-        chooseOption = { id, key -> chooseOption(id, key) },
-        apply = { id, key -> applyNode(id, key) },
-        refine = { id, choice -> refineChoice = choice; refineCurve(id) },
-        settingsChanged = { id, st -> saveCurveSettings(id, st) },
-        renameCurve = { id, name -> renameCurve(id, name) },
-        deleteCurve = { id -> deleteCurve(id) },
-        deletePass = { id -> deletePass(id) },
-        cancelFit = { fitRun?.cancel() },
-        useBestSoFar = { fitRun?.useBestSoFar() },
-        undo = { undo() },
-        reenableOtherEq = { reenableOtherEq() },
-        savePreset = { id -> savePreset(id) },
-        restoreCondition = { kind -> restoreCondition(kind) },
-        onNodeChanged = { id -> render(); if (id != null) readLiveDsp() },
-    )
-
     private fun otherEqState() = engine?.sessionOtherEq ?: session?.otherEq
 
     /** The filters this app switched off in this session and that are still off (all of them when the speaker's state could not be read). */
-    private fun remainingOff(): List<app.roomeq.android.ma.SwitchedOffFilter> {
+    internal fun remainingOff(): List<app.roomeq.android.ma.SwitchedOffFilter> {
         val st = otherEqState() ?: return emptyList()
         val live = liveOtherEq
         return st.switchedOff.filter { sw -> live == null || live.any { it.type == sw.type && it.hash == sw.hash && !it.enabled } }
     }
 
-    private fun otherEqLine(): String? {
+    internal fun otherEqLine(): String? {
         val st = otherEqState() ?: return null
         val chain = st.activeChain.any { it.contains("limiter", ignoreCase = true) }
         val base = when {
@@ -1673,7 +1230,7 @@ class SessionActivity : Activity() {
         return base + if (chain) " · limiter kept" else ""
     }
 
-    private fun applyFacts(nodeId: String): ApplyFacts {
+    internal fun applyFacts(nodeId: String): ApplyFacts {
         val s = session
         val st = otherEqState()
         val hp = s?.settings?.highPass?.let { OtherEqTextHp(it) }
@@ -1689,7 +1246,7 @@ class SessionActivity : Activity() {
 
     // ---------------------------------------------------------------- fits
 
-    private fun addCurve(targetName: String, importText: String?) {
+    internal fun addCurve(targetName: String, importText: String?) {
         val rec = recorder ?: run { ui.toast("Measure a spot first."); return }
         if (ui.busy) { ui.toast("Still working on the previous step."); return }
         val s = rec.session
@@ -1706,7 +1263,7 @@ class SessionActivity : Activity() {
     }
 
     /** Fits [nodeId] (a curve: from the raw sweeps; a refine pass: its EQ refined on the pass's spots) with [settings]. */
-    private fun fitNode(nodeId: String, settings: SessionSettings) {
+    internal fun fitNode(nodeId: String, settings: SessionSettings) {
         val rec = recorder ?: return
         val s = rec.session
         if (ui.busy) { ui.toast("Still working on the previous step."); return }
@@ -1717,7 +1274,7 @@ class SessionActivity : Activity() {
         val params = FitParams(st, idx, passId = pass?.id)
         val run = FitRun(log, st, idx.size, persist = { rec.event(SavedSession.EVENT_FIT, null, it) })
         fitRun = run; fittingNode = nodeId; run.started(); tick.postDelayed(fitTick, 500)
-        bindCurves()
+        eqTab.bind()
         // an Individual session fits each side to its own spots (left, then right) and stores them as one fit
         val stereo = s.channelMode == ChannelMode.INDIVIDUAL && s.positionsOf(params).any { it.side != null }
         ui.run("Fitting", {
@@ -1741,7 +1298,7 @@ class SessionActivity : Activity() {
         render()
     }
 
-    private fun chooseOption(nodeId: String, key: String) {
+    internal fun chooseOption(nodeId: String, key: String) {
         val s = session ?: return
         val f = s.chosenFit(nodeId) ?: return
         shownOpt[nodeId] = key
@@ -1749,7 +1306,7 @@ class SessionActivity : Activity() {
         runCatching { s.choose(f.id, key) }
         recorder?.save()
         log.add("showing ${key} for ${f.id}")
-        bindCurves()
+        eqTab.bind()
     }
 
     /** The choice [key] of a stored fit as the stored fit it is (a row picked from the table is rebuilt from the outcome). */
@@ -1766,7 +1323,7 @@ class SessionActivity : Activity() {
      * Apply also saves the speaker's preset "<speaker> - req - <curve>". When one with that name exists the user is asked first
      * ([Ui.confirmOverwrite]): Overwrite goes on and replaces it; Cancel aborts the whole Apply, so the speaker and its presets stay as they are.
      */
-    private fun applyNode(nodeId: String, key: String) {
+    internal fun applyNode(nodeId: String, key: String) {
         val s = session ?: return
         val curve = s.curveOf(nodeId)?.let { s.displayName(it) } ?: run { applyNodeChecked(nodeId, key); return }
         ui.run("Checking $speaker's presets", { AppState.dspService().findPreset(speaker, curve) }, retry = { applyNode(nodeId, key) }) { existing ->
@@ -1850,7 +1407,7 @@ class SessionActivity : Activity() {
         }
     }
 
-    private fun savePreset(nodeId: String) {
+    internal fun savePreset(nodeId: String) {
         val s = session ?: return
         val curve = s.curveOf(nodeId)?.let { s.displayName(it) } ?: return
         fun go() {
@@ -1879,7 +1436,7 @@ class SessionActivity : Activity() {
         AppState.presetWatcher.onSetChanged(playerId, before, after) { openCompare(rematch = true) }
     }
 
-    private fun undo() {
+    internal fun undo() {
         val snap = AppState.snapshots.last(playerId) ?: run { ui.toast("Nothing to undo."); return }
         runUndo(snap, force = false)   // the button says what it restores; the only confirm is "the speaker changed since" (in runUndo)
     }
@@ -1926,7 +1483,7 @@ class SessionActivity : Activity() {
         }
     }
 
-    private fun reenableOtherEq() {
+    internal fun reenableOtherEq() {
         if (ui.busy || previewBusy) { ui.toast("Not while a spot is being measured."); return }
         val list = remainingOff().takeIf { it.isNotEmpty() } ?: run { ui.toast("Everything this app switched off is back on."); return }
         reenableDialog(list)
@@ -1942,12 +1499,15 @@ class SessionActivity : Activity() {
             ui.run("Turning this app's previous fit back on", { engine().restoreAfterRaw(playerId) }, retry = { endSession(then) }) { restored ->
                 prep = null
                 if (restored) leave()
-                else fail("End session", "This app's fit may still be off: no saved config was left to restore on $speaker. Check this app's fit in the speaker's DSP settings in Music Assistant, or use \"Undo this app's last change\" on the start screen. Press back again to leave.")
+                else fail("End session", "This app's fit may still be off: no saved config was left to restore on $speaker. Check this app's fit in the speaker's DSP settings in Music Assistant, or use Undo on the speaker's page. Press back again to leave.")
             }
         } else leave()
     }
 
     // ---------------------------------------------------------------- refine a curve (a pass inside this session)
+
+    /** "Start refine" in the curve's Refine sheet: with its settings ([choice]). */
+    internal fun startRefine(curveId: String, choice: app.roomeq.android.ui.RefineChoice) { refineChoice = choice; refineCurve(curveId) }
 
     private fun refineCurve(curveId: String) {
         val s = session ?: return
@@ -1958,7 +1518,7 @@ class SessionActivity : Activity() {
             ui.toast("Check the mic first: the refine measures with it.")
             pendingAfterMic = { refineCurve(curveId) }
             if (devices.isEmpty()) reloadDevices()
-            micSheet(); return
+            measureTab.micSheet(); return
         }
         val flow = RefineFlow(AppState.connection, engine(), AppState.dspService(), AppState.editor)
         ui.run("Reading $speaker", { flow.readLive(playerId) }, retry = { refineCurve(curveId) }) { live ->
@@ -1966,10 +1526,10 @@ class SessionActivity : Activity() {
             refineCheck = check
             if (!check.ok) {
                 refineBlock = RefineBlock(check.message() ?: "The speaker is not as it was measured.", check.mismatches.map { RestoreAction(it.what.name, restoreLabel(it)) })
-                bindCurves(); curves.showRefine(curveId)
+                eqTab.bind(); curves.showRefine(curveId)
                 return@run
             }
-            refineBlock = null; bindCurves()
+            refineBlock = null; eqTab.bind()
             preflightThenRefine(flow, curveId)
         }
         render()
@@ -1980,6 +1540,9 @@ class SessionActivity : Activity() {
         is ConditionMismatch.Restore.HighPassSetting -> r.highPass.let { h -> if (h == null) "Remove the high-pass" else "Put the high-pass back: ${OtherEqTextHp(h)}" }
         ConditionMismatch.Restore.OtherEqOff -> "Switch the other EQ off again"
     }
+
+    /** A "Restore" button of the refine condition check (the Refine sheet). */
+    internal fun restoreConditionFromSheet(kind: String) = restoreCondition(kind)
 
     private fun restoreCondition(kind: String) {
         val m = refineCheck?.mismatches?.firstOrNull { it.what.name == kind } ?: return
@@ -2032,7 +1595,7 @@ class SessionActivity : Activity() {
             when (out) {
                 is PassOutcome.NeedsChain -> { steps?.let { m -> m.failed("The speaker's DSP is off; asked what to do before anything was written"); spotCard?.update(m, instruction) }; askChain(out.e) { runPass(flow, curveId) } }
                 is PassOutcome.Unconfirmed -> { steps?.let { m -> m.failed("Music Assistant did not say how it plays the test sound; asked what to do"); spotCard?.update(m, instruction) }; askMeasureAnyway(name, out.e) { runPass(flow, curveId) } }
-                is PassOutcome.Differs -> { refineCheck = out.e.check; refineBlock = RefineBlock(out.e.check.message() ?: "The speaker is not as it was measured.", out.e.check.mismatches.map { RestoreAction(it.what.name, restoreLabel(it)) }); showScreen("curves"); curves.showRefine(curveId) }
+                is PassOutcome.Differs -> { refineCheck = out.e.check; refineBlock = RefineBlock(out.e.check.message() ?: "The speaker is not as it was measured.", out.e.check.mismatches.map { RestoreAction(it.what.name, restoreLabel(it)) }); showScreen("eq"); curves.showRefine(curveId) }
                 is PassOutcome.Done -> passMeasured(flow, curveId, out.m)
             }
         }
@@ -2060,13 +1623,13 @@ class SessionActivity : Activity() {
         log.add("refine pass ${pass.id} added under ${s.curve(curveId)?.name}: ${m.positions.size} spot(s)")
         steps?.let { st -> spotCard?.update(st, instruction) }
         // measuring a pass never starts the refit by itself; the pass opens with its settings and "Fit now"
-        showScreen("curves"); curves.openNode(pass.id)
+        showScreen("eq"); curves.openNode(pass.id)
         ui.status("Refine pass measured: check its fit settings, then tap Fit this refine pass.")
         render()
     }
 
     /** "Measured with": volume, high-pass, other EQ, the channel facts and the sample rate. */
-    private fun measuredFacts(s: SavedSession): List<Pair<String, String>> = buildList {
+    internal fun measuredFacts(s: SavedSession): List<Pair<String, String>> = buildList {
         add("Volume" to DisplayFmt.volume(s.volumeText))
         add("High-pass" to (s.settings.highPass?.let { hpShort(it) + if (s.settings.adoptUserHighPass) " (the speaker's own filter)" else "" } ?: "None"))
         add("Other EQ" to when {
@@ -2082,10 +1645,10 @@ class SessionActivity : Activity() {
     // ---------------------------------------------------------------- Applied state, rename, delete, session menu
 
     /** The speaker's DSP as last read (for the Applied state), when, and why the last read failed. */
-    @Volatile private var liveDsp: JsonObject? = null
+    @Volatile internal var liveDsp: JsonObject? = null
     private var liveDspAt: Long? = null
     private var liveDspError: String? = null
-    private var liveDspTried: Long? = null
+    internal var liveDspTried: Long? = null
     private var readingDsp = false
     private val appliedCache = HashMap<String, app.roomeq.android.ui.AppliedView>()
     /** Screenshot and UI tests: the Applied state of a node as given (nothing is read from a speaker). */
@@ -2094,7 +1657,7 @@ class SessionActivity : Activity() {
     private var refineChoice: app.roomeq.android.ui.RefineChoice? = null
 
     /** Reads the speaker's DSP in the background (read only) and redraws the Curves screen with the Applied state. */
-    private fun readLiveDsp(force: Boolean = false) {
+    internal fun readLiveDsp(force: Boolean = false) {
         if (intent.getBooleanExtra(HomeActivity.EXTRA_PREVIEW, false) || playerId.isEmpty() || readingDsp) return
         if (!force && liveDspTried != null && System.currentTimeMillis() - liveDspTried!! < 5_000) return
         readingDsp = true; liveDspTried = System.currentTimeMillis()
@@ -2104,13 +1667,13 @@ class SessionActivity : Activity() {
                 readingDsp = false
                 r.onSuccess { liveDsp = it; liveDspAt = System.currentTimeMillis(); liveDspError = null; appliedCache.clear() }
                     .onFailure { liveDspError = PlainError.say(it).plain; log.error("Applied state: the speaker could not be read", it) }
-                if (!isDestroyed && screen == "curves") bindCurves()
+                if (!isDestroyed && screen == "eq") eqTab.bind()
             }
         }
     }
 
     /** The Applied state of [nodeId] with the choice [key]: compares what the speaker has with what that choice writes. */
-    private fun appliedView(nodeId: String, key: String): app.roomeq.android.ui.AppliedView? {
+    internal fun appliedView(nodeId: String, key: String): app.roomeq.android.ui.AppliedView? {
         val s = session ?: return null
         val want = runCatching { s.eqOf(nodeId, key.ifEmpty { null }) }.getOrNull() ?: return null
         previewApplied?.let { return it(nodeId, key, want) }
@@ -2124,12 +1687,12 @@ class SessionActivity : Activity() {
     }
 
     /** A fit setting of an unfitted curve changed: kept with the curve (its shown name may change with it). */
-    private fun saveCurveSettings(nodeId: String, st: SessionSettings) {
+    internal fun saveCurveSettings(nodeId: String, st: SessionSettings) {
         val rec = recorder ?: return
         rec.session.curve(nodeId)?.let { c -> c.settings = st; rec.save() }
     }
 
-    private fun renameCurve(curveId: String, name: String?) {
+    internal fun renameCurve(curveId: String, name: String?) {
         val rec = recorder ?: return
         runCatching { rec.session.renameCurve(curveId, name) }.onFailure { PlainError.say(it).let { s -> ui.showError("Rename curve", s.plain, details = s.details) }; return }
         rec.save()
@@ -2138,7 +1701,7 @@ class SessionActivity : Activity() {
     }
 
     /** Both confirms answered Delete: the curve, its passes, their fits and measurements go; nothing is sent to the speaker. */
-    private fun deleteCurve(curveId: String) {
+    internal fun deleteCurve(curveId: String) {
         val rec = recorder ?: return
         if (ui.busy) { ui.toast("Wait for the current step to end."); return }
         val name = rec.session.curve(curveId)?.let { rec.session.displayName(it) } ?: curveId
@@ -2148,7 +1711,7 @@ class SessionActivity : Activity() {
         curves.showTree(); render()
     }
 
-    private fun deletePass(passId: String) {
+    internal fun deletePass(passId: String) {
         val rec = recorder ?: return
         if (ui.busy) { ui.toast("Wait for the current step to end."); return }
         val curveId = rec.session.pass(passId)?.curveId ?: return
@@ -2159,8 +1722,8 @@ class SessionActivity : Activity() {
     }
 
     /**
-     * The header's ⋯ menu. On the tree (and every other screen) it is the session's: Export session (Downloads/RoomEQ), Export to…, Compare presets and a red
-     * Delete session. While a curve is open it is ONE sheet: the curve's items, then these session items, then the red deletes last.
+     * The header's ⋯ menu. On every tab it is the session's: Export session (Downloads/RoomEQ), Export to…, Session details and a red Delete
+     * session. While a curve is open it is ONE sheet: the curve's items, then these session items, then the red deletes last.
      */
     internal fun sessionMenu(): Sheet {
         val open = openCurveNode()
@@ -2179,11 +1742,32 @@ class SessionActivity : Activity() {
     private fun addSessionItems(sh: Sheet) {
         menuItem(this, ui.pal, sh, "Export session", "menu-export", "Saves to Downloads/RoomEQ on this phone") { export() }
         menuItem(this, ui.pal, sh, "Export to\u2026", "menu-export-to", "Choose another place") { exportTo() }
-        menuItem(this, ui.pal, sh, "Compare presets", "menu-compare-presets", "Match levels of the presets, compare them A/B or blind") { openCompare() }
+        menuItem(this, ui.pal, sh, "Session details", "menu-session-details", "Speaker, microphone, method and what it was measured with") { sessionDetails() }
     }
 
     private fun addSessionDelete(sh: Sheet) {
         menuItem(this, ui.pal, sh, "Delete session", "menu-delete-session", "Removes it from this phone.", ui.pal.danger) { deleteSession() }
+    }
+
+    /** "Session details": the facts of this session, read only (what the Setup screen's Session card and Measured with list showed). */
+    internal fun sessionDetails(): Sheet {
+        val sh = ui.sheet().title("Session details")
+        sh.root.tag = "sheet-session-details"
+        val s = session
+        val facts = ArrayList<Pair<String, String>>()
+        facts += "Speaker" to speaker.ifEmpty { "-" }
+        facts += "Started" to FitText.dateTime(s?.createdAtMs ?: openedAtMs)
+        facts += "Microphone" to (device()?.let { AudioInputs.label(it) } ?: s?.captureInfo?.takeIf { it.isNotEmpty() && it != "not opened" }?.substringBefore(";") ?: "-")
+        facts += "Calibration file" to (cal?.let { c -> CalNames.shown(calName, c.headerLines.firstOrNull()) } ?: "None")
+        val st = s?.settings
+        facts += "Method" to if ((st?.mode ?: if (modeMoving) MeasureMode.MOVING_MIC else MeasureMode.SWEEP_SPOTS) == MeasureMode.MOVING_MIC) "Moving mic" else "Spots, ${st?.sweepsPerSpot ?: sweeps} sweeps each"
+        facts += "Spots" to positions.size.toString()
+        facts += "Curves" to (s?.curves?.size ?: 0).toString()
+        if (s != null && s.positions.isNotEmpty()) facts += measuredFacts(s)
+        s?.appVersion?.let { facts += "Measured with the app" to it }
+        ui.within(sh.body) { ui.kv().set(facts) }
+        sh.secondary("Close").tag = "close"
+        return sh.show()
     }
 
     /** The Compare screen of this speaker (the mic is closed here first: the Compare screen opens its own). */
@@ -2206,8 +1790,8 @@ class SessionActivity : Activity() {
         }
     }
 
-    /** The header's ‹: back to the main screen (asks first when this app's EQ was switched off for the measurement and nothing was applied). */
-    private fun leaveToHome() {
+    /** The header's ‹ on a tab: back to the speaker's page (asks first when this app's EQ was switched off for the measurement and nothing was applied). */
+    private fun leaveSession() {
         if (needsRestore()) ui.confirm("Leave the session?", restoreText(), "Turn it back on and leave") { endSession() }
         else { input.close(); finish() }
     }
@@ -2297,7 +1881,7 @@ class SessionActivity : Activity() {
 
     // ---------------------------------------------------------------- files
 
-    private fun pick(req: Int) {
+    internal fun pickFile(req: Int) {
         startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).apply { addCategory(Intent.CATEGORY_OPENABLE); type = "*/*" }, req)
     }
 
@@ -2331,7 +1915,7 @@ class SessionActivity : Activity() {
                 device()?.let { calPrefs.edit().putString("text." + AudioInputs.key(it), text).putString("name." + AudioInputs.key(it), name).apply() }
                 cal = parsed; calName = name; loadCal()
                 log.add("calibration file loaded: $name, ${parsed.freqHz.size} points, header: ${parsed.headerLines.firstOrNull()?.take(120) ?: "(none)"}")
-                refreshMicSheet(); render()
+                measureTab.refreshMicSheet(); render()
             }
             REQ_CURVE -> {
                 val c = runCatching { CurveImporter.parse(text, name.substringBeforeLast('.')) }
@@ -2350,5 +1934,9 @@ class SessionActivity : Activity() {
         internal const val ENGINE_DETAIL_PREFIX = "Capture check:"
         /** Advice, not a rule. The line quotes the Audyssey guidance only (later positions at ear height, within about 2 ft (60 cm) of the first); the back-wall part is general placement advice. Dirac's own rule (at least 30 cm between positions) is not quoted in it. */
         internal val NEXT_SPOT_ADVICE = "Next spot: put the mic at ear height, within about ${Fmt.withUnit("2", "ft")} (${Fmt.withUnit("60", "cm")}) of the main spot, and away from the back wall."
-        internal const val HEAP_LOG_MS = 10_000L; internal const val RIGHT = ":R"; const val REQ_EXPORT = 13; const val REQ_CAL = 12; const val REQ_CURVE = 11; const val NOT_PLAYED = "(no test sound played yet in this session)" }
+        internal const val HEAP_LOG_MS = 10_000L; internal const val RIGHT = ":R"; const val REQ_EXPORT = 13; const val REQ_CAL = 12; const val REQ_CURVE = 11; const val NOT_PLAYED = "(no test sound played yet in this session)"
+        /** What to do once a saved session is open (extra): [THEN_EXPORT] saves its export (the speaker page's Export). */
+        const val EXTRA_THEN = "then"
+        const val THEN_EXPORT = "export"
+    }
 }

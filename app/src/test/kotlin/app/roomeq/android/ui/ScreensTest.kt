@@ -1,6 +1,7 @@
 package app.roomeq.android.ui
 
 import android.app.Activity
+import android.app.AlertDialog
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
@@ -13,6 +14,8 @@ import android.view.View
 import app.roomeq.android.AppState
 import app.roomeq.android.HomeActivity
 import app.roomeq.android.SessionActivity
+import app.roomeq.android.SettingsActivity
+import app.roomeq.android.SpeakerActivity
 import app.roomeq.android.core.target.BuiltInTargets
 import app.roomeq.android.engine.AppEq
 import app.roomeq.android.engine.ApplyChange
@@ -75,10 +78,22 @@ class ScreensTest {
 
     private fun screen(a: Activity, shell: Shell, name: String, full: Boolean = false) { shell.show(); ShotKit.screen(a, shell, "v031-$name", tag); if (full) ShotKit.full(a, shell, "v031-$name", tag) }
     private fun sheet(a: Activity, shell: Shell, name: String) { ShotKit.sheetView(a, shell, latestSheet(), "v031-$name", tag); closeDialog() }
+    /** A confirmation dialog (an AlertDialog, not a sheet) drawn over the dimmed screen at the bottom, like a sheet. */
+    private fun dialogShot(a: Activity, shell: Shell, d: AlertDialog?, name: String) { settle(); ShotKit.sheetView(a, shell, d!!.window!!.decorView, "v031-$name", tag); closeDialog() }
 
     private fun home(): HomeActivity {
         val i = Intent(RuntimeEnvironment.getApplication(), HomeActivity::class.java).putExtra(HomeActivity.EXTRA_PREVIEW, true)
         val c = Robolectric.buildActivity(HomeActivity::class.java, i); controllers += c
+        return c.setup().get().also { it.nowMs = { FakeSession.NOW }; settle() }
+    }
+    private fun speaker(): SpeakerActivity {
+        val i = SpeakerActivity.intent(RuntimeEnvironment.getApplication(), "up_living", "Living Room").putExtra(HomeActivity.EXTRA_PREVIEW, true)
+        val c = Robolectric.buildActivity(SpeakerActivity::class.java, i); controllers += c
+        return c.setup().get().also { it.nowMs = { FakeSession.NOW }; settle() }
+    }
+    private fun settings(): SettingsActivity {
+        val i = Intent(RuntimeEnvironment.getApplication(), SettingsActivity::class.java).putExtra(HomeActivity.EXTRA_PREVIEW, true)
+        val c = Robolectric.buildActivity(SettingsActivity::class.java, i); controllers += c
         return c.setup().get().also { it.nowMs = { FakeSession.NOW }; settle() }
     }
     private fun live(name: String = "Living Room"): SessionActivity {
@@ -102,30 +117,49 @@ class ScreensTest {
     // ------------------------------------------------------------------ main screen
 
     private fun mainScreen() {
+        // the speakers list: no sheets of its own any more (they moved to the speaker page and to Settings)
         run {
             val h = home()
             val dsp = Fake.dsp()
-            AppState.prefs.edit().putString("last_player", "up_living").commit()
+            AppState.lastPlayer = "up_living" to "Living Room"
             AppState.fingerprints.put(OurFingerprint("up_living", 0, DspEditor.hashOf(dsp["filters"]!!.jsonArray[0].jsonObject)))
             AppState.snapshots.push(app.roomeq.android.ma.DspSnapshot("up_living", "apply Harman (raw)", FakeSession.at(9, 14), dsp))
             AppState.maUrl = "https://music-assistant.local:8095"; AppState.stimulusBase = "https://music-assistant.local/room-eq/"
             h.showPlayers("2.10.15", "28", FakeSession.players())
-            h.describe(FakeSession.players().first { it.playerId == "up_living" }, dsp)
             h.previewSessions(FakeSession.summaries()); settle()
             screen(h, h.shellView, "01-home")
-            h.maSheet(); sheet(h, h.shellView, "02-home-music-assistant")
-            h.speakerSheet(); sheet(h, h.shellView, "03-home-speaker")
-            h.previewSounds("All 3 test sounds are on this phone and play correctly", FakeSession.at(9, 38))
-            h.soundsSheet(); sheet(h, h.shellView, "04-home-test-sounds")
-            h.detailsSheet(); sheet(h, h.shellView, "05-home-details")
-            h.sessionMenu(FakeSession.summaries()[1]); sheet(h, h.shellView, "06-home-session-menu")
-            h.askDelete(FakeSession.summaries()[1]); sheet(h, h.shellView, "07-home-delete-session")
             done()
         }
         run {
             val h = home()
             AppState.maUrl = "https://music-assistant.local:8095"
             h.previewSessions(emptyList()); screen(h, h.shellView, "08-home-first-run")
+            h.previewConnectError(); screen(h, h.shellView, "09-home-reconnect")
+            done()
+        }
+        // one speaker's page, and the sheets that were on the old start screen: the speaker's DSP, the session menu, the delete question
+        run {
+            val dsp = Fake.dsp()
+            val sp = speaker()
+            sp.previewSessions(FakeSession.summaries()); sp.previewDsp(dsp); settle()
+            screen(sp, sp.shellView, "53-speaker-page", full = true)
+            sp.speakerMenu(); sheet(sp, sp.shellView, "54-speaker-menu")
+            sp.speakerTypeSheet(); sheet(sp, sp.shellView, "55-speaker-type")
+            sp.dspSheet(); sheet(sp, sp.shellView, "03-speaker-dsp")
+            sp.sessionMenu(FakeSession.summaries()[1]); sheet(sp, sp.shellView, "06-speaker-session-menu")
+            dialogShot(sp, sp.shellView, sp.askDelete(FakeSession.summaries()[1]), "07-speaker-delete-session")
+            done()
+        }
+        // Settings, and the sheets that were on the old start screen: Music Assistant, test sounds, diagnostics
+        run {
+            AppState.maUrl = "https://music-assistant.local:8095"; AppState.stimulusBase = "https://music-assistant.local/room-eq/"
+            val st = settings()
+            st.previewSounds("All 3 test sounds are on this phone and play correctly", FakeSession.at(9, 38))
+            screen(st, st.shellView, "56-settings", full = true)
+            st.maSheet(); sheet(st, st.shellView, "02-settings-music-assistant")
+            st.soundsSheet(); sheet(st, st.shellView, "04-settings-test-sounds")
+            st.diagnosticsSheet(); sheet(st, st.shellView, "05-settings-diagnostics")
+            dialogShot(st, st.shellView, st.askForgetToken(), "57-settings-forget-token")
             done()
         }
     }
@@ -160,10 +194,10 @@ class ScreensTest {
                 else -> FakeSession.notApplied(AppEq(FakeSession.older(want.bands)), want)
             }
         }
-        a.showScreen("curves"); screen(a, a.shellView, "10-curves-tree")
+        a.showScreen("eq"); screen(a, a.shellView, "10-curves-tree")
         tap(a.shellView.root, "header-menu"); sheet(a, a.shellView, "11-session-menu")
         tap(a.shellView.root, "node-curve-2"); screen(a, a.shellView, "12-curve-applied", full = true)
-        mode = "changed"; a.showScreen("curves"); screen(a, a.shellView, "13-curve-not-applied")
+        mode = "changed"; a.showScreen("eq"); screen(a, a.shellView, "13-curve-not-applied")
         tap(a.shellView.root, "apply"); sheet(a, a.shellView, "14-apply-sheet")
         tap(a.shellView.root, "refine"); sheet(a, a.shellView, "15-refine-sheet")
         tap(a.shellView.root, "header-menu"); sheet(a, a.shellView, "16-curve-menu")
@@ -190,23 +224,23 @@ class ScreensTest {
     // ------------------------------------------------------------------ stereo (Individual)
 
     private fun stereo() {
-        // Setup before the first spot: stereo speaker, not answered yet
+        // the Measure tab before the first spot ("Before you measure"): stereo speaker, not answered yet
         run {
             AppState.speakerLayouts.put("up_living", SpeakerLayout.ONE); AppState.prefs.edit().remove("speaker_layout.up_living").commit()
             val a = live(); a.previewVolume(40.0); a.previewMic(true, Fake.cal, "calibration.txt", Fake.level)
             a.previewChannels("stereo")
-            screen(a, a.shellView, "30-setup-stereo-choose")
-            a.layoutSheet(); sheet(a, a.shellView, "31-sheet-speaker-type")
+            screen(a, a.shellView, "30-measure-stereo-choose")
+            a.measureTab.layoutSheet(); sheet(a, a.shellView, "31-sheet-speaker-type")
             AppState.speakerLayouts.put("up_living", SpeakerLayout.TWO_SIDES); a.previewChannels("stereo")
-            a.sweepsSheet(); sheet(a, a.shellView, "32-sheet-sweeps")
+            a.measureTab.sweepsSheet(); sheet(a, a.shellView, "32-sheet-sweeps")
             a.previewChannels("stereo", ChannelMode.INDIVIDUAL)
             a.previewRatePick = app.roomeq.android.ma.RatePick(44_100, true, "Music Assistant lists 44.1 kHz and 48 kHz and does not say which one the speaker uses", 44_100, listOf(44_100, 48_000), emptyList(),
                 app.roomeq.android.ma.PlayerRates(listOf(app.roomeq.android.ma.RateBits(44_100, 16), app.roomeq.android.ma.RateBits(48_000, 16)), app.roomeq.android.ma.RatesSource.SAMPLE_RATES_SETTING))
-            a.render(); screen(a, a.shellView, "33-setup-individual-rate-confirm", full = true)
-            a.rateSheet(); sheet(a, a.shellView, "34-sheet-rate-confirm")
+            a.render(); screen(a, a.shellView, "33-measure-individual-rate-confirm", full = true)
+            a.measureTab.rateSheet(); sheet(a, a.shellView, "34-sheet-rate-confirm")
             a.showScreen("measure"); screen(a, a.shellView, "35-measure-waits-for-rate")
             done()
-            val m = live(); m.previewMic(true, Fake.cal, "calibration.txt", Fake.level); m.previewChannels("mono"); screen(m, m.shellView, "36-setup-mono-fact")
+            val m = live(); m.previewMic(true, Fake.cal, "calibration.txt", Fake.level); m.previewChannels("mono"); screen(m, m.shellView, "36-measure-mono-checklist")
             done()
         }
         // a measured Individual session (live: the side check after the first spot)
@@ -221,7 +255,8 @@ class ScreensTest {
             first.sideCheck = SideCheck(SideCheck.Kind.SILENT_SIDE, app.roomeq.android.engine.Side.R, -31.0, 2.0, 1.0, 200.0, 5_000.0)
             a.render(); screen(a, a.shellView, "38-measure-side-check-silent")
             a.previewSession(s, out); a.showScreen("measure"); screen(a, a.shellView, "39-measure-individual")
-            a.showScreen("setup"); screen(a, a.shellView, "40-setup-measured-with-individual", full = true)
+            screen(a, a.shellView, "40-measure-measured-with-individual", full = true)
+            a.sessionDetails(); sheet(a, a.shellView, "40b-sheet-session-details")
             // the step sheet of a right-side block, with a capture gap redone
             val plan = StepPlan("Spot 2", MeasureMode.SWEEP_SPOTS, MeasureKind.RAW, 3, 45.0, firstSpot = false, prepares = false, title = "Spot 2 · Right")
             val m = StepChecklist(plan); var tt = 1_800_000_000_000L
@@ -244,11 +279,11 @@ class ScreensTest {
             a.previewApplied = { id, _, w -> if (id != "curve-1") null else if (applied) FakeSession.applied(w, FakeSession.at(9, 16)) else FakeSession.notApplied(AppEq(FakeSession.older(w.bands), FakeSession.older(w.right!!), emptyMap()), w,
                 listOf(ApplyChange(ApplyChange.Kind.HIGH_PASS, null, "High-pass: none \u2192 24 dB/oct Butterworth at 30 Hz (as measured).")))
             }
-            a.showScreen("curves"); screen(a, a.shellView, "46-curves-tree-individual")
+            a.showScreen("eq"); screen(a, a.shellView, "46-curves-tree-individual")
             tap(a.shellView.root, "node-curve-1"); screen(a, a.shellView, "47-curve-left-fit", full = true)
-            a.curvesScreen.side = app.roomeq.android.engine.Side.R; a.showScreen("curves"); screen(a, a.shellView, "48-curve-right-fit")
+            a.curvesScreen.side = app.roomeq.android.engine.Side.R; a.showScreen("eq"); screen(a, a.shellView, "48-curve-right-fit")
             tap(a.shellView.root, "apply"); sheet(a, a.shellView, "49-apply-sheet-per-side")
-            applied = true; a.showScreen("curves"); screen(a, a.shellView, "50-curve-individual-applied")
+            applied = true; a.showScreen("eq"); screen(a, a.shellView, "50-curve-individual-applied")
             a.curvesScreen.showTree(); tap(a.shellView.root, "node-curve-2"); screen(a, a.shellView, "51-curve-unfitted-individual", full = true)
             check(want.stereo)
             done()

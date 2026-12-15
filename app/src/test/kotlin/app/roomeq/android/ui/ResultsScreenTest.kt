@@ -35,7 +35,7 @@ class ResultsScreenTest {
             screen.bind(state, ResultsActions(onVolume = { volumeTaps++ }))
             shell.header("Living Room", null, "volume 85 % · high-pass 30 Hz 24 dB · other EQ off")
             val b = screen.badge()
-            shell.bar(listOf(BarItem("setup", "Setup", "⚙"), BarItem("measure", "Measure", "◉", "3"), BarItem("results", "Results", "▤", b?.first, b?.second ?: Tone.OK), BarItem("curves", "Curves", "≋")), "results") {}
+            shell.bar(listOf(BarItem("measure", "Measure", "◉", "✓"), BarItem("results", "Results", "▤", b?.first, b?.second ?: Tone.OK), BarItem("eq", "EQ", "≋")), "results") {}
             shell.show()
             ShotKit.screen(a, shell, name, tag)
         }

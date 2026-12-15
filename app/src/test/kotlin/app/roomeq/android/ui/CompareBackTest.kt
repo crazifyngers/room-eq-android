@@ -34,7 +34,7 @@ class CompareBackTest {
     // ---------------------------------------------------------------- the pure table
 
     @Test fun `back target for each screen and each origin`() {
-        val origins = listOf(CompareBack.ORIGIN_HOME, CompareBack.ORIGIN_SESSION, null)
+        val origins = listOf(CompareBack.ORIGIN_HOME, CompareBack.ORIGIN_SESSION, CompareBack.ORIGIN_SPEAKER, null)
         // (screen, action, description) ; the hub's description names the origin
         val fixed = mapOf(
             "ab" to (CompareBack.Action.STOP_AB to "Stop and restore"),
@@ -49,6 +49,7 @@ class CompareBackTest {
         }
         assertEquals("Back to Home", CompareBack.target("hub", CompareBack.ORIGIN_HOME).description)
         assertEquals("Back to the session", CompareBack.target("hub", CompareBack.ORIGIN_SESSION).description)
+        assertEquals("Back to the speaker", CompareBack.target("hub", CompareBack.ORIGIN_SPEAKER).description)
         assertEquals("Back", CompareBack.target("hub", null).description)
         for (o in origins) assertEquals(CompareBack.Action.LEAVE, CompareBack.target("hub", o).action)
     }
@@ -89,7 +90,7 @@ class CompareBackTest {
     }
 
     @Test fun `the arrow on the hub names where it goes and finishes Compare`() {
-        for ((origin, desc) in listOf(CompareBack.ORIGIN_HOME to "Back to Home", CompareBack.ORIGIN_SESSION to "Back to the session", null to "Back")) {
+        for ((origin, desc) in listOf(CompareBack.ORIGIN_HOME to "Back to Home", CompareBack.ORIGIN_SESSION to "Back to the session", CompareBack.ORIGIN_SPEAKER to "Back to the speaker", null to "Back")) {
             val a = compare(origin); a.previewHub(fx.matched(), fx.entries); settle()
             assertEquals(desc, back(a).contentDescription)
             back(a).performClick(); settle()
@@ -161,15 +162,18 @@ class CompareBackTest {
 
     // ---------------------------------------------------------------- the origin extra
 
-    @Test fun `the intent carries the origin and both call sites set it`() {
+    @Test fun `the intent carries the origin and the speaker and session call sites set it`() {
         val ctx = RuntimeEnvironment.getApplication()
         assertEquals(CompareBack.ORIGIN_HOME, CompareActivity.intent(ctx, "p", "S", null, null, origin = CompareBack.ORIGIN_HOME).getStringExtra(CompareActivity.EXTRA_ORIGIN))
+        assertEquals(CompareBack.ORIGIN_SPEAKER, CompareActivity.intent(ctx, "p", "S", null, null, origin = CompareBack.ORIGIN_SPEAKER).getStringExtra(CompareActivity.EXTRA_ORIGIN))
         assertEquals(null, CompareActivity.intent(ctx, "p", "S", null, null).getStringExtra(CompareActivity.EXTRA_ORIGIN))
         val src = java.io.File("src/main/kotlin/app/roomeq/android")
-        for ((file, origin) in listOf("HomeActivity.kt" to "ORIGIN_HOME", "SessionActivity.kt" to "ORIGIN_SESSION")) {
+        // Listen and compare lives on the speaker's page and (the automatic re-match) in the session; the speakers list never opens Compare
+        for ((file, origin) in listOf("SpeakerActivity.kt" to "ORIGIN_SPEAKER", "SessionActivity.kt" to "ORIGIN_SESSION")) {
             val calls = java.io.File(src, file).readLines().filter { "CompareActivity.intent(" in it }
             assertTrue("$file builds the Compare intent", calls.isNotEmpty())
             assertTrue("$file sets the origin: $calls", calls.all { "CompareBack.$origin" in it })
         }
+        assertTrue("HomeActivity.kt no longer builds a Compare intent", java.io.File(src, "HomeActivity.kt").readLines().none { "CompareActivity.intent(" in it })
     }
 }

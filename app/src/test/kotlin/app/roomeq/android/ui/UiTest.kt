@@ -8,6 +8,7 @@ import android.widget.TextView
 import app.roomeq.android.AppState
 import app.roomeq.android.HomeActivity
 import app.roomeq.android.SessionActivity
+import app.roomeq.android.SpeakerActivity
 import app.roomeq.android.engine.AppEq
 import app.roomeq.android.engine.ChannelMode
 import app.roomeq.android.engine.MeasureKind
@@ -40,8 +41,9 @@ import org.robolectric.annotation.GraphicsMode
 import org.robolectric.shadows.ShadowDialog
 
 /**
- * UI tests: delete flows (session from the main screen, curve with and without passes, newest pass only, on-speaker wording, Undo
- * after a delete), export to Downloads from the session menu, the Applied state, no auto-fit, stereo Setup gating and the 20-filter setting.
+ * UI tests: delete flows (session from the speaker page, curve with and without passes, newest pass only, on-speaker wording, Undo
+ * after a delete), export to Downloads from the session menu, the Applied state, no auto-fit, stereo gating in the Before you measure
+ * checklist and the 20-filter setting.
  * Nothing here reaches Music Assistant (preview mode).
  */
 @RunWith(RobolectricTestRunner::class)
@@ -72,36 +74,45 @@ class UiTest {
         val c = Robolectric.buildActivity(SessionActivity::class.java, i); controllers += c
         return c.setup().get().also { it.previewSaved(s, out); settle() }
     }
-    private fun home(): HomeActivity {
-        val i = Intent(RuntimeEnvironment.getApplication(), HomeActivity::class.java).putExtra(HomeActivity.EXTRA_PREVIEW, true)
-        val c = Robolectric.buildActivity(HomeActivity::class.java, i); controllers += c
+    /** The speaker page of [playerId] (preview: nothing is read); the sessions come from previewSessions. */
+    private fun speakerPage(playerId: String = "up_living", name: String = "Living Room"): SpeakerActivity {
+        val i = SpeakerActivity.intent(RuntimeEnvironment.getApplication(), playerId, name).putExtra(HomeActivity.EXTRA_PREVIEW, true)
+        val c = Robolectric.buildActivity(SpeakerActivity::class.java, i); controllers += c
         return c.setup().get().also { it.nowMs = { FakeSession.NOW }; settle() }
     }
 
-    // ------------------------------------------------------------------ main screen: recent sessions and delete
+    // ------------------------------------------------------------------ speaker page: the speaker's sessions and delete
 
-    @Test fun `main screen lists recent sessions, marks the one on the speaker, and deletes from the more button after a red confirm`() {
+    @Test fun `speaker page lists its sessions, marks the one on the speaker, and deletes from the more button after a red confirm`() {
         val store = AppState.sessionStore
         val ids = listOf("20261205-090400-p-0001", "20261204-194000-p-0002")
         for (id in ids) store.save(SavedSession(id, 1L, 1L, "v0.3.1", 22, "player-1", "Speaker 1", "40", MeasureKind.RAW, SessionStatus.ENDED, app.roomeq.android.engine.SessionSettings("player-1", "Speaker 1")))
-        val h = home()
+        val h = speakerPage()
         val list = FakeSession.summaries().take(2).mapIndexed { k, s -> app.roomeq.android.engine.SessionSummary(ids[k], s.createdAtMs, s.updatedAtMs, s.speakerName, s.playerId, s.kind, s.status, s.positions, s.targetName, s.applied, s.fits, s.appVersion, curves = s.curves, appliedAtMs = s.appliedAtMs) }
         h.previewSessions(list)
         val root = h.shellView.root; lay(root)
-        val t = text(root)
-        assertTrue(t, t.contains("Today 9:04\u00A0AM · 2 curves") && t.contains("Yesterday 7:40\u00A0PM · 1 curve"))
-        assertEquals("only the newest apply per speaker is Applied", 1, Regex("Applied").findAll(t).count())
-        assertNull("the main screen has no bottom bar", h.shellView.barButton("setup"))
+        val newest = text(ShotKit.tagged(root, "session-${ids[0]}")); val older = text(ShotKit.tagged(root, "session-${ids[1]}"))
+        assertTrue(newest, newest.contains("Today 9:04\u00A0AM") && newest.contains("2 curves"))
+        assertTrue(older, older.contains("Yesterday 7:40\u00A0PM") && older.contains("1 curve"))
+        assertTrue("the newest apply is the one marked Applied", "Applied" in text(ShotKit.tagged(root, "session-${ids[0]}")))
+        assertFalse("only the newest apply per speaker is marked Applied", "Applied" in text(ShotKit.tagged(root, "session-${ids[1]}")))
+        assertNull("the speaker page has no bottom bar", h.shellView.barButton("measure"))
         // ⋯ opens the session menu; Delete asks first; Keep keeps
         tap(root, "session-${ids[1]}-more")
         assertTrue(text(dialogRoot()).contains("Delete session"))
         tapIn("menu-delete-session")
         val d = text(dialogRoot()); assertTrue(d, d.contains("Delete this session?") && d.contains("This can't be undone. The speaker's EQ is not changed."))
-        assertEquals("Delete is red text on an outline, not filled", Pal.of(h).danger, (ShotKit.tagged(dialogRoot(), "delete") as TextView).currentTextColor)
-        tapIn("keep"); assertEquals(2, store.list().count { it.id in ids })
+        val ask = ShadowDialog.getLatestDialog() as android.app.AlertDialog
+        assertEquals("Delete is the red, never the filled button", DialogRole.DESTRUCTIVE, ask.getButton(android.app.AlertDialog.BUTTON_POSITIVE).tag)
+        assertEquals("Delete", ask.getButton(android.app.AlertDialog.BUTTON_POSITIVE).text.toString())
+        assertEquals("Delete is red text on an outline, not filled", Pal.of(h).danger, ask.getButton(android.app.AlertDialog.BUTTON_POSITIVE).currentTextColor)
+        assertEquals("Keep", ask.getButton(android.app.AlertDialog.BUTTON_NEGATIVE).text.toString())
+        ask.getButton(android.app.AlertDialog.BUTTON_NEGATIVE).performClick(); settle()
+        assertEquals(2, store.list().count { it.id in ids })
         // press and hold opens the same menu
         lay(root); assertTrue(ShotKit.tagged(root, "session-${ids[1]}").performLongClick()); settle()
-        tapIn("menu-delete-session"); tapIn("delete")
+        tapIn("menu-delete-session")
+        (ShadowDialog.getLatestDialog() as android.app.AlertDialog).getButton(android.app.AlertDialog.BUTTON_POSITIVE).performClick(); settle()
         assertEquals("only that session's file is gone", listOf(ids[0]), store.list().map { it.id }.filter { it in ids })
         assertFalse(text(h.shellView.root).contains("Yesterday"))
         store.delete(ids[0]); done()
@@ -134,7 +145,7 @@ class UiTest {
         val a = saved(s, out)
         var appliedNow = true
         a.previewApplied = { _, _, want -> if (appliedNow) FakeSession.applied(want) else FakeSession.notApplied(AppEq(FakeSession.older(want.bands)), want) }
-        a.showScreen("curves"); lay(a.shellView.root)
+        a.showScreen("eq"); lay(a.shellView.root)
         val node = ShotKit.find(a.shellView.root) { (it.tag as? String)?.startsWith("node-") == true }!!.tag as String
         tap(a.shellView.root, node)
         val b = ShotKit.tagged(a.shellView.root, "apply") as TextView
@@ -142,7 +153,7 @@ class UiTest {
         assertEquals("Applied \u00B7 9:14 AM", b.text.toString())
         assertFalse("Applied is said once, in the footer", text(a.shellView.root).contains("plays now") || text(a.shellView.root).contains("On speaker"))
         assertFalse("nothing says new", text(a.shellView.root).contains(Regex("\\bnew\\b")))
-        appliedNow = false; a.showScreen("curves")
+        appliedNow = false; a.showScreen("eq")
         val b2 = ShotKit.tagged(a.shellView.root, "apply") as TextView
         assertTrue(b2.isEnabled); assertEquals("Apply to Living Room", b2.text.toString())
         b2.performClick(); settle()
@@ -158,7 +169,7 @@ class UiTest {
         val (s, out) = Fake.savedSession()
         val fits = s.fits.size
         val a = saved(s, out)
-        a.showScreen("curves"); a.curvesScreen.showAddCurve(); settle()
+        a.showScreen("eq"); a.curvesScreen.showAddCurve(); settle()
         tapIn("opt-B&K"); tapIn("add-curve-confirm"); settle()
         assertEquals("no fit was added", fits, a.sessionRecord!!.fits.size)
         val id = a.curvesScreen.openNodeId!!
@@ -177,7 +188,7 @@ class UiTest {
     @Test fun `max filters goes from 1 to 20 and stops there, and the form refuses 21`() {
         val (s, out) = Fake.savedSession()
         val a = saved(s, out)
-        a.showScreen("curves"); a.curvesScreen.showAddCurve(); settle(); tapIn("opt-B&K"); tapIn("add-curve-confirm")
+        a.showScreen("eq"); a.curvesScreen.showAddCurve(); settle(); tapIn("opt-B&K"); tapIn("add-curve-confirm")
         repeat(15) { tap(a.shellView.root, "set-max-filters-plus") }
         assertEquals("20", (ShotKit.tagged(a.shellView.root, "set-max-filters-value") as TextView).text.toString())
         assertFalse("+ stops at 20", ShotKit.tagged(a.shellView.root, "set-max-filters-plus").isEnabled)
@@ -194,31 +205,35 @@ class UiTest {
         done()
     }
 
-    // ------------------------------------------------------------------ stereo Setup gating
+    // ------------------------------------------------------------------ stereo gating in the Before you measure checklist
 
     @Test fun `a stereo speaker must be answered before the first spot, a mono one is not asked`() {
         AppState.speakerLayouts.put("up_other", SpeakerLayout.ONE)   // another speaker's answer does not count
         val a = live(); a.previewMic(true, Fake.cal, "x.txt", Fake.level); a.previewVolume(40.0)
         a.previewChannels("stereo")
+        // the Measure tab opens with the checklist (before the first spot there is nothing else to show)
+        assertEquals("measure", a.screenKey)
         val t = text(a.shellView.root)
-        assertTrue(t, t.contains("Speaker type") && t.contains("Choose"))
-        a.showScreen("measure")
+        assertTrue(t, t.contains("Before you measure") && t.contains("Speaker type") && t.contains("Choose"))
         assertFalse("Measure waits for the answer", ShotKit.tagged(a.shellView.root, "measure").isEnabled)
-        assertTrue(text(a.shellView.root).contains("Choose the speaker type in Setup first"))
-        a.showScreen("setup"); tap(a.shellView.root, "row-layout"); tapIn("layout-pair"); tapIn("done")
+        assertTrue(text(a.shellView.root).contains("Choose the speaker type first (Before you measure, Speaker type"))
+        tap(a.shellView.root, "row-layout"); tapIn("layout-pair"); tapIn("done")
         assertEquals(SpeakerLayout.TWO_SIDES, AppState.speakerLayouts.get("up_test"))
-        a.showScreen("measure"); assertFalse("still waits for Sweeps", ShotKit.tagged(a.shellView.root, "measure").isEnabled)
-        a.showScreen("setup"); tap(a.shellView.root, "row-sweeps")
+        assertNull("the speaker type is answered, its row is gone", ShotKit.find(a.shellView.root) { it.tag == "row-layout" })
+        assertFalse("still waits for Speakers", ShotKit.tagged(a.shellView.root, "measure").isEnabled)
+        assertTrue(text(a.shellView.root).contains("Choose how the speakers are measured first (Before you measure, Speakers"))
+        tap(a.shellView.root, "row-sweeps")
         assertTrue(text(dialogRoot()).contains("recommended"))
         tapIn("sweeps-individual"); tapIn("done")
         assertTrue(text(a.shellView.root).contains("Individual"))
-        a.showScreen("measure"); assertTrue("ready", ShotKit.tagged(a.shellView.root, "measure").isEnabled)
+        assertTrue("ready", ShotKit.tagged(a.shellView.root, "measure").isEnabled)
         done()
-        // a mono speaker: a fact, no question, Measure ready
+        // a mono speaker: no question in the checklist, Measure ready
         val m = live(); m.previewMic(true, Fake.cal, "x.txt", Fake.level); m.previewChannels("mono")
+        assertNull(ShotKit.find(m.shellView.root) { it.tag == "row-layout" }); assertNull(ShotKit.find(m.shellView.root) { it.tag == "row-sweeps" })
         val mt = text(m.shellView.root)
-        assertTrue(mt, mt.contains("Speaker channels") && mt.contains("Mono") && !mt.contains("Speaker type"))
-        m.showScreen("measure"); assertTrue(ShotKit.tagged(m.shellView.root, "measure").isEnabled)
+        assertTrue(mt, mt.contains("Before you measure") && !mt.contains("Speaker type"))
+        assertTrue(ShotKit.tagged(m.shellView.root, "measure").isEnabled)
         done()
         AppState.speakerLayouts.put("up_test", SpeakerLayout.ONE)
     }
@@ -251,7 +266,7 @@ class UiTest {
         val (s, out) = passWorld()
         s.events += SessionEvent(FakeSession.at(19, 30, 3), SavedSession.EVENT_APPLY, "fit-1", "applied x: 5 filters", s.chosenFit("curve-1")?.option)
         val a = saved(s, out)
-        a.showScreen("curves"); tap(a.shellView.root, "node-curve-1"); tap(a.shellView.root, "header-menu")
+        a.showScreen("eq"); tap(a.shellView.root, "node-curve-1"); tap(a.shellView.root, "header-menu")
         val items = ShotKit.findAll(dialogRoot(), { (it.tag as? String)?.startsWith("menu-") == true && !(it.tag as String).endsWith("-label") }).map { it.tag as String }
         assertEquals("the red deletes are last: the curve's, then the session's", listOf("menu-delete-curve", "menu-delete-session"), items.takeLast(2))
         tapIn("menu-delete-curve")
@@ -278,7 +293,7 @@ class UiTest {
         val (s, out) = passWorld()
         val a = saved(s, out)
         val passes = s.passesOf("curve-2")
-        a.showScreen("curves"); tap(a.shellView.root, "node-${passes[0].id}"); tap(a.shellView.root, "header-menu")
+        a.showScreen("eq"); tap(a.shellView.root, "node-${passes[0].id}"); tap(a.shellView.root, "header-menu")
         assertFalse("an older pass cannot go on its own", ShotKit.tagged(dialogRoot(), "menu-delete-pass").isClickable)
         assertTrue(text(dialogRoot()).contains("Only the newest refine pass can be deleted"))
         ShadowDialog.getLatestDialog().dismiss(); settle()
@@ -288,7 +303,7 @@ class UiTest {
         assertEquals("the curve opens after its pass is gone", "curve-2", a.curvesScreen.openNodeId)
         // Undo history is on the phone by speaker, not by curve: the footer's Undo is still offered after a delete (it is not in the menu)
         AppState.snapshots.push(app.roomeq.android.ma.DspSnapshot("up_living", "apply test", 1L, kotlinx.serialization.json.buildJsonObject {}))
-        a.showScreen("curves"); assertEquals("curve-2", a.curvesScreen.openNodeId)
+        a.showScreen("eq"); assertEquals("curve-2", a.curvesScreen.openNodeId)
         tap(a.shellView.root, "header-menu")
         assertFalse(text(dialogRoot()), text(dialogRoot()).contains("Undo last apply"))
         ShadowDialog.getLatestDialog().dismiss(); settle()

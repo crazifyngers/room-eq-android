@@ -100,7 +100,7 @@ object PlainError {
             is VolumeNotAppliedException -> volumeNotApplied(e)
             is PreflightBlockedException -> authored(msg, "The speaker cannot play a test sound right now. Check that it is on, not muted and not at volume 0 in Music Assistant, then check again.")
             is SessionVolumeChangedException -> authored(msg, "The speaker's volume or mute is not what you confirmed for this session. Set it back, or start a new session.")
-            is VolumeNotLowerException -> authored(msg, "The speaker could not be turned down 6 dB from where it is now. Nothing was changed and nothing was played. Set the volume in Setup, Volume, and measure again.")
+            is VolumeNotLowerException -> authored(msg, "The speaker could not be turned down 6 dB from where it is now. Nothing was changed and nothing was played. Set the volume in Before you measure, Volume (the Measure tab), and measure again.")
             is SessionHighPassChangedException -> "The speaker's high-pass filter is not the one this session was measured with. Set it back in Music Assistant, or start a new session. Nothing was played."
             is HighPassChainNeedsConfirmException -> "Music Assistant has other filters on this speaker that would be active during the measurement. Confirm them to go on, or stop. Nothing was written yet."
             is MaGroupedPlayerException -> "This speaker is part of a group, and Music Assistant switches a grouped speaker's sound settings off. Ungroup it in Music Assistant, then try again."

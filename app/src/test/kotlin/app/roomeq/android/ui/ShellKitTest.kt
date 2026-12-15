@@ -2,6 +2,7 @@ package app.roomeq.android.ui
 
 import android.app.Activity
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -24,7 +25,7 @@ class ShellKitTest {
         val shell = Shell(a, ui)
         shell.header("Living Room", "Session 2:05 PM", "volume 85 % · high-pass 30 Hz 24 dB · other EQ off")
         var tapped = ""
-        shell.bar(listOf(BarItem("setup", "Setup", "⚙"), BarItem("measure", "Measure", "◉", "3"), BarItem("results", "Results", "▤", "1", Tone.WARN), BarItem("curves", "Curves", "≋", "3")), "measure") { tapped = it }
+        shell.bar(listOf(BarItem("measure", "Measure", "◉", "3"), BarItem("results", "Results", "▤", "1", Tone.WARN), BarItem("eq", "EQ", "≋", "3")), "measure") { tapped = it }
         ui.cap("Spots")
         val card = ui.rowCard()
         card.row("Spot 1 · main seat", "3 sweeps", "✓", valueTone = Tone.OK) { tapped = "spot1" }
@@ -46,6 +47,13 @@ class ShellKitTest {
         // taps
         ShotKit.layout(shell.root, a.resources.displayMetrics.widthPixels, a.resources.displayMetrics.heightPixels)
         shell.barButton("results")!!.performClick(); assertEquals("results", tapped)
+        assertEquals("bar-results", shell.barButton("results")!!.tag)
+        // a disabled bar item (Results and EQ before the first spot) does nothing when tapped
+        shell.bar(listOf(BarItem("measure", "Measure", "◉"), BarItem("results", "Results", "▤", enabled = false), BarItem("eq", "EQ", "≋", enabled = false)), "measure") { tapped = it }
+        tapped = ""
+        assertFalse(shell.barButton("results")!!.isEnabled)
+        shell.barButton("results")!!.performClick(); shell.barButton("eq")!!.performClick(); assertEquals("", tapped)
+        shell.barButton("measure")!!.performClick(); assertEquals("measure", tapped)
         ShotKit.tagged(shell.root, "chip-2").performClick(); assertEquals("chip2", tapped)
         ShotKit.tagged(shell.root, "tab-3").performClick(); assertEquals("tab3", tapped)
         ShotKit.tagged(shell.root, "seg-0").performClick(); assertEquals("seg0", tapped)

@@ -55,7 +55,7 @@ class ResultsAttentionTest {
             shell.footer(shell.footerButton("Fit a curve") { acts.onFitCurve?.invoke() }.apply { this.tag = "fit-a-curve" })
             shell.header("Living Room", null, "volume 85 % · high-pass 30 Hz 24 dB · other EQ off")
             val b = screen.badge()
-            shell.bar(listOf(BarItem("setup", "Setup", "⚙"), BarItem("measure", "Measure", "◉", "3"), BarItem("results", "Results", "▤", b?.first, b?.second ?: Tone.OK), BarItem("curves", "Curves", "≋")), "results") {}
+            shell.bar(listOf(BarItem("measure", "Measure", "◉", "✓"), BarItem("results", "Results", "▤", b?.first, b?.second ?: Tone.OK), BarItem("eq", "EQ", "≋")), "results") {}
             shell.show()
             if (name != null) ShotKit.screen(a, shell, name, tag)
         }
@@ -287,11 +287,22 @@ class ResultsAttentionTest {
         val b = ShotKit.tagged(a.shellView.root, "fit-a-curve") as android.widget.Button
         assertEquals("Fit a curve", b.text.toString()); assertTrue(b.isEnabled)
         b.performClick(); settle()
-        assertEquals("curves", a.screenKey)
+        assertEquals("eq", a.screenKey)
         assertNull(a.curvesScreen.openNodeId)
         val sheet = ShadowDialog.getLatestDialog().window!!.decorView
         assertTrue(texts(sheet).joinToString("|"), texts(sheet).any { it.contains("Add a curve", true) })
         assertTrue(ShotKit.find(sheet) { it.tag == "add-curve-confirm" } != null)
+    }
+
+    @Test @Config(qualifiers = "w412dp-h915dp-notnight-420dpi") fun activityVolumeButtonGoesToMeasureWhileTheConditionsAreEditable() {
+        val a = live()   // no spot kept yet: volume, high-pass and other EQ can still be set on the Measure tab
+        val acts = a.resultsTab.actions()
+        assertEquals(ResultsActions.VOLUME_GO, acts.volumeText)
+        acts.onVolume!!.invoke(); settle()
+        assertEquals("measure", a.screenKey)
+        // once a spot is kept the volume is fixed: the button says so and no longer goes to the Measure tab
+        a.previewSession(Fake.liveSession(Fake.positions.take(2))); settle()
+        assertEquals(ResultsActions.VOLUME_NEW_SESSION, a.resultsTab.actions().volumeText)
     }
 
     @Test @Config(qualifiers = "w412dp-h915dp-notnight-420dpi") fun activityIndividualListsTheRightSidesProblemWhileLeftIsShown() {

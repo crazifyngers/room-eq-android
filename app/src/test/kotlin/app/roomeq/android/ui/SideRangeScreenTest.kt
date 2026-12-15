@@ -104,7 +104,7 @@ class SideRangeScreenTest {
 
     @Test fun `the Left and the Right chart of a fitted curve share one level range that holds both sides`() {
         val (a, _) = openStereo()
-        a.showScreen("curves"); settle()
+        a.showScreen("eq"); settle()
         tap(a, "node-curve-1")
         val left = charts(a).first { it.tag == "chart" }.yRange
         tap(a, "chip-1"); assertEquals(Side.R, a.curvesScreen.side)
