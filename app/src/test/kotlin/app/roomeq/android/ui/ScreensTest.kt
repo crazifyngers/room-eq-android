@@ -1,7 +1,6 @@
 package app.roomeq.android.ui
 
 import android.app.Activity
-import android.app.AlertDialog
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
@@ -14,8 +13,6 @@ import android.view.View
 import app.roomeq.android.AppState
 import app.roomeq.android.HomeActivity
 import app.roomeq.android.SessionActivity
-import app.roomeq.android.SettingsActivity
-import app.roomeq.android.SpeakerActivity
 import app.roomeq.android.core.target.BuiltInTargets
 import app.roomeq.android.engine.AppEq
 import app.roomeq.android.engine.ApplyChange
@@ -39,10 +36,6 @@ import app.roomeq.android.engine.curve
 import app.roomeq.android.engine.eqOf
 import app.roomeq.android.engine.syncTree
 import app.roomeq.android.ma.HighPass
-import app.roomeq.android.ma.OurFingerprint
-import app.roomeq.android.ma.DspEditor
-import kotlinx.serialization.json.jsonArray
-import kotlinx.serialization.json.jsonObject
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
@@ -78,24 +71,6 @@ class ScreensTest {
 
     private fun screen(a: Activity, shell: Shell, name: String, full: Boolean = false) { shell.show(); ShotKit.screen(a, shell, "v031-$name", tag); if (full) ShotKit.full(a, shell, "v031-$name", tag) }
     private fun sheet(a: Activity, shell: Shell, name: String) { ShotKit.sheetView(a, shell, latestSheet(), "v031-$name", tag); closeDialog() }
-    /** A confirmation dialog (an AlertDialog, not a sheet) drawn over the dimmed screen at the bottom, like a sheet. */
-    private fun dialogShot(a: Activity, shell: Shell, d: AlertDialog?, name: String) { settle(); ShotKit.sheetView(a, shell, d!!.window!!.decorView, "v031-$name", tag); closeDialog() }
-
-    private fun home(): HomeActivity {
-        val i = Intent(RuntimeEnvironment.getApplication(), HomeActivity::class.java).putExtra(HomeActivity.EXTRA_PREVIEW, true)
-        val c = Robolectric.buildActivity(HomeActivity::class.java, i); controllers += c
-        return c.setup().get().also { it.nowMs = { FakeSession.NOW }; settle() }
-    }
-    private fun speaker(): SpeakerActivity {
-        val i = SpeakerActivity.intent(RuntimeEnvironment.getApplication(), FakeSession.NEUTRAL_ID, FakeSession.NEUTRAL_NAME).putExtra(HomeActivity.EXTRA_PREVIEW, true)
-        val c = Robolectric.buildActivity(SpeakerActivity::class.java, i); controllers += c
-        return c.setup().get().also { it.nowMs = { FakeSession.NOW }; settle() }
-    }
-    private fun settings(): SettingsActivity {
-        val i = Intent(RuntimeEnvironment.getApplication(), SettingsActivity::class.java).putExtra(HomeActivity.EXTRA_PREVIEW, true)
-        val c = Robolectric.buildActivity(SettingsActivity::class.java, i); controllers += c
-        return c.setup().get().also { it.nowMs = { FakeSession.NOW }; settle() }
-    }
     private fun live(name: String = "Living Room"): SessionActivity {
         val i = Intent(RuntimeEnvironment.getApplication(), SessionActivity::class.java).putExtra(HomeActivity.EXTRA_PREVIEW, true).putExtra("player_id", "up_living").putExtra("name", name)
         val c = Robolectric.buildActivity(SessionActivity::class.java, i); controllers += c
@@ -111,62 +86,10 @@ class ScreensTest {
         tag = t
         java.util.TimeZone.setDefault(java.util.TimeZone.getTimeZone("America/New_York"))
         ShotKit.dir(tag).listFiles()?.filter { it.name.startsWith("v031-") }?.forEach { it.delete() }
-        mainScreen(); curves(); stereo(); sheets()
+        curves(); stereo(); sheets()
     }
 
-    // ------------------------------------------------------------------ main screen
-
-    private fun mainScreen() {
-        // the speakers list: no sheets of its own any more (they moved to the speaker page and to Settings)
-        run {
-            val h = home()
-            val dsp = Fake.dsp()
-            AppState.lastPlayer = FakeSession.NEUTRAL_ID to FakeSession.NEUTRAL_NAME
-            AppState.fingerprints.put(OurFingerprint("up_living", 0, DspEditor.hashOf(dsp["filters"]!!.jsonArray[0].jsonObject)))
-            AppState.snapshots.push(app.roomeq.android.ma.DspSnapshot("up_living", "apply Harman (raw)", FakeSession.at(9, 14), dsp))
-            AppState.maUrl = "https://music-assistant.local:8095"; AppState.stimulusBase = "https://music-assistant.local/room-eq/"
-            h.showPlayers("2.10.15", FakeSession.players())
-            h.previewSessions(FakeSession.summaries()); settle()
-            screen(h, h.shellView, "01-home")
-            done()
-        }
-        run {
-            val h = home()
-            AppState.maUrl = "https://music-assistant.local:8095"
-            h.previewSessions(emptyList()); screen(h, h.shellView, "08-home-first-run")
-            h.previewConnectError(); screen(h, h.shellView, "09-home-reconnect")
-            done()
-        }
-        // one speaker's page, and the sheets that were on the old start screen: the speaker's DSP, the session menu, the delete question
-        run {
-            val dsp = Fake.dsp()
-            AppState.fingerprints.put(OurFingerprint(FakeSession.NEUTRAL_ID, 0, DspEditor.hashOf(dsp["filters"]!!.jsonArray[0].jsonObject)))
-            AppState.snapshots.push(app.roomeq.android.ma.DspSnapshot(FakeSession.NEUTRAL_ID, "apply Harman (raw)", FakeSession.at(9, 14), dsp))
-            val sp = speaker()
-            sp.previewSessions(FakeSession.summariesOf()); sp.previewDsp(dsp); settle()
-            screen(sp, sp.shellView, "53-speaker-page", full = true)
-            sp.speakerMenu(); sheet(sp, sp.shellView, "54-speaker-menu")
-            sp.speakerTypeSheet(); sheet(sp, sp.shellView, "55-speaker-type")
-            sp.dspSheet(); sheet(sp, sp.shellView, "03-speaker-dsp")
-            sp.sessionMenu(FakeSession.summariesOf()[1]); sheet(sp, sp.shellView, "06-speaker-session-menu")
-            dialogShot(sp, sp.shellView, sp.askDelete(FakeSession.summariesOf()[1]), "07-speaker-delete-session")
-            done()
-            while (AppState.snapshots.pop(FakeSession.NEUTRAL_ID) != null) { }
-            AppState.fingerprints.remove(FakeSession.NEUTRAL_ID)
-        }
-        // Settings, and the sheets that were on the old start screen: Music Assistant, test sounds, diagnostics
-        run {
-            AppState.maUrl = "https://music-assistant.local:8095"; AppState.stimulusBase = "https://music-assistant.local/room-eq/"
-            val st = settings()
-            st.previewSounds("All 3 test sounds are on this phone and play correctly", FakeSession.at(9, 38))
-            screen(st, st.shellView, "56-settings", full = true)
-            st.maSheet(); sheet(st, st.shellView, "02-settings-music-assistant")
-            st.soundsSheet(); sheet(st, st.shellView, "04-settings-test-sounds")
-            st.diagnosticsSheet(); sheet(st, st.shellView, "05-settings-diagnostics")
-            dialogShot(st, st.shellView, st.askForgetToken(), "57-settings-forget-token")
-            done()
-        }
-    }
+    // The speakers list, the speaker page, Settings and their sheets are shot by AppHomeSpeakerTest and AppSettingsTest (app/build/screenshots-redesign).
 
     // ------------------------------------------------------------------ curves (mono session)
 

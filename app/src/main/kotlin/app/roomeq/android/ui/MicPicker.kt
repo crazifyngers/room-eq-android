@@ -1,9 +1,17 @@
 package app.roomeq.android.ui
 
 import android.app.Activity
+import android.view.Gravity
+import android.view.ViewGroup
+import android.widget.LinearLayout
 import app.roomeq.android.core.analysis.MicCal
 import app.roomeq.android.engine.CalNames
 import app.roomeq.android.engine.InputDeviceId
+import app.roomeq.android.ui.kit.BottomSheetView
+import app.roomeq.android.ui.kit.Icon
+import app.roomeq.android.ui.kit.Kit
+import app.roomeq.android.ui.kit.OptionCard
+import app.roomeq.android.ui.kit.Tokens
 
 /** The calibration state of one input, as the Setup screen shows it: [tone] green (OK), amber (WARN) or red (ERROR) and one plain [line]; [details] is the raw reason of an error, for a Details expander. */
 class MicCalState(val tone: Tone, val line: String, val details: String? = null) {
@@ -15,8 +23,6 @@ class PickerMic(val id: InputDeviceId, val listLabel: String, val cal: MicCalSta
 
 /** Words and rules of the microphone step of the level match (no Android view here, so they are unit-testable). */
 object MicPickerText {
-    const val TITLE = "Microphone for the level match"
-    const val USE = "Use this microphone"
     const val NOTE = "Pick the input the level match listens with. Every preset is measured with this one microphone in one run, so it need not be the microphone the session was measured with."
 
     /**
@@ -47,44 +53,58 @@ object MicPickerText {
 }
 
 /**
- * The microphone step of the level match: the inputs that hear the room ([MicPickerText.offered]), with the mic check's names, the session's
- * microphone preselected when it is connected (else the first USB input), and the calibration state of the chosen input as one coloured line.
- * Any input may be used: a level match measures every preset with the one microphone picked here, so it need not be the session's. The sheet
- * closes by itself when done.
+ * The microphone choice of the level match: the inputs that hear the room ([MicPickerText.offered]), with the mic check's names, the session's
+ * microphone preselected when it is connected (else the first USB input), and the calibration state of the chosen input as one line.
+ * Any input may be used: a level match measures every preset with the one microphone picked here, so it need not be the session's.
+ *
+ * The choice is content for a [BottomSheetView]: [addTo] puts it into the body of the 'Level match' sheet of the Compare hub.
  */
-class MicPicker(private val ui: Ui, private val act: Activity) {
-    var sheet: Sheet? = null; private set
+class MicPicker(private val act: Activity) {
     var selected = 0; private set
-    private lateinit var mics: List<PickerMic>
+    private var mics: List<PickerMic> = emptyList()
     private var sessionKey: String? = null
-    private var done = false
+    private val s = Tokens.of(act)
+    private val holder = LinearLayout(act).apply { orientation = LinearLayout.VERTICAL; tag = "mic-choice" }
 
-    fun show(all: List<PickerMic>, sessionKey: String?, onUse: (PickerMic) -> Unit, onCancel: () -> Unit = {}) {
+    /** The input chosen now (null when no input is offered). */
+    val chosen: PickerMic? get() = mics.getOrNull(selected)
+
+    /** At least one input is offered. */
+    val hasChoice: Boolean get() = mics.isNotEmpty()
+
+    /** Adds the note, one option card per offered input and the calibration line of the chosen one to the body of [into]. */
+    fun addTo(into: BottomSheetView, all: List<PickerMic>, sessionKey: String?, topDp: Int = 0) {
         val list = MicPickerText.offered(all)
         mics = list; this.sessionKey = sessionKey
         selected = MicPickerText.defaultIndex(list, sessionKey)
-        val sh = ui.sheet().title(MicPickerText.TITLE)
-        sh.root.tag = "sheet-mic-picker"
-        done = false
-        fun draw() {
-            sh.body.removeAllViews()
-            sh.note(MicPickerText.NOTE, top = 0)
-            if (mics.isEmpty()) sh.note("No audio input found. Plug in the USB mic.")
-            mics.forEachIndexed { i, m ->
-                val mark = if (MicPickerText.isSession(m, sessionKey)) " \u00B7 session mic" else ""
-                sh.option(m.id.shortName + mark, m.listLabel, on = i == selected, tag = "mic-$i") { selected = i; draw() }
-            }
-            val m = mics.getOrNull(selected) ?: return
-            sh.add(Callouts.callout(act, ui.pal, m.cal.tone, m.cal.line, plain = true).apply { tag = "cal-status" }, top = 10)
-        }
+        (holder.parent as? ViewGroup)?.removeView(holder)
+        into.add(holder, topDp)
         draw()
-        sh.primary(MicPickerText.USE, enabled = list.isNotEmpty()) {
-            val m = mics.getOrNull(selected) ?: return@primary
-            done = true; sh.dismiss(); onUse(m)
+    }
+
+    private fun lp(top: Int) = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = act.dp(top) }
+
+    private fun draw() {
+        holder.removeAllViews()
+        holder.addView(Kit.text(act, MicPickerText.NOTE, Tokens.Type.VALUE, s.muted), lp(0))
+        if (mics.isEmpty()) holder.addView(Kit.text(act, "No audio input found. Plug in the USB mic.", Tokens.Type.BODY, s.ink).apply { tag = "mic-none" }, lp(10))
+        mics.forEachIndexed { i, m ->
+            val mark = if (MicPickerText.isSession(m, sessionKey)) " \u00B7 session mic" else ""
+            holder.addView(OptionCard(act, m.id.shortName + mark, m.listLabel, i == selected) { selected = i; draw() }.apply { tag = "mic-$i" }, lp(8))
         }
-        sh.secondary("Cancel") { done = true; sh.dismiss(); onCancel() }
-        sh.onDismiss = { if (!done) onCancel(); sheet = null }
-        sheet = sh
-        sh.show()
+        mics.getOrNull(selected)?.let { holder.addView(calLine(it.cal), lp(10)) }
+    }
+
+    /** The calibration state of the chosen input: an icon in its tone and one plain line (tagged "cal-status"). */
+    private fun calLine(cal: MicCalState): LinearLayout {
+        val color = when (cal.tone) { Tone.OK -> s.ok; Tone.WARN -> s.warn; else -> s.danger }
+        val icon = if (cal.tone == Tone.OK) Icon.CHECK else Icon.WARN
+        return LinearLayout(act).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.TOP; tag = "cal-line"
+            background = Kit.shape(s.surface2, act.dpF(12))
+            setPadding(act.dp(12), act.dp(10), act.dp(12), act.dp(10))
+            addView(Kit.icon(act, icon, color, Tokens.Size.ICON_SMALL), LinearLayout.LayoutParams(act.dp(18), act.dp(18)).apply { topMargin = act.dp(1); marginEnd = act.dp(10) })
+            addView(Kit.text(act, cal.line.removePrefix("\u2713 "), Tokens.Type.BODY, s.ink).apply { tag = "cal-status" }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        }
     }
 }

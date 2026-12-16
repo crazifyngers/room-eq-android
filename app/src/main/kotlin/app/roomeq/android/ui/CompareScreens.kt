@@ -1,303 +1,432 @@
 package app.roomeq.android.ui
 
 import android.app.AlertDialog
-import android.graphics.Typeface
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
-import android.widget.Button
+import android.widget.FrameLayout
 import android.widget.LinearLayout
-import android.widget.ProgressBar
 import android.widget.ScrollView
 import android.widget.TextView
 import app.roomeq.android.core.loudness.AbxPlan
 import app.roomeq.android.engine.ComparisonMusicText
-import app.roomeq.android.engine.MusicKind
+import app.roomeq.android.ui.kit.AppScreen
+import app.roomeq.android.ui.kit.AttentionCard
+import app.roomeq.android.ui.kit.BigAbButtons
+import app.roomeq.android.ui.kit.BottomActionBar
+import app.roomeq.android.ui.kit.BottomSheetView
+import app.roomeq.android.ui.kit.ChainList
+import app.roomeq.android.ui.kit.Icon
+import app.roomeq.android.ui.kit.Kit
+import app.roomeq.android.ui.kit.KitButton
+import app.roomeq.android.ui.kit.KitCard
+import app.roomeq.android.ui.kit.LeadState
+import app.roomeq.android.ui.kit.ListGroup
+import app.roomeq.android.ui.kit.OptionCard
+import app.roomeq.android.ui.kit.SectionLabel
+import app.roomeq.android.ui.kit.SegmentedControl
+import app.roomeq.android.ui.kit.StepProgress
+import app.roomeq.android.ui.kit.Stepper
+import app.roomeq.android.ui.kit.Tokens
+import app.roomeq.android.ui.kit.Trailing
+import app.roomeq.android.ui.kit.ValueRow
+import app.roomeq.android.ui.Fmt.NB
 
-/** What the Compare hub's buttons do. [aIdx] and [bIdx] index [HubState.presets]; [onPick] and [onTrials] report a changed choice so a redraw keeps it. */
+/**
+ * What the Compare hub's controls do. [aIdx] and [bIdx] index [HubState.presets]; [onPick] and [onTrials] report a changed choice so a redraw keeps it.
+ * [onStartAb] gets the tile that was tapped (0 = A, 1 = B).
+ */
 class HubActions(
     val onMatch: () -> Unit,
-    val onStartAb: (aIdx: Int, bIdx: Int) -> Unit,
+    val onStartAb: (aIdx: Int, bIdx: Int, first: Int) -> Unit,
     val onStartBlind: (aIdx: Int, bIdx: Int, trials: Int) -> Unit,
     val onPick: (aIdx: Int, bIdx: Int) -> Unit = { _, _ -> },
     val onTrials: (Int) -> Unit = {},
 )
 
 /**
- * The controls of the hub the caller may read (tests and the activity). [picks] is the chosen (A, B) pair of indexes into [HubState.presets];
- * [presetsSheet] and [levelSheet] build the two sheets the summary rows open (not shown until [Sheet.show]).
+ * The hub's state the caller reads back: [trials] and [picks] (the chosen (A, B) pair of indexes into [HubState.presets]); [pickSheet]
+ * (false = A, true = B) and [startSheet] open the preset picker and the blind test's Start sheet over the screen and return them.
  */
 class HubViews(
-    val presetsRow: View, val trialsValue: TextView, val trials: () -> Int, val picks: () -> Pair<Int, Int>,
-    val presetsSheet: () -> Sheet, val levelSheet: () -> Sheet,
+    val trials: () -> Int, val picks: () -> Pair<Int, Int>,
+    val pickSheet: (forB: Boolean) -> BottomSheetView, val startSheet: () -> BottomSheetView,
 )
 
 /**
- * Compare screens: the hub (level match, A/B, blind test), the sighted A/B screen, the blind ABX screen with its result, and the
- * level-match progress view. Pure views over the [Ui] column: state in, callbacks out. The title of a screen is the session header's
- * (speaker, with the screen's name under it): each screen reports its name through [head].
+ * Compare screens (mockup 15 and 16) in the redesign kit: the hub with its three steps (level match, A/B, blind test), the sighted A/B screen,
+ * the blind trial and its result, the level-match progress and the empty-queue screen. Pure views over an [AppScreen]: state in, callbacks out.
+ * The title, the back arrow and the ⋯ action are the caller's: each screen reports its title and the line under it through [head].
  */
 object CompareScreens {
-    private val NB = Fmt.NB
-
-    private fun big(ui: Ui, text: String, primary: Boolean, tag: String, enabled: Boolean = true, f: () -> Unit): Button =
-        ui.btn(text, primary, f).apply {
-            this.tag = tag; textSize = 20f; minHeight = ui.col.context.dp(72); minimumHeight = ui.col.context.dp(72); isEnabled = enabled
-        }
+    private fun lp(ctx: android.content.Context, top: Int = 0) = CompareParts.lp(ctx, top)
 
     // ------------------------------------------------------------------ hub
 
-    /** The \u22ef menu of the hub: the notes about level matching and about the song restarting (shown here and nowhere else on the hub). */
-    fun menuSheet(ui: Ui): Sheet {
-        val sh = ui.sheet().title("Details")
-        sh.root.tag = "sheet-menu"
-        fun note(t: String, tag: String) = sh.add(TextView(ui.col.context).apply { text = t; this.tag = tag; textSize = 14f; setTextColor(ui.pal.text) }, top = 12)
-        note(CompareText.LEVEL_NOTE, "menu-level-note")
-        note(CompareText.RESTART_NOTE, "menu-restart-note")
-        sh.secondary("Close").tag = "close"
+    /** The ⋯ menu of the hub: the notes about level matching and about the song restarting (shown here and nowhere else on the hub). Returned unshown. */
+    fun menuSheet(screen: AppScreen): BottomSheetView {
+        val ctx = screen.root.context; val s = screen.s
+        val sh = BottomSheetView(ctx, "Details", "About the level match and the music")
+        sh.tag = "sheet-menu"
+        sh.add(Kit.text(ctx, CompareText.LEVEL_NOTE, Tokens.Type.BODY, s.ink).apply { tag = "menu-level-note" }, 8)
+        sh.add(Kit.text(ctx, CompareText.RESTART_NOTE, Tokens.Type.BODY, s.ink).apply { tag = "menu-restart-note" }, 12)
+        CompareParts.spacer(sh.bar)
+        sh.bar.button("Close", KitButton.Kind.TEXT) { sh.dismiss() }.tag = "close"
         return sh
     }
 
-    fun hub(ui: Ui, st: HubState, a: HubActions, selA: Int = 0, selB: Int = 1, trials: Int = AbxPlan.DEFAULT_TRIALS, head: (String) -> Unit = {}): HubViews {
-        ui.reset()
-        head("Compare presets")
-        val ctx = ui.col.context
-        val names = st.presets.map { it.curve }
-        val matched = st.status == HubStatus.MATCHED
-        val last = (names.size - 1).coerceAtLeast(0)
+    /**
+     * The 'Level match' sheet (shown over [screen] and returned): what the match plays (the start text), the microphone choice ([picker]), the set
+     * with its gains and the notes about the set. [onStart] gets the chosen microphone; [onLater] runs on the quiet button ("Cancel", or "Later" for an automatic re-match).
+     * "Match levels" is filled for a first match and for the automatic re-match (the expected next step); from Redo, on a set that is
+     * already matched, it repeats the match, so it is tonal (a repeat is never the filled default).
+     */
+    fun levelMatchSheet(
+        screen: AppScreen, st: HubState, info: MatchStartInfo, picker: MicPicker, mics: List<PickerMic>, sessionKey: String?,
+        onStart: (PickerMic) -> Unit, onLater: () -> Unit,
+    ): BottomSheetView {
+        val ctx = screen.root.context; val s = screen.s
+        val sh = BottomSheetView(ctx, "Level match", info.speaker)
+        sh.tag = "sheet-level"
+        CompareText.startParagraphs(info).forEachIndexed { i, t -> sh.add(Kit.text(ctx, t, Tokens.Type.BODY, s.ink).apply { tag = "level-info-$i" }, if (i == 0) 4 else 8) }
+        sh.add(SectionLabel(ctx, "Microphone"), 6)
+        picker.addTo(sh, mics, sessionKey)
+        if (st.presets.isNotEmpty()) {
+            sh.add(SectionLabel(ctx, "Level match gain"), 6)
+            sh.add(ChainList(ctx).apply { tag = "hub-set"; st.presets.forEach { line(it.curve, it.gainText) } }, 0)
+            if (st.willCreateUncorrected && st.canMatch) sh.add(Kit.text(ctx, "Uncorrected is not saved on this speaker yet; Match levels saves it as part of the set.", Tokens.Type.VALUE, s.muted).apply { tag = "hub-uncorrected-note" }, 10)
+            st.repairsUncorrected?.let { sh.add(Kit.text(ctx, CompareText.REPAIR_NOTE, Tokens.Type.VALUE, s.muted).apply { tag = "hub-uncorrected-repair" }, 10) }
+            st.setProblem?.let { sh.add(Kit.text(ctx, it, Tokens.Type.VALUE, s.muted).apply { tag = "hub-set-problem" }, 10) }
+        }
+        // Later, Cancel, a tap on the scrim and Back all close the sheet the same way: as Later (the old dialog could only be left by its button)
+        var started = false
+        sh.bar.button(if (info.auto) "Later" else "Cancel", KitButton.Kind.TEXT) { sh.dismiss() }.tag = "match-cancel"
+        val repeat = !info.auto && st.status == HubStatus.MATCHED
+        val go = sh.bar.button("Match levels", if (repeat) KitButton.Kind.TONAL else KitButton.Kind.FILLED, fill = true) {
+            val m = picker.chosen ?: return@button
+            started = true; sh.dismiss(); onStart(m)
+        }
+        go.tag = "match-go"; go.isEnabled = picker.hasChoice
+        sh.showIn(screen.root) { if (!started) onLater() }
+        return sh
+    }
+
+    /**
+     * The hub (mockup 15): the A and B pickers, then the three steps in order. Steps 2 (A/B) and 3 (blind test) stay greyed until the set is level
+     * matched (and has two presets); the level-match result stays visible. [note] says what is known of the stored level match.
+     * [notStored]: a record could not be written to the phone's storage, so the hub says so in a card at the top instead of [CompareText.KEPT_NOTE].
+     */
+    fun hub(screen: AppScreen, st: HubState, note: MatchNote?, a: HubActions, selA: Int = 0, selB: Int = 1, trials: Int = AbxPlan.DEFAULT_TRIALS, notStored: Boolean = false): HubViews {
+        val ctx = screen.root.context; val s = screen.s
+        screen.clear(); screen.setBar(null)
+        if (notStored) screen.add(notStoredCard(ctx, "hub-not-stored"), 0)
+        val last = (st.presets.size - 1).coerceAtLeast(0)
         var pa = selA.coerceIn(0, last); var pb = selB.coerceIn(0, last)
         var n = trials.coerceIn(AbxPlan.MIN_TRIALS, AbxPlan.MAX_TRIALS)
+        val matched = st.status == HubStatus.MATCHED
+        val ready = matched && st.canCompare
+        val canPick = st.presets.size >= 2
 
-        // the sheet of the level-match row: the set with its gains, why a match is due, and the notes about the set
-        fun levelSheet(): Sheet {
-            val sh = ui.sheet().title("Level match")
-            sh.root.tag = "sheet-level"
-            sh.add(TableView(ctx, ui.pal).apply {
-                tag = "hub-set"
-                set(listOf("Preset", "Level match gain"), st.presets.map { listOf(it.curve, it.gainText) }, numeric = setOf(1), empty = "No presets of this speaker yet.")
-            }, top = 0)
-            if (st.willCreateUncorrected && st.canMatch) sh.note("Uncorrected is not saved on this speaker yet; Match levels saves it as part of the set.", top = 12).tag = "hub-uncorrected-note"
-            st.repairsUncorrected?.let { sh.note(CompareText.REPAIR_NOTE, top = 12).tag = "hub-uncorrected-repair" }
-            st.setProblem?.let { sh.note(it, top = 12).tag = "hub-set-problem" }
-            sh.secondary("Close").tag = "close"
-            return sh
+        fun valueOf(i: Int): String = st.presets.getOrNull(i)?.let { CompareText.presetLine(it) } ?: "No presets yet"
+        fun blindText(): String = "Blind test, $n${NB}trials"
+        val tileHost = FrameLayout(ctx)
+        val blindLead = Kit.text(ctx, blindText(), Tokens.Type.LEAD, s.ink, medium = true).apply { tag = "blind-lead" }
+
+        fun drawTiles() {
+            tileHost.removeAllViews()
+            val capA = st.presets.getOrNull(pa)?.let { CompareText.tileCaption(it) } ?: ""
+            val capB = st.presets.getOrNull(pb)?.let { CompareText.tileCaption(it) } ?: ""
+            val tiles = BigAbButtons(ctx, capA, capB, -1) { i -> a.onStartAb(pa, pb, i) }
+            tiles.tag = "hub-ab"; tiles.getChildAt(0).tag = "hub-ab-a"; tiles.getChildAt(1).tag = "hub-ab-b"
+            if (!ready) CompareParts.greyOut(tiles)
+            tileHost.addView(tiles, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         }
 
-        // 1. level match
-        ui.section("1. Level match", "So that presets are judged by sound, not by loudness")
-        val (tone, mark) = when (st.status) { HubStatus.MATCHED -> Tone.OK to "\u2713 "; HubStatus.NEEDS_REMATCH -> Tone.WARN to "! "; HubStatus.TOO_SMALL -> Tone.NEUTRAL to "" }
-        ui.rowCard().row(
-            title = mark + st.statusText, sub = st.reason?.takeIf { st.status == HubStatus.NEEDS_REMATCH }?.let { "Because $it." },
-            titleColor = when (tone) { Tone.OK -> ui.pal.okFg; Tone.WARN -> ui.pal.warnFg; else -> ui.pal.text },
-            tag = "hub-status",
-        ) { levelSheet().show() }
-        ui.btn("Match levels", primary = st.status == HubStatus.NEEDS_REMATCH && st.canMatch) { a.onMatch() }.apply { tag = "match-levels"; isEnabled = st.canMatch }
+        // ---- A and B: one picker row each; the same two presets drive A/B and the blind test (they are never the same preset)
+        lateinit var rowA: ValueRow
+        lateinit var rowB: ValueRow
+        fun drawRows() { rowA.setValue(valueOf(pa)); rowB.setValue(valueOf(pb)); drawTiles() }
 
-        // the two presets of A/B and of the blind test: one row, one sheet with two lists (A and B are never the same preset)
-        lateinit var presetsCard: RowCard
-        ui.within(ui.col) { presetsCard = ui.rowCard() }
-        lateinit var presetsRow: View
-        var openPresets: () -> Unit = {}
-        fun drawPresets() {
-            presetsCard.removeAllViews()
-            presetsRow = presetsCard.row(
-                title = "Presets", sub = "Used by A/B and the blind test", value = if (names.isEmpty()) "" else "A${NB}${names[pa]} \u00b7 B${NB}${names[pb]}", tag = "hub-presets", enabled = names.size >= 2,
-            ) { openPresets() }
-        }
-        fun presetsSheet(): Sheet {
-            val sh = ui.sheet().title("Presets")
-            sh.root.tag = "sheet-presets"
-            fun build() {
-                sh.body.removeAllViews()
-                sh.note("Preset A", top = 0)
-                names.forEachIndexed { i, nm -> sh.option(nm, on = i == pa, tag = "pick-a-$i") { if (i == pb) pb = pa; pa = i; build(); drawPresets(); a.onPick(pa, pb) } }
-                sh.note("Preset B", top = 12)
-                names.forEachIndexed { i, nm -> sh.option(nm, on = i == pb, tag = "pick-b-$i") { if (i == pa) pa = pb; pb = i; build(); drawPresets(); a.onPick(pa, pb) } }
+        fun pickSheet(forB: Boolean): BottomSheetView {
+            val which = if (forB) "B" else "A"
+            val sh = BottomSheetView(ctx, "Preset $which", "Used by A/B and the blind test")
+            sh.tag = if (forB) "sheet-pick-b" else "sheet-pick-a"
+            val current = if (forB) pb else pa
+            st.presets.forEachIndexed { i, p ->
+                val card = OptionCard(ctx, p.curve, CompareText.presetSub(p), i == current) {
+                    if (forB) { if (i == pa) pa = pb; pb = i } else { if (i == pb) pb = pa; pa = i }
+                    drawRows(); a.onPick(pa, pb); sh.dismiss()
+                }
+                card.tag = if (forB) "pick-b-$i" else "pick-a-$i"
+                sh.add(card, if (i == 0) 6 else 8)
             }
-            build()
-            sh.secondary("Close").tag = "close"
+            CompareParts.spacer(sh.bar)
+            sh.bar.button("Close", KitButton.Kind.TEXT) { sh.dismiss() }.tag = "close"
             return sh
         }
-        openPresets = { presetsSheet().show() }
-        drawPresets()
+        fun openPick(forB: Boolean): BottomSheetView = pickSheet(forB).also { it.showIn(screen.root) }
 
-        // 2. A/B
-        ui.section("2. A/B", "You see which preset plays")
-        ui.body("Pick two presets of the set and switch between them while your own music plays.")
-        ui.btn("Start A/B", primary = matched && st.canCompare) { a.onStartAb(pa, pb) }.apply { tag = "start-ab"; isEnabled = st.canCompare }
+        rowA = ValueRow(ctx, "A", valueOf(pa), trailing = Trailing.Picker, onClick = if (canPick) ({ openPick(false); Unit }) else null).apply { tag = "hub-pick-a" }
+        rowB = ValueRow(ctx, "B", valueOf(pb), trailing = Trailing.Picker, onClick = if (canPick) ({ openPick(true); Unit }) else null).apply { tag = "hub-pick-b" }
+        screen.add(ListGroup(ctx).add(rowA).add(rowB).apply { tag = "hub-presets" }, 12)   // 12 dp under the not-saved card when there is one
 
-        // 3. blind test
-        ui.section("3. Blind test", "You do not see which preset plays")
-        ui.body("X is one of the two presets, chosen at random. For each trial you say which one X is.")
-        val value = TextView(ctx).apply { tag = "trials-value"; textSize = 16f; setTextColor(ui.pal.text); gravity = Gravity.CENTER; minWidth = ctx.dp(96) }
-        fun showN() { value.text = "$n${NB}trials" }
-        fun stepBtn(label: String, tag: String, desc: String, delta: Int) = Button(ctx).apply {
-            text = label; this.tag = tag; contentDescription = desc; Buttons.style(this, ui.pal, false); textSize = 20f
-            minWidth = context.dp(56); minimumWidth = context.dp(56)
-            setOnClickListener { n = (n + delta).coerceIn(AbxPlan.MIN_TRIALS, AbxPlan.MAX_TRIALS); showN(); a.onTrials(n) }
+        // ---- 1 · Level match: the result stays visible
+        screen.label("1 \u00b7 Level match")
+        val levelBtn = if (matched) KitButton(ctx, "Redo", KitButton.Kind.TEXT, small = true).apply { tag = "match-redo" }
+        else KitButton(ctx, "Match levels", KitButton.Kind.TONAL, small = true).apply { tag = "match-start"; isEnabled = st.canMatch }
+        levelBtn.setOnClickListener { a.onMatch() }
+        val (icon, lead) = when (st.status) {
+            HubStatus.MATCHED -> Icon.CHECK to LeadState.OK
+            HubStatus.NEEDS_REMATCH -> Icon.WARN to LeadState.WARN
+            HubStatus.TOO_SMALL -> Icon.MIC to LeadState.NEUTRAL
         }
-        ui.add(LinearLayout(ctx).apply {
-            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
-            addView(TextView(ctx).apply { text = "Number of trials (${AbxPlan.MIN_TRIALS}${NB}to${NB}${AbxPlan.MAX_TRIALS})"; textSize = 14f; setTextColor(ui.pal.text) }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-            addView(stepBtn("\u2212", "trials-minus", "Fewer trials", -1)); addView(value); addView(stepBtn("+", "trials-plus", "More trials", 1))
-        }, top = 12)
-        showN()
-        ui.btn("Start blind test", primary = false) { a.onStartBlind(pa, pb, n) }.apply { tag = "start-blind"; isEnabled = st.canCompare }
-        return HubViews(presetsRow, value, { n }, { pa to pb }, ::presetsSheet, ::levelSheet)
+        val leadText = if (matched) (note?.within ?: st.statusText) else st.statusText
+        val sub: String? = when {
+            matched -> listOfNotNull(note?.mic, note?.volume?.let { "volume $it" }, st.matchedAtText.takeIf { note?.within != null }).joinToString(" \u00b7 ").ifEmpty { null }
+            st.status == HubStatus.NEEDS_REMATCH -> st.reason?.let { "Because $it." }
+            else -> null
+        }
+        screen.add(CompareParts.leadCard(ctx, icon, lead, leadText, sub, levelBtn, "hub-status"))
+
+        // ---- 2 · A/B: two big buttons; each starts the comparison on the picked presets (it begins on A, as before)
+        screen.label("2 \u00b7 A/B")
+        drawTiles()
+        screen.add(tileHost)
+        screen.caption(if (ready) CompareText.AB_NOTE else CompareText.AFTER_MATCH, 10, "hub-ab-note").apply { gravity = Gravity.CENTER_HORIZONTAL }
+
+        // ---- 3 · Blind test: the trials are set in the Start sheet
+        screen.label("3 \u00b7 Blind test")
+        fun buildStart(): BottomSheetView {
+            val sh = BottomSheetView(ctx, "Blind test", "X is one of the two presets, chosen at random. For each trial you say which one X is.")
+            sh.tag = "sheet-blind-start"
+            lateinit var stepper: Stepper
+            fun sync() {
+                stepper.setValue("$n"); stepper.setLimits(n > AbxPlan.MIN_TRIALS, n < AbxPlan.MAX_TRIALS)
+                blindLead.text = blindText(); a.onTrials(n)
+            }
+            stepper = Stepper(ctx, "$n", "trials", { n = (n - 1).coerceIn(AbxPlan.MIN_TRIALS, AbxPlan.MAX_TRIALS); sync() }, { n = (n + 1).coerceIn(AbxPlan.MIN_TRIALS, AbxPlan.MAX_TRIALS); sync() })
+            stepper.setLimits(n > AbxPlan.MIN_TRIALS, n < AbxPlan.MAX_TRIALS)
+            sh.row(ValueRow(ctx, "Number of trials", "${AbxPlan.MIN_TRIALS}${NB}to${NB}${AbxPlan.MAX_TRIALS}", trailing = Trailing.Control(stepper), inSheet = true).apply { tag = "trials-row" })
+            sh.add(Kit.text(ctx, "The score appears only after the last trial.", Tokens.Type.VALUE, s.muted).apply { tag = "blind-start-note" }, 8)
+            sh.bar.button("Cancel", KitButton.Kind.TEXT) { sh.dismiss() }.tag = "blind-cancel"
+            sh.bar.primary("Start blind test") { sh.dismiss(); a.onStartBlind(pa, pb, n) }.tag = "start-blind"
+            return sh
+        }
+        fun openStart(): BottomSheetView = buildStart().also { it.showIn(screen.root) }
+
+        val startBtn = KitButton(ctx, "Start", KitButton.Kind.TONAL, small = true).apply { tag = "blind-start"; setOnClickListener { openStart() } }
+        val blindCard = KitCard(ctx).apply { tag = "hub-blind" }
+        val blindRow = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        val blindTexts = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
+        blindTexts.addView(blindLead)
+        blindTexts.addView(Kit.text(ctx, if (ready) CompareText.BLIND_NOTE else CompareText.AFTER_MATCH, Tokens.Type.VALUE, s.muted).apply { tag = "blind-note" }, lp(ctx, 2))
+        blindRow.addView(blindTexts, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        blindRow.addView(startBtn, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginStart = ctx.dp(8) })
+        blindCard.addView(blindRow, lp(ctx))
+        if (!ready) CompareParts.greyOut(blindCard)
+        screen.add(blindCard)
+
+        if (!notStored) screen.caption(CompareText.KEPT_NOTE, 22, "hub-kept-note")
+        return HubViews({ n }, { pa to pb }, ::openPick, ::openStart)
     }
+
+    /** The amber card that says a record is only in memory ([CompareText.NOT_STORED_WARNING]); it stays until a later write works. */
+    private fun notStoredCard(ctx: android.content.Context, tag: String): View =
+        AttentionCard(ctx, CompareText.NOT_STORED_TITLE, CompareText.NOT_STORED_WARNING).apply { this.tag = tag }
 
     // ------------------------------------------------------------------ sighted A/B
 
     class AbActions(val onA: () -> Unit, val onB: () -> Unit, val onStop: () -> Unit, val onPlay: () -> Unit = {})
 
-    /** The speaker's own queue: what plays, or what is queued with a Play button (nothing plays before the tap). */
-    private fun musicPanel(ui: Ui, m: MusicPanel?, onPlay: () -> Unit) {
-        m ?: return
-        when (m.kind) {
-            MusicKind.PLAYING -> { ui.section("Music", "Your own queue on ${m.speaker}"); ui.body("Playing: ${m.nowText ?: "your music"}") }
-            MusicKind.QUEUED -> {
-                ui.section("Music", "Paused: nothing plays until you press Play")
-                ui.body("Queued on ${m.speaker}: ${m.nowText ?: "your music"}")
-                ui.btn("Play", primary = true) { onPlay() }.apply { tag = "music-play"; textSize = 18f }
-            }
-            MusicKind.EMPTY -> { ui.section("Music", "Nothing is queued"); ui.body(ComparisonMusicText.startSomeMusic(m.speaker)) }
-        }
+    /** The empty-queue screen: nothing was changed on the speaker; it says what to do. No Play button. */
+    fun noMusic(screen: AppScreen, title: String, speaker: String, onCheckAgain: () -> Unit, onBack: () -> Unit, head: (String, String?) -> Unit = { _, _ -> }) {
+        val ctx = screen.root.context
+        head(title, speaker)
+        screen.clear(); screen.setBar(null)
+        screen.add(AttentionCard(ctx, "Nothing is queued", ComparisonMusicText.startSomeMusic(speaker) + ". Nothing was changed on the speaker.").apply { tag = "music-empty" })
+        screen.add(KitButton(ctx, "Check again", KitButton.Kind.TONAL).apply { tag = "music-recheck"; setOnClickListener { onCheckAgain() } }, 16)
+        screen.add(KitButton(ctx, "Back", KitButton.Kind.TEXT).apply { tag = "music-back"; setOnClickListener { onBack() } }, 4)
     }
 
-    /** The queue is empty: say so in plain words, no Play button, and nothing was changed on the speaker. */
-    fun noMusic(ui: Ui, title: String, speaker: String, onCheckAgain: () -> Unit, onBack: () -> Unit, head: (String) -> Unit = {}) {
-        ui.reset()
-        head(title)
-        ui.section("Music", "Nothing is queued")
-        ui.body(ComparisonMusicText.startSomeMusic(speaker) + ". Nothing was changed on the speaker.")
-        ui.btn("Check again", primary = true) { onCheckAgain() }.tag = "music-recheck"
-        ui.btn("Back") { onBack() }.tag = "music-back"
-    }
-
-    fun ab(ui: Ui, s: AbState, a: AbActions, head: (String) -> Unit = {}) {
-        ui.reset()
-        head("A/B comparison")
+    /** The sighted A/B screen: you see which preset plays. The two big buttons switch; Stop and restore puts the speaker back. */
+    fun ab(screen: AppScreen, speaker: String, s: AbState, a: AbActions, head: (String, String?) -> Unit = { _, _ -> }) {
+        val ctx = screen.root.context; val c = screen.s
+        head("A/B comparison", speaker)
+        screen.clear()
         val waiting = s.music?.canPlay == true
-        ui.status(if (waiting) "Paused" else if (s.busy) "Switching\u2026" else s.liveName?.let { "Now playing: $it" } ?: "Starting\u2026", if (s.busy || waiting) Tone.NEUTRAL else Tone.OK)
-        ui.body(CompareText.OWN_MUSIC_NOTE)
-        musicPanel(ui, s.music, a.onPlay)
-        ui.section("Listen", "Press A or B to switch")
-        big(ui, "A: ${s.presetA}", s.live == "A", "ab-a", !s.busy && !waiting) { a.onA() }
-        big(ui, "B: ${s.presetB}", s.live == "B", "ab-b", !s.busy && !waiting) { a.onB() }
-        ui.caption(CompareText.RESTART_NOTE)
-        ui.section("When you are done")
-        ui.body("Stop and restore puts the speaker back as it was and switches the level match gain off.")
-        ui.btn("Stop and restore") { a.onStop() }.tag = "ab-stop"
+        val status = if (waiting) "Paused" else if (s.busy) "Switching\u2026" else s.liveName?.let { "Now playing: $it" } ?: "Starting\u2026"
+        screen.add(Kit.text(ctx, status, Tokens.Type.LEAD, c.ink, medium = true).apply { tag = "ab-status"; setPadding(ctx.dp(4), ctx.dp(8), ctx.dp(4), 0) })
+        screen.caption(CompareText.OWN_MUSIC_NOTE, 6, "ab-own-music")
+        CompareParts.musicCard(ctx, s.music, a.onPlay)?.let { screen.add(it, 14) }
+        screen.label("Listen")
+        val tiles = BigAbButtons(ctx, s.presetA, s.presetB, when (s.live) { "A" -> 0; "B" -> 1; else -> -1 }) { i -> if (i == 0) a.onA() else a.onB() }
+        tiles.getChildAt(0).tag = "ab-a"; tiles.getChildAt(1).tag = "ab-b"
+        if (s.busy || waiting) CompareParts.greyOut(tiles)
+        screen.add(tiles)
+        screen.caption("Press A or B to switch", 10, "ab-hint").apply { gravity = Gravity.CENTER_HORIZONTAL }
+        screen.caption(CompareText.RESTART_NOTE, 12, "ab-restart-note")
+        screen.caption("Stop and restore puts the speaker back as it was and switches the level match gain off.", 8, "ab-stop-note")
+        val bar = BottomActionBar(ctx)
+        bar.button("Stop and restore", KitButton.Kind.OUTLINE, fill = true) { a.onStop() }.tag = "ab-stop"
+        screen.setBar(bar)
     }
 
     // ------------------------------------------------------------------ blind ABX
 
     class BlindActions(val onA: () -> Unit, val onB: () -> Unit, val onX: () -> Unit, val onAnswer: (xIsA: Boolean) -> Unit, val onStop: () -> Unit, val onPlay: () -> Unit = {})
 
-    fun blind(ui: Ui, s: BlindState, a: BlindActions, head: (String) -> Unit = {}) {
-        ui.reset()
-        head("Blind test \u00b7 Which preset is X?")
-        ui.status(if (s.music?.canPlay == true) "Paused" else if (s.switching) "Switching\u2026" else "")
-        musicPanel(ui, s.music, a.onPlay)
-        ui.section("Trial ${s.trial} of ${s.trials}", "${s.answered}${NB}of${NB}${s.trials}${NB}trials answered")
-        ui.body("Play A, B and X as often as you like. X is the same sound as A or as B. Then say which one X is. Nothing tells you whether you were right until the end.")
-        big(ui, "A", false, "blind-a", s.canPressA) { a.onA() }
-        big(ui, "B", false, "blind-b", s.canPressB) { a.onB() }
-        big(ui, "X", false, "blind-x", s.canPressX) { a.onX() }
-        ui.caption(CompareText.RESTART_NOTE)
-        ui.section("Your answer", "Press X at least once first")
-        ui.btn("X is A", primary = s.canAnswer) { a.onAnswer(true) }.apply { tag = "answer-a"; isEnabled = s.canAnswer; textSize = 18f }
-        ui.btn("X is B", primary = s.canAnswer) { a.onAnswer(false) }.apply { tag = "answer-b"; isEnabled = s.canAnswer; textSize = 18f }
-        ui.btn("Stop the blind test") { a.onStop() }.tag = "blind-stop"
+    /**
+     * The blind trial (mockup 16): the steps (one per planned trial), the A / X / B control, the question, and two equal answer tiles of which
+     * neither is ever filled. The score is not shown before the end; Stop test asks first.
+     */
+    fun blind(screen: AppScreen, speaker: String, s: BlindState, a: BlindActions, head: (String, String?) -> Unit = { _, _ -> }) {
+        val ctx = screen.root.context; val c = screen.s
+        head("Blind test", "$speaker \u00b7 trial ${s.trial} of ${s.trials}")
+        screen.clear()
+        screen.add(StepProgress(ctx, s.trials.coerceAtLeast(1), s.answered.coerceIn(0, s.trials), 0.5f).apply { tag = "blind-steps" })
+        CompareParts.musicCard(ctx, s.music, a.onPlay)?.let { screen.add(it, 16) }
+        val status = if (s.music?.canPlay == true) "Paused" else if (s.switching) "Switching\u2026" else null
+        status?.let { screen.caption(it, 8, "blind-status") }
+        screen.caption("Listen", 16, "blind-listen")
+        val seg = SegmentedControl(ctx, listOf("A", if (s.heard == 1) "X (playing)" else "X", "B"), s.heard, 56) { i -> when (i) { 0 -> a.onA(); 1 -> a.onX(); else -> a.onB() } }
+        listOf("blind-a", "blind-x", "blind-b").forEachIndexed { i, t -> seg.getChildAt(i).tag = t }
+        listOf(s.canPressA, s.canPressX, s.canPressB).forEachIndexed { i, ok -> if (!ok) CompareParts.greyOut(seg.getChildAt(i)) }
+        screen.add(seg, 6)
+        screen.add(Kit.text(ctx, "Is X A or B?", Tokens.Type.INSTRUCTION, c.ink, medium = true).apply { gravity = Gravity.CENTER_HORIZONTAL; tag = "blind-question" }, 34)
+        screen.add(Kit.text(ctx, CompareText.SWITCH_HINT, Tokens.Type.VALUE, c.muted).apply { gravity = Gravity.CENTER_HORIZONTAL; tag = "blind-hint" }, 6)
+        lateinit var big: BigAbButtons
+        big = BigAbButtons(ctx, "X is A", "X is B", -1) { i -> big.select(-1); a.onAnswer(i == 0) }   // an answer is not "the expected one": no tile stays filled
+        big.getChildAt(0).tag = "answer-a"; big.getChildAt(1).tag = "answer-b"
+        if (!s.canAnswer) CompareParts.greyOut(big)
+        screen.add(big, 26)
+        if (!s.canAnswer) screen.caption("Press X at least once before you answer.", 10, "blind-answer-hint").apply { gravity = Gravity.CENTER_HORIZONTAL }
+        screen.caption(CompareText.RESTART_NOTE, 18, "blind-restart-note")
+        val bar = BottomActionBar(ctx)
+        bar.button("Stop test", KitButton.Kind.DESTRUCTIVE, small = true) { a.onStop() }.tag = "blind-stop"
+        CompareParts.spacer(bar)
+        bar.caption(CompareText.SCORE_LATER)
+        screen.setBar(bar)
     }
 
     class ResultActions(val onDone: () -> Unit, val onAgain: () -> Unit)
 
-    fun blindResult(ui: Ui, r: BlindResultState, a: ResultActions, head: (String) -> Unit = {}) {
-        ui.reset()
-        head((if (r.stoppedEarly) "Blind test stopped" else "Blind test finished") + " \u00b7 A is ${r.presetA}; B is ${r.presetB}")
-        ui.section("Score")
-        if (r.answered == 0) ui.body("No trial was answered, so there is no score.").tag = "blind-score"
-        else {
-            ui.body("${r.scoreText} trials right" + if (r.stoppedEarly) " (stopped after ${r.answered}${NB}of${NB}${r.planned}${NB}trials)" else "").apply { tag = "blind-score"; textSize = 20f; setTypeface(typeface, Typeface.BOLD) }
-            r.verdict?.let { ui.body(it).tag = "blind-verdict" }
-            ui.caption("The chance is the chance of scoring this well or better by guessing alone (one-sided).")
+    /**
+     * The end of a blind run: the count, the p-value with its name, one plain sentence, the trial list, then Done (filled) and Run again (quiet).
+     * [notStored]: the run could not be written to the phone's storage; the card says so in place of [CompareText.KEPT_NOTE].
+     */
+    fun blindResult(screen: AppScreen, r: BlindResultState, a: ResultActions, head: (String, String?) -> Unit = { _, _ -> }, notStored: Boolean = false) {
+        val ctx = screen.root.context; val c = screen.s
+        head(if (r.stoppedEarly) "Blind test stopped" else "Blind test finished", "A is ${r.presetA}; B is ${r.presetB}")
+        screen.clear()
+        if (r.answered == 0) {
+            val card = KitCard(ctx)
+            card.addView(Kit.text(ctx, "No trial was answered, so there is no score.", Tokens.Type.LEAD, c.ink, medium = true).apply { tag = "blind-score" })
+            screen.add(card)
+        } else {
+            val card = KitCard(ctx)
+            card.addView(Kit.text(ctx, r.scoreText ?: "${r.correct} of ${r.answered}", Tokens.Type.DISPLAY, c.ink, medium = true).apply { gravity = Gravity.CENTER_HORIZONTAL; tag = "blind-score" }, lp(ctx))
+            val unit = "correct" + if (r.stoppedEarly) " \u00b7 stopped after ${r.answered}${NB}of${NB}${r.planned}${NB}trials" else ""
+            card.addView(Kit.text(ctx, unit, Tokens.Type.BODY, c.muted).apply { gravity = Gravity.CENTER_HORIZONTAL; tag = "blind-score-unit" }, lp(ctx, 2))
+            screen.add(card)
+            screen.add(ChainList(ctx).apply {
+                tag = "blind-facts"
+                r.pValueText?.let { line("p-value", it, accent = true, tag = "blind-p") }
+                line("Trials answered", "${r.answered}${NB}of${NB}${r.planned}")
+            }, 12)
+            r.verdict?.let { screen.add(Kit.text(ctx, "That is $it.", Tokens.Type.LEAD, c.ink, medium = true).apply { tag = "blind-verdict" }, 16) }
+            screen.caption(CompareText.P_NOTE, 6, "blind-p-note")
         }
-        ui.section("Trial by trial")
-        ui.table().apply { tag = "blind-trials" }.set(listOf("Trial", "X was", "Your answer", "Right?"), r.rows, numeric = setOf(0), empty = "No trials answered.")
-        ui.section("Next")
-        ui.btn("Done", primary = true) { a.onDone() }.tag = "result-done"
-        ui.btn("Run again") { a.onAgain() }.tag = "result-again"
+        if (r.rows.isNotEmpty()) {
+            screen.label("Trial by trial")
+            screen.add(ChainList(ctx).apply {
+                tag = "blind-trials"
+                r.rows.forEach { row -> line("Trial ${row[0]}", "X was ${row[1]} \u00b7 you said ${row[2]} \u00b7 ${if (row[3] == "Yes") "right" else "wrong"}") }
+            })
+        }
+        if (notStored) screen.add(notStoredCard(ctx, "blind-not-stored"), 16) else screen.caption(CompareText.KEPT_NOTE, 16, "blind-kept-note")
+        val bar = BottomActionBar(ctx)
+        bar.button("Run again", KitButton.Kind.TEXT) { a.onAgain() }.tag = "result-again"
+        bar.primary("Done") { a.onDone() }.tag = "result-done"
+        screen.setBar(bar)
     }
 
     // ------------------------------------------------------------------ level match progress
 
-    fun matchProgress(ui: Ui, p: MatchProgressState, onStop: () -> Unit, head: (String) -> Unit = {}) {
-        ui.reset()
-        head("Matching levels")
-        ui.status("Pink noise is playing at ${p.volumeText}. Keep the room quiet.", Tone.NEUTRAL)
-        ui.section("Progress", "${p.presetCount}${NB}presets, each measured more than once")
-        ui.add(ProgressBar(ui.col.context).apply { isIndeterminate = true; tag = "match-bar" })
-        ui.body("Time so far: ${p.elapsedSeconds}${NB}s").tag = "match-elapsed"
-        ui.table().apply { tag = "match-table" }.set(listOf("Preset", "Round", "Last reading"), p.rows, empty = "The first measurement is running.")
-        p.lastLine?.let { ui.caption(it) }
-        ui.section("Stop")
-        ui.btn("Stop the level match") { onStop() }.tag = "match-stop"
+    /** The level match while it runs: the noise is playing, how far it is, the finished measurements, and Stop (which asks first). */
+    fun matchProgress(screen: AppScreen, p: MatchProgressState, onStop: () -> Unit, head: (String, String?) -> Unit = { _, _ -> }) {
+        val ctx = screen.root.context
+        head("Matching levels", p.speaker)
+        screen.clear()
+        screen.add(KitCard(ctx).lines(null, "Pink noise is playing at ${p.volumeText}", "Keep the room quiet.").apply { tag = "match-noise" })
+        screen.label("Progress")
+        screen.add(StepProgress(ctx, p.presetCount.coerceAtLeast(1), p.measured.coerceIn(0, p.presetCount.coerceAtLeast(1)), 0.5f).apply { tag = "match-bar" })
+        screen.caption("${p.measured}${NB}of${NB}${p.presetCount}${NB}presets measured at least once; each is measured more than once", 8, "match-count")
+        screen.caption("Time so far: ${CompareText.elapsed(p.elapsedSeconds)}", 4, "match-elapsed")
+        if (p.rows.isEmpty()) screen.caption("The first measurement is running.", 12, "match-empty")
+        else screen.add(ChainList(ctx).apply {
+            tag = "match-table"
+            p.rows.forEach { r -> line("${r[0]} \u00b7 ${r[1]}", r[2]) }
+        }, 12)
+        p.lastLine?.let { screen.caption(it, 8, "match-last") }
+        val bar = BottomActionBar(ctx)
+        bar.button("Stop level match", KitButton.Kind.DESTRUCTIVE, small = true) { onStop() }.tag = "match-stop"
+        CompareParts.spacer(bar)
+        bar.caption("Gains are saved when you confirm")
+        screen.setBar(bar)
     }
 }
 
 /** The dialogs of the Compare screens, in the app's dialog look: the filled button is the expected next step; repeat and destructive actions never are. */
 object CompareDialogs {
-    /** "Match levels?": [Start] is filled, the other button ("Cancel", or "Later" for an automatic re-match) is plain. */
-    fun matchStart(ui: Ui, i: MatchStartInfo, onStart: () -> Unit, onLater: () -> Unit = {}): AlertDialog? =
-        ui.roleDialog(if (i.auto) "Match levels again?" else "Match levels?", listOf(scroll(ui, ui.dialogText(CompareText.startText(i)))),
-            listOf(DialogButton(if (i.auto) "Later" else "Cancel", DialogRole.CANCEL) { onLater() }, DialogButton("Start", DialogRole.EXPECTED) { onStart() }))
-
     /** The finished match: [Save] is filled, Discard is plain. One confirmation for the whole set. */
     fun matchResult(ui: Ui, r: MatchResultInfo, onSave: () -> Unit, onDiscard: () -> Unit): AlertDialog? {
-        val ctx = ui.col.context
+        val ctx = ui.col.context; val s = Tokens.of(ctx)
         val parts = ArrayList<View>()
-        val (bg, fg) = if (r.matched) ui.pal.okBg to ui.pal.okFg else ui.pal.warnBg to ui.pal.warnFg
         parts += LinearLayout(ctx).apply {
             orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; tag = "result-banner"
-            setPadding(ctx.dp(12), ctx.dp(10), ctx.dp(12), ctx.dp(10)); background = rounded(bg, ctx.dpF(10), fg, ctx.dp(1))
-            addView(TextView(ctx).apply { text = if (r.matched) "\u2713" else "!"; textSize = 22f; setTypeface(typeface, Typeface.BOLD); setTextColor(fg); setPadding(0, 0, ctx.dp(12), 0) })
-            addView(TextView(ctx).apply { text = "Finished. ${r.summary}"; textSize = 15f; setTextColor(fg) }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            addView(ValueRow.leadTile(ctx, s, if (r.matched) Icon.CHECK else Icon.WARN, if (r.matched) LeadState.OK else LeadState.WARN), LinearLayout.LayoutParams(ctx.dp(Tokens.Size.ICON_TILE), ctx.dp(Tokens.Size.ICON_TILE)).apply { marginEnd = ctx.dp(12) })
+            addView(Kit.text(ctx, "Finished. ${r.summary}", Tokens.Type.ROW_LABEL, s.ink, medium = true), LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         }
-        val table = TableView(ctx, ui.pal).apply {
+        parts += label(ctx, "Gain to save in each preset", 14).apply { tag = "result-gain-title" }
+        parts += ChainList(ctx).apply {
             tag = "result-table"
-            set(listOf("Preset", "Level at 0 dB", "Gain", "Check"), r.rows.map { listOf(it.curve, it.levelText, it.gainText, it.checkText) }, numeric = setOf(1, 2))
-        }
-        parts += LinearLayout(ctx).apply { setPadding(0, ctx.dp(12), 0, 0); addView(table, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)) }
+            r.rows.forEach { row -> line(row.curve, row.gainText + if (row.checkText != "OK") " \u00b7 ${row.checkText}" else "", accent = row.gainText.contains("(reference)")) }
+        }.also { it.layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = ctx.dp(4) } }
+        parts += label(ctx, "Level at 0 dB", 12).apply { tag = "result-levels-title" }
+        parts += ChainList(ctx).apply {
+            tag = "result-levels"
+            r.rows.forEach { row -> line(row.curve, row.levelText) }
+        }.also { it.layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = ctx.dp(4) } }
         if (r.changes.isNotEmpty()) {
-            parts += ui.dialogText(r.changesTitle, ui.pal.text2, top = 12).apply { tag = "result-changes-title" }
-            parts += LinearLayout(ctx).apply { setPadding(0, ctx.dp(4), 0, 0); addView(TableView(ctx, ui.pal).apply {
+            parts += label(ctx, r.changesTitle, 12).apply { tag = "result-changes-title" }
+            parts += ChainList(ctx).apply {
                 tag = "result-changes"
-                set(listOf("Preset", "Measured", "Predicted", "Level"), r.changes, numeric = setOf(1, 2, 3))
-            }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)) }
+                r.changes.forEach { c -> line(c[0], "${c[1]} measured \u00b7 ${c[2]} predicted") }
+            }.also { it.layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = ctx.dp(4) } }
+            parts += ui.dialogText("Level while measuring: " + r.changes.joinToString("; ") { "${it[0]} ${it[3]}" }, s.muted, top = 6).apply { textSize = Tokens.Type.VALUE; tag = "result-spl" }
         }
-        if (r.inputText.isNotBlank()) parts += ui.dialogText("Measured with: ${r.inputText}", ui.pal.text2, top = 8).apply { tag = "result-input" }
-        if (r.details.isNotBlank()) parts += ui.dialogText(r.details, ui.pal.text, top = 12).apply { tag = "result-details" }
+        if (r.inputText.isNotBlank()) parts += ui.dialogText("Measured with: ${r.inputText}", s.muted, top = 8).apply { tag = "result-input" }
+        if (r.details.isNotBlank()) parts += ui.dialogText(r.details, s.ink, top = 12).apply { tag = "result-details" }
         return ui.roleDialog("Level match finished", listOf(ScrollView(ctx).apply { addView(LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL; parts.forEach { addView(it) } }) }),
             listOf(DialogButton("Discard", DialogRole.CANCEL) { onDiscard() }, DialogButton("Save", DialogRole.EXPECTED) { onSave() }))
     }
 
     /** The level match refused its own result: predicted against measured level changes. Nothing was saved; "Try again" is plain, Close is filled. */
     fun matchRefused(ui: Ui, r: RefusalInfo, onTryAgain: () -> Unit, onClose: () -> Unit, onExport: (() -> Unit)? = null): AlertDialog? {
-        val ctx = ui.col.context
+        val ctx = ui.col.context; val s = Tokens.of(ctx)
         val parts = ArrayList<View>()
         parts += LinearLayout(ctx).apply {
             orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; tag = "refusal-banner"
-            setPadding(ctx.dp(12), ctx.dp(10), ctx.dp(12), ctx.dp(10)); background = rounded(ui.pal.errBg, ctx.dpF(10), ui.pal.errFg, ctx.dp(1))
-            addView(TextView(ctx).apply { text = "!"; textSize = 22f; setTypeface(typeface, Typeface.BOLD); setTextColor(ui.pal.errFg); setPadding(0, 0, ctx.dp(12), 0) })
-            addView(TextView(ctx).apply { text = "Not trustworthy: ${r.title}"; textSize = 15f; setTextColor(ui.pal.errFg) }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            setPadding(ctx.dp(12), ctx.dp(10), ctx.dp(12), ctx.dp(10)); background = Kit.shape(s.dangerContainer, ctx.dpF(12))
+            addView(Kit.icon(ctx, Icon.WARN, s.danger, Tokens.Size.ICON_SMALL), LinearLayout.LayoutParams(ctx.dp(18), ctx.dp(18)).apply { marginEnd = ctx.dp(10) })
+            addView(Kit.text(ctx, "Not trustworthy: ${r.title}", Tokens.Type.BODY, s.danger, medium = true), LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         }
-        parts += ui.dialogText(r.rowsTitle, ui.pal.text2, top = 12).apply { tag = "refusal-table-title" }
-        parts += LinearLayout(ctx).apply { setPadding(0, ctx.dp(4), 0, 0); addView(TableView(ctx, ui.pal).apply {
+        parts += label(ctx, r.rowsTitle, 14).apply { tag = "refusal-table-title" }
+        parts += ChainList(ctx).apply {
             tag = "refusal-table"
-            set(listOf("Preset", "Predicted", "Measured"), r.rows, numeric = setOf(1, 2))
-        }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)) }
-        parts += ui.dialogText(r.message, ui.pal.text, top = 12).apply { tag = "refusal-text" }
+            r.rows.forEach { row -> line(row[0], "predicted ${row[1]} \u00b7 measured ${row[2]}") }
+        }.also { it.layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = ctx.dp(4) } }
+        parts += ui.dialogText(r.message, s.ink, top = 12).apply { tag = "refusal-text" }
         val buttons = ArrayList<DialogButton>()
         if (onExport != null) buttons += DialogButton(EXPORT_DETAILS, DialogRole.ALTERNATIVE) { onExport() }
         buttons += DialogButton("Try again", DialogRole.ALTERNATIVE) { onTryAgain() }
@@ -340,6 +469,9 @@ object CompareDialogs {
     fun matchFirst(ui: Ui, onMatch: () -> Unit): AlertDialog? =
         ui.roleDialog("Match levels first?", listOf(ui.dialogText("The presets need a level match before they are compared. Match levels now, then the comparison starts.")),
             listOf(DialogButton("Cancel", DialogRole.CANCEL), DialogButton("Match levels", DialogRole.EXPECTED) { onMatch() }))
+
+    private fun label(ctx: android.content.Context, text: String, topDp: Int): TextView =
+        Kit.text(ctx, text, Tokens.Type.CAPTION, Tokens.of(ctx).muted, medium = true).apply { setPadding(0, ctx.dp(topDp), 0, 0) }
 
     private fun scroll(ui: Ui, v: View): View = ScrollView(ui.col.context).apply { addView(v) }
 }

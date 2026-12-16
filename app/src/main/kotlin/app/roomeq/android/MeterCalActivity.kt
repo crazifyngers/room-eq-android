@@ -10,8 +10,8 @@ import android.media.AudioDeviceInfo
 import android.media.AudioManager
 import android.os.Bundle
 import android.text.InputType
+import android.view.View
 import android.view.WindowManager
-import android.widget.CheckBox
 import android.widget.EditText
 import android.widget.LinearLayout
 import app.roomeq.android.capture.AudioInputs
@@ -31,11 +31,22 @@ import app.roomeq.android.engine.VolumeReader
 import app.roomeq.android.ui.DialogButton
 import app.roomeq.android.ui.DialogRole
 import app.roomeq.android.ui.Fmt
-import app.roomeq.android.ui.KvList
+import app.roomeq.android.ui.MicPermission
 import app.roomeq.android.ui.PlainError
-import app.roomeq.android.ui.Tone
 import app.roomeq.android.ui.Ui
 import app.roomeq.android.ui.dp
+import app.roomeq.android.ui.kit.AppScreen
+import app.roomeq.android.ui.kit.ownWidth
+import app.roomeq.android.ui.kit.AttentionCard
+import app.roomeq.android.ui.kit.BottomActionBar
+import app.roomeq.android.ui.kit.FactGrid
+import app.roomeq.android.ui.kit.Kit
+import app.roomeq.android.ui.kit.KitButton
+import app.roomeq.android.ui.kit.KitCard
+import app.roomeq.android.ui.kit.ListGroup
+import app.roomeq.android.ui.kit.Snackbar
+import app.roomeq.android.ui.kit.Tokens
+import app.roomeq.android.ui.kit.switchRow
 import java.util.concurrent.Executor
 import java.util.concurrent.Executors
 
@@ -44,9 +55,11 @@ import java.util.concurrent.Executors
  * the user confirmed, records it with the mic, and the user types what an SPL meter read (C- or Z-weighted, slow). The offset (reading minus
  * the dBFS the mic recorded) is stored for that mic and replaces the estimate from the Sens Factor. The noise plays only after the Start
  * button is pressed. Every ending is a dialog that says finished, failed or stopped, with the next step as a button.
+ * Built from the redesign kit ([AppScreen]): the facts, what you need, the confirm switch, and a bottom bar with the filled Start.
  */
 class MeterCalActivity : Activity() {
     private lateinit var ui: Ui
+    private lateinit var screen: AppScreen
     private lateinit var am: AudioManager
     private lateinit var input: SessionAudioInput
     private var playerId = ""
@@ -59,6 +72,7 @@ class MeterCalActivity : Activity() {
     private var runningDialog: AlertDialog? = null
     internal var dialog: AlertDialog? = null; private set
     private val preview get() = intent.getBooleanExtra(HomeActivity.EXTRA_PREVIEW, false)
+    internal val screenView: AppScreen get() = screen
 
     // what the screen shows (read from the phone and the speaker when it opens; the screenshot test sets them)
     private var volumeText = "reading\u2026"
@@ -67,7 +81,11 @@ class MeterCalActivity : Activity() {
     private var micId: String? = null
     private var sens: Double? = null
     private var stored: SplCalibration? = null
-    private var confirm: CheckBox? = null
+    /** The "I am ready for the noise" switch. Cleared when a run ends, so the next one is confirmed again. */
+    private var confirmed = false
+    /** The microphone permission was refused: the screen says so, with a way to allow it. */
+    private var micDenied = false
+    private var startButton: KitButton? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -79,7 +97,10 @@ class MeterCalActivity : Activity() {
         am = getSystemService(AUDIO_SERVICE) as AudioManager
         input = SessionAudioInput(this)
         ui = Ui(this, AppState.connLog)
-        ui.show()
+        screen = AppScreen(this)
+        screen.title("Calibrate dB SPL", speaker)
+        screen.onBack("Back") { finish() }
+        screen.show()
         if (preview) { render(); return }
         readMic()
         render()
@@ -92,6 +113,9 @@ class MeterCalActivity : Activity() {
     override fun onDestroy() { flow?.cancel(); runningDialog?.dismiss(); input.close(); ui.shutdown(); super.onDestroy() }
     override fun onStop() { if (running) flow?.cancel(); super.onStop() }
 
+    /** A short note at the bottom of the screen, above the Start bar. */
+    private fun note(text: String) = Snackbar.show(screen.root, Snackbar(this, text), dp(84))
+
     // ---------------------------------------------------------------- the mic
 
     private fun device(): AudioDeviceInfo? {
@@ -101,7 +125,7 @@ class MeterCalActivity : Activity() {
 
     private fun readMic() {
         val d = device()
-        micName = d?.let { AudioInputs.label(it) } ?: "No input found"
+        micName = d?.let { app.roomeq.android.ui.SettingsText.micName(it) } ?: "No input found"
         val cal = d?.let { dev -> getSharedPreferences("cal", MODE_PRIVATE).getString("text.${AudioInputs.key(dev)}", null) }?.let { runCatching { MicCal.parse(it) }.getOrNull() }
         sens = cal?.sensFactorDb
         micId = micIdOf(cal, d)
@@ -110,44 +134,60 @@ class MeterCalActivity : Activity() {
 
     // ---------------------------------------------------------------- the screen
 
+    private fun nb(v: Double) = "%.1f".format(java.util.Locale.US, v)
+
+    private fun para(text: String, top: Int = 0) = Kit.text(this, text, Tokens.Type.BODY, screen.s.ink)
+        .also { it.layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(top) } }
+
     internal fun render() {
-        ui.reset()
-        ui.title("Calibrate dB SPL", "Optional. Without it, dB SPL is an estimate from the mic file's Sens Factor. With an SPL meter you can set it against a real reading.")
-        ui.section("Current setting")
+        screen.clear()
+        val s = screen.s
+        // what it does, in one short paragraph (dB SPL is an estimate; this is the optional way to set it against a real reading)
+        screen.add(Kit.text(this, "Optional. dB SPL is an estimate from the mic file's Sens Factor. With an SPL meter you can set it against a real reading.", Tokens.Type.VALUE, s.muted).apply { tag = "spl-intro" }, 4)
+        if (micDenied) screen.add(MicPermission.card(this) { micDenied = false; render(); requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 1) }, 12)
+        else if (!preview && micId == null) screen.add(AttentionCard(this, "No microphone found", "No microphone input was found. Plug in the mic.").apply { tag = "no-mic" }, 12)
+
+        screen.label("Current setting")
         val est = SplScale.estimate(sens)
         val cur = stored
-        val kv = ui.kv()
-        kv.set(listOf(
+        screen.add(FactGrid(this, listOf(
             "Microphone" to micName,
             "Mic ID" to (micId?.removePrefix("input:") ?: "none"),
             "Sens Factor" to (sens?.let { "${"%.3f".format(java.util.Locale.US, it)}${Fmt.NB}dB" } ?: "none in the file"),
-            "dB SPL now" to (if (cur != null) "Calibrated ${SplScale.dateText(cur.atMs)}: dBFS + ${"%.1f".format(java.util.Locale.US, cur.offsetDb)}${Fmt.NB}dB" else if (est != null) "Estimate: dBFS + ${"%.1f".format(java.util.Locale.US, est.offsetDb)}${Fmt.NB}dB" else "Not shown (no Sens Factor)"),
-        ))
+            "dB SPL now" to (if (cur != null) "Calibrated ${SplScale.dateText(cur.atMs)}: dBFS + ${nb(cur.offsetDb)}${Fmt.NB}dB" else if (est != null) "Estimate: dBFS + ${nb(est.offsetDb)}${Fmt.NB}dB" else "Not shown (no Sens Factor)"),
+        )).apply { tag = "spl-facts" })
         if (cur != null) {
-            ui.caption("Meter read ${"%.1f".format(java.util.Locale.US, cur.readingDb)}${Fmt.NB}dB when the mic recorded ${"%.1f".format(java.util.Locale.US, cur.measuredDbfs)}${Fmt.NB}dBFS.")
-            ui.btn("Clear the calibration") { askClear() }.tag = "clear-spl-cal"
+            screen.caption("Meter read ${nb(cur.readingDb)}${Fmt.NB}dB when the mic recorded ${nb(cur.measuredDbfs)}${Fmt.NB}dBFS.", 10, "spl-stored")
+            val clear = KitButton(this, "Clear the calibration", KitButton.Kind.DESTRUCTIVE, small = true).apply { tag = "clear-spl-cal"; setOnClickListener { askClear() } }
+            screen.add(ownWidth(clear), 4)
         }
-        ui.section("What you need")
-        ui.body("An SPL meter (or a phone meter app you trust). Set it to C or Z weighting and Slow.")
-        ui.body("Put the meter right next to the mic, at the main spot, pointing at the speaker.")
-        ui.body("The phone plays pink noise from 100\u00A0Hz to 5\u00A0kHz on $speaker for about 15\u00A0seconds, at the volume the speaker has now. It is a steady, loud hiss. It plays only after you press Start.")
-        ui.section("Speaker")
-        ui.kv().set(listOf("Speaker" to speaker, "Volume now" to volumeText))
-        val box = ui.check("The speaker is at the volume I want to calibrate at, and I am ready for the noise.", false)
-        confirm = box
-        val start = ui.btn("Start", primary = true) { start() }
-        start.tag = "start-spl-cal"
-        fun sync() { start.isEnabled = box.isChecked && !running && (preview || (volumeValue != null && micId != null)) }
-        box.setOnCheckedChangeListener { _, _ -> sync() }
-        sync()
-        if (!preview && micId == null) ui.status("No microphone input was found. Plug in the mic.", Tone.WARN)
+
+        screen.label("What you need")
+        val need = KitCard(this).apply { tag = "spl-need" }
+        need.addView(para("An SPL meter (or a phone meter app you trust). Set it to C or Z weighting and Slow."))
+        need.addView(para("Put the meter right next to the mic, at the main spot, pointing at the speaker.", 8))
+        need.addView(para("The phone plays pink noise from 100\u00A0Hz to 5\u00A0kHz on $speaker for about 15\u00A0seconds, at the volume the speaker has now. It is a steady, loud hiss. It plays only after you press Start.", 8))
+        screen.add(need)
+
+        screen.label("Speaker")
+        screen.add(FactGrid(this, listOf("Speaker" to speaker, "Volume now" to volumeText)).apply { tag = "spl-speaker" })
+        screen.add(ListGroup(this).add(switchRow(this, "The speaker is at the volume I want to calibrate at, and I am ready for the noise.", checked = confirmed) { on -> confirmed = on; syncStart() }
+            .also { it.tag = "confirm-spl-cal" }), 14)
+
+        val bar = BottomActionBar(this)
+        startButton = bar.primary("Start") { start() }.also { it.tag = "start-spl-cal" }
+        screen.setBar(bar)
+        syncStart()
     }
+
+    /** Start is on only when the box is ticked, nothing is running and the speaker's volume and the mic are known. */
+    private fun syncStart() { startButton?.isEnabled = confirmed && !running && (preview || (volumeValue != null && micId != null)) }
 
     private fun askClear() {
         // clearing throws a stored calibration away: red, not filled, next to a quiet Keep it (no button is the filled default)
         dialog = ui.roleDialog("Clear the calibration?", listOf(ui.dialogText("dB SPL goes back to the estimate from the Sens Factor (or is hidden if the file has none). Sessions already saved keep the numbers they were made with.")),
             listOf(DialogButton("Keep it", DialogRole.CANCEL), DialogButton("Clear", DialogRole.DESTRUCTIVE) {
-                micId?.let { AppState.splCalibrations.clear(it) }; stored = null; log.add("Meter calibration cleared for $micId"); render(); ui.status("The calibration was cleared.", Tone.OK)
+                micId?.let { AppState.splCalibrations.clear(it) }; stored = null; log.add("Meter calibration cleared for $micId"); render(); note("The calibration was cleared.")
             }))
     }
 
@@ -157,10 +197,11 @@ class MeterCalActivity : Activity() {
         if (running) return
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 1)
-            ui.status("Allow the microphone, then press Start again.", Tone.WARN); return
+            note("Allow the microphone, then press Start again."); return
         }
-        val vol = volumeValue ?: run { ui.status("Music Assistant did not report the speaker's volume, so it cannot be confirmed.", Tone.WARN); return }
+        val vol = volumeValue ?: run { note("Music Assistant did not report the speaker's volume, so it cannot be confirmed."); return }
         running = true
+        syncStart()
         runningDialog = ui.runningDialog("Calibrating", "Playing the noise on $speaker and listening for about 15 seconds. Keep the room quiet and the mic and meter still.") { flow?.cancel() }
         exec.execute {
             try {
@@ -180,7 +221,14 @@ class MeterCalActivity : Activity() {
         }
     }
 
-    private fun ended() { running = false; runningDialog?.dismiss(); runningDialog = null; input.close(); render() }
+    override fun onRequestPermissionsResult(code: Int, perms: Array<out String>, res: IntArray) {
+        super.onRequestPermissionsResult(code, perms, res)
+        micDenied = res.firstOrNull() != PackageManager.PERMISSION_GRANTED
+        render()
+        if (!micDenied) note("The microphone is allowed. Press Start when you are ready.")
+    }
+
+    private fun ended() { running = false; confirmed = false; runningDialog?.dismiss(); runningDialog = null; input.close(); render() }
 
     /** The noise has stopped: ask for the number on the meter. Save is the filled button; Discard stores nothing. */
     internal fun askReading(m: MeterCalMeasurement, error: String? = null) {
@@ -210,19 +258,19 @@ class MeterCalActivity : Activity() {
         dialog = ui.roleDialog("Calibration finished", listOf(
             ui.dialogText("dB SPL is now calibrated: the mic level plus ${"%.1f".format(java.util.Locale.US, c.offsetDb)}\u00A0dB (meter ${"%.1f".format(java.util.Locale.US, reading)}\u00A0dB, mic ${"%.1f".format(java.util.Locale.US, m.dbfs)}\u00A0dBFS)."),
             ui.dialogText("New sessions show \"dB SPL (calibrated ${SplScale.dateText(c.atMs)})\". It holds while the mic gain stays as it is.", ui.pal.text2, top = 8),
-        ), listOf(DialogButton("Calibrate again", DialogRole.ALTERNATIVE) { ui.status("Press Start to calibrate again.") }, DialogButton("Done", DialogRole.EXPECTED)))
+        ), listOf(DialogButton("Calibrate again", DialogRole.ALTERNATIVE) { note("Tick the box and press Start to calibrate again.") }, DialogButton("Done", DialogRole.EXPECTED)))
     }
 
     private fun showStopped() {
         dialog = ui.roleDialog("Calibration stopped", listOf(ui.dialogText("You stopped it before it finished. Nothing was stored and the speaker is silent.")), listOf(
-            DialogButton("Try again", DialogRole.ALTERNATIVE) { confirm?.isChecked = false; ui.status("Tick the box and press Start to try again.") },
+            DialogButton("Try again", DialogRole.ALTERNATIVE) { confirmed = false; render(); note("Tick the box and press Start to try again.") },
             DialogButton("Close", DialogRole.EXPECTED)))
     }
 
     /** [why] is plain words; [details] (the raw exception text, optional) sits under "Details". */
     private fun showFailed(why: String, details: String? = null) {
         dialog = ui.roleDialog("Calibration failed", listOf(ui.dialogText(why + "\n\nNothing was stored and the speaker is silent.")), listOf(
-            DialogButton("Try again", DialogRole.ALTERNATIVE) { ui.status("Tick the box and press Start to try again.") },
+            DialogButton("Try again", DialogRole.ALTERNATIVE) { note("Tick the box and press Start to try again.") },
             DialogButton("Close", DialogRole.EXPECTED)), details = details)
     }
 
@@ -236,6 +284,12 @@ class MeterCalActivity : Activity() {
         micName = mic; micId = id; sens = sensFactor; stored = calibration; volumeText = volume; render()
     }
 
+    /** Screenshot test: the "I am ready for the noise" switch on or off. */
+    internal fun previewConfirm(on: Boolean) { confirmed = on; render() }
+
+    /** Screenshot test: the screen as it is after the microphone permission was refused. */
+    internal fun previewPermissionDenied() { micDenied = true; render() }
+
     companion object {
         const val EXTRA_PLAYER = "player_id"; const val EXTRA_NAME = "name"; const val EXTRA_INPUT_KEY = "input_key"
 
@@ -243,6 +297,9 @@ class MeterCalActivity : Activity() {
             Intent(ctx, MeterCalActivity::class.java).putExtra(EXTRA_PLAYER, playerId).putExtra(EXTRA_NAME, speaker).also { i -> inputKey?.let { i.putExtra(EXTRA_INPUT_KEY, it) } }
 
         /** The id a calibration and the gain history are kept under: the calibration file's serial number, else the input's own key. Null: no input. */
-        fun micIdOf(cal: MicCal?, d: AudioDeviceInfo?): String? = cal?.serial ?: d?.let { "input:" + AudioInputs.key(it) }
+        fun micIdOf(cal: MicCal?, d: AudioDeviceInfo?): String? = micIdOfKey(cal, d?.let { AudioInputs.key(it) })
+
+        /** [micIdOf] for an input known only by its key (Settings lists the inputs by key). */
+        fun micIdOfKey(cal: MicCal?, key: String?): String? = cal?.serial ?: key?.let { "input:$it" }
     }
 }

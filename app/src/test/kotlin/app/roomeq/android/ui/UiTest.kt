@@ -90,17 +90,16 @@ class UiTest {
         val h = speakerPage()
         val list = FakeSession.summaries().take(2).mapIndexed { k, s -> app.roomeq.android.engine.SessionSummary(ids[k], s.createdAtMs, s.updatedAtMs, FakeSession.NEUTRAL_NAME, FakeSession.NEUTRAL_ID, s.kind, s.status, s.positions, s.targetName, s.applied, s.fits, s.appVersion, curves = s.curves, appliedAtMs = s.appliedAtMs) }
         h.previewSessions(list)
-        val root = h.shellView.root; lay(root)
+        val root = h.screenView.root; lay(root)
         val newest = text(ShotKit.tagged(root, "session-${ids[0]}")); val older = text(ShotKit.tagged(root, "session-${ids[1]}"))
-        assertTrue(newest, newest.contains("Today 9:04\u00A0AM") && newest.contains("2 curves"))
-        assertTrue(older, older.contains("Yesterday 7:40\u00A0PM") && older.contains("1 curve"))
+        assertTrue(newest, newest.contains("Today \u00B7 9:04\u00A0AM") && newest.contains("2 curves"))
+        assertTrue(older, older.contains("Yesterday \u00B7 7:40\u00A0PM") && older.contains("1 curve"))
         assertTrue("the newest apply is the one marked Applied", "Applied" in text(ShotKit.tagged(root, "session-${ids[0]}")))
         assertFalse("only the newest apply per speaker is marked Applied", "Applied" in text(ShotKit.tagged(root, "session-${ids[1]}")))
-        assertNull("the speaker page has no bottom bar", h.shellView.barButton("measure"))
-        // ⋯ opens the session menu; Delete asks first; Keep keeps
+        // ⋯ opens the session menu (a sheet over the page); Delete asks first (a dialog); Keep keeps
         tap(root, "session-${ids[1]}-more")
-        assertTrue(text(dialogRoot()).contains("Delete session"))
-        tapIn("menu-delete-session")
+        assertTrue(text(root).contains("Delete session"))
+        tap(root, "menu-delete-session")
         val d = text(dialogRoot()); assertTrue(d, d.contains("Delete this session?") && d.contains("This can't be undone. The speaker's EQ is not changed."))
         val ask = ShadowDialog.getLatestDialog() as android.app.AlertDialog
         assertEquals("Delete is the red, never the filled button", DialogRole.DESTRUCTIVE, ask.getButton(android.app.AlertDialog.BUTTON_POSITIVE).tag)
@@ -111,10 +110,10 @@ class UiTest {
         assertEquals(2, store.list().count { it.id in ids })
         // press and hold opens the same menu
         lay(root); assertTrue(ShotKit.tagged(root, "session-${ids[1]}").performLongClick()); settle()
-        tapIn("menu-delete-session")
+        tap(root, "menu-delete-session")
         (ShadowDialog.getLatestDialog() as android.app.AlertDialog).getButton(android.app.AlertDialog.BUTTON_POSITIVE).performClick(); settle()
         assertEquals("only that session's file is gone", listOf(ids[0]), store.list().map { it.id }.filter { it in ids })
-        assertFalse(text(h.shellView.root).contains("Yesterday"))
+        assertFalse(text(h.screenView.root).contains("Yesterday"))
         store.delete(ids[0]); done()
     }
 

@@ -10,11 +10,13 @@ import android.media.AudioManager
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.view.View
 import android.view.WindowManager
 import app.roomeq.android.capture.AudioInputs
 import app.roomeq.android.capture.SessionAudioInput
 import app.roomeq.android.core.DisplayFmt
 import app.roomeq.android.core.analysis.MicCal
+import app.roomeq.android.core.loudness.LevelMatch
 import app.roomeq.android.core.loudness.AbxPlan
 import app.roomeq.android.engine.ComparisonController
 import app.roomeq.android.engine.ComparisonInterruptedException
@@ -64,15 +66,23 @@ import app.roomeq.android.ui.HubStatus
 import app.roomeq.android.ui.HubViews
 import app.roomeq.android.ui.MatchProgressState
 import app.roomeq.android.ui.MatchStartInfo
-import app.roomeq.android.ui.Shell
+import app.roomeq.android.ui.MatchNote
 import app.roomeq.android.ui.Tone
 import app.roomeq.android.ui.Ui
+import app.roomeq.android.ui.dp
+import app.roomeq.android.ui.kit.AppScreen
+import app.roomeq.android.ui.kit.AttentionCard
+import app.roomeq.android.ui.kit.BottomSheetView
+import app.roomeq.android.ui.kit.Icon
+import app.roomeq.android.ui.kit.KitButton
+import app.roomeq.android.ui.kit.KitCard
+import app.roomeq.android.ui.kit.Snackbar
 import java.util.concurrent.Executor
 import java.util.concurrent.Executors
 
 /**
- * Compare screen of one speaker: the hub (level match, A/B, blind test), the level-match run with its dialogs, the sighted A/B screen
- * and the blind ABX screen with its result. Opened from the session menu and the main screen; also by the session screen when a curve was
+ * "Listen and compare" of one speaker, in the redesign kit (mockup screens 15 and 16): the hub (A and B pickers, then 1 level match, 2 A/B, 3 blind test),
+ * the level-match run with its dialogs, the sighted A/B screen and the blind ABX screen with its result. Opened from the session menu and the main screen; also by the session screen when a curve was
  * applied or a preset deleted (extra [EXTRA_REMATCH]: the start dialog of the automatic re-match opens first; nothing plays without the user's "Start").
  *
  * Whatever the way out (back, home, destroy) a running comparison is ended: the speaker is put back and the level-match gain is off.
@@ -80,7 +90,9 @@ import java.util.concurrent.Executors
  */
 class CompareActivity : Activity() {
     private lateinit var ui: Ui
-    private lateinit var shell: Shell
+    /** The screen scaffold (app bar, scrolling column, bottom bar, host of the sheets and snackbars); tests and screenshots read it. */
+    internal lateinit var screenView: AppScreen; private set
+    private var menuButton: View? = null
     private lateinit var am: AudioManager
     private lateinit var input: SessionAudioInput
     private var playerId = ""
@@ -100,7 +112,7 @@ class CompareActivity : Activity() {
 
     private val tick = Handler(Looper.getMainLooper())
     internal var screen = "hub"; private set
-    /** The hub's controls (its sheets), for tests and screenshots; null on every other screen. */
+    /** The hub's controls (its picker and Start sheets), for tests and screenshots; null on every other screen. */
     internal var hubViews: HubViews? = null; private set
     internal var hubState: HubState? = null; private set
     internal var entries: List<PresetSetEntry> = emptyList(); private set
@@ -117,6 +129,16 @@ class CompareActivity : Activity() {
     private var origin: String? = null
     private var matchStartedAt = 0L
     private val matchRows = ArrayList<List<String>>()
+    /**
+     * A record could not be written to the phone's storage (it is in memory only): the hub and the blind result say so in a card instead of
+     * claiming the results are kept, until a later write works.
+     */
+    internal var notStored = false; private set
+    /** What the user last chose to listen to in the blind trial (0 = A, 1 = X, 2 = B, -1 = nothing yet in this trial) and the answers made when it was set. */
+    @Volatile private var heard = -1
+    private var heardAt = -1
+    /** The 'Level match' sheet (start text, microphone, set), while it is shown. */
+    internal var levelSheet: BottomSheetView? = null; private set
     private var matchLast: String? = null
     private var matchPresets = 0
     @Volatile private var matching = false
@@ -156,11 +178,10 @@ class CompareActivity : Activity() {
         am = getSystemService(AUDIO_SERVICE) as AudioManager
         input = SessionAudioInput(this)
         ui = Ui(this, AppState.connLog)
-        shell = Shell(this, ui)
-        shell.bar(emptyList(), "") {}   // no bottom bar: Compare is not one of the session's steps
-        shell.onBack { goBack() }
-        head("Compare presets")
-        shell.show(); ui.status("")
+        screenView = AppScreen(this)
+        menuButton = screenView.action(Icon.MORE, "More", "header-menu") { menu() }
+        head("Listen and compare", speaker)
+        screenView.show()
         tick.postDelayed(ticker, 1000)
         if (!preview) openHub(rematch = intent.getBooleanExtra(EXTRA_REMATCH, false))
     }
@@ -168,12 +189,12 @@ class CompareActivity : Activity() {
     // ---------------------------------------------------------------- hub
 
     private fun openHub(rematch: Boolean = false) {
-        ui.status("Reading the presets of $speaker\u2026")
+        showReading()
         exec.execute {
             runCatching { AppState.safetyCheck(listOf(playerId)) }.onFailure { log.error("Level match gain check", it) }
             if (volume == null) volume = runCatching { AppState.connection.player(playerId).volumeLevel }.getOrNull()
             ui.main.post { showSafetyNotice() }
-            loadHub { ui.status(""); if (rematch) hubState?.let { if (it.status == HubStatus.NEEDS_REMATCH) askMatch(auto = true, reason = it.reason) } }
+            loadHub { status(""); if (rematch) hubState?.let { if (it.status == HubStatus.NEEDS_REMATCH) askMatch(auto = true, reason = it.reason) } }
         }
     }
 
@@ -188,8 +209,8 @@ class CompareActivity : Activity() {
                 ui.main.post { entries = list; hubState = st; if (screen == "hub") showHub(); then?.invoke() }
             } catch (e: Exception) {
                 log.error("Reading the presets", e)
-                // plain words in the banner; the raw text is in the event log (log.error above)
-                ui.main.post { ui.status("Could not read the presets of $speaker. ${PlainError.say(e).plain}", Tone.ERROR) }
+                // plain words on the screen; the raw text is in the event log (log.error above)
+                ui.main.post { showLoadFailed("Could not read the presets of $speaker. ${PlainError.say(e).plain}") }
             }
         }
     }
@@ -200,27 +221,58 @@ class CompareActivity : Activity() {
     internal fun showHub() {
         screen = "hub"; lastKey = null
         val st = hubState ?: return
-        hubViews = CompareScreens.hub(ui, st, HubActions(
+        head("Listen and compare", speaker)
+        // the level-match result line comes from the saved record of that match, still waiting on this phone for the speaker (only the time once a session took it)
+        hubViews = CompareScreens.hub(screenView, st, CompareText.matchNote(st, CompareBridge.pendingFor(playerId)), HubActions(
             onMatch = { askMatch(auto = false) },
-            onStartAb = { a, b -> beginComparison(a, b, ComparisonMode.SIGHTED, AbxPlan.DEFAULT_TRIALS) },
+            onStartAb = { a, b, first -> beginComparison(a, b, ComparisonMode.SIGHTED, trials, first) },
             onStartBlind = { a, b, n -> beginComparison(a, b, ComparisonMode.BLIND_ABX, n) },
             onPick = { a, b -> pickA = a; pickB = b },
             onTrials = { trials = it },
-        ), pickA, pickB.coerceAtMost((st.presets.size - 1).coerceAtLeast(0)), trials, head = ::head)
+        ), pickA, pickB.coerceAtMost((st.presets.size - 1).coerceAtLeast(0)), trials, notStored)
+    }
+
+    /** The page while the presets are being read. */
+    private fun showReading() {
+        screen = "hub"; head("Listen and compare", speaker)
+        screenView.clear(); screenView.setBar(null)
+        screenView.add(KitCard(this).lines(null, "Reading the presets of $speaker\u2026", null).apply { tag = "hub-reading" })
+    }
+
+    /** The presets could not be read: [plain] says so in plain words; with a hub already on screen it is a note over it instead. */
+    private fun showLoadFailed(plain: String) {
+        if (hubState != null || screen != "hub") { status(plain, Tone.ERROR); return }
+        head("Listen and compare", speaker)
+        screenView.clear(); screenView.setBar(null)
+        screenView.add(AttentionCard(this, "The presets could not be read", plain).apply { tag = "hub-load-failed" })
+        screenView.add(KitButton(this, "Try again", KitButton.Kind.TONAL).apply { tag = "hub-retry"; setOnClickListener { openHub() } }, 16)
+    }
+
+    /** A short note over the screen (a snackbar); empty text takes it away. Tones other than neutral and OK stay longer and carry a warning mark. */
+    private fun status(text: CharSequence, tone: Tone = Tone.NEUTRAL) {
+        ui.main.post {
+            val host = screenView.root
+            if (text.isEmpty()) { for (i in host.childCount - 1 downTo 0) (host.getChildAt(i) as? Snackbar)?.dismiss(); return@post }
+            val icon = when (tone) { Tone.OK -> Icon.CHECK; Tone.WARN, Tone.ERROR -> Icon.WARN; else -> null }
+            Snackbar.show(host, Snackbar(this, text, icon), dp(if (screenView.bar != null) 88 else 24), if (tone == Tone.WARN || tone == Tone.ERROR) 9000L else 4000L)
+        }
     }
 
     /**
-     * The session header: the speaker's name, the screen's name under it, the back arrow (what it does depends on the screen: [CompareBack]) and,
-     * on the hub only, the one \u22ef menu. The other screens have nothing to put in a menu, so it is hidden there.
+     * The header: the screen's name and the speaker under it, the back arrow (what it does and says depends on the screen: [CompareBack]) and,
+     * on the hub only, the ⋯ menu. The other screens have nothing to put in a menu, so it is hidden there.
      */
-    private fun head(sub: String) {
-        shell.header(speaker, null, sub)
-        shell.backDescription(CompareBack.target(screen, origin).description)
-        shell.onMenu(if (screen == "hub") ({ menu() }) else null)
+    private fun head(title: String, sub: String?) {
+        screenView.title(title, sub)
+        screenView.onBack(CompareBack.target(screen, origin).description) { goBack() }
+        menuButton?.visibility = if (screen == "hub") View.VISIBLE else View.GONE
     }
 
-    /** The \u22ef menu: the notes about level matching and about the song restarting (once). */
-    internal fun menu() { CompareScreens.menuSheet(ui).show() }
+    /** The ⋯ menu (Details): the notes about level matching and about the song restarting (once). Returns the sheet, shown. */
+    internal fun menu(): BottomSheetView = CompareScreens.menuSheet(screenView).also { it.showIn(screenView.root) }
+
+    /** Closes every sheet over the screen (a run is starting, the screen changes under them). */
+    private fun closeSheets() { while (BottomSheetView.handleBack(screenView.root)) { } }
 
     internal fun showSafetyNotice() {
         val msg = SafetyNotice.take() ?: return
@@ -235,14 +287,26 @@ class CompareActivity : Activity() {
     /** The volume for the start dialog: blank when unknown (the start text then says "the speaker's current volume"). */
     private fun startVolumeText(): String = volume?.let { DisplayFmt.volume(Math.round(it).toString()) } ?: ""
 
-    /** The start dialog: what plays, that it is audible, and that Uncorrected is created when the set lacks it. [Start] is the filled button. */
+    /**
+     * The 'Level match' sheet: what plays, that it is audible, that Uncorrected is created when the set lacks it, the microphone choice and the set
+     * with its gains. Nothing plays before "Match levels" (the filled button) is tapped.
+     */
     internal fun askMatch(auto: Boolean, reason: String? = null, then: (() -> Unit)? = null) {
         val st = hubState ?: run { loadHub { askMatch(auto, reason, then) }; return }
         if (!st.canMatch) { ui.toast(CompareText.APPLY_FIRST); return }
+        openLevelSheet(st, auto, reason, then)
+    }
+
+    private fun openLevelSheet(st: HubState, auto: Boolean, reason: String?, then: (() -> Unit)?): BottomSheetView {
+        closeSheets()   // the automatic re-match may come while another sheet (Details) is open: the Level match sheet is the only one
         val count = st.presets.size + if (st.willCreateUncorrected) 1 else 0
-        dialog = CompareDialogs.matchStart(ui, MatchStartInfo(speaker, count, startVolumeText(), st.willCreateUncorrected, auto, reason, st.repairsUncorrected),
-            onStart = { chooseMic(then) },
-            onLater = { if (auto) ui.status("Needs a level match: the new curve has no level match yet.", Tone.WARN) })
+        val info = MatchStartInfo(speaker, count, startVolumeText(), st.willCreateUncorrected, auto, reason, st.repairsUncorrected)
+        val picker = MicPicker(this).also { micPicker = it }
+        val sh = CompareScreens.levelMatchSheet(screenView, st, info, picker, micChoices(), micKey,
+            onStart = { mic -> startMatch(then, mic.id) },
+            onLater = { if (auto) status("Needs a level match: the new curve has no level match yet.", Tone.WARN) })
+        levelSheet = sh
+        return sh
     }
 
     /** The inputs offered on the microphone step: the same list and names as the mic check, each with its calibration state. Tests replace it. */
@@ -251,12 +315,6 @@ class CompareActivity : Activity() {
         AudioInputs.list(am).map { d ->
             PickerMic(SessionAudioInput.idOf(d), AudioInputs.label(d), MicPickerText.calState(prefs.getString("text." + AudioInputs.key(d), null), prefs.getString("name." + AudioInputs.key(d), null)))
         }
-    }
-
-    /** The microphone step: nothing plays before the user has chosen. The session's microphone is preselected when connected; any measuring input may be used. */
-    internal fun chooseMic(then: (() -> Unit)?) {
-        val picker = MicPicker(ui, this).also { micPicker = it }
-        picker.show(micChoices(), micKey, onUse = { mic -> startMatch(then, mic.id) }, onCancel = { micPicker = null })
     }
 
     private fun micDevice(mic: InputDeviceId): AudioDeviceInfo =
@@ -268,17 +326,26 @@ class CompareActivity : Activity() {
     }
 
     /** Stores an attempt in the bridge (the session takes it when one is open) and says it in the session log; [flow] has already logged a failure itself. */
-    private fun storeAttempt(rec: LevelMatchRecord, logIt: Boolean = true) {
+    internal fun storeAttempt(rec: LevelMatchRecord, logIt: Boolean = true) {
         keptOnPhone(CompareBridge.add(rec))
         if (logIt) log.add(rec.logLine())
     }
 
-    /** A record that could not be written to the phone's storage is only in memory: say so, with the reason, instead of letting it be lost silently. */
+    /**
+     * A record that could not be written to the phone's storage is only in memory: the hub (and a blind result) show a card that says so until
+     * a later write works, so nothing claims the results are kept; on another screen a note says it at once too.
+     */
     private fun keptOnPhone(written: Boolean) {
-        if (written) return
-        val why = CompareBridge.lastStoreError ?: "unknown error"
-        log.add("Compare records: could not write them to the phone's storage ($why)")
-        ui.status(CompareText.NOT_STORED_WARNING, Tone.WARN)
+        if (!written) log.add("Compare records: could not write them to the phone's storage (${CompareBridge.lastStoreError ?: "unknown error"})")
+        ui.main.post {
+            if (written == !notStored) return@post   // nothing changed
+            notStored = !written
+            when (screen) {
+                "hub" -> if (hubState != null) showHub()
+                "blindResult" -> runner?.outcome()?.let { showBlindResult(it) }
+                else -> if (notStored) status(CompareText.NOT_STORED_WARNING, Tone.WARN)
+            }
+        }
     }
 
     /** The record for an attempt that stopped before [LevelMatchFlow] made one (no microphone, the microphone would not open, ...). */
@@ -289,9 +356,10 @@ class CompareActivity : Activity() {
     private fun startMatch(then: (() -> Unit)?, mic: InputDeviceId) {
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 1)
-            ui.status("Allow the microphone, then press Match levels again.", Tone.WARN); return
+            status("Allow the microphone, then press Match levels again.", Tone.WARN); return
         }
         val st = hubState ?: return
+        closeSheets()
         matchRows.clear(); matchLast = null; matchStartedAt = System.currentTimeMillis(); matchPresets = st.presets.size + if (st.willCreateUncorrected) 1 else 0
         matching = true; screen = "match"; matchMic = mic; watchMic(mic); showMatch()
         var f: LevelMatchFlow? = null
@@ -369,7 +437,7 @@ class CompareActivity : Activity() {
         val copied = ui.copy("Level match details", txt)
         if (saved != null) log.add("level match details saved: ${saved.path}")
         val (text, tone) = CompareText.exportDetailsStatus(saved?.path, copied, txt.length)
-        ui.status(text, tone)
+        status(text, tone)
     }
 
     private fun matchLine(msg: String) {
@@ -380,10 +448,10 @@ class CompareActivity : Activity() {
 
     internal fun showMatch() {
         val rows = synchronized(matchRows) { matchRows.toList() }
-        showMatchState(MatchProgressState(speaker, matchPresets, volumeText(), rows.takeLast(6), ((System.currentTimeMillis() - matchStartedAt) / 1000).toInt(), null))
+        showMatchState(MatchProgressState(speaker, matchPresets, volumeText(), rows.takeLast(6), ((System.currentTimeMillis() - matchStartedAt) / 1000).toInt(), null, measured = rows.map { it[0] }.distinct().size))
     }
 
-    internal fun showMatchState(p: MatchProgressState) { screen = "match"; CompareScreens.matchProgress(ui, p, onStop = { askStopMatch() }, head = ::head) }
+    internal fun showMatchState(p: MatchProgressState) { screen = "match"; CompareScreens.matchProgress(screenView, p, onStop = { askStopMatch() }, head = ::head) }
 
     internal fun askStopMatch() { dialog = CompareDialogs.matchStop(ui) { flow?.cancel() } }
 
@@ -397,16 +465,16 @@ class CompareActivity : Activity() {
         screen = "hub"; loadHub()
         dialog = CompareDialogs.matchResult(ui, CompareText.result(result),
             onSave = { saveMatch(result, f, then) },
-            onDiscard = { storeAttempt(result.toRecord(outcome = LevelMatchOutcome.DISCARDED)); ui.status("Discarded. The presets are unchanged.") })
+            onDiscard = { storeAttempt(result.toRecord(outcome = LevelMatchOutcome.DISCARDED)); status("Discarded. The presets are unchanged.") })
     }
 
     private fun saveMatch(result: LevelMatchResult, f: LevelMatchFlow, then: (() -> Unit)?) {
-        ui.status("Saving the gains\u2026")
+        status("Saving the gains\u2026")
         exec.execute {
             try {
                 val saved = f.save(result, AppState.presetWatcher)
-                storeAttempt(result.toRecord(saved = true, savedAtMs = saved.atMs))
-                ui.main.post { ui.status("Saved the level match gains of ${saved.presetNames.size} presets.", Tone.OK); loadHub(then) }
+                storeAttempt(result.toRecord(saved = true, savedAtMs = saved.atMs))   // the hub's result line is read back from this record
+                ui.main.post { status("Saved the level match gains of ${saved.presetNames.size} presets.", Tone.OK); loadHub(then) }
             } catch (e: Exception) {
                 log.error("Saving the level match", e)
                 val say = PlainError.say(e)
@@ -418,7 +486,7 @@ class CompareActivity : Activity() {
     // ---------------------------------------------------------------- A/B and blind
 
     /** Starts [mode] on presets [a] and [b] of the set. A set that needs a re-match is matched first (the user is asked, never skipped). */
-    internal fun beginComparison(a: Int, b: Int, mode: ComparisonMode, n: Int) {
+    internal fun beginComparison(a: Int, b: Int, mode: ComparisonMode, n: Int, first: Int = 0) {
         pickA = a; pickB = b; trials = n
         val st = hubState ?: return
         if (!st.canCompare || !st.canMatch) { ui.toast(CompareText.APPLY_FIRST); return }
@@ -427,12 +495,16 @@ class CompareActivity : Activity() {
         if (st.willCreateUncorrected || st.status == HubStatus.NEEDS_REMATCH) { dialog = CompareDialogs.matchFirst(ui) { askMatch(auto = false) { beginComparison(a, b, mode, n) } }; return }
         val ea = entries.getOrNull(a) ?: return; val eb = entries.getOrNull(b) ?: return
         this.mode = mode; nameA = ea.curve; nameB = eb.curve
-        ui.status(if (mode == ComparisonMode.BLIND_ABX) "Starting the blind test\u2026" else "Starting the A/B comparison\u2026")
+        status(if (mode == ComparisonMode.BLIND_ABX) "Starting the blind test\u2026" else "Starting the A/B comparison\u2026")
+        heard = -1; heardAt = -1
         exec.execute {
             val r = runnerFactory(); runner = r
             try {
                 r.start(playerId, ea, eb, mode, n)
-                ui.main.post { ui.status(""); lastKey = null; refreshRun() }
+                // B was tapped on the hub: the run starts on A as it always does, then goes on to B (the same press the user would make)
+                val bFailed = if (first == 1 && mode == ComparisonMode.SIGHTED) runCatching { r.pressB() }.exceptionOrNull() else null
+                if (bFailed != null && bFailed !is MusicNotPlayingException) log.error("Comparison", bFailed)
+                ui.main.post { status(""); lastKey = null; refreshRun(); bFailed?.let { switchToBFailed(r, it) } }
             } catch (e: NoMusicException) {
                 ui.main.post { runner = null; showNoMusic(a, b, mode, n) }
             } catch (e: Exception) {
@@ -443,10 +515,23 @@ class CompareActivity : Activity() {
         }
     }
 
+    /**
+     * The switch to B right after the start failed (B was tapped on the hub). Said the way [press] says a failed press: the music not playing
+     * gets its own dialog; a switch that ended the run (the speaker was put back, or could not be) gets "The comparison stopped" with the plain
+     * reason; only while the run goes on does a note say that A is playing. Called after the screen was redrawn, so nothing clears it.
+     */
+    private fun switchToBFailed(r: ComparisonRunner, e: Throwable) {
+        when {
+            e is MusicNotPlayingException -> dialog = CompareDialogs.problem(ui, "The music is not playing", "Press Play to resume the queue.", e.message)
+            !r.view().running -> PlainError.say(e).let { say -> dialog = CompareDialogs.problem(ui, "The comparison stopped", say.plain, say.details) }
+            else -> status("B could not be switched on, so A is playing. Tap B to try again.", Tone.WARN)
+        }
+    }
+
     /** The speaker's queue is empty: nothing was changed on the speaker; say what to do, no Play button. */
     internal fun showNoMusic(a: Int, b: Int, mode: ComparisonMode, n: Int) {
-        screen = "noMusic"; ui.status("")
-        CompareScreens.noMusic(ui, if (mode == ComparisonMode.BLIND_ABX) "Blind test" else "A/B comparison", speaker,
+        screen = "noMusic"; status("")
+        CompareScreens.noMusic(screenView, if (mode == ComparisonMode.BLIND_ABX) "Blind test" else "A/B comparison", speaker,
             onCheckAgain = { beginComparison(a, b, mode, n) }, onBack = { screen = "hub"; showHub() }, head = ::head)
     }
 
@@ -465,13 +550,15 @@ class CompareActivity : Activity() {
                 return
             }
             screen = "blind"
-            CompareScreens.blind(ui, BlindState(v.trial ?: 1, v.trials ?: trials, v.answered ?: 0, v.canPressA, v.canPressB, v.canPressX, v.canAnswer, v.statusText.startsWith("Switching"), panel(v)),
-                CompareScreens.BlindActions(onA = { press { it.pressA() } }, onB = { press { it.pressB() } }, onX = { press { it.pressX() } },
+            val answered = v.answered ?: 0
+            if (answered != heardAt) { heardAt = answered; heard = -1 }   // a new trial: nothing chosen to listen to yet
+            CompareScreens.blind(screenView, speaker, BlindState(v.trial ?: 1, v.trials ?: trials, answered, v.canPressA, v.canPressB, v.canPressX, v.canAnswer, v.statusText.startsWith("Switching"), panel(v), heard),
+                CompareScreens.BlindActions(onA = { heard = 0; press { it.pressA() } }, onB = { heard = 2; press { it.pressB() } }, onX = { heard = 1; press { it.pressX() } },
                     onAnswer = { xIsA -> press { it.answer(xIsA) } }, onStop = { askStopBlind() }, onPlay = { press { it.playMusic() } }), ::head)
         } else {
             if (!v.running) { runner = null; screen = "hub"; loadHub(); showHub(); return }
             screen = "ab"
-            CompareScreens.ab(ui, AbState(speaker, nameA, nameB, v.liveLabel, busy = v.statusText.startsWith("Switching"), music = panel(v)),
+            CompareScreens.ab(screenView, speaker, AbState(speaker, nameA, nameB, v.liveLabel, busy = v.statusText.startsWith("Switching"), music = panel(v)),
                 CompareScreens.AbActions(onA = { press { it.pressA() } }, onB = { press { it.pressB() } }, onStop = { stopAb() }, onPlay = { press { it.playMusic() } }), ::head)
         }
     }
@@ -483,9 +570,11 @@ class CompareActivity : Activity() {
         if (!v.running) return
         exec.execute {
             try { step(r) } catch (e: MusicNotPlayingException) {
+                heard = -1
                 ui.main.post { dialog = CompareDialogs.problem(ui, "The music is not playing", "Press Play to resume the queue.", e.message) }
             } catch (e: Exception) {
                 log.error("Comparison", e)
+                heard = -1
                 val say = PlainError.say(e)
                 ui.main.post { dialog = CompareDialogs.problem(ui, "The comparison stopped", say.plain, say.details) }
             }
@@ -495,7 +584,7 @@ class CompareActivity : Activity() {
 
     internal fun stopAb() {
         val r = runner ?: return
-        exec.execute { runCatching { r.stop() }.onFailure { log.error("Stopping the comparison", it) }; ui.main.post { runner = null; screen = "hub"; loadHub(); showHub(); ui.status("The speaker is back as it was; the level match gain is off.", Tone.OK) } }
+        exec.execute { runCatching { r.stop() }.onFailure { log.error("Stopping the comparison", it) }; ui.main.post { runner = null; screen = "hub"; loadHub(); showHub(); status("The speaker is back as it was; the level match gain is off.", Tone.OK) } }
     }
 
     internal fun askStopBlind() {
@@ -507,19 +596,17 @@ class CompareActivity : Activity() {
 
     private fun showBlindResult(o: app.roomeq.android.engine.ComparisonOutcome) {
         screen = "blindResult"
-        CompareScreens.blindResult(ui, CompareText.blindResult(o, nameA, nameB), CompareScreens.ResultActions(
+        CompareScreens.blindResult(screenView, CompareText.blindResult(o, nameA, nameB), CompareScreens.ResultActions(
             onDone = { runner = null; screen = "hub"; loadHub(); showHub() },
             onAgain = { runner = null; beginComparison(pickA, pickB, ComparisonMode.BLIND_ABX, trials) },
-        ), ::head)
+        ), ::head, notStored)
     }
 
-    internal fun previewBlindResult(r: app.roomeq.android.ui.BlindResultState) { screen = "blindResult"; CompareScreens.blindResult(ui, r, CompareScreens.ResultActions({}, {}), ::head) }
-    internal fun previewBlind(s: BlindState) { screen = "blind"; CompareScreens.blind(ui, s, CompareScreens.BlindActions({}, {}, {}, {}, { askStopBlind() }), ::head) }
-    internal fun previewNoMusic() { showNoMusicPreview() }
-    private fun showNoMusicPreview() { screen = "noMusic"; CompareScreens.noMusic(ui, "A/B comparison", speaker, {}, {}, ::head) }
-    internal fun previewAb(s: AbState) { screen = "ab"; CompareScreens.ab(ui, s, CompareScreens.AbActions({}, {}, {}), ::head) }
+    internal fun previewBlindResult(r: app.roomeq.android.ui.BlindResultState) { screen = "blindResult"; CompareScreens.blindResult(screenView, r, CompareScreens.ResultActions({}, {}), ::head, notStored) }
+    internal fun previewBlind(s: BlindState) { screen = "blind"; CompareScreens.blind(screenView, speaker, s, CompareScreens.BlindActions({}, {}, {}, {}, { askStopBlind() }), ::head) }
+    internal fun previewNoMusic() { screen = "noMusic"; CompareScreens.noMusic(screenView, "A/B comparison", speaker, {}, {}, ::head) }
+    internal fun previewAb(s: AbState) { screen = "ab"; CompareScreens.ab(screenView, speaker, s, CompareScreens.AbActions({}, {}, {}), ::head) }
     internal val uiView: Ui get() = ui
-    internal val shellView: Shell get() = shell
 
     private fun recordRun(rec: ComparisonRunRecord) { keptOnPhone(CompareBridge.add(rec)) }
 
@@ -537,7 +624,7 @@ class CompareActivity : Activity() {
     }
 
     @Deprecated("Activity back")
-    override fun onBackPressed() { goBack() }
+    override fun onBackPressed() { if (BottomSheetView.handleBack(screenView.root)) return; goBack() }
 
     /** The screen went to the background (home, another app): a running comparison must not go on with the gain on. */
     override fun onStop() {

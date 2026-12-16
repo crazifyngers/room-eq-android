@@ -107,16 +107,15 @@ class SplShotTest {
             val i = Intent(RuntimeEnvironment.getApplication(), MeterCalActivity::class.java).putExtra(HomeActivity.EXTRA_PREVIEW, true).putExtra("player_id", "up_living").putExtra("name", "Living Room")
             val ctl = Robolectric.buildActivity(MeterCalActivity::class.java, i); val m = ctl.setup().get()
             m.previewState("[USB] USB Measurement Mic (usb device, id 12)", "7001234", -25.014, cal, "35 %")
-            val ui = m.javaClass.getDeclaredField("ui").apply { isAccessible = true }.get(m) as Ui
             val dm = m.resources.displayMetrics
-            ShotKit.layout(ui.root, dm.widthPixels, dm.heightPixels)
-            val col = ui.col
+            ShotKit.layout(m.screenView.root, dm.widthPixels, dm.heightPixels)
+            val col = m.screenView.content
             col.measure(MeasureSpec.makeMeasureSpec(dm.widthPixels, MeasureSpec.EXACTLY), MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED)); col.layout(0, 0, col.measuredWidth, col.measuredHeight)
             val t = texts(col)
-            assertTrue(t.any { it == "Start" }); assertTrue(t.any { it.contains("plays only after you press Start") })
+            assertTrue(texts(m.screenView.root).any { it == "Start" }); assertTrue(t.any { it.contains("plays only after you press Start") })
             assertEquals(cal != null, t.any { it == "Clear the calibration" })
             assertTrue(t.any { it.contains(if (cal != null) "Calibrated Dec" else "Estimate: dBFS + 119.0") })
-            write(col, n, tag, ui.pal.bg)
+            write(col, n, tag, m.screenView.s.bg)
             ctl.pause().stop().destroy()
         }
     }

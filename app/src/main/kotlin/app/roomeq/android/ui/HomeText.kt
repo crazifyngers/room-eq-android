@@ -23,6 +23,16 @@ object HomeText {
         }
     }
 
+    /** A session row's title on the speaker page: "Today · 9:04 AM", "Yesterday · 7:40 PM", "Dec 6 · 6:16 PM" ("Dec 6, 2025 · 6:16 PM" in another year). */
+    fun whenRow(ms: Long, nowMs: Long, zone: TimeZone = TimeZone.getDefault()): String {
+        val w = whenText(ms, nowMs, zone)
+        return when {
+            w.startsWith("Today ") -> "Today · " + w.removePrefix("Today ")
+            w.startsWith("Yesterday ") -> "Yesterday · " + w.removePrefix("Yesterday ")
+            else -> w.substringBeforeLast(", ") + " · " + w.substringAfterLast(", ")
+        }
+    }
+
     /**
      * The sessions marked "On speaker": per speaker, the session whose Apply (by this phone's records, not undone) is the newest. Only what this
      * app did is known: a change made in Music Assistant itself is not seen here.

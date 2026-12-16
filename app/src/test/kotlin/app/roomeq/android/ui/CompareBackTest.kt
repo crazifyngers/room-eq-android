@@ -58,34 +58,35 @@ class CompareBackTest {
 
     private fun compare(origin: String?): CompareActivity {
         val i = Intent(RuntimeEnvironment.getApplication(), CompareActivity::class.java).putExtra(HomeActivity.EXTRA_PREVIEW, true)
-            .putExtra("player_id", "up_living").putExtra("name", "Living Room").also { if (origin != null) it.putExtra(CompareActivity.EXTRA_ORIGIN, origin) }
+            .putExtra("player_id", "up_speaker_a").putExtra("name", "Speaker A").also { if (origin != null) it.putExtra(CompareActivity.EXTRA_ORIGIN, origin) }
         return Robolectric.buildActivity(CompareActivity::class.java, i).setup().get().also { it.exec = Executor { r -> r.run() } }
     }
 
-    private fun back(a: CompareActivity) = ShotKit.tagged(a.shellView.root, "header-back")
+    private fun back(a: CompareActivity) = ShotKit.tagged(a.screenView.root, "header-back")
+    /** The header's two texts: the title, then the line under it. */
     private fun headerTexts(a: CompareActivity) =
-        ShotKit.findAll((a.shellView.root as ViewGroup).getChildAt(0), { it is TextView && it.visibility == View.VISIBLE && it.tag != "header-back" && it.tag != "header-menu" }).map { (it as TextView).text.toString() }
+        listOf("header-title", "header-sub").map { (ShotKit.tagged(a.screenView.root, it) as TextView).text.toString().replace('\u00A0', ' ') }
     private fun latest(): AlertDialog = ShadowDialog.getLatestDialog() as AlertDialog
 
-    @Test fun `every screen has the header with the arrow and the speaker, and only the hub has the menu`() {
-        data class Case(val name: String, val menu: Boolean, val sub: String, val show: (CompareActivity) -> Unit)
+    @Test fun `every screen has the header with the arrow and the title, and only the hub has the menu`() {
+        data class Case(val name: String, val menu: Boolean, val title: String, val sub: String, val show: (CompareActivity) -> Unit)
         val cases = listOf(
-            Case("hub", true, "Compare presets") { it.previewHub(fx.matched(), fx.entries) },
-            Case("match", false, "Matching levels") { it.showMatchState(MatchProgressState("Living Room", 3, "35\u00A0%", emptyList(), 5, null)) },
-            Case("ab", false, "A/B comparison") { it.previewAb(AbState("Living Room", "Uncorrected", "Harman", "A", busy = false)) },
-            Case("noMusic", false, "A/B comparison") { it.previewNoMusic() },
-            Case("blind", false, "Blind test \u00b7 Which preset is X?") { it.previewBlind(BlindState(1, 16, 0, true, true, true, false, false)) },
-            Case("blindResult", false, "Blind test finished \u00b7 A is Uncorrected; B is Harman") { it.previewBlindResult(CompareText.blindResult(fx.outcome(12, 16), "Uncorrected", "Harman")) },
+            Case("hub", true, "Listen and compare", "Speaker A") { it.previewHub(fx.matched(), fx.entries) },
+            Case("match", false, "Matching levels", "Speaker A") { it.showMatchState(MatchProgressState("Speaker A", 3, "35\u00A0%", emptyList(), 5, null)) },
+            Case("ab", false, "A/B comparison", "Speaker A") { it.previewAb(AbState("Speaker A", "Uncorrected", "Curve 2", "A", busy = false)) },
+            Case("noMusic", false, "A/B comparison", "Speaker A") { it.previewNoMusic() },
+            Case("blind", false, "Blind test", "Speaker A \u00b7 trial 1 of 16") { it.previewBlind(BlindState(1, 16, 0, true, true, true, false, false)) },
+            Case("blindResult", false, "Blind test finished", "A is Uncorrected; B is Curve 2") { it.previewBlindResult(CompareText.blindResult(fx.outcome(12, 16), "Uncorrected", "Curve 2")) },
         )
         for (c in cases) {
             val a = compare(CompareBack.ORIGIN_HOME); c.show(a); settle()
             assertEquals(c.name, c.name, a.screen)
             assertEquals(c.name, View.VISIBLE, back(a).visibility)
-            assertEquals(c.name, listOf("Living Room", c.sub), headerTexts(a))
-            val menus = ShotKit.findAll(a.shellView.root, { it.tag == "header-menu" && it.visibility == View.VISIBLE })
-            assertEquals("${c.name}: menu visible only on the hub", if (c.menu) 1 else 0, menus.size)
-            val col = ShotKit.findAll(a.uiView.col, { it is TextView }).map { (it as TextView).text.toString() }
-            assertFalse("${c.name}: the title is not repeated in the column: $col", col.any { it == "Living Room" || it == c.sub })
+            assertEquals(c.name, listOf(c.title, c.sub), headerTexts(a))
+            val menu = ShotKit.tagged(a.screenView.root, "header-menu")
+            assertEquals("${c.name}: menu visible only on the hub", if (c.menu) View.VISIBLE else View.GONE, menu.visibility)
+            val col = ShotKit.findAll(a.screenView.content, { it is TextView }).map { (it as TextView).text.toString() }
+            assertFalse("${c.name}: the title is not repeated in the column: $col", col.any { it == c.title || it == c.sub })
         }
     }
 
@@ -100,11 +101,11 @@ class CompareBackTest {
 
     @Test fun `the description follows the screen`() {
         val a = compare(CompareBack.ORIGIN_SESSION)
-        a.previewAb(AbState("Living Room", "Uncorrected", "Harman", "A", busy = false)); settle()
+        a.previewAb(AbState("Speaker A", "Uncorrected", "Curve 2", "A", busy = false)); settle()
         assertEquals("Stop and restore", back(a).contentDescription)
         a.previewBlind(BlindState(1, 16, 0, true, true, true, false, false)); settle()
         assertEquals("Stop the test", back(a).contentDescription)
-        a.previewBlindResult(CompareText.blindResult(fx.outcome(12, 16), "Uncorrected", "Harman")); settle()
+        a.previewBlindResult(CompareText.blindResult(fx.outcome(12, 16), "Uncorrected", "Curve 2")); settle()
         assertEquals("Back to Compare", back(a).contentDescription)
         a.previewHub(fx.matched(), fx.entries); settle()
         assertEquals("Back to the session", back(a).contentDescription)
@@ -114,7 +115,7 @@ class CompareBackTest {
         for (viaHeader in listOf(true, false)) {
             val a = compare(CompareBack.ORIGIN_HOME)
             val r = CompareFixtures.FakeRunner(fx.view(ComparisonMode.SIGHTED, live = "B"))
-            a.injectRunner(r, ComparisonMode.SIGHTED, "Uncorrected", "Harman"); settle()
+            a.injectRunner(r, ComparisonMode.SIGHTED, "Uncorrected", "Curve 2"); settle()
             if (viaHeader) back(a).performClick() else @Suppress("DEPRECATION") a.onBackPressed()
             settle()
             assertEquals("via header=$viaHeader", 1, r.calls.count { it == "stop" })
@@ -126,7 +127,7 @@ class CompareBackTest {
         for (viaHeader in listOf(true, false)) {
             val a = compare(CompareBack.ORIGIN_HOME)
             val r = CompareFixtures.FakeRunner(fx.view(ComparisonMode.BLIND_ABX, trial = 4, trials = 16, answered = 3))
-            a.injectRunner(r, ComparisonMode.BLIND_ABX, "Uncorrected", "Harman"); settle()
+            a.injectRunner(r, ComparisonMode.BLIND_ABX, "Uncorrected", "Curve 2"); settle()
             if (viaHeader) back(a).performClick() else @Suppress("DEPRECATION") a.onBackPressed()
             settle()
             val d = latest(); assertTrue("via header=$viaHeader", d.isShowing)
@@ -139,7 +140,7 @@ class CompareBackTest {
     @Test fun `the arrow during the level match asks first`() {
         for (viaHeader in listOf(true, false)) {
             val a = compare(CompareBack.ORIGIN_SESSION)
-            a.showMatchState(MatchProgressState("Living Room", 3, "35\u00A0%", emptyList(), 5, null)); settle()
+            a.showMatchState(MatchProgressState("Speaker A", 3, "35\u00A0%", emptyList(), 5, null)); settle()
             if (viaHeader) back(a).performClick() else @Suppress("DEPRECATION") a.onBackPressed()
             settle()
             val d = latest(); assertTrue("via header=$viaHeader", d.isShowing)
@@ -152,7 +153,7 @@ class CompareBackTest {
     @Test fun `the arrow on the blind result and on the empty-queue screen goes to the hub`() {
         val a = compare(CompareBack.ORIGIN_HOME)
         a.previewHub(fx.matched(), fx.entries); settle()
-        a.previewBlindResult(CompareText.blindResult(fx.outcome(12, 16), "Uncorrected", "Harman")); settle()
+        a.previewBlindResult(CompareText.blindResult(fx.outcome(12, 16), "Uncorrected", "Curve 2")); settle()
         back(a).performClick(); settle()
         assertEquals("hub", a.screen); assertFalse(a.isFinishing)
         a.previewNoMusic(); settle()
