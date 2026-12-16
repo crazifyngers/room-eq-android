@@ -341,7 +341,7 @@ class AppSettingsTest {
         // section 7: the hosted https folder fallback and Check test sounds are one tap from Settings
         assertTrue(text(s.lastSheet!!).contains("Hosted https folder fallback")); assertTrue(has(s.lastSheet!!, "sounds-check")); s.lastSheet!!.dismiss()
         tap(s, s.screenView, "row-diagnostics")
-        assertTrue(text(s.lastSheet!!).contains("Connection events")); s.lastSheet!!.dismiss()
+        assertTrue(text(s.lastSheet!!).contains("CONNECTION EVENTS")); s.lastSheet!!.dismiss()   // a section label is upper case
         tap(s, s.screenView, "row-mic-check")
         assertEquals(MainActivity::class.java.name, shadowOf(s).nextStartedActivity.component!!.className)
         assertTrue(has(root, "row-ma"))
