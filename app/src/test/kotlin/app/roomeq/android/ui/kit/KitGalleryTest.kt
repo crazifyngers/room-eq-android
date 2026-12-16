@@ -492,6 +492,24 @@ class KitGalleryTest {
         assertTrue(f.length() > 1000)
     }
 
+    /** Bars with a spacer at the bottom of a screen: each stays its own height, its last action at the right end, the content above shown. */
+    private fun spacerBars(a: Activity, tag: String) {
+        val stop = BottomActionBar(a).apply { button("Stop", KitButton.Kind.DESTRUCTIVE, small = true) {}; spacer(); button("Details", KitButton.Kind.TEXT) {} }
+        val remove = BottomActionBar(a).apply { button("Remove spot", KitButton.Kind.DESTRUCTIVE) {}; spacer(); button("Close", KitButton.Kind.TEXT) {} }
+        val p = page(a, "Kit · bars with a spacer", bottom = listOf(stop, remove))
+        p.col.put(KitCard(a).lines("Spot 2", "Measuring. Keep the room quiet.", "The bar below pushes Details to the right end."), 4)
+        p.col.put(ListGroup(a)
+            .add(ValueRow(a, "Spot 1", "Main spot · 3 sweeps", Icon.CHECK, LeadState.OK, Trailing.Chevron) {})
+            .add(ValueRow(a, "Spot 2", "Sweep 2 of 3", Icon.MIC, LeadState.NEUTRAL, Trailing.Menu) {}), 12)
+        checkLayout(a, p, tag, "11-bars-with-a-spacer")
+        for (b in listOf(stop, remove)) {
+            assertTrue("a bar with a spacer is ${b.height} px tall, at least 120 dp", b.height < a.dp(120))
+            val last = b.row.getChildAt(b.row.childCount - 1)
+            assertEquals("the last action sits at the right end", b.row.width - b.row.paddingRight, last.right)
+        }
+        assertTrue("the content above the bars is shown", p.root.getChildAt(0).height > p.root.height / 2)
+    }
+
     /** Lays the page out (after [overlay] adds anything on top), checks the rules and saves it. */
     private fun checkLayout(a: Activity, p: Page, tag: String, name: String, overlay: () -> Unit = {}) {
         overlay()
@@ -504,9 +522,9 @@ class KitGalleryTest {
         out(tag).deleteRecursively()
         val fx = fixture()
         rows(activity(), tag); cards(activity(), tag, fx); choices(activity(), tag, fx); controls(activity(), tag); feedback(activity(), tag, fx)
-        sheet(activity(), tag); charts(activity(), tag, fx); dialogs(activity(), tag)
+        sheet(activity(), tag); charts(activity(), tag, fx); dialogs(activity(), tag); spacerBars(activity(), tag)
         val names = out(tag).list()!!.sorted()
-        assertEquals(names.toString(), 10, names.size)
+        assertEquals(names.toString(), 11, names.size)
     }
 
     @Test @Config(qualifiers = "w412dp-h915dp-notnight-420dpi") fun light() = gallery("light")
