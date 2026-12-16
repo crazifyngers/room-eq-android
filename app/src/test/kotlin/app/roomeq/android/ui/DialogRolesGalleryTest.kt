@@ -565,12 +565,6 @@ class DialogRolesGalleryTest {
         }
 
         // ---- 5. Compare: level match and blind test
-        g.step("level-match-start", Expect("Match levels?", positive = "Start" to EXPECTED, negative = "Cancel" to CANCEL), make = ::compare, via = "app: CompareDialogs.matchStart") { a ->
-            CompareDialogs.matchStart((a as CompareActivity).uiView, MatchStartInfo(speaker, 3, "35\u00A0%", createsUncorrected = true), {}, {})
-        }
-        g.step("level-match-start-again", Expect("Match levels again?", positive = "Start" to EXPECTED, negative = "Later" to CANCEL), make = ::compare, via = "app: CompareDialogs.matchStart (automatic re-match)") { a ->
-            CompareDialogs.matchStart((a as CompareActivity).uiView, MatchStartInfo(speaker, 3, "35\u00A0%", false, auto = true, reason = "a preset was added to the set (Harman)"), {}, {})
-        }
         g.step("level-match-finished", Expect("Level match finished", positive = "Save" to EXPECTED, negative = "Discard" to CANCEL), make = ::compare, via = "app: CompareDialogs.matchResult") { a ->
             CompareDialogs.matchResult((a as CompareActivity).uiView, levelResultInfo(), {}, {})
         }

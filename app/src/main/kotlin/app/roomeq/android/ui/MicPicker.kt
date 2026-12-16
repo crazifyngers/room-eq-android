@@ -3,7 +3,6 @@ package app.roomeq.android.ui
 import android.app.Activity
 import android.view.Gravity
 import android.view.ViewGroup
-import android.widget.FrameLayout
 import android.widget.LinearLayout
 import app.roomeq.android.core.analysis.MicCal
 import app.roomeq.android.engine.CalNames
@@ -11,7 +10,6 @@ import app.roomeq.android.engine.InputDeviceId
 import app.roomeq.android.ui.kit.BottomSheetView
 import app.roomeq.android.ui.kit.Icon
 import app.roomeq.android.ui.kit.Kit
-import app.roomeq.android.ui.kit.KitButton
 import app.roomeq.android.ui.kit.OptionCard
 import app.roomeq.android.ui.kit.Tokens
 
@@ -25,8 +23,6 @@ class PickerMic(val id: InputDeviceId, val listLabel: String, val cal: MicCalSta
 
 /** Words and rules of the microphone step of the level match (no Android view here, so they are unit-testable). */
 object MicPickerText {
-    const val TITLE = "Microphone for the level match"
-    const val USE = "Use this microphone"
     const val NOTE = "Pick the input the level match listens with. Every preset is measured with this one microphone in one run, so it need not be the microphone the session was measured with."
 
     /**
@@ -61,16 +57,12 @@ object MicPickerText {
  * microphone preselected when it is connected (else the first USB input), and the calibration state of the chosen input as one line.
  * Any input may be used: a level match measures every preset with the one microphone picked here, so it need not be the session's.
  *
- * The choice is content for a [BottomSheetView]: [addTo] puts it into the body of the 'Level match' sheet of the Compare hub; [show] makes a
- * sheet of its own (title [MicPickerText.TITLE], Cancel and [MicPickerText.USE]) over [host].
+ * The choice is content for a [BottomSheetView]: [addTo] puts it into the body of the 'Level match' sheet of the Compare hub.
  */
 class MicPicker(private val act: Activity) {
-    /** The sheet the choice sits in (null before [addTo] or [show], and after the own sheet closed). */
-    var sheet: BottomSheetView? = null; private set
     var selected = 0; private set
     private var mics: List<PickerMic> = emptyList()
     private var sessionKey: String? = null
-    private var done = false
     private val s = Tokens.of(act)
     private val holder = LinearLayout(act).apply { orientation = LinearLayout.VERTICAL; tag = "mic-choice" }
 
@@ -85,25 +77,9 @@ class MicPicker(private val act: Activity) {
         val list = MicPickerText.offered(all)
         mics = list; this.sessionKey = sessionKey
         selected = MicPickerText.defaultIndex(list, sessionKey)
-        sheet = into
         (holder.parent as? ViewGroup)?.removeView(holder)
         into.add(holder, topDp)
         draw()
-    }
-
-    /** A sheet of its own over [host]: the same choice, then "Use this microphone" (filled) or Cancel. [onCancel] also runs when the sheet is closed another way. */
-    fun show(host: FrameLayout, all: List<PickerMic>, sessionKey: String?, onUse: (PickerMic) -> Unit, onCancel: () -> Unit = {}) {
-        val sh = BottomSheetView(act, MicPickerText.TITLE)
-        sh.tag = "sheet-mic-picker"
-        done = false
-        addTo(sh, all, sessionKey, topDp = 4)
-        sh.bar.button("Cancel", KitButton.Kind.TEXT) { done = true; sh.dismiss(); onCancel() }.tag = "mic-cancel"
-        val use = sh.bar.primary(MicPickerText.USE) {
-            val m = chosen ?: return@primary
-            done = true; sh.dismiss(); onUse(m)
-        }
-        use.tag = "mic-use"; use.isEnabled = hasChoice
-        sh.showIn(host) { if (!done) onCancel(); sheet = null }
     }
 
     private fun lp(top: Int) = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = act.dp(top) }

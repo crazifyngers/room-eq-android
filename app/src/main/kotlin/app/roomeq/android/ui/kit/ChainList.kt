@@ -37,9 +37,12 @@ class ChainList(ctx: Context) : LinearLayout(ctx) {
         val row = LinearLayout(c).apply {
             orientation = HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; minimumHeight = c.dp(36)
             setPadding(0, c.dp(6), 0, c.dp(6)); this.tag = tag
-            addView(Kit.text(c, name, Tokens.Type.BODY, s.muted), LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            // the name keeps its own width, so a word is never broken inside it; the value takes the rest and wraps at its spaces. The name
+            // is capped at 60 % of the screen width, so a long name cannot squeeze the value to nothing.
+            val nameView = Kit.text(c, name, Tokens.Type.BODY, s.muted).apply { maxWidth = (c.resources.displayMetrics.widthPixels * 0.6f).toInt() }
+            addView(nameView, LayoutParams(if (value.isNullOrEmpty()) 0 else ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, if (value.isNullOrEmpty()) 1f else 0f))
             if (!value.isNullOrEmpty()) addView(Kit.text(c, value, Tokens.Type.BODY, if (accent) s.accent else s.ink, medium = accent).apply { gravity = Gravity.END },
-                LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginStart = c.dp(12) })
+                LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginStart = c.dp(12) })
             // TalkBack reads a line as one stop: \"name, value\"
             isFocusable = true; contentDescription = if (value.isNullOrEmpty()) name else "$name, $value"
         }

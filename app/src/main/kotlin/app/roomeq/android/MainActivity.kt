@@ -28,6 +28,7 @@ import app.roomeq.android.ui.MicPermission
 import app.roomeq.android.ui.Ui
 import app.roomeq.android.ui.dp
 import app.roomeq.android.ui.kit.AppScreen
+import app.roomeq.android.ui.kit.ownWidth
 import app.roomeq.android.ui.kit.AttentionCard
 import app.roomeq.android.ui.kit.BottomActionBar
 import app.roomeq.android.ui.kit.BottomSheetView
@@ -130,10 +131,7 @@ class MainActivity : Activity() {
         }.also { it.tag = "row-input-details" }
         screen.add(ListGroup(this).add(detailsRow))
         screen.add(detailsHolder, 8)
-        screen.add(LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            addView(KitButton(this@MainActivity, "Copy diagnostics", KitButton.Kind.OUTLINE, small = true).apply { tag = "copy-diagnostics"; setOnClickListener { copyDiagnostics() } })
-        }, 8)
+        screen.add(ownWidth(KitButton(this, "Copy diagnostics", KitButton.Kind.OUTLINE, small = true).apply { tag = "copy-diagnostics"; setOnClickListener { copyDiagnostics() } }), 8)
         screen.caption("Copies the input details, the phone and the last crash, to share when reporting a problem.", 2, "copy-diagnostics-note")
 
         startBtn = KitButton(this, "Start", KitButton.Kind.FILLED).apply { tag = "start-stop"; setOnClickListener { toggle() } }

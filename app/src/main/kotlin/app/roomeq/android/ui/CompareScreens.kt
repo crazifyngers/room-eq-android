@@ -30,6 +30,7 @@ import app.roomeq.android.ui.kit.Stepper
 import app.roomeq.android.ui.kit.Tokens
 import app.roomeq.android.ui.kit.Trailing
 import app.roomeq.android.ui.kit.ValueRow
+import app.roomeq.android.ui.Fmt.NB
 
 /**
  * What the Compare hub's controls do. [aIdx] and [bIdx] index [HubState.presets]; [onPick] and [onTrials] report a changed choice so a redraw keeps it.
@@ -44,11 +45,10 @@ class HubActions(
 )
 
 /**
- * The controls of the hub the caller may read (tests and the activity). [picks] is the chosen (A, B) pair of indexes into [HubState.presets];
- * [pickSheet] (false = A, true = B) and [startSheet] open the preset picker and the blind test's Start sheet over the screen and return them.
+ * The hub's state the caller reads back: [trials] and [picks] (the chosen (A, B) pair of indexes into [HubState.presets]); [pickSheet]
+ * (false = A, true = B) and [startSheet] open the preset picker and the blind test's Start sheet over the screen and return them.
  */
 class HubViews(
-    val rowA: View, val rowB: View, val levelCard: View, val abTiles: () -> BigAbButtons, val blindCard: View, val blindLead: TextView,
     val trials: () -> Int, val picks: () -> Pair<Int, Int>,
     val pickSheet: (forB: Boolean) -> BottomSheetView, val startSheet: () -> BottomSheetView,
 )
@@ -59,7 +59,6 @@ class HubViews(
  * The title, the back arrow and the ⋯ action are the caller's: each screen reports its title and the line under it through [head].
  */
 object CompareScreens {
-    private val NB = Fmt.NB
     private fun lp(ctx: android.content.Context, top: Int = 0) = CompareParts.lp(ctx, top)
 
     // ------------------------------------------------------------------ hub
@@ -79,9 +78,11 @@ object CompareScreens {
     /**
      * The 'Level match' sheet (shown over [screen] and returned): what the match plays (the start text), the microphone choice ([picker]), the set
      * with its gains and the notes about the set. [onStart] gets the chosen microphone; [onLater] runs on the quiet button ("Cancel", or "Later" for an automatic re-match).
+     * "Match levels" is filled for a first match and for the automatic re-match (the expected next step); from Redo, on a set that is
+     * already matched, it repeats the match, so it is tonal (a repeat is never the filled default).
      */
     fun levelMatchSheet(
-        screen: AppScreen, st: HubState?, info: MatchStartInfo, picker: MicPicker, mics: List<PickerMic>, sessionKey: String?,
+        screen: AppScreen, st: HubState, info: MatchStartInfo, picker: MicPicker, mics: List<PickerMic>, sessionKey: String?,
         onStart: (PickerMic) -> Unit, onLater: () -> Unit,
     ): BottomSheetView {
         val ctx = screen.root.context; val s = screen.s
@@ -90,7 +91,7 @@ object CompareScreens {
         CompareText.startParagraphs(info).forEachIndexed { i, t -> sh.add(Kit.text(ctx, t, Tokens.Type.BODY, s.ink).apply { tag = "level-info-$i" }, if (i == 0) 4 else 8) }
         sh.add(SectionLabel(ctx, "Microphone"), 6)
         picker.addTo(sh, mics, sessionKey)
-        if (st != null && st.presets.isNotEmpty()) {
+        if (st.presets.isNotEmpty()) {
             sh.add(SectionLabel(ctx, "Level match gain"), 6)
             sh.add(ChainList(ctx).apply { tag = "hub-set"; st.presets.forEach { line(it.curve, it.gainText) } }, 0)
             if (st.willCreateUncorrected && st.canMatch) sh.add(Kit.text(ctx, "Uncorrected is not saved on this speaker yet; Match levels saves it as part of the set.", Tokens.Type.VALUE, s.muted).apply { tag = "hub-uncorrected-note" }, 10)
@@ -100,8 +101,9 @@ object CompareScreens {
         // Later, Cancel, a tap on the scrim and Back all close the sheet the same way: as Later (the old dialog could only be left by its button)
         var started = false
         sh.bar.button(if (info.auto) "Later" else "Cancel", KitButton.Kind.TEXT) { sh.dismiss() }.tag = "match-cancel"
-        val go = sh.bar.primary("Match levels") {
-            val m = picker.chosen ?: return@primary
+        val repeat = !info.auto && st.status == HubStatus.MATCHED
+        val go = sh.bar.button("Match levels", if (repeat) KitButton.Kind.TONAL else KitButton.Kind.FILLED, fill = true) {
+            val m = picker.chosen ?: return@button
             started = true; sh.dismiss(); onStart(m)
         }
         go.tag = "match-go"; go.isEnabled = picker.hasChoice
@@ -111,11 +113,13 @@ object CompareScreens {
 
     /**
      * The hub (mockup 15): the A and B pickers, then the three steps in order. Steps 2 (A/B) and 3 (blind test) stay greyed until the set is level
-     * matched (and has two presets); the level-match result stays visible. [note] says what is known of the last level match made on this screen.
+     * matched (and has two presets); the level-match result stays visible. [note] says what is known of the stored level match.
+     * [notStored]: a record could not be written to the phone's storage, so the hub says so in a card at the top instead of [CompareText.KEPT_NOTE].
      */
-    fun hub(screen: AppScreen, st: HubState, note: MatchNote?, a: HubActions, selA: Int = 0, selB: Int = 1, trials: Int = AbxPlan.DEFAULT_TRIALS): HubViews {
+    fun hub(screen: AppScreen, st: HubState, note: MatchNote?, a: HubActions, selA: Int = 0, selB: Int = 1, trials: Int = AbxPlan.DEFAULT_TRIALS, notStored: Boolean = false): HubViews {
         val ctx = screen.root.context; val s = screen.s
         screen.clear(); screen.setBar(null)
+        if (notStored) screen.add(notStoredCard(ctx, "hub-not-stored"), 0)
         val last = (st.presets.size - 1).coerceAtLeast(0)
         var pa = selA.coerceIn(0, last); var pb = selB.coerceIn(0, last)
         var n = trials.coerceIn(AbxPlan.MIN_TRIALS, AbxPlan.MAX_TRIALS)
@@ -182,8 +186,7 @@ object CompareScreens {
             st.status == HubStatus.NEEDS_REMATCH -> st.reason?.let { "Because $it." }
             else -> null
         }
-        val levelCard = CompareParts.leadCard(ctx, icon, lead, leadText, sub, levelBtn, "hub-status")
-        screen.add(levelCard)
+        screen.add(CompareParts.leadCard(ctx, icon, lead, leadText, sub, levelBtn, "hub-status"))
 
         // ---- 2 · A/B: two big buttons; each starts the comparison on the picked presets (it begins on A, as before)
         screen.label("2 \u00b7 A/B")
@@ -223,9 +226,13 @@ object CompareScreens {
         if (!ready) CompareParts.greyOut(blindCard)
         screen.add(blindCard)
 
-        screen.caption(CompareText.KEPT_NOTE, 22, "hub-kept-note")
-        return HubViews(rowA, rowB, levelCard, { tileHost.getChildAt(0) as BigAbButtons }, blindCard, blindLead, { n }, { pa to pb }, ::openPick, ::openStart)
+        if (!notStored) screen.caption(CompareText.KEPT_NOTE, 22, "hub-kept-note")
+        return HubViews({ n }, { pa to pb }, ::openPick, ::openStart)
     }
+
+    /** The amber card that says a record is only in memory ([CompareText.NOT_STORED_WARNING]); it stays until a later write works. */
+    private fun notStoredCard(ctx: android.content.Context, tag: String): View =
+        AttentionCard(ctx, CompareText.NOT_STORED_TITLE, CompareText.NOT_STORED_WARNING).apply { this.tag = tag }
 
     // ------------------------------------------------------------------ sighted A/B
 
@@ -303,8 +310,11 @@ object CompareScreens {
 
     class ResultActions(val onDone: () -> Unit, val onAgain: () -> Unit)
 
-    /** The end of a blind run: the count, the p-value with its name, one plain sentence, the trial list, then Done (filled) and Run again (quiet). */
-    fun blindResult(screen: AppScreen, r: BlindResultState, a: ResultActions, head: (String, String?) -> Unit = { _, _ -> }) {
+    /**
+     * The end of a blind run: the count, the p-value with its name, one plain sentence, the trial list, then Done (filled) and Run again (quiet).
+     * [notStored]: the run could not be written to the phone's storage; the card says so in place of [CompareText.KEPT_NOTE].
+     */
+    fun blindResult(screen: AppScreen, r: BlindResultState, a: ResultActions, head: (String, String?) -> Unit = { _, _ -> }, notStored: Boolean = false) {
         val ctx = screen.root.context; val c = screen.s
         head(if (r.stoppedEarly) "Blind test stopped" else "Blind test finished", "A is ${r.presetA}; B is ${r.presetB}")
         screen.clear()
@@ -333,7 +343,7 @@ object CompareScreens {
                 r.rows.forEach { row -> line("Trial ${row[0]}", "X was ${row[1]} \u00b7 you said ${row[2]} \u00b7 ${if (row[3] == "Yes") "right" else "wrong"}") }
             })
         }
-        screen.caption(CompareText.KEPT_NOTE, 16, "blind-kept-note")
+        if (notStored) screen.add(notStoredCard(ctx, "blind-not-stored"), 16) else screen.caption(CompareText.KEPT_NOTE, 16, "blind-kept-note")
         val bar = BottomActionBar(ctx)
         bar.button("Run again", KitButton.Kind.TEXT) { a.onAgain() }.tag = "result-again"
         bar.primary("Done") { a.onDone() }.tag = "result-done"
@@ -368,13 +378,6 @@ object CompareScreens {
 
 /** The dialogs of the Compare screens, in the app's dialog look: the filled button is the expected next step; repeat and destructive actions never are. */
 object CompareDialogs {
-    private val NB = Fmt.NB
-
-    /** "Match levels?": [Start] is filled, the other button ("Cancel", or "Later" for an automatic re-match) is plain. The hub's Level match sheet replaced it on screen; kept for callers that ask in a dialog. */
-    fun matchStart(ui: Ui, i: MatchStartInfo, onStart: () -> Unit, onLater: () -> Unit = {}): AlertDialog? =
-        ui.roleDialog(if (i.auto) "Match levels again?" else "Match levels?", listOf(scroll(ui, ui.dialogText(CompareText.startText(i)))),
-            listOf(DialogButton(if (i.auto) "Later" else "Cancel", DialogRole.CANCEL) { onLater() }, DialogButton("Start", DialogRole.EXPECTED) { onStart() }))
-
     /** The finished match: [Save] is filled, Discard is plain. One confirmation for the whole set. */
     fun matchResult(ui: Ui, r: MatchResultInfo, onSave: () -> Unit, onDiscard: () -> Unit): AlertDialog? {
         val ctx = ui.col.context; val s = Tokens.of(ctx)

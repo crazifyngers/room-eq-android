@@ -19,6 +19,7 @@ import app.roomeq.android.engine.parametricBandsLenient
 import app.roomeq.android.ma.DspSnapshot
 import app.roomeq.android.ma.HighPass
 import app.roomeq.android.ma.PlayerChannels
+import app.roomeq.android.ma.UndoResult
 import app.roomeq.android.ui.CompareBack
 import app.roomeq.android.ui.FitText
 import app.roomeq.android.ui.Fmt
@@ -29,6 +30,7 @@ import app.roomeq.android.ui.SpeakerTypeSheet
 import app.roomeq.android.ui.Ui
 import app.roomeq.android.ui.UndoFlow
 import app.roomeq.android.ui.dp
+import app.roomeq.android.ui.dpF
 import app.roomeq.android.ui.kit.AppScreen
 import app.roomeq.android.ui.kit.AttentionCard
 import app.roomeq.android.ui.kit.Badge
@@ -166,33 +168,38 @@ class SpeakerActivity : Activity() {
         return row
     }
 
-    /** "On the speaker now", from this phone's records; the DSP read adds what the speaker reported. Undo sits in it and names what it restores. */
+    /**
+     * "On the speaker now", from this phone's records; the DSP read adds what the speaker reported. Undo sits in it and names what it restores.
+     * One builder for both states: the kit's [StateCard] (same heading, line, note and Undo), in the accent colour when this app's EQ is on the
+     * speaker and in the plain card colours when it is not ([plain]); an undo entry that is still stored stays reachable either way.
+     */
     private fun stateCard() {
         val snap = AppState.snapshots.last(playerId)
         val st = HomeText.speakerState(playerId, sessions, snap?.label, nowMs(), stereoPair = AppState.speakerLayouts.get(playerId) == SpeakerLayout.TWO_SIDES)
         val undoLabel = snap?.takeIf { !grouped }?.let { undoLabelOf(it) }
         val readBack = readBackLine()
+        val line: String; val sub: String?
         if (st.onSpeaker) {
             val from = st.applied?.let { a -> " from the session of ${HomeText.whenInline(a.createdAtMs, nowMs())}" } ?: ""
-            val sub = listOfNotNull(
-                st.applied?.appliedAtMs?.let { "Applied ${HomeText.whenInline(it, nowMs())}$from" },
-                readBack,
-            ).joinToString("\n").ifEmpty { null }
-            val card = StateCard(this, st.state.removePrefix("Room EQ on · "), sub, undoLabel) { undo() }
-            card.tag = "state-now"
-            screen.add(card)
+            line = st.state.removePrefix("Room EQ on · ")
+            sub = listOfNotNull(st.applied?.appliedAtMs?.let { "Applied ${HomeText.whenInline(it, nowMs())}$from" }, readBack).joinToString("\n").ifEmpty { null }
         } else {
-            // nothing of this app's is on the speaker by this phone's records: a plain card; an undo entry that is still stored stays reachable
-            val note = readBack ?: if (st.measured == null) "Start with New measurement below." else null
-            val card = KitCard(this).lines("ON THE SPEAKER NOW", st.state, note)   // the same heading as the state card
-            card.tag = "state-now"
-            if (undoLabel != null) {
-                val b = KitButton(this, undoLabel, KitButton.Kind.OUTLINE, small = true, icon = Icon.UNDO)
-                b.tag = "state-undo"
-                b.setOnClickListener { undo() }
-                card.addView(b, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(8) })
-            }
-            screen.add(card)
+            line = st.state
+            sub = readBack ?: if (st.measured == null) "Start with New measurement below." else null
+        }
+        val card = StateCard(this, line, sub, undoLabel) { undo() }
+        if (!st.onSpeaker) plain(card)
+        card.tag = "state-now"
+        screen.add(card)
+    }
+
+    /** [card] in the plain card colours (surface, outline, ink and muted text): nothing of this app's is on the speaker. */
+    private fun plain(card: StateCard) {
+        val s = screen.s
+        card.background = Kit.shape(s.surface, dpF(Tokens.Radius.CARD), s.border, dp(1))
+        for (i in 0 until card.childCount) when (val v = card.getChildAt(i)) {
+            is KitButton -> v.setTextKind(KitButton.Kind.OUTLINE, null)   // the kit's own outline (border and ink), not the on-accent one
+            is android.widget.TextView -> v.setTextColor(if (i == 1) s.ink else s.muted)   // 0 the heading, 1 the line, then the note
         }
     }
 
@@ -407,6 +414,9 @@ class SpeakerActivity : Activity() {
         startActivity(CompareActivity.intent(this, playerId, speaker, null, null, origin = CompareBack.ORIGIN_SPEAKER))
     }
 
+    /** The undo itself (the sheet's Undo runs it on the worker; [force] after "Undo anyway"). Tests replace it to see what is asked of the speaker. */
+    internal var undoer: (force: Boolean) -> UndoResult = { force -> AppState.dspService().undoChecked(playerId, force) }
+
     /** Undo on the state card: the sheet says what it restores, and only its Undo button runs it. */
     private fun undo() { undoSheet() }
 
@@ -414,7 +424,7 @@ class SpeakerActivity : Activity() {
     private fun note(text: String, icon: Icon = Icon.CHECK) = Snackbar.show(screen.root, Snackbar(this, text, icon), dp(84))
 
     private fun runUndo(label: String, force: Boolean) {
-        ui.run("Undoing", { AppState.dspService().undoChecked(playerId, force) }) { res ->
+        ui.run("Undoing", { undoer(force) }) { res ->
             UndoFlow.handle(ui, res, undoForced = { runUndo(label, force = true) },
                 onNothing = { note("Nothing was restored: no undo entry was left for $speaker.", Icon.WARN); render() },
                 onRestored = { note("Restored $speaker's setup from before \"$label\"."); render(); readSpeaker() })

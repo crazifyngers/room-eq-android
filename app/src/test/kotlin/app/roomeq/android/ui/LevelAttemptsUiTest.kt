@@ -106,13 +106,28 @@ class LevelAttemptsUiTest {
 
     // ---------------------------------------------------------------- the microphone step
 
+    /**
+     * The microphone choice as the app shows it: inside the Level match sheet of the hub ([CompareScreens.levelMatchSheet] with a
+     * [MicPicker] added to it). [onStart] gets the input the user starts with; [onLater] runs when the sheet closes without a start.
+     */
+    private fun levelSheet(a: CompareActivity, all: List<PickerMic>, sessionKey: String?, onStart: (PickerMic) -> Unit = {}, onLater: () -> Unit = {}): Pair<MicPicker, app.roomeq.android.ui.kit.BottomSheetView> {
+        val p = MicPicker(a)
+        val sh = CompareScreens.levelMatchSheet(a.screenView, CompareFixtures.needsRematch(), MatchStartInfo("Speaker A", 3, "35\u00A0%", false), p, all, sessionKey, onStart, onLater)
+        settle()
+        return p to sh
+    }
+
+    /** The sheet's start button ("Match levels"). */
+    private fun go(sh: View) = row(sh, "match-go") as Button
+
     @Test fun `the picker starts on the session mic, lists every input clearly and shows its calibration state`() {
         val a = compare { putExtra(CompareActivity.EXTRA_MIC, umm6.key) }; settle()
         a.micChoices = { mics }
-        a.chooseMic(null); settle()
+        a.previewHub(CompareFixtures.needsRematch(), CompareFixtures.entries); settle()
+        a.askMatch(auto = false); settle()
         val p = a.micPicker!!
         assertEquals("the session's mic is preselected, not the first row", 2, p.selected)
-        val root: View = p.sheet!!
+        val root: View = a.levelSheet!!
         val t = texts(root)
         assertTrue(t.toString(), "Phone microphone" in t && "Studio USB (USB)" in t && "UMM-6 (USB) \u00B7 session mic" in t)
         assertTrue(t.toString(), "[USB] UMM-6 (USB_DEVICE, id 12)" in t && "Built-in mic (BUILTIN_MIC, id 3)" in t)   // the mic check's own names stay as the second line
@@ -130,17 +145,14 @@ class LevelAttemptsUiTest {
     @Test fun `any measuring input is used at once, with no session-mic warning or confirmation`() {
         val a = compare(); settle()
         val picked = ArrayList<InputDeviceId>()
-        val p = MicPicker(a)
-        p.show(a.screenView.root, mics, umm6.key, onUse = { m -> picked += m.id }); settle()
-        val root: View = p.sheet!!
+        val (_, root) = levelSheet(a, mics, umm6.key, onStart = { m -> picked += m.id })
         (row(root, "mic-0")).performClick(); settle()
         assertTrue("no session-mic warning", ShotKit.findAll(root, { (it.tag as? String)?.startsWith("mic-warning") == true }).isEmpty())
         assertFalse(texts(root).toString(), texts(root).any { it.contains("not the microphone the session was measured with") })
         assertTrue((row(root, "cal-status") as TextView).text.startsWith("No calibration file"))
-        val use = ShotKit.findAll(root, { it is Button && (it as Button).text.toString() == MicPickerText.USE }).first() as Button
-        use.performClick(); settle()
+        go(root).performClick(); settle()
         assertEquals(listOf(phone), picked)
-        assertFalse("the picker closed by itself", p.sheet?.isShowing == true)
+        assertFalse("the sheet closed by itself", root.isShowing)
         assertTrue(texts(root).toString(), texts(root).any { it == MicPickerText.NOTE })
     }
 
@@ -150,22 +162,19 @@ class LevelAttemptsUiTest {
         val tel = PickerMic(InputDeviceId(41, "Modem", "TELEPHONY", false), "Modem (TELEPHONY, id 41)", mics[0].cal)
         assertEquals(mics, MicPickerText.offered(mics + submix + sco + tel))
         val a = compare(); settle()
-        val p = MicPicker(a)
-        p.show(a.screenView.root, listOf(submix) + mics, umm6.key, onUse = { }); settle()
-        assertFalse(texts(p.sheet!!).toString(), texts(p.sheet!!).any { it.contains("REMOTE_SUBMIX") })
+        val (p, sh) = levelSheet(a, listOf(submix) + mics, umm6.key)
+        assertFalse(texts(sh).toString(), texts(sh).any { it.contains("REMOTE_SUBMIX") })
         assertEquals("the session mic is still preselected", 2, p.selected)
     }
 
     @Test fun `the session mic is used at once and Cancel picks nothing`() {
         val a = compare(); settle()
         val picked = ArrayList<InputDeviceId>(); var cancelled = 0
-        val p = MicPicker(a)
-        p.show(a.screenView.root, mics, umm6.key, onUse = { m -> picked += m.id }, onCancel = { cancelled++ }); settle()
-        (ShotKit.findAll(p.sheet!!, { it is Button && (it as Button).text.toString() == MicPickerText.USE }).first() as Button).performClick(); settle()
-        assertEquals(listOf(umm6), picked)
-        val q = MicPicker(a)
-        q.show(a.screenView.root, mics, umm6.key, onUse = { m -> picked += m.id }, onCancel = { cancelled++ }); settle()
-        (ShotKit.findAll(q.sheet!!, { it is Button && (it as Button).text.toString() == "Cancel" }).first() as Button).performClick(); settle()
+        val (_, first) = levelSheet(a, mics, umm6.key, onStart = { m -> picked += m.id }, onLater = { cancelled++ })
+        go(first).performClick(); settle()
+        assertEquals(listOf(umm6), picked); assertEquals("a start is not a cancel", 0, cancelled)
+        val (_, second) = levelSheet(a, mics, umm6.key, onStart = { m -> picked += m.id }, onLater = { cancelled++ })
+        (row(second, "match-cancel") as Button).performClick(); settle()
         assertEquals(1, cancelled); assertEquals(1, picked.size)
     }
 

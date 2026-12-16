@@ -370,8 +370,8 @@ class Ui(private val a: Activity, private val log: EventLog = EventLog()) {
         return d
     }
 
-    /** A closed "Details" row; a tap opens the raw text (selectable, monospace) so it can be copied into a bug report. */
-    private fun detailsExpander(raw: String): View = LinearLayout(a).apply {
+    /** A closed "Details" row; a tap opens the raw text (selectable, monospace) so it can be copied into a bug report. Dialogs and sheets use it. */
+    internal fun detailsExpander(raw: String): View = LinearLayout(a).apply {
         orientation = LinearLayout.VERTICAL; tag = "details"
         val text = TextView(a).apply { this.text = raw; textSize = 12f; typeface = Typeface.MONOSPACE; setTextColor(pal.text2); setTextIsSelectable(true); visibility = View.GONE; tag = "details-text"; setPadding(0, a.dp(4), 0, 0) }
         val head = TextView(a).apply {

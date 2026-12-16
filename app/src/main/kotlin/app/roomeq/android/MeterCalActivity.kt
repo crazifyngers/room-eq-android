@@ -36,6 +36,7 @@ import app.roomeq.android.ui.PlainError
 import app.roomeq.android.ui.Ui
 import app.roomeq.android.ui.dp
 import app.roomeq.android.ui.kit.AppScreen
+import app.roomeq.android.ui.kit.ownWidth
 import app.roomeq.android.ui.kit.AttentionCard
 import app.roomeq.android.ui.kit.BottomActionBar
 import app.roomeq.android.ui.kit.FactGrid
@@ -158,7 +159,7 @@ class MeterCalActivity : Activity() {
         if (cur != null) {
             screen.caption("Meter read ${nb(cur.readingDb)}${Fmt.NB}dB when the mic recorded ${nb(cur.measuredDbfs)}${Fmt.NB}dBFS.", 10, "spl-stored")
             val clear = KitButton(this, "Clear the calibration", KitButton.Kind.DESTRUCTIVE, small = true).apply { tag = "clear-spl-cal"; setOnClickListener { askClear() } }
-            screen.add(LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; addView(clear) }, 4)
+            screen.add(ownWidth(clear), 4)
         }
 
         screen.label("What you need")

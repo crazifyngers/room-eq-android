@@ -10,6 +10,7 @@ import app.roomeq.android.SessionActivity
 import app.roomeq.android.SettingsActivity
 import app.roomeq.android.SpeakerActivity
 import app.roomeq.android.engine.MeasureKind
+import app.roomeq.android.engine.SessionFileException
 import app.roomeq.android.engine.SessionMath
 import app.roomeq.android.engine.SessionStatus
 import app.roomeq.android.engine.SessionSummary
@@ -18,6 +19,7 @@ import app.roomeq.android.ma.DspEditor
 import app.roomeq.android.ma.DspSnapshot
 import app.roomeq.android.ma.MaPlayer
 import app.roomeq.android.ma.OurFingerprint
+import app.roomeq.android.ma.UndoResult
 import app.roomeq.android.ui.kit.BottomSheetView
 import app.roomeq.android.ui.kit.KitButton
 import kotlinx.serialization.json.jsonArray
@@ -38,11 +40,12 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.android.controller.ActivityController
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import org.robolectric.shadows.ShadowDialog
 import java.util.Calendar
 import java.util.TimeZone
 
 /**
- * The speakers list and a speaker's page in the redesign kit (mockup screens 1 and 2, 2026-12): screenshots 01 to 16 light and dark into
+ * The speakers list and a speaker's page in the redesign kit (mockup screens 1 and 2, 2026-12): screenshots 01 to 18 light and dark into
  * app/build/screenshots-redesign/app/<light|dark>/, and the behaviour of each: a row opens its speaker, the gear opens Settings, Reconnect is
  * there when the connection is down, the empty state has exactly one filled button, a stored-only speaker says "Not connected" after a failed
  * reconnect, the speaker page's New measurement, session rows (tap, ⋯, press and hold), the Undo sheet and Back. Neutral fixtures (Speaker A ...);
@@ -164,6 +167,10 @@ class AppHomeSpeakerTest {
         sp.dspSheet(); AppShots.screen(sp, sp.screenView, "14-speaker-dsp", tag); sp.lastSheet!!.dismiss()
         sp.speakerTypeSheet(); AppShots.screen(sp, sp.screenView, "15-speaker-type", tag); sp.lastSheet!!.dismiss()
         val unread = speaker(); unread.dspSheet(); AppShots.screen(unread, unread.screenView, "16-speaker-dsp-not-read", tag)
+        // the dialogs of the page: a session file that was refused, and the Delete confirm (mockup 14's destructive example)
+        sp.showImportError("session-a.json", SessionFileException("This is not a session file (not valid JSON)."))
+        AppShots.dialog(sp, sp.screenView, ShadowDialog.getLatestDialog() as AlertDialog, "17-speaker-session-import-error", tag)
+        AppShots.dialog(sp, sp.screenView, sp.askDelete(summaries()[1]), "18-speaker-delete-session-confirm", tag)
     }
 
     // ------------------------------------------------------------------------------------------------ the speakers list
@@ -346,6 +353,35 @@ class AppHomeSpeakerTest {
         @Suppress("DEPRECATION") sp.onBackPressed(); settle()
         assertFalse(sp.lastSheet!!.isShowing); assertFalse(sp.isFinishing)
         assertFalse("no sheet is left to close", BottomSheetView.handleBack(sp.screenView.root))
+    }
+
+    @Test fun `the sheet's Undo asks the speaker for a checked undo, not a forced one, and says what it restored`() {
+        undoEntry()
+        val sp = speaker(); lay(sp.screenView.root)
+        val asked = ArrayList<Boolean>()
+        sp.undoer = { force -> asked += force; UndoResult.Restored(Fake.dsp()) }
+        tap(sp.screenView.root, "state-undo")
+        val sh = sp.lastSheet!!
+        ShotKit.tagged(sh, "undo-confirm").performClick(); settle()
+        // the work runs on the screen's worker thread
+        val deadline = System.currentTimeMillis() + 8_000
+        while (System.currentTimeMillis() < deadline && !text(sp.screenView.root).contains("Restored Speaker A")) { Thread.sleep(20); settle() }
+        assertEquals("one undo, checked against what this app wrote", listOf(false), asked)
+        assertFalse(sh.isShowing)
+        assertTrue(text(sp.screenView.root), text(sp.screenView.root).contains("Restored Speaker A's setup from before \"apply Harman (saved session)\"."))
+    }
+
+    @Test fun `the import error and the Delete confirm of the page keep their roles`() {
+        val sp = speaker()
+        sp.showImportError("session-a.json", SessionFileException("This is not a session file (not valid JSON)."))
+        val err = ShadowDialog.getLatestDialog() as AlertDialog
+        assertEquals("Close", err.getButton(AlertDialog.BUTTON_POSITIVE).text.toString()); assertEquals(DialogRole.EXPECTED, err.getButton(AlertDialog.BUTTON_POSITIVE).tag)
+        val shown = AppShots.text(err.window!!.decorView)
+        assertTrue(shown, shown.contains("session-a.json was not imported and nothing on this phone was changed."))
+        err.dismiss()
+        val del = sp.askDelete(summaries()[1])!!
+        assertEquals(DialogRole.DESTRUCTIVE, del.getButton(AlertDialog.BUTTON_POSITIVE).tag); assertEquals(DialogRole.CANCEL, del.getButton(AlertDialog.BUTTON_NEGATIVE).tag)
+        del.dismiss()
     }
 
     @Test fun `the back arrow finishes the page and the header menu opens Speaker type and Import session`() {

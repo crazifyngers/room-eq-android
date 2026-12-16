@@ -1,6 +1,10 @@
 package app.roomeq.android.ui
 
 import app.roomeq.android.core.DisplayFmt
+import app.roomeq.android.core.loudness.LevelMatch
+import app.roomeq.android.engine.InputDeviceId
+import app.roomeq.android.engine.LevelMatchRecord
+import app.roomeq.android.ui.Fmt.NB
 import app.roomeq.android.core.loudness.AbxTrialRecord
 import app.roomeq.android.engine.ComparisonOutcome
 import app.roomeq.android.engine.LevelMatchResult
@@ -40,6 +44,8 @@ class HubState(
     val setProblem: String? = null,
     /** When the stored match was made, "3:41 PM" (null when the set is not matched). */
     val matchedAtText: String? = null,
+    /** The same moment in ms (the saved level-match record of that match has it as its savedAtMs); null when the set is not matched. */
+    val matchedAtMs: Long? = null,
 ) {
     /** Two different presets exist to compare. */
     val canCompare: Boolean get() = presets.size >= 2
@@ -95,7 +101,7 @@ class BlindResultState(
     val stoppedEarly: Boolean get() = answered < planned
 }
 
-/** What the hub knows about the last level match made on this screen (null parts are left out, never guessed). */
+/** What the hub knows about the stored level match, from its saved record (null parts are left out, never guessed). */
 class MatchNote(val within: String?, val mic: String?, val volume: String?)
 
 /** The level-match progress view: the latest finished measurement. */
@@ -148,7 +154,6 @@ object CompareText {
     const val RESTART_NOTE = "Each switch restarts the song for a moment; this is how Music Assistant applies a sound change."
     const val OWN_MUSIC_NOTE = "This listens to your own music: whatever is playing on the speaker in Music Assistant, or its queue when paused. No test sound is played. The level match gain is on while you compare, so A and B are equally loud."
     const val LEVEL_NOTE = "Level matching plays pink noise through each preset, measures it with the microphone and stores a gain (0 dB or lower) in the preset, so the presets sound equally loud. The quietest preset is the reference (0 dB)."
-    private const val NB = "\u00A0"
     /** Under the A and B buttons of the hub (the Music Assistant queue is what plays). */
     const val AB_NOTE = "Switches the speaker between A and B on the music in your Music Assistant queue"
     /** What a step that waits for the level match says in place of its note. */
@@ -156,6 +161,8 @@ object CompareText {
     const val BLIND_NOTE = "Tells you whether you can hear a difference"
     /** What the CompareBridge does with a finished run or level match: it is stored on the phone under the speaker's id, and joins its next saved session. */
     const val KEPT_NOTE = "Results are kept on this phone with this speaker, and are added to its next saved session."
+    /** The card that replaces [KEPT_NOTE] after a record could not be written to the phone's storage (until a later write works). */
+    const val NOT_STORED_TITLE = "Not saved on the phone"
     const val SCORE_LATER = "Score at the end"
     const val SWITCH_HINT = "Switch as often as you like before answering."
     const val P_NOTE = "The p-value is the chance of scoring this well or better by guessing alone (one-sided)."
@@ -206,8 +213,34 @@ object CompareText {
         }
         return HubState(speaker, rows, kind, text, reason, canMatch = canMatch, willCreateUncorrected = noUncorrected,
             repairsUncorrected = repair, setProblem = problem?.takeIf { !it.uncorrectedHoldsCorrection }?.let { SAME_FILTERS_ADVICE },
-            matchedAtText = if (kind == HubStatus.MATCHED && text.startsWith(MATCHED_AT)) text.removePrefix(MATCHED_AT) else null)
+            matchedAtText = if (kind == HubStatus.MATCHED && text.startsWith(MATCHED_AT)) text.removePrefix(MATCHED_AT) else null,
+            matchedAtMs = if (kind == HubStatus.MATCHED) (status as? MatchStatus.Matched)?.atMs else null)
     }
+
+    /**
+     * What the hub says of the stored match: built from the saved level-match record whose save time is the match's ([HubState.matchedAtMs]),
+     * among the records waiting on this phone for the speaker ([pending], oldest first). Null when the set is not matched or no such record is
+     * waiting (a session has taken it): the hub then shows only the time.
+     */
+    fun matchNote(st: HubState, pending: List<LevelMatchRecord>): MatchNote? {
+        val at = st.matchedAtMs ?: return null
+        return pending.lastOrNull { it.saved && it.savedAtMs == at }?.let { note(it) }
+    }
+
+    /** The hub's result line of one saved record: "Matched within 0.2 dB", the microphone as the user knows it, the volume. */
+    fun note(r: LevelMatchRecord): MatchNote = MatchNote(
+        within = if (r.matched) "Matched within ${DisplayFmt.db(LevelMatch.DEFAULT_TOLERANCE_DB)}" else null,
+        mic = micShort(r.inputDevice),
+        volume = r.volume?.let { DisplayFmt.volume(Math.round(it).toString()) })
+
+    /** A recorded input ("UMM-6 (USB_DEVICE, id 12)", [InputDeviceId.text]) as the user reads it ("UMM-6 (USB)"); null when none was recorded. */
+    fun micShort(deviceText: String): String? {
+        if (deviceText.isBlank()) return null
+        val m = DEVICE_TEXT.matchEntire(deviceText.trim()) ?: return deviceText.trim()
+        val (name, type, id) = m.destructured
+        return InputDeviceId(id.toInt(), name, type, usb = type.startsWith("USB")).shortName
+    }
+    private val DEVICE_TEXT = Regex("""(.+) \(([A-Z_]+), id (\d+)\)""")
 
     /** The start of [PresetSetWatcher.statusText] for a matched set. */
     private const val MATCHED_AT = "Matched at "

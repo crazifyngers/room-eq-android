@@ -8,6 +8,9 @@ import app.roomeq.android.engine.ComparisonOutcome
 import app.roomeq.android.engine.ComparisonRunRecord
 import app.roomeq.android.engine.ComparisonView
 import app.roomeq.android.engine.InMemoryKeyValue
+import app.roomeq.android.engine.InputDeviceId
+import app.roomeq.android.engine.LevelMatchOutcome
+import app.roomeq.android.engine.LevelMatchRecord
 import app.roomeq.android.engine.MatchStatus
 import app.roomeq.android.engine.MusicState
 import app.roomeq.android.engine.PresetSetWatcher
@@ -36,8 +39,12 @@ internal object CompareFixtures {
     val fullNames = entries.map { it.name }
     val curves = entries.map { it.curve }
 
-    /** What the hub knows of a level match made on this screen. */
-    val note = MatchNote("Matched within 0.2\u00A0dB", "UMM-6 (USB)", "90\u00A0%")
+    /**
+     * The saved record of the match [matched] shows as made at 3:41 PM, as it waits on the phone for [playerId]: matched, recorded with the
+     * UMM-6, at volume 90. The hub builds its result line from it.
+     */
+    fun savedMatch(playerId: String): LevelMatchRecord = LevelMatchRecord.stopped(playerId, SPEAKER, at341pm() - 180_000, at341pm() - 5_000, LevelMatchOutcome.SAVED, "", 90.0,
+        inputDevice = InputDeviceId(12, "UMM-6", "USB_DEVICE", true).text).copy(matched = true, saved = true, savedAtMs = at341pm())
 
     fun at341pm(): Long = Calendar.getInstance(tz).apply { clear(); set(2026, Calendar.DECEMBER, 7, 15, 41) }.timeInMillis
 
@@ -70,13 +77,16 @@ internal object CompareFixtures {
         return ComparisonOutcome(rec, "$correct of $n", rec.pValue, rec.verdict, log)
     }
 
-    /** A runner that only records what the screen asked of it. */
-    class FakeRunner(var v: ComparisonView, var out: ComparisonOutcome? = null, var startFails: Throwable? = null) : ComparisonRunner {
+    /**
+     * A runner that only records what the screen asked of it. [bFails] makes the switch to B throw; with [bEnds] that switch has also ended the
+     * run (as a failed step does: the controller puts the speaker back, or fails to, and stops).
+     */
+    class FakeRunner(var v: ComparisonView, var out: ComparisonOutcome? = null, var startFails: Throwable? = null, var bFails: Throwable? = null, var bEnds: Boolean = false) : ComparisonRunner {
         val calls = ArrayList<String>()
         override fun start(playerId: String, presetA: PresetSetEntry, presetB: PresetSetEntry, mode: ComparisonMode, trials: Int) { calls += "start"; startFails?.let { throw it } }
         override fun playMusic() { calls += "play" }
         override fun pressA() { calls += "A" }
-        override fun pressB() { calls += "B" }
+        override fun pressB() { calls += "B"; bFails?.let { if (bEnds) v = view(v.mode, running = false, finished = true); throw it } }
         override fun pressX() { calls += "X" }
         override fun answer(xIsA: Boolean) { calls += "answer:$xIsA" }
         override fun stop(): ComparisonOutcome? { calls += "stop"; v = view(v.mode, running = false, finished = true); return out }

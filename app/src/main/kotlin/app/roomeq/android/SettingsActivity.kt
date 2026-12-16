@@ -27,6 +27,7 @@ import app.roomeq.android.ui.PlainError
 import app.roomeq.android.ui.SettingsText
 import app.roomeq.android.ui.Ui
 import app.roomeq.android.ui.dp
+import app.roomeq.android.ui.dpF
 import app.roomeq.android.ui.kit.AppScreen
 import app.roomeq.android.ui.kit.AttentionCard
 import app.roomeq.android.ui.kit.BottomSheetView
@@ -44,6 +45,7 @@ import app.roomeq.android.ui.kit.Snackbar
 import app.roomeq.android.ui.kit.Tokens
 import app.roomeq.android.ui.kit.Trailing
 import app.roomeq.android.ui.kit.ValueRow
+import app.roomeq.android.ui.kit.ownWidth
 
 /**
  * Settings (redesign 2026-12, mockup screen 3), opened from the gear of the speakers list. Everything set once, grouped by what it is about:
@@ -92,7 +94,11 @@ class SettingsActivity : Activity() {
         render()
     }
 
-    private val connListener: (String) -> Unit = { ui.main.post { if (lastSheet?.isShowing == true && lastSheetKind == "diagnostics") diagnosticsSheet() } }
+    /** The connection log in the open Diagnostics sheet: a new log line updates its text in place (the sheet is not rebuilt, so scroll and selection stay). */
+    private var eventsView: TextView? = null
+    private val connListener: (String) -> Unit = {
+        ui.main.post { if (lastSheet?.isShowing == true && lastSheetKind == "diagnostics") eventsView?.text = SettingsText.events(AppState.connLog.lines, EVENT_LINES) }
+    }
 
     override fun onDestroy() { AppState.connLog.removeListener(connListener); ui.shutdown(); super.onDestroy() }
 
@@ -125,8 +131,8 @@ class SettingsActivity : Activity() {
         val micGroup = ListGroup(this)
         if (mics.isEmpty()) micGroup.add(row("No microphone found", "Plug in the USB measurement mic.", "no-mic", Icon.MIC, LeadState.WARN))
         mics.forEachIndexed { i, m ->
-            val (cal, _, bad) = calOf(m)
-            micGroup.add(row(m.label, micLine(m), "mic-$i", Icon.MIC, if (cal != null) LeadState.OK else if (bad) LeadState.WARN else LeadState.NEUTRAL) { micSheet(m) })
+            val stored = calOf(m)   // the file is parsed once per render, for the row's tile and its line
+            micGroup.add(row(m.label, micLine(m, stored), "mic-$i", Icon.MIC, if (stored.first != null) LeadState.OK else if (stored.third) LeadState.WARN else LeadState.NEUTRAL) { micSheet(m) })
         }
         micGroup.add(row("Mic check and live meter", "Level, RTA and input details", "row-mic-check") { startActivity(Intent(this, MainActivity::class.java)) })
         screen.add(micGroup)
@@ -149,8 +155,8 @@ class SettingsActivity : Activity() {
     }
 
     /** "Calibration mic.txt · 10 Hz to 20 kHz · dB SPL calibrated" / "No calibration file". */
-    private fun micLine(m: MicEntry): String {
-        val (cal, name, bad) = calOf(m)
+    private fun micLine(m: MicEntry, stored: Triple<MicCal?, String?, Boolean>): String {
+        val (cal, name, bad) = stored
         val spl = MeterCalActivity.micIdOfKey(cal, m.key)?.let { AppState.splCalibrations.get(it) } != null
         return SettingsText.micValue(cal?.let { CalNames.shown(name, it.headerLines.firstOrNull()) }, cal?.let { Fmt.hzRange(it.minHz, it.maxHz) }, bad, spl)
     }
@@ -166,9 +172,6 @@ class SettingsActivity : Activity() {
 
     private fun showSheet(sh: BottomSheetView, kind: String): BottomSheetView { lastSheetKind = kind; lastSheet = sh; sh.showIn(screen.root) { render() }; return sh }
 
-    /** A button of its own width inside a sheet body (the body's rows are full width). */
-    private fun lone(b: View): View = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; addView(b) }
-
     private fun muted(text: CharSequence, size: Float = Tokens.Type.VALUE): TextView = Kit.text(this, text, size, Tokens.of(this).muted)
 
     internal fun maSheet(): BottomSheetView {
@@ -179,7 +182,7 @@ class SettingsActivity : Activity() {
         sh.add(url)
         sh.add(KitField.label(this, "Admin long-lived token"))
         sh.add(token)
-        if (tokenStored()) sh.add(lone(KitButton(this, "Forget token", KitButton.Kind.DESTRUCTIVE, small = true).apply { tag = "forget-token"; setOnClickListener { askForgetToken() } }), 10)
+        if (tokenStored()) sh.add(ownWidth(KitButton(this, "Forget token", KitButton.Kind.DESTRUCTIVE, small = true).apply { tag = "forget-token"; setOnClickListener { askForgetToken() } }), 10)
         sh.add(SectionLabel(this, "Connection events"))
         sh.add(muted(SettingsText.events(AppState.connLog.lines, 3), Tokens.Type.VALUE).apply { setTextIsSelectable(true); tag = "ma-events" })
         sh.bar.button("Cancel", KitButton.Kind.TEXT) { sh.dismiss() }.tag = "close"
@@ -297,11 +300,16 @@ class SettingsActivity : Activity() {
         // the check: a tonal button, then the last result as a green line or an amber card
         sh.add(SectionLabel(this, "Check"))
         sh.add(muted("Makes the test sounds on this phone and fetches one over HTTPS. No sound is played."))
-        sh.add(lone(KitButton(this, "Check test sounds", KitButton.Kind.TONAL).apply { tag = "sounds-check"; setOnClickListener { sh.dismiss(); checkSounds() } }), 10)
+        sh.add(ownWidth(KitButton(this, "Check test sounds", KitButton.Kind.TONAL).apply { tag = "sounds-check"; setOnClickListener { sh.dismiss(); checkSounds() } }), 10)
         soundsResult?.let { r ->
             val at = soundsAtMs?.let { FitText.timeShort(it) } ?: ""
             if (soundsOk) sh.add(OkLine(this, "Check passed \u00B7 $at").apply { tag = "sounds-ok" }, 10)
-            else sh.add(AttentionCard(this, "The test sound check failed", r).apply { tag = "sounds-failed" }, 10)
+            else {
+                // the check's own report names the Java exception: plain words on the card, the report under Details
+                val say = SettingsText.soundsFailure(r)
+                sh.add(AttentionCard(this, "The test sound check failed", say.plain).apply { tag = "sounds-failed" }, 10)
+                say.details?.let { sh.add(ui.detailsExpander(it), 4) }
+            }
             if (soundsOk) sh.add(muted(r, Tokens.Type.CAPTION).apply { setTextIsSelectable(true); tag = "sounds-details" }, 4)
         }
         sh.bar.button("Cancel", KitButton.Kind.TEXT) { sh.dismiss() }.tag = "close"
@@ -375,21 +383,18 @@ class SettingsActivity : Activity() {
         if (dump.isFile) {
             sh.add(KitCard(this).lines(null, "A snapshot of the app's memory from the crash",
                 "${dump.length() / 1_048_576}\u00A0MB before compression. Save it to Downloads to attach to a bug report. The saved copy has the Music Assistant token and network addresses removed unless you choose to keep them.").apply { tag = "heap-dump" })
-            sh.add(lone(KitButton(this, "Save heap dump", KitButton.Kind.TONAL, small = true).apply { tag = "heap-dump-save"; setOnClickListener { askSaveDump() } }), 6)
+            sh.add(ownWidth(KitButton(this, "Save heap dump", KitButton.Kind.TONAL, small = true).apply { tag = "heap-dump-save"; setOnClickListener { askSaveDump() } }), 6)
         } else sh.add(muted("No heap dump. One is written when the app runs out of memory.", Tokens.Type.CAPTION).apply { tag = "heap-none" })
 
         sh.add(SectionLabel(this, "Connection events"))
-        val events = SettingsText.events(AppState.connLog.lines, 40)
-        sh.add(muted(events, Tokens.Type.CAPTION).apply {
+        // selectable, so a line can be copied by hand; there is no Copy button (the log names hosts and speakers and is not cleaned)
+        eventsView = sh.add(muted(SettingsText.events(AppState.connLog.lines, EVENT_LINES), Tokens.Type.CAPTION).apply {
             typeface = android.graphics.Typeface.MONOSPACE; setTextIsSelectable(true); tag = "details-events"
             background = Kit.shape(Tokens.of(this@SettingsActivity).surface2, dpF(12)); setPadding(dp(12), dp(10), dp(12), dp(10))
         })
-        sh.add(lone(KitButton(this, "Copy log", KitButton.Kind.OUTLINE, small = true).apply { tag = "events-copy"; setOnClickListener { ui.copy("Connection log", events) } }), 6)
         sh.bar.button("Close", KitButton.Kind.TEXT) { sh.dismiss() }.tag = "close"
         return showSheet(sh, "diagnostics")
     }
-
-    private fun dpF(v: Number): Float = resources.displayMetrics.density * v.toFloat()
 
     internal var heapDialog: android.app.AlertDialog? = null; private set
 
@@ -420,5 +425,9 @@ class SettingsActivity : Activity() {
         }
     }
 
-    companion object { const val REQ_CAL = 12 }
+    companion object {
+        const val REQ_CAL = 12
+        /** The connection log lines the Diagnostics sheet shows. */
+        const val EVENT_LINES = 40
+    }
 }

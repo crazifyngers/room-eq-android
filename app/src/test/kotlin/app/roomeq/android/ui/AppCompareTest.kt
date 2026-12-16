@@ -9,6 +9,19 @@ import android.view.View
 import android.view.View.MeasureSpec
 import android.widget.TextView
 import app.roomeq.android.CompareActivity
+import app.roomeq.android.CompareBridge
+import app.roomeq.android.engine.ComparisonInterruptedException
+import app.roomeq.android.engine.ComparisonMarker
+import app.roomeq.android.engine.InMemoryKeyValue
+import app.roomeq.android.engine.LevelMatchFixture
+import app.roomeq.android.engine.LevelMatchFlow
+import app.roomeq.android.engine.LevelMatchOutcome
+import app.roomeq.android.engine.LevelMatchRecord
+import app.roomeq.android.engine.LevelMatchRequest
+import app.roomeq.android.engine.LevelRoom
+import app.roomeq.android.engine.MusicNotPlayingException
+import app.roomeq.android.engine.PendingCompareStore
+import app.roomeq.android.engine.VolumeReading
 import app.roomeq.android.HomeActivity
 import app.roomeq.android.core.DisplayFmt
 import app.roomeq.android.core.loudness.LevelMatch
@@ -44,7 +57,7 @@ import java.util.concurrent.Executor
 /**
  * Listen and compare (mockup screens 15 and 16) in the redesign kit: the hub with its A and B pickers and three steps, the pickers and the
  * Level match and blind Start sheets, the sighted A/B screen, the blind trial and its result, the level-match progress, the empty-queue screen,
- * and the dialogs these open. Draws each light and dark at 412 x 915 dp (420 dpi) into build/screenshots-redesign/app/<light|dark>/60-... to 83-...
+ * and the dialogs these open. Draws each light and dark at 412 x 915 dp (420 dpi) into build/screenshots-redesign/app/<light|dark>/60-... to 86-...
  * Checks the rules: steps 2 and 3 are dead until the level match is done, A and B never share a preset, the trials stay between 8 and 32, no
  * answer tile of the blind trial is ever filled. Neutral fixtures (Speaker A, Curve 1 ...); nothing reaches Music Assistant.
  */
@@ -58,7 +71,10 @@ class AppCompareTest {
     private val fx = CompareFixtures
     private val controllers = HashMap<CompareActivity, ActivityController<CompareActivity>>()
     private fun settle() = shadowOf(Looper.getMainLooper()).idle()
-    @After fun clean() { controllers.values.forEach { runCatching { it.pause().stop().destroy() } }; controllers.clear(); settle() }
+    @After fun clean() { controllers.values.forEach { runCatching { it.pause().stop().destroy() } }; controllers.clear(); settle(); CompareBridge.clear() }
+
+    /** The player id every test screen is opened with. */
+    private val PID = "up_speaker_a"
 
     private val umm6 = InputDeviceId(12, "UMM-6", "USB_DEVICE", true)
     private val phone = InputDeviceId(3, "Built-in mic", "BUILTIN_MIC", false)
@@ -69,7 +85,7 @@ class AppCompareTest {
 
     private fun compare(origin: String? = null, mic: String? = null): CompareActivity {
         val i = Intent(RuntimeEnvironment.getApplication(), CompareActivity::class.java).putExtra(HomeActivity.EXTRA_PREVIEW, true)
-            .putExtra("player_id", "up_speaker_a").putExtra("name", fx.SPEAKER)
+            .putExtra("player_id", PID).putExtra("name", fx.SPEAKER)
         origin?.let { i.putExtra(CompareActivity.EXTRA_ORIGIN, it) }
         mic?.let { i.putExtra(CompareActivity.EXTRA_MIC, it) }
         val c = Robolectric.buildActivity(CompareActivity::class.java, i)
@@ -86,19 +102,24 @@ class AppCompareTest {
 
     private fun shots(tag: String) {
         fun shot(a: CompareActivity, nn: Int, name: String) { AppShots.screen(a, a.screenView, "%02d-%s".format(nn, name), tag) }
-        fun hub(nn: Int, name: String, st: HubState, note: MatchNote? = null, then: (CompareActivity) -> Unit = {}) {
-            val a = compare(mic = umm6.key); a.lastNote = note; a.previewHub(st, fx.entries); settle(); then(a); settle(); shot(a, nn, name); done(a)
+        // [saved]: the saved record of the 3:41 PM match waits on the phone, so the hub shows the whole result line
+        fun hub(nn: Int, name: String, st: HubState, saved: Boolean = false, list: List<app.roomeq.android.ma.PresetSetEntry> = fx.entries, then: (CompareActivity) -> Unit = {}) {
+            if (saved) CompareBridge.add(fx.savedMatch(PID))
+            val a = compare(mic = umm6.key); a.previewHub(st, list); settle(); then(a); settle(); shot(a, nn, name); done(a)
+            CompareBridge.clear()
         }
         hub(60, "hub-before-level-match", fx.needsRematch())
-        hub(61, "hub-after-level-match", fx.matched(), fx.note)
-        hub(62, "hub-uncorrected-not-saved", fx.oneCurveHub())
-        hub(63, "hub-apply-a-curve-first", fx.tooSmall())
-        hub(64, "hub-picker-a-sheet", fx.matched(), fx.note) { it.hubViews!!.pickSheet(false) }
-        hub(65, "hub-picker-b-sheet", fx.matched(), fx.note) { it.hubViews!!.pickSheet(true) }
-        hub(66, "hub-redo-level-match-sheet", fx.matched(), fx.note) { it.micChoices = { mics }; it.askMatch(auto = false) }
+        hub(61, "hub-after-level-match", fx.matched(), saved = true)
+        hub(62, "hub-uncorrected-not-saved", fx.oneCurveHub(), list = fx.oneCurve)
+        hub(63, "hub-apply-a-curve-first", fx.tooSmall(), list = listOf(fx.entries[0]))
+        hub(64, "hub-picker-a-sheet", fx.matched(), saved = true) { it.hubViews!!.pickSheet(false) }
+        hub(65, "hub-picker-b-sheet", fx.matched(), saved = true) { it.hubViews!!.pickSheet(true) }
+        hub(66, "hub-redo-level-match-sheet", fx.matched(), saved = true) { it.micChoices = { mics }; it.askMatch(auto = false) }
         hub(67, "hub-level-match-sheet-set-changed", fx.needsRematch()) { it.micChoices = { mics }; it.askMatch(auto = true, reason = "a preset was added to the set (Curve 2)") }
-        hub(68, "hub-blind-start-sheet", fx.matched(), fx.note) { it.hubViews!!.startSheet() }
-        hub(69, "hub-details-sheet", fx.matched(), fx.note) { it.menu() }
+        hub(68, "hub-blind-start-sheet", fx.matched(), saved = true) { it.hubViews!!.startSheet() }
+        hub(69, "hub-details-sheet", fx.matched(), saved = true) { it.menu() }
+        // a record could not be written to the phone: the card in place of the "kept" note
+        hub(86, "hub-not-saved-on-the-phone", fx.matched(), saved = true) { a -> notWritable { a.storeAttempt(failedAttempt()) } }
 
         val a70 = compare(); a70.injectRunner(CompareFixtures.FakeRunner(fx.view(ComparisonMode.SIGHTED, live = "A", music = MusicState(MusicKind.PLAYING, "Song One", "The Band", 5))), ComparisonMode.SIGHTED, "Uncorrected", "Curve 2"); settle()
         shot(a70, 70, "ab-running-a-selected"); done(a70)
@@ -141,28 +162,26 @@ class AppCompareTest {
         over(85, "dialog-comparison-did-not-start") { CompareDialogs.problem(it.uiView, "The comparison did not start", "${fx.SPEAKER} could not be switched to the first preset, so nothing was changed.", "MaConnectionException: 'players/get' timed out after 15000 ms")!! }
     }
 
-    /** The screen dimmed with [d] over it (dialogs are windows of their own, so they are drawn on top by hand). */
-    private fun dialogShot(a: CompareActivity, d: AlertDialog, nn: Int, name: String, tag: String) {
-        settle()   // the show listener (button styling) runs on the looper
-        val dm = a.resources.displayMetrics
-        val root = a.screenView.root
-        ShotKit.layout(root, dm.widthPixels, dm.heightPixels)
-        val bmp = Bitmap.createBitmap(dm.widthPixels, dm.heightPixels, Bitmap.Config.ARGB_8888)
-        val c = Canvas(bmp); c.drawColor(a.screenView.s.bg); root.draw(c); c.drawColor(a.screenView.s.scrim)
-        val dv = d.window!!.decorView
-        dv.measure(MeasureSpec.makeMeasureSpec((dm.widthPixels * 0.9).toInt(), MeasureSpec.EXACTLY), MeasureSpec.makeMeasureSpec(dm.heightPixels - 96, MeasureSpec.AT_MOST))
-        dv.layout(0, 0, dv.measuredWidth, dv.measuredHeight)
-        c.save(); c.translate(((dm.widthPixels - dv.measuredWidth) / 2).toFloat(), ((dm.heightPixels - dv.measuredHeight) / 2).toFloat()); dv.draw(c); c.restore()
-        val f = File(AppShots.dir(tag), "%02d-%s.png".format(nn, name))
-        f.outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
-        bmp.recycle(); d.dismiss()
-        assertTrue(f.length() > 1000)
+    /** The screen dimmed with [d] over it. */
+    private fun dialogShot(a: CompareActivity, d: AlertDialog, nn: Int, name: String, tag: String) = AppShots.dialog(a, a.screenView, d, "%02d-%s".format(nn, name), tag)
+
+    /** A level-match attempt as the screen stores it (it stopped early: refused). */
+    private fun failedAttempt(startedAt: Long = 1_000L) = LevelMatchRecord.stopped(PID, fx.SPEAKER, startedAt, startedAt + 5_000, LevelMatchOutcome.REFUSED, "a test refusal", 50.0)
+
+    /**
+     * Runs [body] while the phone's storage of the waiting records cannot be written (a folder under a plain file), then attaches the app's
+     * own store again.
+     */
+    private fun notWritable(body: () -> Unit) {
+        val blocked = File.createTempFile("not-a-folder", null)
+        try { CompareBridge.attach(PendingCompareStore(File(blocked, "inside"))); body(); settle() }
+        finally { CompareBridge.attach(PendingCompareStore(File(RuntimeEnvironment.getApplication().filesDir, "pending-compare"))); blocked.delete() }
     }
 
     // ------------------------------------------------------------------------------------------------ the hub
 
     @Test fun `the hub has the title, the speaker, the A and B rows and the three steps in order`() {
-        val a = compare(CompareBack.ORIGIN_SPEAKER); a.lastNote = fx.note; a.previewHub(fx.matched(), fx.entries); settle()
+        val a = compare(CompareBack.ORIGIN_SPEAKER); a.previewHub(fx.matched(), fx.entries); settle()
         assertEquals("Listen and compare", textOf(a, "header-title")); assertEquals("Speaker A", textOf(a, "header-sub"))
         assertEquals("Back to the speaker", tagged(a, "header-back").contentDescription)
         assertEquals(View.VISIBLE, tagged(a, "header-menu").visibility)
@@ -175,12 +194,19 @@ class AppCompareTest {
     }
 
     @Test fun `the level match step keeps its result visible and offers Redo, or Match levels before it`() {
-        val a = compare(); a.lastNote = fx.note; a.previewHub(fx.matched(), fx.entries); settle()
+        // the saved record of the match waits on the phone: a hub opened afresh (Back to the speaker and in again) reads it back
+        CompareBridge.add(fx.savedMatch(PID))
+        val a = compare(); a.previewHub(fx.matched(), fx.entries); settle()
         val redo = tagged(a, "match-redo") as KitButton
         assertEquals("Redo", redo.text.toString()); assertEquals(KitButton.Kind.TEXT, redo.kind)
         val card = text(tagged(a, "hub-status"))
         assertTrue(card, "Matched within 0.2 dB" in card && "UMM-6 (USB) \u00b7 volume 90 % \u00b7 3:41 PM" in card)
-        // a match made before this screen opened: only what is known (the time), nothing invented
+        // a record of another match (an older one) is not taken for this one
+        CompareBridge.clear(); CompareBridge.add(fx.savedMatch(PID).copy(savedAtMs = fx.at341pm() - 86_400_000L))
+        val old = compare(); old.previewHub(fx.matched(), fx.entries); settle()
+        assertFalse(text(tagged(old, "hub-status")), "UMM" in text(tagged(old, "hub-status")))
+        // no record left (a session took it): only what is known (the time), nothing invented
+        CompareBridge.clear()
         val b = compare(); b.previewHub(fx.matched(), fx.entries); settle()
         val known = text(tagged(b, "hub-status"))
         assertTrue(known, "Matched at 3:41 PM" in known && "UMM" !in known && "volume" !in known)
@@ -282,7 +308,8 @@ class AppCompareTest {
         assertTrue(sh.isShowing)
         val t = text(sh)
         assertTrue(t, "Level match" in t && "pink noise" in t && "MICROPHONE" in t && "UMM-6 (USB) \u00b7 session mic" in t && "Phone microphone" in t)
-        assertTrue(t, "LEVEL MATCH GAIN" in t && "Curve 1" in t && "-1.8 dB" in t)
+        assertTrue(t, "LEVEL MATCH GAIN" in t && "Uncorrected" in t && "Curve 1" in t && "Curve 2" in t)
+        assertTrue("all three gains: $t", "-3.1 dB" in t && "-1.8 dB" in t && "0.0 dB" in t)
         assertEquals("the session's microphone is preselected", 1, a.micPicker!!.selected)
         assertTrue(text(ShotKit.tagged(sh, "cal-status")), text(ShotKit.tagged(sh, "cal-status")).startsWith("Calibration file loaded"))
         ShotKit.tagged(sh, "mic-0").performClick(); settle()
@@ -425,5 +452,139 @@ class AppCompareTest {
         assertTrue(ShotKit.findAll(root(a), { it.tag == "music-play" }).isEmpty())
         tagged(a, "music-back").performClick(); settle()
         assertEquals("hub", a.screen); assertEquals("Listen and compare", textOf(a, "header-title"))
+    }
+
+    // ------------------------------------------------------------------------------------------------ review round 1
+
+    @Test fun `B tapped on the hub, and the switch to B ended the run: the comparison stopped dialog says it plainly, the raw text under Details`() {
+        val a = compare()
+        val e = ComparisonInterruptedException("The speaker's DSP could not be put back after a failed step.", restored = false, cause = IllegalStateException("players/get timed out"))
+        val r = CompareFixtures.FakeRunner(fx.view(ComparisonMode.SIGHTED, live = "A"), bFails = e, bEnds = true); a.runnerFactory = { r }
+        a.previewHub(fx.matched(), fx.entries); settle()
+        tagged(a, "hub-ab-b").performClick(); settle()
+        assertEquals(listOf("start", "B"), r.calls)
+        val d = ShadowDialog.getLatestDialog() as AlertDialog
+        assertTrue(d.isShowing)
+        val dv = d.window!!.decorView
+        val shown = ShotKit.findAll(dv, { it is TextView && it.visibility == View.VISIBLE && it.tag != "details-text" }).joinToString("\n") { (it as TextView).text.toString().replace('\u00A0', ' ') }
+        assertTrue(shown, "The comparison stopped" in shown && "The speaker could not be put back; check it in Music Assistant." in shown)
+        assertFalse(shown, "ComparisonInterruptedException" in shown)
+        val details = ShotKit.tagged(dv, "details-text") as TextView
+        assertEquals(View.GONE, details.visibility); assertTrue(details.text.toString(), "ComparisonInterruptedException" in details.text)
+        assertEquals("the run is over: back on the hub", "hub", a.screen)
+        assertFalse("no 'A is playing' note when nothing plays", "A is playing" in text(root(a)))
+    }
+
+    @Test fun `B tapped on the hub with the music not playing says so, not that A is playing`() {
+        val a = compare()
+        val r = CompareFixtures.FakeRunner(fx.view(ComparisonMode.SIGHTED, live = "A"), bFails = MusicNotPlayingException("The queue of Speaker A is paused.")); a.runnerFactory = { r }
+        a.previewHub(fx.matched(), fx.entries); settle()
+        tagged(a, "hub-ab-b").performClick(); settle()
+        val d = ShadowDialog.getLatestDialog() as AlertDialog
+        assertTrue(d.isShowing); assertTrue(text(d.window!!.decorView), "The music is not playing" in text(d.window!!.decorView))
+        assertFalse(text(root(a)), "A is playing" in text(root(a)))
+    }
+
+    @Test fun `B tapped on the hub, and the switch failed while the run goes on: the note that A is playing stays on screen`() {
+        val a = compare()
+        val r = CompareFixtures.FakeRunner(fx.view(ComparisonMode.SIGHTED, live = "A"), bFails = IllegalStateException("switch timed out")); a.runnerFactory = { r }
+        a.previewHub(fx.matched(), fx.entries); settle()
+        tagged(a, "hub-ab-b").performClick(); settle()
+        assertEquals("ab", a.screen)
+        assertTrue(text(root(a)), "B could not be switched on, so A is playing. Tap B to try again." in text(root(a)))
+        a.refreshRun(); settle()
+        assertTrue("a redraw does not take the note away", "B could not be switched on" in text(root(a)))
+    }
+
+    @Test fun `a record that could not be written to the phone replaces the kept note with a card, until a later write works`() {
+        val a = compare(); a.previewHub(fx.matched(), fx.entries); settle()
+        assertNotNull(ShotKit.find(root(a)) { it.tag == "hub-kept-note" })
+        notWritable {
+            assertFalse("the bridge reports the failed write", CompareBridge.add(failedAttempt(500L)))
+            a.storeAttempt(failedAttempt())
+        }
+        assertTrue(a.notStored)
+        val t = text(root(a))
+        assertTrue(t, CompareText.NOT_STORED_TITLE in t && CompareText.NOT_STORED_WARNING.replace('\u00A0', ' ') in t)
+        assertFalse(t, CompareText.KEPT_NOTE in t)
+        assertNull(ShotKit.find(root(a)) { it.tag == "hub-kept-note" })
+        // still there after a redraw (it is not a note that times out)
+        a.showHub(); settle()
+        assertNotNull(ShotKit.find(root(a)) { it.tag == "hub-not-stored" })
+        // the blind result says it too
+        val b = compare(); notWritable { b.storeAttempt(failedAttempt(2_000L)) }
+        b.previewBlindResult(CompareText.blindResult(fx.outcome(12, 16), "Uncorrected", "Curve 2")); settle()
+        assertNotNull(ShotKit.find(root(b)) { it.tag == "blind-not-stored" }); assertNull(ShotKit.find(root(b)) { it.tag == "blind-kept-note" })
+        // a later write works: the card goes, the note comes back
+        a.storeAttempt(failedAttempt(3_000L)); settle()
+        assertFalse(a.notStored)
+        assertNull(ShotKit.find(root(a)) { it.tag == "hub-not-stored" }); assertNotNull(ShotKit.find(root(a)) { it.tag == "hub-kept-note" })
+    }
+
+    @Test fun `Match levels in the Level match sheet is tonal from Redo, and filled for a first match and the automatic re-match`() {
+        val redo = compare(); redo.micChoices = { mics }; redo.previewHub(fx.matched(), fx.entries); settle()
+        tagged(redo, "match-redo").performClick(); settle()
+        val sh = redo.levelSheet!!
+        assertEquals(KitButton.Kind.TONAL, (ShotKit.tagged(sh, "match-go") as KitButton).kind)
+        assertTrue("no filled button in the Redo sheet", ShotKit.findAll(sh, { it is KitButton && it.kind == KitButton.Kind.FILLED }).isEmpty())
+        val first = compare(); first.micChoices = { mics }; first.previewHub(fx.needsRematch(), fx.entries); settle()
+        tagged(first, "match-start").performClick(); settle()
+        assertEquals(KitButton.Kind.FILLED, (ShotKit.tagged(first.levelSheet!!, "match-go") as KitButton).kind)
+        val auto = compare(); auto.micChoices = { mics }; auto.previewHub(fx.matched(), fx.entries); settle()
+        auto.askMatch(auto = true, reason = "a preset was added to the set (Curve 2)"); settle()
+        assertEquals(KitButton.Kind.FILLED, (ShotKit.tagged(auto.levelSheet!!, "match-go") as KitButton).kind)
+    }
+
+    @Test fun `Later on the automatic re-match leaves a note that the new curve needs a level match, and Cancel on a match asked for does not`() {
+        val a = compare(); a.micChoices = { mics }; a.previewHub(fx.needsRematch(), fx.entries); settle()
+        a.askMatch(auto = true, reason = "a preset was added to the set (Curve 2)"); settle()
+        ShotKit.tagged(a.levelSheet!!, "match-cancel").performClick(); settle()
+        assertTrue(text(root(a)), "Needs a level match: the new curve has no level match yet." in text(root(a)))
+        val b = compare(); b.micChoices = { mics }; b.previewHub(fx.needsRematch(), fx.entries); settle()
+        b.askMatch(auto = false); settle()
+        ShotKit.tagged(b.levelSheet!!, "match-cancel").performClick(); settle()
+        assertFalse(text(root(b)), "Needs a level match:" in text(root(b)))
+    }
+
+    @Test fun `a hub with one applied curve can match, and both pickers offer Uncorrected and the curve`() {
+        for ((st, list) in listOf(fx.oneCurveHub() to fx.oneCurve, fx.oneCurveMatchedHub() to fx.oneCurveSaved)) {
+            val a = compare(); a.previewHub(st, list); settle()
+            val t = text(root(a))
+            assertTrue(t, CompareText.APPLY_FIRST !in t && "only one curve" !in t.lowercase())
+            val btn = ShotKit.find(root(a)) { it.tag == "match-start" || it.tag == "match-redo" } as KitButton
+            assertTrue(btn.isEnabled)
+            for (forB in listOf(false, true)) {
+                val sh = a.hubViews!!.pickSheet(forB); settle()
+                val prefix = if (forB) "pick-b-" else "pick-a-"
+                assertEquals(listOf("Uncorrected", "Curve 2"), listOf(0, 1).map { i -> text(ShotKit.tagged(sh, "$prefix$i")).lines().first() })
+                sh.dismiss(); settle()
+            }
+            done(a)
+        }
+    }
+
+    @Test fun `A, X and B and the two answers of the blind trial are at least 48 dp tall`() {
+        val a = compare(); val r = CompareFixtures.FakeRunner(fx.view(ComparisonMode.BLIND_ABX, trial = 2, trials = 16, answered = 1, ans = true))
+        a.injectRunner(r, ComparisonMode.BLIND_ABX, "Uncorrected", "Curve 2"); settle()
+        AppShots.lay(a, root(a))
+        val min = (48 * a.resources.displayMetrics.density).toInt()
+        for (t in listOf("blind-a", "blind-x", "blind-b", "answer-a", "answer-b")) assertTrue("$t is ${tagged(a, t).height} px", tagged(a, t).height >= min)
+    }
+
+    @Test fun `a real level match run names its microphone the way the user reads it, in the result and on the hub`() {
+        val fix = LevelMatchFixture().also { it.up() }
+        val result = try {
+            val room = LevelRoom(fix).apply { routedInput = umm6 }
+            LevelMatchFlow(fix.dsp, room, room, { "https://192.0.2.7:1/s/t/${it.fileName()}?v=abc" }, room, { VolumeReading(50.0, false) }, ComparisonMarker(InMemoryKeyValue()))
+                .run(LevelMatchRequest(fix.pid, fix.speaker, 50.0, rate = 48_000, loHz = 40.0, hiHz = 16_000.0, mic = umm6, micCalName = "umm6-cal.txt"))
+        } finally { fix.down() }
+        val info = CompareText.result(result)
+        assertEquals("UMM-6 (USB)", info.inputText)
+        val a = compare(); a.previewHub(fx.matched(), fx.entries); settle()
+        val d = CompareDialogs.matchResult(a.uiView, info, {}, {})!!; settle()
+        assertEquals("Measured with: UMM-6 (USB)", (ShotKit.tagged(d.window!!.decorView, "result-input") as TextView).text.toString())
+        d.dismiss()
+        // the record the app stores reads back on the hub the same way
+        assertEquals("UMM-6 (USB)", CompareText.note(result.toRecord(saved = true, savedAtMs = 1L)).mic)
     }
 }

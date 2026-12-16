@@ -12,6 +12,9 @@ import android.widget.TextView
 import app.roomeq.android.ui.Insets
 import app.roomeq.android.ui.dp
 
+/** [v] (a button) at its own width inside a full-width column: a sheet body and the screen's column stretch their children. */
+fun ownWidth(v: View): LinearLayout = LinearLayout(v.context).apply { orientation = LinearLayout.HORIZONTAL; addView(v) }
+
 /**
  * A whole screen outside a session (the speakers list, a speaker's page, Settings, Listen and compare, the mic check): the top app bar of
  * the mockup (a 44 dp back arrow, the title in 19 sp, or 26 sp when [big], a muted line under it, then up to two icon actions), a

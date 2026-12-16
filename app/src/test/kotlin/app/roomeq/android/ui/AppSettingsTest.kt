@@ -65,6 +65,8 @@ class AppSettingsTest {
     @Test @Config(qualifiers = "w412dp-h915dp-night-420dpi") fun dark() = shots("dark")
 
     private val ctx get() = RuntimeEnvironment.getApplication()
+    /** A failed test-sound check as the check itself reports it (the step, then the Java exception and its cause). */
+    private val RAW_CHECK_FAILURE = "Check failed while TLS handshake to 192.0.2.10:8443: javax.net.ssl.SSLHandshakeException: Handshake failed (caused by java.io.EOFException: (no message))"
     private val controllers = ArrayList<ActivityController<*>>()
     private val oldZone: TimeZone = TimeZone.getDefault()
     private val zone: TimeZone = TimeZone.getTimeZone("America/New_York")
@@ -168,23 +170,7 @@ class AppSettingsTest {
     }
 
     /** A dialog over the dimmed screen, as the phone shows it. */
-    private fun dialogShot(a: Activity, s: AppScreen, d: AlertDialog?, name: String, tag: String) {
-        assertNotNull("no dialog for $name", d)
-        settle()   // the show listener (button styling) runs on the looper
-        val dm = a.resources.displayMetrics
-        lay(a, s.root)
-        val bmp = Bitmap.createBitmap(dm.widthPixels, dm.heightPixels, Bitmap.Config.ARGB_8888)
-        val c = Canvas(bmp); c.drawColor(s.s.bg); s.root.draw(c); c.drawColor(Color.argb(150, 0, 0, 0))
-        val dv = d!!.window!!.decorView
-        dv.measure(MeasureSpec.makeMeasureSpec((dm.widthPixels * 0.9).toInt(), MeasureSpec.EXACTLY), MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED))
-        dv.layout(0, 0, dv.measuredWidth, dv.measuredHeight)
-        c.save(); c.translate((dm.widthPixels - dv.measuredWidth) / 2f, (dm.heightPixels - dv.measuredHeight) / 2f); dv.draw(c); c.restore()
-        val f = File(AppShots.dir(tag), "$name.png")
-        f.outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
-        bmp.recycle()
-        assertTrue(f.length() > 1000)
-        d.dismiss()
-    }
+    private fun dialogShot(a: Activity, s: AppScreen, d: AlertDialog?, name: String, tag: String) = AppShots.dialog(a, s, d, name, tag)
 
     private fun latestDialog(): AlertDialog = ShadowDialog.getLatestDialog() as AlertDialog
 
@@ -211,7 +197,7 @@ class AppSettingsTest {
         st.soundsSheet(); shot(st, st.screenView, "37-settings-test-sounds", tag); st.lastSheet!!.dismiss()
         // the hosted folder chosen, and a failed check
         AppState.useHostedFallback = true; AppState.stimulusBase = "https://hosted.example/room-eq/"
-        st.previewSounds("No private network address: connect the phone to Wi-Fi.", at(9, 14), ok = false)
+        st.previewSounds(RAW_CHECK_FAILURE, at(9, 14), ok = false)
         st.soundsSheet(); shot(st, st.screenView, "38-settings-test-sounds-hosted-failed", tag); st.lastSheet!!.dismiss()
         AppState.useHostedFallback = false; AppState.stimulusBase = ""
 
@@ -557,16 +543,40 @@ class AppSettingsTest {
         assertEquals("Connection log, crash report, heap dump", valueOf(s.screenView.root, "row-diagnostics"))
     }
 
-    @Test fun `the connection log shows the latest events newest first and can be copied`() {
+    @Test fun `the connection log shows the latest events newest first, selectable, with no copy button, and a new line updates it in place`() {
         AppState.init(ctx)
         AppState.connLog.add("Test sounds check: ready")
         val s = settings()
         val sheet = s.diagnosticsSheet(); settle()
-        val log = (ShotKit.tagged(sheet, "details-events") as TextView).text.toString()
-        assertTrue(log, log.contains("Test sounds check: ready"))
-        ShotKit.tagged(sheet, "events-copy").performClick(); settle()
-        val clip = (ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).primaryClip!!.getItemAt(0).text.toString()
-        assertEquals(log, clip)
+        val events = ShotKit.tagged(sheet, "details-events") as TextView
+        assertTrue(events.text.toString(), events.text.contains("Test sounds check: ready"))
+        assertTrue(events.isTextSelectable)
+        assertNull("the log is not cleaned, so it has no copy button", ShotKit.find(sheet) { it.tag == "events-copy" })
+        assertFalse(text(sheet), text(sheet).contains("Copy log"))
+        // a new line arrives while the sheet is open: the same sheet and the same view, with the line on top
+        AppState.connLog.add("Reconnected to Music Assistant"); settle()
+        assertTrue("the sheet was not rebuilt", sheet.isShowing); assertTrue(s.lastSheet === sheet)
+        assertTrue(ShotKit.tagged(sheet, "details-events") === events)
+        val now = events.text.toString()
+        assertTrue(now, now.contains("Reconnected to Music Assistant") && now.indexOf("Reconnected to Music Assistant") < now.indexOf("Test sounds check: ready"))
+    }
+
+    @Test fun `a failed test-sound check says it in plain words on the card, with the check's own report only under Details`() {
+        val s = settings()
+        s.previewSounds(RAW_CHECK_FAILURE, at(9, 14), ok = false)
+        val sheet = s.soundsSheet(); settle()
+        val card = text(ShotKit.tagged(sheet, "sounds-failed"))
+        assertTrue(card, card.contains("The check stopped while connecting to this phone's https server") && card.contains("Nothing was played."))
+        for (raw in listOf("SSLHandshakeException", "javax.", "EOFException", "caused by", "192.0.2.10")) assertFalse("'$raw' on the card: $card", card.contains(raw))
+        val details = ShotKit.tagged(sheet, "details-text") as TextView
+        assertEquals(View.GONE, details.visibility)
+        assertEquals(RAW_CHECK_FAILURE, details.text.toString())
+        ShotKit.tagged(sheet, "details-toggle").performClick(); settle()
+        assertEquals(View.VISIBLE, details.visibility)
+        // a report that is already plain (no private address) has no Details
+        assertEquals(PlainError.Say("No private network address: connect the phone to Wi-Fi.", null), SettingsText.soundsFailure("No private network address: connect the phone to Wi-Fi."))
+        assertEquals("The check stopped while making the test sounds, so Music Assistant may not be able to fetch the test sounds. Nothing was played.",
+            SettingsText.soundsFailure("Check failed while making the test sounds: java.lang.OutOfMemoryError: (no message)").plain)
     }
 
     // ------------------------------------------------------------------------------------------------ the mic check

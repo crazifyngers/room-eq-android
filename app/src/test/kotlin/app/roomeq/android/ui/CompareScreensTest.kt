@@ -97,13 +97,9 @@ class CompareScreensTest {
 
     // ---------------------------------------------------------------- level-match dialogs
 
-    @Test fun `the start dialog says what plays and Start is the filled button`() {
-        val (_, ui) = plainUi()
-        val d = CompareDialogs.matchStart(ui, MatchStartInfo(fx.SPEAKER, 3, "35\u00A0%", createsUncorrected = true), {}, {})!!; settle()
-        val t = allText(d.window!!.decorView)
+    @Test fun `the start text of the Level match sheet says what plays`() {
+        val t = CompareText.startParagraphs(MatchStartInfo(fx.SPEAKER, 3, "35\u00A0%", createsUncorrected = true)).joinToString("\n")
         assertTrue(t, "pink noise" in t && "at the current volume, 35\u00A0%" in t && "confirmed" !in t && "audible" in t && "no Uncorrected preset yet" in t)
-        assertEquals("Start", d.getButton(AlertDialog.BUTTON_POSITIVE).text.toString())
-        assertTrue(filled(d.getButton(AlertDialog.BUTTON_POSITIVE))); assertFalse(filled(d.getButton(AlertDialog.BUTTON_NEGATIVE)))
     }
 
     @Test fun `the start text without a known volume says the speaker's current volume`() {

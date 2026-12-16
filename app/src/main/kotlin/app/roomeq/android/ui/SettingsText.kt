@@ -59,6 +59,23 @@ object SettingsText {
         else -> "Last check $time \u00B7 " + if (ok) "passed" else "failed"
     }
 
+    /**
+     * A failed test-sound check in plain words ([PlainError.Say]). The check reports "Check failed while <step>: <exception class>: <message>
+     * (caused by …)": the card names the step in plain words, and the whole report goes under Details. A report without that form (no private
+     * network address) is already plain and has no details.
+     */
+    fun soundsFailure(report: String): PlainError.Say {
+        val m = FAILED_WHILE.find(report) ?: return PlainError.Say(report, null)
+        val raw = m.groupValues[1]
+        val step = when {
+            raw.startsWith("TLS handshake") -> "connecting to this phone's https server"
+            raw.startsWith("fetching") -> "fetching a test sound from this phone"
+            else -> raw
+        }
+        return PlainError.Say("The check stopped while $step, so Music Assistant may not be able to fetch the test sounds. Nothing was played.", report)
+    }
+    private val FAILED_WHILE = Regex("""^Check failed while (.+?): """)
+
     /** The connection log as the screen shows it: the last [n] lines, newest first, in plain words. */
     fun events(lines: List<String>, n: Int): String {
         val l = lines.takeLast(n).reversed()
