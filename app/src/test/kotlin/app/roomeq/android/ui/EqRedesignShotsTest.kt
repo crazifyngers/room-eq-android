@@ -105,6 +105,16 @@ class EqRedesignShotsTest {
         } finally { done() }
     }
 
+    /** One part of a step: a failure is recorded and the step goes on with its next part, so the shots after it are still taken. */
+    private fun part(name: String, block: () -> Unit) {
+        try { block() } catch (t: Throwable) {
+            problems += "PART $name FAILED: ${t.javaClass.simpleName}: ${t.message}\n    " + t.stackTrace.take(6).joinToString("\n    ")
+        }
+    }
+
+    /** Closes every sheet still shown over [a] (a part that failed half way leaves its sheet open). */
+    private fun closeSheets(a: Activity) { var n = 0; while (n++ < 6 && BottomSheetView.handleBack(host(a))) { settle() } }
+
     private fun host(a: Activity): FrameLayout = a.findViewById(android.R.id.content)
     private fun lay(a: Activity) { val dm = a.resources.displayMetrics; ShotKit.layout(host(a), dm.widthPixels, dm.heightPixels) }
     private fun tap(a: Activity, t: String) { lay(a); ShotKit.tagged(host(a), t).performClick(); settle(); lay(a) }
@@ -299,16 +309,18 @@ class EqRedesignShotsTest {
             expect(filled(host(a)).isEmpty()) { "01: the tree has a filled button: ${filled(host(a)).map { (it as KitButton).text }}" }
             expect(has(a, "root") && has(a, "add-curve") && has(a, "compare")) { "01: root / add-curve / compare missing" }
             expect(!has(a, "eq-on-speaker") && !has(a, "eq-undo")) { "01: a card says something is on the speaker with nothing applied" }
-            expect(find(a, "compare")!!.isEnabled) { "01: Compare curves is disabled with fitted curves" }
+            expect(find(a, "compare")?.isEnabled == true) { "01: Compare curves is missing or disabled with fitted curves" }
             expect(find(a, "add-curve") is KitButton && (find(a, "add-curve") as KitButton).kind == KitButton.Kind.TONAL) { "01: Add a curve is not tonal" }
             expect(has(a, "node-${w.c3}") && texts(find(a, "node-${w.c3}")!!).any { it.contains("Not fitted yet") }) { "01: the unfitted curve is not in the tree as Not fitted yet" }
-            tap(a, "add-curve")
-            val sh = a.curvesScreen.sheet!!
-            expect(!ShotKit.tagged(sh, "add-curve-confirm").isEnabled) { "04: Add curve is enabled before a target is picked" }
-            val pick = BuiltInTargets.NAMES.firstOrNull { it.startsWith("B") } ?: BuiltInTargets.NAMES.first()
-            ShotKit.tagged(sh, "opt-$pick").performClick(); settle()
-            expect(ShotKit.tagged(sh, "add-curve-confirm").isEnabled) { "04: Add curve stays disabled after a target is picked" }
-            sheetShot(a, sh, "04-sheet-add-curve")
+            part("04") {
+                tap(a, "add-curve")
+                val sh = a.curvesScreen.sheet!!
+                expect(!ShotKit.tagged(sh, "add-curve-confirm").isEnabled) { "04: Add curve is enabled before a target is picked" }
+                val pick = BuiltInTargets.NAMES.firstOrNull { it.startsWith("B") } ?: BuiltInTargets.NAMES.first()
+                ShotKit.tagged(sh, "opt-$pick").performClick(); settle()
+                expect(ShotKit.tagged(sh, "add-curve-confirm").isEnabled) { "04: Add curve stays disabled after a target is picked" }
+                sheetShot(a, sh, "04-sheet-add-curve")
+            }
         }
 
         // ---- 02: one curve applied: On the speaker now, with Undo for its own apply
@@ -325,7 +337,7 @@ class EqRedesignShotsTest {
                 expect(tx.contains("on the speaker now", ignoreCase = true) && tx.contains(w.harmanName) && tx.contains("Applied 9:14 AM")) { "02: the card says: $tx" }
             }
             expect(find(a, "eq-undo").let { it is TextView && plain(it.text) == "Undo" }) { "02: no 'Undo' (eq-undo) with the matching undo entry" }
-            expect(texts(find(a, "node-curve-1")!!).contains("Applied")) { "02: the applied curve has no Applied badge" }
+            expect(find(a, "node-${w.c1}")?.let { texts(it).contains("Applied") } == true) { "02: the applied curve has no Applied badge" }
             // the same session with an undo entry of another apply, or with none: the card stays, Undo goes
             for (label in listOf("apply Another curve (saved session)", "disable ours (raw measurement)", null)) {
                 done()
@@ -347,74 +359,91 @@ class EqRedesignShotsTest {
             expect(pn != null && texts(pn).any { it == "Refine pass 1" } && texts(pn).any { it.startsWith("with this fit on · ") }) { "03: the refine pass row: ${pn?.let { texts(it) }}" }
             expect(pn != null && texts(pn).contains("Applied")) { "03: the applied pass has no Applied badge" }
             expect(find(a, "eq-undo") != null) { "03: no Undo in the card with the matching undo entry" }
-            tap(a, "compare")
-            val sh = a.curvesScreen.sheet!!
-            expect(has(a, "compare-chart") && has(a, "compare-row-${w.c1}") && has(a, "compare-row-${w.c2}")) { "05: the compare chart or its rows are missing" }
-            sheetShot(a, sh, "05-sheet-compare")
+            part("05") {
+                tap(a, "compare")
+                val sh = a.curvesScreen.sheet!!
+                expect(has(a, "compare-chart") && has(a, "compare-row-${w.c1}") && has(a, "compare-row-${w.c2}")) { "05: the compare chart or its rows are missing" }
+                sheetShot(a, sh, "05-sheet-compare")
+            }
         }
 
-        // ---- the curve screen of a curve that is not on the speaker: 06, 08, 12, 13, 14, 17, 10, 14b, 18
+        // ---- the curve screen of a curve that is not on the speaker: 06, 08, 12, 13, 14, 17, 10, 14b, 18 (each a part: one failing part does not lose the shots after it)
         step("06 08 12 13 14 17 10 14b 18 curve screens") {
             val w = world()
             val a = open(w)
-            // 06 not fitted yet
-            openCurve(a, w.c3)
-            screenShot(a, a.shellView, "06-curve-unfitted")
-            expect(has(a, "not-fitted") && (find(a, "node-pill") as? TextView)?.text?.toString() == "Not fitted yet") { "06: the Not fitted yet card is missing" }
-            expect(!has(a, "chart") && !has(a, "seg-0")) { "06: an unfitted curve shows a chart or choices" }
-            expect((find(a, "fit-now") as? KitButton)?.let { it.kind == KitButton.Kind.FILLED && plain(it.text) == "Fit this curve" } == true) { "06: no filled 'Fit this curve' in the footer" }
-            // 08 a fitted curve whose choices differ
-            openCurve(a, w.c1)
-            screenShot(a, a.shellView, "08-curve-two-choices")
-            val cols = FitChoices.columns(w.out["fit-1"]!!)
-            val segs = ShotKit.findAll(host(a), { (it.tag as? String)?.startsWith("seg-") == true }).map { it.tag as String }
-            expect(cols.size >= 2 && segs.size >= 2) { "08: the choices do not differ: ${cols.size} column(s), cards $segs" }
-            expect(has(a, "chart") && has(a, "legend") && has(a, "error-bars") && has(a, "filters") && has(a, "total-boost") && has(a, "from-spots")) { "08: a part of the curve screen is missing" }
-            expect((find(a, "apply") as? KitButton)?.let { it.kind == KitButton.Kind.FILLED && it.isEnabled && plain(it.text).startsWith("Apply ") && plain(it.text).endsWith(" filters to Speaker A") } == true) { "08: the footer is not an enabled filled 'Apply N filters to Speaker A': ${(find(a, "apply") as? TextView)?.text}" }
-            expect(!has(a, "few-spots-warning") && !has(a, "undo")) { "08: a warning or Undo on a 3-spot, not applied curve" }
-            // 12, 13 the fit settings sheet, collapsed and with Advanced open
-            val form = a.curvesScreen.fitSettingsSheet(w.c1); settle()
-            expect(!form.advanced.expanded) { "12: Advanced starts open" }
-            sheetShot(a, form.sheet, "12-sheet-fit-settings", close = false)
-            form.advanced.expanded = true; settle()
-            expect(form.advanced.rows.rowCount == 12) { "13: ${form.advanced.rows.rowCount} Advanced rows on a mono Raw curve (12 expected: 13 with Match side levels)" }
-            sheetShot(a, form.sheet, "13-sheet-fit-settings-advanced", close = false)
-            shootFull(a, form.sheet, "13-sheet-fit-settings-advanced-full")
-            expect(filled(form.sheet.bar).size == 1 && ShotKit.tagged(form.sheet, "fit-again").let { it is KitButton && plain(it.text) == "Fit this curve" }) { "13: the sheet's bar is not Reset + one filled 'Fit this curve'" }
-            form.sheet.dismiss(); settle()
-            // 14 the Apply sheet from the footer button
-            tap(a, "apply")
-            val ap = a.curvesScreen.sheet!!
-            expect(ap.tag == "sheet-apply" && has(a, "apply-diff") && has(a, "apply-bands") && has(a, "apply-chain") && has(a, "check-boost")) { "14: the Apply sheet is incomplete" }
-            expect(ShotKit.tagged(ap, "apply-confirm").isEnabled && !has(a, "apply-few-spots")) { "14: Apply is disabled, or a few-spots warning shows on a 3-spot curve" }
-            sheetShot(a, ap, "14-sheet-apply")
-            // 17 the Refine sheet
-            a.curvesScreen.showRefine(w.c1); settle()
-            val rf = a.curvesScreen.sheet!!
-            expect(rf.tag == "sheet-refine" && (ShotKit.tagged(rf, "start-refine") as KitButton).kind == KitButton.Kind.FILLED) { "17: the Refine sheet has no filled Start refine" }
-            sheetShot(a, rf, "17-sheet-refine")
-            // 10 a fit from 1 spot: the warning, and Apply is not blocked
-            openCurve(a, w.c2)
-            screenShot(a, a.shellView, "10-curve-few-spots")
-            expect(has(a, "few-spots-warning") && texts(find(a, "few-spots-warning")!!).any { it == "From 1 spot" }) { "10: the few-spots warning is missing" }
-            expect(find(a, "apply")!!.isEnabled) { "10: Apply is disabled on a fit from 1 spot" }
-            tap(a, "apply")
-            val ap1 = a.curvesScreen.sheet!!
-            expect(has(a, "apply-few-spots") && ShotKit.tagged(ap1, "apply-confirm").isEnabled) { "10: the Apply sheet has no few-spots warning, or Apply is blocked" }
-            sheetShot(a, ap1, "14b-sheet-apply-few-spots")
-            // 18 deleting a curve asks with a role dialog (Keep is quiet, Delete is the red outline)
-            openCurve(a, w.c2)
-            a.curvesScreen.confirmDeleteCurve(w.c2); settle()
-            val d = ShadowDialog.getLatestDialog() as? AlertDialog
-            expect(d != null && d.isShowing) { "18: no dialog opened" }
-            if (d != null) {
-                val keep = d.getButton(AlertDialog.BUTTON_NEGATIVE); val del = d.getButton(AlertDialog.BUTTON_POSITIVE)
-                expect(keep.tag == DialogRole.CANCEL && keep.text.toString() == "Keep") { "18: Keep is ${keep.tag} '${keep.text}'" }
-                expect(del.tag == DialogRole.DESTRUCTIVE && del.text.toString() == "Delete") { "18: Delete is ${del.tag} '${del.text}'" }
-                val dv = d.window!!.decorView
-                expect(texts(dv).any { it == DELETE_CURVE_TITLE } && texts(dv).any { it == DELETE_CURVE_TEXT }) { "18: the dialog says ${texts(dv)}" }
-                shootDialog(a, d, "18-dialog-delete-curve")
-                d.dismiss(); settle()
+            part("06 not fitted yet") {
+                openCurve(a, w.c3)
+                screenShot(a, a.shellView, "06-curve-unfitted")
+                expect(has(a, "not-fitted") && (find(a, "node-pill") as? TextView)?.text?.toString() == "Not fitted yet") { "06: the Not fitted yet card is missing" }
+                expect(!has(a, "chart") && !has(a, "seg-0")) { "06: an unfitted curve shows a chart or choices" }
+                expect((find(a, "fit-now") as? KitButton)?.let { it.kind == KitButton.Kind.FILLED && plain(it.text) == "Fit this curve" } == true) { "06: no filled 'Fit this curve' in the footer" }
+            }
+            part("08 two choices") {
+                openCurve(a, w.c1)
+                screenShot(a, a.shellView, "08-curve-two-choices")
+                val cols = FitChoices.columns(w.out["fit-1"]!!)
+                val segs = ShotKit.findAll(host(a), { (it.tag as? String)?.startsWith("seg-") == true }).map { it.tag as String }
+                expect(cols.size >= 2 && segs.size >= 2) { "08: the choices do not differ: ${cols.size} column(s), cards $segs" }
+                expect(has(a, "chart") && has(a, "legend") && has(a, "error-bars") && has(a, "filters") && has(a, "total-boost") && has(a, "from-spots")) { "08: a part of the curve screen is missing" }
+                expect((find(a, "apply") as? KitButton)?.let { it.kind == KitButton.Kind.FILLED && it.isEnabled && plain(it.text).startsWith("Apply ") && plain(it.text).endsWith(" filters to Speaker A") } == true) { "08: the footer is not an enabled filled 'Apply N filters to Speaker A': ${(find(a, "apply") as? TextView)?.text}" }
+                expect(!has(a, "few-spots-warning") && !has(a, "undo")) { "08: a warning or Undo on a 3-spot, not applied curve" }
+            }
+            part("12 13 fit settings") {
+                closeSheets(a)
+                openCurve(a, w.c1)
+                val form = a.curvesScreen.fitSettingsSheet(w.c1); settle()
+                expect(!form.advanced.expanded) { "12: Advanced starts open" }
+                sheetShot(a, form.sheet, "12-sheet-fit-settings", close = false)
+                form.advanced.expanded = true; settle()
+                expect(form.advanced.rows.rowCount == 12) { "13: ${form.advanced.rows.rowCount} Advanced rows on a mono Raw curve (12 expected: 13 with Match side levels)" }
+                sheetShot(a, form.sheet, "13-sheet-fit-settings-advanced", close = false)
+                shootFull(a, form.sheet, "13-sheet-fit-settings-advanced-full")
+                expect(filled(form.sheet.bar).size == 1 && ShotKit.tagged(form.sheet, "fit-again").let { it is KitButton && plain(it.text) == "Fit this curve" }) { "13: the sheet's bar is not Reset + one filled 'Fit this curve'" }
+                form.sheet.dismiss(); settle()
+            }
+            part("14 apply sheet") {
+                closeSheets(a)
+                openCurve(a, w.c1)
+                tap(a, "apply")
+                val ap = a.curvesScreen.sheet!!
+                expect(ap.tag == "sheet-apply" && has(a, "apply-diff") && has(a, "apply-bands") && has(a, "apply-chain") && has(a, "check-boost")) { "14: the Apply sheet is incomplete" }
+                expect(ShotKit.tagged(ap, "apply-confirm").isEnabled && !has(a, "apply-few-spots")) { "14: Apply is disabled, or a few-spots warning shows on a 3-spot curve" }
+                sheetShot(a, ap, "14-sheet-apply")
+            }
+            part("17 refine sheet") {
+                closeSheets(a)
+                a.curvesScreen.showRefine(w.c1); settle()
+                val rf = a.curvesScreen.sheet!!
+                expect(rf.tag == "sheet-refine" && (ShotKit.tagged(rf, "start-refine") as KitButton).kind == KitButton.Kind.FILLED) { "17: the Refine sheet has no filled Start refine" }
+                sheetShot(a, rf, "17-sheet-refine")
+            }
+            part("10 14b few spots") {
+                closeSheets(a)
+                openCurve(a, w.c2)
+                screenShot(a, a.shellView, "10-curve-few-spots")
+                expect(has(a, "few-spots-warning") && texts(find(a, "few-spots-warning")!!).any { it == "From 1 spot" }) { "10: the few-spots warning is missing" }
+                expect(find(a, "apply")?.isEnabled == true) { "10: Apply is missing or disabled on a fit from 1 spot" }
+                tap(a, "apply")
+                val ap1 = a.curvesScreen.sheet!!
+                expect(has(a, "apply-few-spots") && ShotKit.tagged(ap1, "apply-confirm").isEnabled) { "10: the Apply sheet has no few-spots warning, or Apply is blocked" }
+                sheetShot(a, ap1, "14b-sheet-apply-few-spots")
+            }
+            part("18 delete dialog") {
+                closeSheets(a)
+                // 18 deleting a curve asks with a role dialog (Keep is quiet, Delete is the red outline)
+                openCurve(a, w.c2)
+                a.curvesScreen.confirmDeleteCurve(w.c2); settle()
+                val d = ShadowDialog.getLatestDialog() as? AlertDialog
+                expect(d != null && d.isShowing) { "18: no dialog opened" }
+                if (d != null) {
+                    val keep = d.getButton(AlertDialog.BUTTON_NEGATIVE); val del = d.getButton(AlertDialog.BUTTON_POSITIVE)
+                    expect(keep.tag == DialogRole.CANCEL && keep.text.toString() == "Keep") { "18: Keep is ${keep.tag} '${keep.text}'" }
+                    expect(del.tag == DialogRole.DESTRUCTIVE && del.text.toString() == "Delete") { "18: Delete is ${del.tag} '${del.text}'" }
+                    val dv = d.window!!.decorView
+                    expect(texts(dv).any { it == DELETE_CURVE_TITLE } && texts(dv).any { it == DELETE_CURVE_TEXT }) { "18: the dialog says ${texts(dv)}" }
+                    shootDialog(a, d, "18-dialog-delete-curve")
+                    d.dismiss(); settle()
+                }
             }
         }
 
@@ -433,8 +462,8 @@ class EqRedesignShotsTest {
             val bar = find(act, "fit-bar") as? ProgressBar
             expect(bar != null && !bar.isIndeterminate && bar.progress in 459..461) { "07: the progress bar is not at 46 %: ${bar?.progress}" }
             expect(has(act, "fit-progress") && has(act, "best-so-far") && has(act, "cancel-fit") && !has(act, "chart") && !has(act, "apply")) { "07: fitting view parts (progress, use the fit so far, Stop fit; no chart, no Apply)" }
-            expect(texts(find(act, "fit-progress")!!).any { it.startsWith("Fitting ") }) { "07: the progress card has no 'Fitting <curve>' title" }
-            expect((find(act, "cancel-fit") as KitButton).kind != KitButton.Kind.FILLED) { "07: Stop fit is filled" }
+            expect(find(act, "fit-progress")?.let { v -> texts(v).any { it.startsWith("Fitting ") } } == true) { "07: the progress card has no 'Fitting <curve>' title" }
+            expect((find(act, "cancel-fit") as? KitButton)?.let { it.kind != KitButton.Kind.FILLED } == true) { "07: Stop fit is missing or filled" }
         }
 
         // ---- 09: the choices that give the same filters are one card
@@ -457,15 +486,15 @@ class EqRedesignShotsTest {
             openCurve(a, w.c1)
             expect(has(a, "chip-0") && has(a, "chip-1")) { "11: no Left / Right chips" }
             expect(texts(find(a, "chip-0")!!).first().startsWith("Left") && texts(find(a, "chip-1")!!).first().startsWith("Right")) { "11: chips say ${texts(find(a, "chip-0")!!)} / ${texts(find(a, "chip-1")!!)}" }
-            val left = (find(a, "chart") as CurveView).yRange
+            val left = (find(a, "chart") as? CurveView)?.yRange
             screenShot(a, a.shellView, "11-curve-stereo")
-            expect(texts(find(a, "legend")!!).isNotEmpty() && (find(a, "chart") as CurveView).series.all { it.name.startsWith("Left: ") }) { "11: Left chart series: ${(find(a, "chart") as CurveView).series.map { it.name }}" }
+            expect(find(a, "legend")?.let { texts(it).isNotEmpty() } == true && (find(a, "chart") as? CurveView)?.series?.all { it.name.startsWith("Left: ") } == true) { "11: Left chart series: ${(find(a, "chart") as? CurveView)?.series?.map { it.name }}" }
             tap(a, "chip-1")
-            val right = (find(a, "chart") as CurveView).yRange
+            val right = (find(a, "chart") as? CurveView)?.yRange
             screenShot(a, a.shellView, "11-curve-stereo-right")
             expect(left != null && left == right) { "11: Left $left and Right $right do not share one range" }
-            expect((find(a, "chart") as CurveView).series.all { it.name.startsWith("Right: ") }) { "11: Right chart series: ${(find(a, "chart") as CurveView).series.map { it.name }}" }
-            expect(plain((find(a, "apply") as TextView).text).matches(Regex("Apply \\d+ \\+ \\d+ filters to Speaker A"))) { "11: footer says ${(find(a, "apply") as TextView).text}" }
+            expect((find(a, "chart") as? CurveView)?.series?.all { it.name.startsWith("Right: ") } == true) { "11: Right chart series: ${(find(a, "chart") as? CurveView)?.series?.map { it.name }}" }
+            expect((find(a, "apply") as? TextView)?.let { plain(it.text).matches(Regex("Apply \\d+ \\+ \\d+ filters to Speaker A")) } == true) { "11: footer says ${(find(a, "apply") as? TextView)?.text}" }
         }
 
         // ---- 15, 16: applied: Applied · time + Undo (only for this curve's own apply), the snackbar, the Undo sheet
@@ -478,11 +507,14 @@ class EqRedesignShotsTest {
             expect((find(a, "undo") as? TextView)?.let { plain(it.text) == "Undo" && it.isEnabled } == true) { "15: no enabled 'Undo' beside Applied with the matching undo entry" }
             expect(has(a, "badge-applied")) { "15: the applied choice has no Applied badge" }
             // Undo opens a sheet that says what it restores; nothing is undone by the tap
-            tap(a, "undo")
-            val us = a.curvesScreen.sheet!!
-            expect(us.tag == "sheet-undo" && has(a, "undo-restores") && has(a, "undo-confirm") && has(a, "undo-cancel")) { "16: the Undo sheet is incomplete" }
-            expect(texts(us).any { it.startsWith("Puts back what was on Speaker A before 9:10 AM") }) { "16: the Undo sheet says ${texts(us).take(3)}" }
-            sheetShot(a, us, "16-sheet-undo")
+            part("16 undo sheet") {
+                tap(a, "undo")
+                val us = a.curvesScreen.sheet!!
+                expect(us.tag == "sheet-undo" && has(a, "undo-restores") && has(a, "undo-confirm") && has(a, "undo-cancel")) { "16: the Undo sheet is incomplete" }
+                expect(texts(us).any { it.startsWith("Puts back what was on Speaker A before 9:10 AM") }) { "16: the Undo sheet says ${texts(us).take(3)}" }
+                sheetShot(a, us, "16-sheet-undo")
+            }
+            closeSheets(a)
             // the snackbar over the bottom bar
             a.curvesScreen.appliedSnack(); settle(); lay(a)
             val sn = find(a, "snackbar")
@@ -504,26 +536,31 @@ class EqRedesignShotsTest {
             val i = Intent(RuntimeEnvironment.getApplication(), SettingsActivity::class.java).putExtra(HomeActivity.EXTRA_PREVIEW, true)
             val c = Robolectric.buildActivity(SettingsActivity::class.java, i); controllers += c
             val s = c.setup().get().also { it.nowMs = { at(9, 41) } }; settle()
-            tap(s, "row-fit-defaults")
-            val fd = ShotKit.tagged(host(s), "sheet-fit-settings") as BottomSheetView
-            expect(texts(fd).contains("Fit defaults") && has(s, "defaults-save") && !has(s, "fit-again") && plain((find(s, "defaults-save") as TextView).text) == "Save") { "19: the sheet is not 'Fit defaults' with Save: ${texts(fd).take(2)}" }
-            sheetShot(s, fd, "19-settings-fit-defaults", close = false)
-            val adv = ShotKit.find(fd) { it is AdvancedExpander } as AdvancedExpander
-            adv.expanded = true; settle()
-            expect(adv.rows.rowCount == 13) { "19: ${adv.rows.rowCount} Advanced rows in the defaults sheet (13 expected)" }
-            shootFull(s, fd, "19-settings-fit-defaults-advanced-full")
-            checkSheet(s, "19-settings-fit-defaults-advanced", fd)
-            fd.dismiss(); settle()
-            tap(s, "row-distortion-limits")
-            val dd = ShotKit.tagged(host(s), "sheet-distortion-defaults") as BottomSheetView
-            expect(has(s, "dist-0") && has(s, "dist-1") && has(s, "dist-2") && has(s, "dist-save") && has(s, "dist-reset")) { "20: the distortion sheet is incomplete" }
-            sheetShot(s, dd, "20-settings-distortion-defaults")
+            part("19 fit defaults") {
+                tap(s, "row-fit-defaults")
+                val fd = ShotKit.tagged(host(s), "sheet-fit-settings") as BottomSheetView
+                expect(texts(fd).contains("Fit defaults") && has(s, "defaults-save") && !has(s, "fit-again") && plain((find(s, "defaults-save") as TextView).text) == "Save") { "19: the sheet is not 'Fit defaults' with Save: ${texts(fd).take(2)}" }
+                sheetShot(s, fd, "19-settings-fit-defaults", close = false)
+                val adv = ShotKit.find(fd) { it is AdvancedExpander } as AdvancedExpander
+                adv.expanded = true; settle()
+                expect(adv.rows.rowCount == 13) { "19: ${adv.rows.rowCount} Advanced rows in the defaults sheet (13 expected)" }
+                shootFull(s, fd, "19-settings-fit-defaults-advanced-full")
+                checkSheet(s, "19-settings-fit-defaults-advanced", fd)
+                fd.dismiss(); settle()
+            }
+            part("20 distortion limits") {
+                closeSheets(s)
+                tap(s, "row-distortion-limits")
+                val dd = ShotKit.tagged(host(s), "sheet-distortion-defaults") as BottomSheetView
+                expect(has(s, "dist-0") && has(s, "dist-1") && has(s, "dist-2") && has(s, "dist-save") && has(s, "dist-reset")) { "20: the distortion sheet is incomplete" }
+                sheetShot(s, dd, "20-settings-distortion-defaults")
+            }
         }
 
-        File(dir(), "_rules.txt").writeText("Informational: text under 12 sp / tappable views under 48 dp in the sheets and screen bodies (${rules.size}).\n" + rules.distinct().joinToString("\n"))
-        File(dir(), "_problems.txt").writeText(problems.joinToString("\n"))
         val shots = dir().list { _, n -> n.endsWith(".png") }!!.sorted()
         expect(shots.size >= 22) { "only ${shots.size} PNGs were saved: $shots" }
+        File(dir(), "_rules.txt").writeText("Informational: text under 12 sp / tappable views under 48 dp in the sheets and screen bodies (${rules.size}).\n" + rules.distinct().joinToString("\n"))
+        File(dir(), "_problems.txt").writeText(problems.joinToString("\n"))
         assertTrue("${problems.size} problem(s) in the $tag EQ shots (see ${dir().path}/_problems.txt):\n" + problems.joinToString("\n"), problems.isEmpty())
     }
 

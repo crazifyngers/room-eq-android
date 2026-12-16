@@ -28,7 +28,7 @@ import org.robolectric.annotation.GraphicsMode
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [35], qualifiers = "w412dp-h915dp-notnight-420dpi")
 class FitTimeLimitFormTest {
-    private val base = SessionSettings("p", "Living Room", BuiltInTargets.FLAT)
+    private val base = SessionSettings("player_a", "Speaker A", BuiltInTargets.FLAT)
 
     /** The form on a plain activity: the sheet and its editors are shown in the activity's content frame, as the Curves screen does. */
     private class Rig(val form: FitSettingsForm) {

@@ -171,7 +171,8 @@ class UiTest {
         // the Apply sheet lists what changes: the filters now against after, the speaker chain, the checks, and the button that writes
         val sh = ShotKit.find(content(a)) { it.tag == "sheet-apply" }; assertNotNull("Apply opens the Apply sheet", sh)
         val sheet = text(sh!!).replace('\u00A0', ' ')
-        assertTrue(sheet, sheet.contains("Apply to Living Room?") && sheet.contains("Filters: on the speaker now") && sheet.contains("Speaker chain while playing") && sheet.contains("Checks"))
+        // the section labels are set in capitals (SectionLabel), the sheet's title is not
+        assertTrue(sheet, sheet.contains("Apply to Living Room?") && sheet.contains("Filters: on the speaker now", ignoreCase = true) && sheet.contains("Speaker chain while playing", ignoreCase = true) && sheet.contains("Checks", ignoreCase = true))
         assertNotNull(ShotKit.tagged(sh, "apply-bands")); assertNotNull(ShotKit.tagged(sh, "apply-chain"))
         assertTrue(sheet, Regex("Apply \\d+ filters?").containsMatchIn((ShotKit.tagged(sh, "apply-confirm") as TextView).text.toString().replace('\u00A0', ' ')))
         done()

@@ -64,6 +64,8 @@ class CurveScreenPushedTest {
     private fun click(v: View) { (if (v is TreeNode) v.card else v).performClick() }
     private fun tap(a: SessionActivity, tag: String) { lay(a.shellView.root); click(ShotKit.tagged(a.shellView.root, tag)); settle() }
     private fun dialogRoot(): View = ShadowDialog.getLatestDialog().window!!.decorView
+    /** The latest dialog shown, or null when none was (getLatestDialog may throw then). */
+    private fun latestDialog() = runCatching { ShadowDialog.getLatestDialog() }.getOrNull()
     private fun tapIn(tag: String) { ShotKit.tagged(dialogRoot(), tag).performClick(); settle() }
     private fun text(v: View): String = (if (v is TextView) v.text.toString() + "\n" else "") + ((v as? ViewGroup)?.let { g -> (0 until g.childCount).joinToString("") { text(g.getChildAt(it)) } } ?: "")
     private fun plain(s: String) = s.replace('\u00A0', ' ')
@@ -161,7 +163,7 @@ class CurveScreenPushedTest {
         val (s, out) = world()
         val a = saved(s, out, applied = true, undo = true)
         openCurve(a, "curve-2")
-        assertEquals("exactly one ⋯ on the screen", 1, ShotKit.findAll(a.shellView.root, { it is TextView && it.text == "\u22EF" }).size)
+        assertEquals("exactly one ⋯ on the screen", 1, ShotKit.findAll(a.shellView.root, { it is TextView && it.text.toString() == "\u22EF" }).size)
         tap(a, "header-menu")
         val t = plain(text(dialogRoot()))
         listOf("Refine this curve", "Copy filters as text", "Save as preset", "Rename curve", "Delete curve", "Export session", "Export to…", "Session details", "Delete session", "This curve", "Session").forEach {
@@ -231,7 +233,8 @@ class CurveScreenPushedTest {
             val ap = ShotKit.tagged(a.shellView.root, "apply") as TextView
             assertFalse("$label: greyed", ap.isEnabled); assertTrue("$label: Applied", ap.text.toString().startsWith("Applied"))
             assertTrue("$label: no Undo that would undo something else", tagsOf(a.shellView.root) { it == "undo" }.isEmpty())
-            assertTrue("$label: Applied takes the whole row", ap.width > a.shellView.root.width * 0.9)
+            lay(a.shellView.root)   // the footer was redrawn by the tap: widths exist only after a layout pass
+            assertTrue("$label: Applied takes the whole row (${ap.width} of ${a.shellView.root.width})", ap.width > a.shellView.root.width * 0.9)
             done()
         }
         // and the apply of this very curve does offer it
@@ -255,7 +258,8 @@ class CurveScreenPushedTest {
         val ap = ShotKit.tagged(a.shellView.root, "apply") as TextView
         assertFalse(ap.isEnabled)
         assertTrue(tagsOf(a.shellView.root) { it == "undo" }.isEmpty())
-        assertTrue(ap.width > a.shellView.root.width * 0.9)
+        lay(a.shellView.root)   // the footer was redrawn by the tap: widths exist only after a layout pass
+        assertTrue("${ap.width} of ${a.shellView.root.width}", ap.width > a.shellView.root.width * 0.9)
         done()
     }
 
@@ -283,11 +287,12 @@ class CurveScreenPushedTest {
         assertNull("the sheet closes on Undo", sheetIn(a, "sheet-undo"))
         // the work runs on the screen's worker thread; with no speaker connected it ends in an error dialog, which proves it started
         val deadline = System.currentTimeMillis() + 8_000
-        while (System.currentTimeMillis() < deadline && (ShadowDialog.getLatestDialog() == null || !ShadowDialog.getLatestDialog().isShowing)) { Thread.sleep(50); settle() }
-        val d = ShadowDialog.getLatestDialog()
+        while (System.currentTimeMillis() < deadline && latestDialog()?.isShowing != true) { Thread.sleep(50); settle() }
+        val d = latestDialog()
         val shown = if (d != null && d.isShowing) plain(text(dialogRoot())) else ""
+        val banner = plain(a.uiView.banner.text.toString())   // "Undoing…" while it runs, "Undoing failed: …" after
         assertFalse("no 'Restore ... DSP setup from before' question: $shown", shown.contains("Restore") && shown.contains("from before"))
-        assertTrue("the undo was started by the sheet's Undo: $shown", shown.contains("Undoing"))
+        assertTrue("the undo was started by the sheet's Undo: dialog '$shown', banner '$banner'", shown.contains("Undoing") || banner.contains("Undoing"))
         done()
     }
 
@@ -311,10 +316,10 @@ class CurveScreenPushedTest {
     @Test fun `the fit screen says From N spots under the settings and target lines, with the fit range, and the warning before the chart at 1 and 2 spots but not at 3`() {
         val (s, out) = world(oneSpot = true); val a = saved(s, out)
         val warning = "A fit from fewer than 3 spots fits the bass modes of one spot and may not suit other spots."
-        for ((id, n, text) in listOf(Triple("curve-3", 1, "From 1 spot"), Triple("curve-2", 2, "From 2 spots"), Triple("curve-1", 3, "From 3 spots"))) {
+        for ((id, n, lead) in listOf(Triple("curve-3", 1, "From 1 spot"), Triple("curve-2", 2, "From 2 spots"), Triple("curve-1", 3, "From 3 spots"))) {
             openCurve(a, id)
             val from = plain((ShotKit.tagged(a.shellView.root, "from-spots") as TextView).text.toString())
-            assertTrue(from, from.startsWith("$text · fit range ") && from.contains(" Hz–") && from.endsWith("kHz"))   // an en dash between the two ends
+            assertTrue(from, from.startsWith("$lead · fit range ") && from.contains(" Hz–") && from.endsWith("kHz"))   // an en dash between the two ends
             assertFalse("no planned count, no N of M: $from", from.contains(" of "))
             val all = ShotKit.findAll(a.shellView.root, { true }); val order = all.mapNotNull { it.tag as? String }
             // the fit-screen order: settings line, target, From N spots, (the warning,) the chart, then the choices
@@ -330,7 +335,7 @@ class CurveScreenPushedTest {
                 val card = ShotKit.tagged(a.shellView.root, "few-spots-warning")   // the amber card: title "From 2 spots", then the warning
                 val w = ShotKit.find(card) { it is TextView && it.text.toString() == warning } as TextView?
                 assertNotNull("the card says: $warning", w)
-                assertTrue("titled with the count: ${plain(text(card))}", plain(text(card)).startsWith(text))
+                assertTrue("titled with the count: ${plain(text(card))}", plain(text(card)).startsWith(lead))
                 assertFalse("no 'Warning:' lead", w!!.text.toString().startsWith("Warning") || plain(text(card)).startsWith("Warning"))
                 assertTrue("before the chart, which comes before the choices: $order", order.indexOf("few-spots-warning") < order.indexOf("chart") && order.indexOf("chart") < order.indexOf("seg-0"))
             } else assertTrue(warn.isEmpty())

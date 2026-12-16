@@ -302,7 +302,7 @@ class ScreensTest {
             a.showScreen("eq"); screen(a, a.shellView, "46-curves-tree-individual")
             tap(a.shellView.root, "node-curve-1"); screen(a, a.shellView, "47-curve-left-fit", full = true)
             a.curvesScreen.side = app.roomeq.android.engine.Side.R; a.showScreen("eq"); screen(a, a.shellView, "48-curve-right-fit")
-            tap(a.shellView.root, "apply"); sheet(a, a.shellView, "49-apply-sheet-per-side")
+            tap(a.shellView.root, "apply"); kitSheet(a, a.shellView, "49-apply-sheet-per-side")   // the Apply sheet is a kit sheet now, not a dialog
             applied = true; a.showScreen("eq"); screen(a, a.shellView, "50-curve-individual-applied")
             a.curvesScreen.showTree(); tap(a.shellView.root, "node-curve-2"); screen(a, a.shellView, "51-curve-unfitted-individual", full = true)
             check(want.stereo)

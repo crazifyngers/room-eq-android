@@ -418,7 +418,7 @@ class CurvesScreenTest {
         val w = world(); val r = rig(); r.screen.bind(state(w), actions(r.log)); r.screen.openNode("curve-2"); bar(r); r.shell.show()
         // a kit sheet is a view in the content frame, not a dialog window
         click(r, "fit-settings")
-        assertTrue(sheetOf(r).isShowing); assertEquals("sheet-fit-settings", sheetOf(r).tag); assertNull("not a dialog", ShadowDialog.getLatestDialog())
+        assertTrue(sheetOf(r).isShowing); assertEquals("sheet-fit-settings", sheetOf(r).tag); assertNull("not a dialog", runCatching { ShadowDialog.getLatestDialog() }.getOrNull())   // no dialog was shown (older Robolectric throws when there is none)
         assertTrue(tags(content(r)) { it == "sheet-overlay" }.isNotEmpty()); assertNotNull(ShotKit.tagged(sheetOf(r), "fit-again"))
         sheetOf(r).dismiss(); assertTrue(tags(content(r)) { it == "sheet-overlay" }.isEmpty())
         // refine: settings first; nothing starts until Start refine, which hands back the settings
