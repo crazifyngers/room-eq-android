@@ -61,7 +61,7 @@ class HeapDumpSaveUiTest {
 
         // the Diagnostics sheet holds the heap dump card with its Save button (the dump exists, so the card is there)
         val sheet = a.diagnosticsSheet(); settle()
-        val save = ShotKit.find(sheet.root) { it.tag == "heap-dump-save" }
+        val save = ShotKit.find(sheet) { it.tag == "heap-dump-save" }
         assertNotNull("Diagnostics offers Save heap dump while a dump exists", save)
         val ask = SettingsActivity::class.java.getDeclaredMethod("askSaveDump").apply { isAccessible = true }
         ask.invoke(a); settle()

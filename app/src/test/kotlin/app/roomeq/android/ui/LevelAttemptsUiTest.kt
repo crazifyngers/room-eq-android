@@ -52,7 +52,7 @@ class LevelAttemptsUiTest {
 
     private fun compare(extra: Intent.() -> Unit = {}): CompareActivity {
         val i = Intent(RuntimeEnvironment.getApplication(), CompareActivity::class.java).putExtra(HomeActivity.EXTRA_PREVIEW, true)
-            .putExtra("player_id", "up_living").putExtra("name", "Living Room").apply(extra)
+            .putExtra("player_id", "up_speaker_a").putExtra("name", "Speaker A").apply(extra)
         return Robolectric.buildActivity(CompareActivity::class.java, i).setup().get().also { it.exec = Executor { r -> r.run() } }
     }
 
@@ -112,12 +112,12 @@ class LevelAttemptsUiTest {
         a.chooseMic(null); settle()
         val p = a.micPicker!!
         assertEquals("the session's mic is preselected, not the first row", 2, p.selected)
-        val root = p.sheet!!.root
+        val root: View = p.sheet!!
         val t = texts(root)
         assertTrue(t.toString(), "Phone microphone" in t && "Studio USB (USB)" in t && "UMM-6 (USB) \u00B7 session mic" in t)
         assertTrue(t.toString(), "[USB] UMM-6 (USB_DEVICE, id 12)" in t && "Built-in mic (BUILTIN_MIC, id 3)" in t)   // the mic check's own names stay as the second line
         val cal = row(root, "cal-status") as TextView
-        assertTrue(cal.text.toString(), cal.text.startsWith("\u2713 Calibration file loaded"))
+        assertTrue(cal.text.toString(), cal.text.startsWith("Calibration file loaded"))
         assertEquals(setOf(Tone.OK, Tone.WARN, Tone.ERROR), mics.map { it.cal.tone }.toSet())
     }
 
@@ -130,9 +130,9 @@ class LevelAttemptsUiTest {
     @Test fun `any measuring input is used at once, with no session-mic warning or confirmation`() {
         val a = compare(); settle()
         val picked = ArrayList<InputDeviceId>()
-        val p = MicPicker(a.uiView, a)
-        p.show(mics, umm6.key, onUse = { m -> picked += m.id }); settle()
-        val root = p.sheet!!.root
+        val p = MicPicker(a)
+        p.show(a.screenView.root, mics, umm6.key, onUse = { m -> picked += m.id }); settle()
+        val root: View = p.sheet!!
         (row(root, "mic-0")).performClick(); settle()
         assertTrue("no session-mic warning", ShotKit.findAll(root, { (it.tag as? String)?.startsWith("mic-warning") == true }).isEmpty())
         assertFalse(texts(root).toString(), texts(root).any { it.contains("not the microphone the session was measured with") })
@@ -150,28 +150,28 @@ class LevelAttemptsUiTest {
         val tel = PickerMic(InputDeviceId(41, "Modem", "TELEPHONY", false), "Modem (TELEPHONY, id 41)", mics[0].cal)
         assertEquals(mics, MicPickerText.offered(mics + submix + sco + tel))
         val a = compare(); settle()
-        val p = MicPicker(a.uiView, a)
-        p.show(listOf(submix) + mics, umm6.key, onUse = { }); settle()
-        assertFalse(texts(p.sheet!!.root).toString(), texts(p.sheet!!.root).any { it.contains("REMOTE_SUBMIX") })
+        val p = MicPicker(a)
+        p.show(a.screenView.root, listOf(submix) + mics, umm6.key, onUse = { }); settle()
+        assertFalse(texts(p.sheet!!).toString(), texts(p.sheet!!).any { it.contains("REMOTE_SUBMIX") })
         assertEquals("the session mic is still preselected", 2, p.selected)
     }
 
     @Test fun `the session mic is used at once and Cancel picks nothing`() {
         val a = compare(); settle()
         val picked = ArrayList<InputDeviceId>(); var cancelled = 0
-        val p = MicPicker(a.uiView, a)
-        p.show(mics, umm6.key, onUse = { m -> picked += m.id }, onCancel = { cancelled++ }); settle()
-        (ShotKit.findAll(p.sheet!!.root, { it is Button && (it as Button).text.toString() == MicPickerText.USE }).first() as Button).performClick(); settle()
+        val p = MicPicker(a)
+        p.show(a.screenView.root, mics, umm6.key, onUse = { m -> picked += m.id }, onCancel = { cancelled++ }); settle()
+        (ShotKit.findAll(p.sheet!!, { it is Button && (it as Button).text.toString() == MicPickerText.USE }).first() as Button).performClick(); settle()
         assertEquals(listOf(umm6), picked)
-        val q = MicPicker(a.uiView, a)
-        q.show(mics, umm6.key, onUse = { m -> picked += m.id }, onCancel = { cancelled++ }); settle()
-        (ShotKit.findAll(q.sheet!!.root, { it is Button && (it as Button).text.toString() == "Cancel" }).first() as Button).performClick(); settle()
+        val q = MicPicker(a)
+        q.show(a.screenView.root, mics, umm6.key, onUse = { m -> picked += m.id }, onCancel = { cancelled++ }); settle()
+        (ShotKit.findAll(q.sheet!!, { it is Button && (it as Button).text.toString() == "Cancel" }).first() as Button).performClick(); settle()
         assertEquals(1, cancelled); assertEquals(1, picked.size)
     }
 
     // ---------------------------------------------------------------- the bridge keeps the newest ten
 
-    private fun rec(i: Int) = LevelMatchRecord.stopped("pid", "Living Room", 1_000L * i, 1_000L * i + 5, LevelMatchOutcome.REFUSED, "reason $i", 50.0)
+    private fun rec(i: Int) = LevelMatchRecord.stopped("pid", "Speaker A", 1_000L * i, 1_000L * i + 5, LevelMatchOutcome.REFUSED, "reason $i", 50.0)
 
     @Test fun `the Compare screen's bridge holds the newest ten attempts and hands them to the session`() {
         for (i in 1..12) CompareBridge.add(rec(i))
@@ -179,8 +179,8 @@ class LevelAttemptsUiTest {
         assertEquals(3_000L, CompareBridge.pendingFor("pid").first().startedAtMs)
         CompareBridge.add(rec(12).copy(outcome = LevelMatchOutcome.SAVED))   // the same attempt decided later replaces it
         assertEquals(10, CompareBridge.pendingFor("pid").size); assertEquals(LevelMatchOutcome.SAVED, CompareBridge.pendingFor("pid").last().outcome)
-        val s = SavedSession("id1", 1, 2, "t", 40, "pid", "Living Room", "50", app.roomeq.android.engine.MeasureKind.RAW, app.roomeq.android.engine.SessionStatus.IN_PROGRESS,
-            app.roomeq.android.engine.SessionSettings("pid", "Living Room", app.roomeq.android.core.target.BuiltInTargets.FLAT))
+        val s = SavedSession("id1", 1, 2, "t", 40, "pid", "Speaker A", "50", app.roomeq.android.engine.MeasureKind.RAW, app.roomeq.android.engine.SessionStatus.IN_PROGRESS,
+            app.roomeq.android.engine.SessionSettings("pid", "Speaker A", app.roomeq.android.core.target.BuiltInTargets.FLAT))
         assertTrue(CompareBridge.drainInto(s)); assertEquals(10, s.levelMatches.size); assertTrue(CompareBridge.pendingFor("pid").isEmpty())
         assertNotNull(s.levelMatches.last())
     }

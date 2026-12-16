@@ -9,9 +9,14 @@ import app.roomeq.android.engine.PresetSetWatcher
 import app.roomeq.android.ma.DspService
 import app.roomeq.android.ma.PresetSetEntry
 import app.roomeq.android.ma.SetProblem
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.contentOrNull
 
-/** One preset of the set as the Compare hub lists it. */
-class HubPreset(val curve: String, val gainText: String)
+/** One preset of the set as the Compare hub lists it; [filters] is the number of filters it holds (null when the preset is not saved yet or not readable). */
+class HubPreset(val curve: String, val gainText: String, val filters: Int? = null)
 
 /** Where the level match of the set stands. */
 enum class HubStatus { MATCHED, NEEDS_REMATCH, TOO_SMALL }
@@ -33,6 +38,8 @@ class HubState(
     val repairsUncorrected: String? = null,
     /** Two curves hold the same filters (plain words): the level match refuses until that is fixed. */
     val setProblem: String? = null,
+    /** When the stored match was made, "3:41 PM" (null when the set is not matched). */
+    val matchedAtText: String? = null,
 ) {
     /** Two different presets exist to compare. */
     val canCompare: Boolean get() = presets.size >= 2
@@ -68,6 +75,8 @@ class BlindState(
     val canAnswer: Boolean,
     val switching: Boolean,
     val music: MusicPanel? = null,
+    /** What the user last chose to listen to in this trial: 0 = A, 1 = X, 2 = B, -1 = nothing yet. Never says which preset X is. */
+    val heard: Int = -1,
 )
 
 /** The end of a blind run. */
@@ -80,9 +89,14 @@ class BlindResultState(
     val scoreText: String?,
     val verdict: String?,
     val rows: List<List<String>>,
+    /** The one-sided p-value in words ("0.038"), or null when no trial was answered. */
+    val pValueText: String? = null,
 ) {
     val stoppedEarly: Boolean get() = answered < planned
 }
+
+/** What the hub knows about the last level match made on this screen (null parts are left out, never guessed). */
+class MatchNote(val within: String?, val mic: String?, val volume: String?)
 
 /** The level-match progress view: the latest finished measurement. */
 class MatchProgressState(
@@ -92,6 +106,8 @@ class MatchProgressState(
     val rows: List<List<String>>,
     val elapsedSeconds: Int,
     val lastLine: String?,
+    /** How many presets have at least one finished measurement (the progress bar's steps). */
+    val measured: Int = 0,
 )
 
 /** What the start dialog says. */
@@ -132,6 +148,17 @@ object CompareText {
     const val RESTART_NOTE = "Each switch restarts the song for a moment; this is how Music Assistant applies a sound change."
     const val OWN_MUSIC_NOTE = "This listens to your own music: whatever is playing on the speaker in Music Assistant, or its queue when paused. No test sound is played. The level match gain is on while you compare, so A and B are equally loud."
     const val LEVEL_NOTE = "Level matching plays pink noise through each preset, measures it with the microphone and stores a gain (0 dB or lower) in the preset, so the presets sound equally loud. The quietest preset is the reference (0 dB)."
+    private const val NB = "\u00A0"
+    /** Under the A and B buttons of the hub (the Music Assistant queue is what plays). */
+    const val AB_NOTE = "Switches the speaker between A and B on the music in your Music Assistant queue"
+    /** What a step that waits for the level match says in place of its note. */
+    const val AFTER_MATCH = "After the level match"
+    const val BLIND_NOTE = "Tells you whether you can hear a difference"
+    /** What the CompareBridge does with a finished run or level match: it is stored on the phone under the speaker's id, and joins its next saved session. */
+    const val KEPT_NOTE = "Results are kept on this phone with this speaker, and are added to its next saved session."
+    const val SCORE_LATER = "Score at the end"
+    const val SWITCH_HINT = "Switch as often as you like before answering."
+    const val P_NOTE = "The p-value is the chance of scoring this well or better by guessing alone (one-sided)."
     const val SAFETY_TITLE = "Level match gain switched off"
     const val NOT_STORED_WARNING = "This record could not be written to the phone's storage. It is kept until the app closes: save a session of this speaker, or export the details, before then."
 
@@ -159,7 +186,7 @@ object CompareText {
         val curves = entries.count { !it.isUncorrected }
         // the set is always Uncorrected + every applied curve: Uncorrected is listed (and chosen) even before it is saved
         val members = entries.size + if (noUncorrected) 1 else 0
-        val rows = (if (noUncorrected) listOf(HubPreset(DspService.UNCORRECTED, UNCORRECTED_PENDING)) else emptyList()) + entries.map { HubPreset(it.curve, gain(it.gainDb)) }
+        val rows = (if (noUncorrected) listOf(HubPreset(DspService.UNCORRECTED, UNCORRECTED_PENDING)) else emptyList()) + entries.map { HubPreset(it.curve, gain(it.gainDb), filterCount(it.preset.config)) }
         val canMatch = members >= 2 && curves >= 1
         val repair = problem?.takeIf { it.uncorrectedHoldsCorrection }?.text
         val (kind, reason) = when {
@@ -178,8 +205,46 @@ object CompareText {
             else -> watcher.statusText(status)
         }
         return HubState(speaker, rows, kind, text, reason, canMatch = canMatch, willCreateUncorrected = noUncorrected,
-            repairsUncorrected = repair, setProblem = problem?.takeIf { !it.uncorrectedHoldsCorrection }?.let { SAME_FILTERS_ADVICE })
+            repairsUncorrected = repair, setProblem = problem?.takeIf { !it.uncorrectedHoldsCorrection }?.let { SAME_FILTERS_ADVICE },
+            matchedAtText = if (kind == HubStatus.MATCHED && text.startsWith(MATCHED_AT)) text.removePrefix(MATCHED_AT) else null)
     }
+
+    /** The start of [PresetSetWatcher.statusText] for a matched set. */
+    private const val MATCHED_AT = "Matched at "
+
+    /** The filters a preset holds: the bands of its enabled parametric EQs. Null when the preset has no filter list to read. */
+    fun filterCount(config: JsonObject): Int? {
+        val list = config["filters"] as? JsonArray ?: return null
+        var n = 0
+        for (f in list) {
+            val o = f as? JsonObject ?: continue
+            if ((o["type"] as? JsonPrimitive)?.contentOrNull != "parametric_eq") continue
+            if ((o["enabled"] as? JsonPrimitive)?.booleanOrNull == false) continue
+            n += (o["bands"] as? JsonArray)?.size ?: 0
+        }
+        return n
+    }
+
+    /** "15 filters", "1 filter", "no filters"; null when the count is not known. */
+    fun filtersText(n: Int?): String? = n?.let { if (it == 0) "no filters" else if (it == 1) "1${NB}filter" else "$it${NB}filters" }
+
+    /** The value of a picker row: "Harman \u00b7 15 filters" (a preset the level match has not saved yet says so). */
+    fun presetLine(p: HubPreset): String = listOfNotNull(p.curve, if (p.gainText == UNCORRECTED_PENDING) "not saved yet" else filtersText(p.filters)).joinToString(" \u00b7 ")
+
+    /** The second line of a preset in the picker: its filters and its level match gain. */
+    fun presetSub(p: HubPreset): String = listOfNotNull(filtersText(p.filters), if (p.gainText == UNCORRECTED_PENDING) "not saved yet" else "level match gain ${p.gainText}").joinToString(" \u00b7 ")
+
+    /** The caption of an A/B tile: "Harman \u00b7 15". */
+    fun tileCaption(p: HubPreset): String = if (p.filters != null && p.filters > 0) "${p.curve} \u00b7 ${p.filters}" else p.curve
+
+    /** The one-sided p-value as the result screen names it: "0.038", "below 0.001". */
+    fun pValueText(p: Double): String = if (!p.isFinite()) "-" else if (p < 0.001) "below 0.001" else String.format(java.util.Locale.US, "%.3f", p)
+
+    /** Seconds as m:ss ("1:14"). */
+    fun elapsed(seconds: Int): String = "${seconds / 60}:${(seconds % 60).toString().padStart(2, '0')}"
+
+    /** The start text as separate short paragraphs (the level match sheet shows each as its own line). */
+    fun startParagraphs(i: MatchStartInfo): List<String> = startText(i).split("\n\n").filter { it.isNotBlank() }
 
     /** The finished level match for its dialog: the summary line first ([LevelMatchResult.dialogText]), then the rest of that text. */
     fun result(r: LevelMatchResult): MatchResultInfo {
@@ -204,7 +269,7 @@ object CompareText {
 
     fun startText(i: MatchStartInfo): String = buildString {
         if (i.auto) append(i.reason?.let { "The set of ${i.speaker} changed (${it}), so the levels need to be matched again.\n\n" } ?: "The set of ${i.speaker} changed, so the levels need to be matched again.\n\n")
-        append("This plays pink noise on ${i.speaker} ${if (i.volumeText.isBlank()) "at the speaker's current volume" else "at the current volume, ${i.volumeText}"}. It is audible, and every preset is measured with the microphone you pick next: keep the room quiet and the microphone at the main spot.")
+        append("This plays pink noise on ${i.speaker} ${if (i.volumeText.isBlank()) "at the speaker's current volume" else "at the current volume, ${i.volumeText}"}. It is audible, and every preset is measured with the microphone you pick here: keep the room quiet and the microphone at the main spot.")
         append("\n\nThe ${i.presetCount} presets of the set are played one after another, each more than once; this takes a few minutes.")
         if (i.createsUncorrected) append("\n\nThe set has no Uncorrected preset yet: it is created first from the speaker's current setup (this app's fit left out).")
         i.repairsUncorrected?.let { append("\n\n$it It is saved again first, with the fit left out.") }
@@ -225,5 +290,6 @@ object CompareText {
 
     fun blindResult(o: ComparisonOutcome, presetA: String, presetB: String): BlindResultState = BlindResultState(
         presetA, presetB, o.record.trialsAnswered, o.record.trialsPlanned, o.record.correct, o.scoreText, o.verdict?.substringAfter(": "), blindRows(o.trialLog),
+        pValueText = if (o.record.trialsAnswered > 0) o.pValue?.let { pValueText(it) } else null,
     )
 }

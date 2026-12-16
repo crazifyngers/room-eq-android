@@ -13,6 +13,7 @@ import app.roomeq.android.engine.MusicState
 import app.roomeq.android.engine.PresetSetWatcher
 import app.roomeq.android.ma.MaDspPreset
 import app.roomeq.android.ma.PresetSetEntry
+import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import java.util.Calendar
 import java.util.TimeZone
@@ -21,24 +22,33 @@ import java.util.TimeZone
 internal object CompareFixtures {
     val tz: TimeZone = TimeZone.getTimeZone("America/New_York")
     val watcher = PresetSetWatcher(InMemoryKeyValue(), tz)
-    const val SPEAKER = "Living Room"
+    const val SPEAKER = "Speaker A"
 
-    fun entry(curve: String, gain: Double) = PresetSetEntry("$SPEAKER - req - $curve", "id-$curve", gain, curve, MaDspPreset("$SPEAKER - req - $curve", "id-$curve", JsonObject(emptyMap())))
+    /** A preset config with one parametric EQ of [bands] bands (the filter count the pickers show); Uncorrected has none. */
+    fun config(bands: Int): JsonObject {
+        val b = (1..bands).joinToString(",") { "{\"frequency\":${100 * it},\"gain\":-1.0,\"q\":2.0}" }
+        return Json.parseToJsonElement("{\"filters\":[{\"type\":\"parametric_eq\",\"enabled\":true,\"preamp\":0.0,\"bands\":[$b]}]}") as JsonObject
+    }
 
-    val entries = listOf(entry("Uncorrected", -3.1), entry("B&K", -1.8), entry("Harman", 0.0))
+    fun entry(curve: String, gain: Double, bands: Int = 0) = PresetSetEntry("$SPEAKER - req - $curve", "id-$curve", gain, curve, MaDspPreset("$SPEAKER - req - $curve", "id-$curve", config(bands)))
+
+    val entries = listOf(entry("Uncorrected", -3.1), entry("Curve 1", -1.8, 8), entry("Curve 2", 0.0, 15))
     val fullNames = entries.map { it.name }
     val curves = entries.map { it.curve }
+
+    /** What the hub knows of a level match made on this screen. */
+    val note = MatchNote("Matched within 0.2\u00A0dB", "UMM-6 (USB)", "90\u00A0%")
 
     fun at341pm(): Long = Calendar.getInstance(tz).apply { clear(); set(2026, Calendar.DECEMBER, 7, 15, 41) }.timeInMillis
 
     fun matched() = CompareText.hub(SPEAKER, entries, MatchStatus.Matched(at341pm()), watcher)
-    fun needsRematch() = CompareText.hub(SPEAKER, entries, MatchStatus.NeedsRematch("a preset was added to the set (Harman)"), watcher)
+    fun needsRematch() = CompareText.hub(SPEAKER, entries, MatchStatus.NeedsRematch("a preset was added to the set (Curve 2)"), watcher)
     fun tooSmall() = CompareText.hub(SPEAKER, listOf(entries[0]), MatchStatus.NotNeeded, watcher)
     /** One applied curve, no Uncorrected saved yet: the hub lists Uncorrected first (pending) and the set is two. */
-    val oneCurve = listOf(entry("Harman", 0.0))
+    val oneCurve = listOf(entry("Curve 2", 0.0, 15))
     fun oneCurveHub() = CompareText.hub(SPEAKER, oneCurve, MatchStatus.NotNeeded, watcher)
     /** The same with Uncorrected saved and the levels matched. */
-    val oneCurveSaved = listOf(entry("Uncorrected", -2.5), entry("Harman", 0.0))
+    val oneCurveSaved = listOf(entry("Uncorrected", -2.5), entry("Curve 2", 0.0, 15))
     fun oneCurveMatchedHub() = CompareText.hub(SPEAKER, oneCurveSaved, MatchStatus.Matched(at341pm()), watcher)
 
     fun view(mode: ComparisonMode, running: Boolean = true, finished: Boolean = false, trial: Int? = null, trials: Int? = null, answered: Int? = null,

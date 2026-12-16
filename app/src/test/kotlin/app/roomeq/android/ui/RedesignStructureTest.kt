@@ -136,17 +136,17 @@ class RedesignStructureTest {
         TimeZone.setDefault(zone)
         // speakers list → speaker page
         val h = home()
-        tap(h.shellView.root, "speaker-$A")
+        tap(h.screenView.root, "speaker-$A")
         val toSpeaker = shadowOf(h).nextStartedActivity
         assertEquals(SpeakerActivity::class.java.name, toSpeaker.component!!.className)
         assertEquals(A, toSpeaker.getStringExtra(SpeakerActivity.EXTRA_PLAYER))
         // speaker page → a new session (filled New measurement) and a saved one (its row)
         val sp = speaker()
-        tap(sp.shellView.root, "new-measurement")
+        tap(sp.screenView.root, "new-measurement")
         val toSession = shadowOf(sp).nextStartedActivity
         assertEquals(SessionActivity::class.java.name, toSession.component!!.className)
         assertEquals(A, toSession.getStringExtra("player_id"))
-        tap(sp.shellView.root, "session-sa1")
+        tap(sp.screenView.root, "session-sa1")
         assertEquals("sa1", shadowOf(sp).nextStartedActivity.getStringExtra("id"))
         // in the session: a curve is pushed over the EQ tab; Back returns to the tab, then leaves the session (to the speaker page that started it)
         val a = savedSession()
@@ -174,12 +174,12 @@ class RedesignStructureTest {
         tap(b.shellView.root, "header-back")
         assertTrue("from Results the arrow closes the session too", b.isFinishing)
         // speaker page → speakers list
-        tap(sp.shellView.root, "header-back")
+        tap(sp.screenView.root, "header-back")
         assertTrue(sp.isFinishing)
-        assertEquals("Back to the speakers", ShotKit.tagged(sp.shellView.root, "header-back").contentDescription)
+        assertEquals("Back to the speakers", ShotKit.tagged(sp.screenView.root, "header-back").contentDescription)
         // Settings is one level under the speakers list
         val h2 = home()
-        tap(h2.shellView.root, "header-settings")
+        tap(h2.screenView.root, "header-settings")
         assertEquals(SettingsActivity::class.java.name, shadowOf(h2).nextStartedActivity.component!!.className)
         done()
     }
@@ -240,10 +240,10 @@ class RedesignStructureTest {
 
     @Test fun `the new-curve defaults rows say they are not available yet`() {
         val s = settings()
-        tap(s.shellView.root, "row-fit-defaults")
+        tap(s.screenView.root, "row-fit-defaults")
         assertEquals(DefaultsEntry.NOT_AVAILABLE, org.robolectric.shadows.ShadowToast.getTextOfLatestToast())
         org.robolectric.shadows.ShadowToast.reset()
-        tap(s.shellView.root, "row-distortion-limits")
+        tap(s.screenView.root, "row-distortion-limits")
         assertEquals("Not available yet", org.robolectric.shadows.ShadowToast.getTextOfLatestToast())
         done()
     }
@@ -272,25 +272,25 @@ class RedesignStructureTest {
         try {
             // Music Assistant down: the speaker of the stored session is a row, marked not connected
             val h = build(HomeActivity::class.java, preview(HomeActivity::class.java)).also { it.nowMs = { now } }
-            h.previewConnectError(); h.previewSessions(store.list().filter { it.id == id }); settle(); lay(h.shellView.root)
-            val row = text(ShotKit.tagged(h.shellView.root, "speaker-$A"))
+            h.previewConnectError(); h.previewSessions(store.list().filter { it.id == id }); settle(); lay(h.screenView.root)
+            val row = text(ShotKit.tagged(h.screenView.root, "speaker-$A"))
             assertTrue(row, row.contains("Speaker A") && row.contains("Not connected"))
-            assertNotNull("the banner offers Reconnect", ShotKit.find(h.shellView.root) { it.tag == "reconnect" })
-            tap(h.shellView.root, "speaker-$A")
+            assertNotNull("the banner offers Reconnect", ShotKit.find(h.screenView.root) { it.tag == "reconnect" })
+            tap(h.screenView.root, "speaker-$A")
             val toPage = shadowOf(h).nextStartedActivity
             assertEquals(SpeakerActivity::class.java.name, toPage.component!!.className)
             assertEquals(A, toPage.getStringExtra(SpeakerActivity.EXTRA_PLAYER))
             // connected, but Music Assistant no longer lists that speaker (renamed, removed or imported): the row says so
-            h.showPlayers("2.7.0", players().filter { it.playerId != A }); settle(); lay(h.shellView.root)
-            assertTrue(text(ShotKit.tagged(h.shellView.root, "speaker-$A")).contains("Not in Music Assistant"))
+            h.showPlayers("2.7.0", players().filter { it.playerId != A }); settle(); lay(h.screenView.root)
+            assertTrue(text(ShotKit.tagged(h.screenView.root, "speaker-$A")).contains("Not in Music Assistant"))
             // its page needs no Music Assistant: the session opens, exports and deletes
             val sp = build(SpeakerActivity::class.java, toPage.putExtra(HomeActivity.EXTRA_PREVIEW, true)).also { it.nowMs = { now } }
             val mine = store.list().filter { it.id == id }
             sp.previewSessions(mine); settle()
-            tap(sp.shellView.root, "session-$id")
+            tap(sp.screenView.root, "session-$id")
             assertEquals(id, shadowOf(sp).nextStartedActivity.getStringExtra("id"))
             val menu = sp.sessionMenu(mine.single()); settle()
-            ShotKit.tagged(menu.root, "menu-export").performClick(); settle()
+            ShotKit.tagged(menu, "menu-export").performClick(); settle()
             val export = shadowOf(sp).nextStartedActivity
             assertEquals(id, export.getStringExtra("id")); assertEquals(SessionActivity.THEN_EXPORT, export.getStringExtra(SessionActivity.EXTRA_THEN))
             val ask = sp.askDelete(mine.single())!!; settle()
@@ -377,24 +377,7 @@ class RedesignStructureTest {
     private fun shots(tag: String) {
         TimeZone.setDefault(zone)
         undoEntry()
-        // the speakers list, connected and with the connection down
-        val h = home()
-        screen(h, h.shellView, "01-home-speakers", tag)
-        h.previewConnectError(); screen(h, h.shellView, "02-home-reconnect", tag)
-        // a speaker's page, its menus and the DSP view
-        val sp = speaker()
-        sp.previewDsp(Fake.dsp()); screen(sp, sp.shellView, "03-speaker", tag)
-        sheet(sp, sp.shellView, sp.speakerMenu(), "04-speaker-menu", tag)
-        sheet(sp, sp.shellView, sp.sessionMenu(summaries()[0]), "05-speaker-session-menu", tag)
-        sheet(sp, sp.shellView, sp.dspSheet(), "06-speaker-dsp", tag)
-        sheet(sp, sp.shellView, sp.speakerTypeSheet(), "07-speaker-type", tag)
-        // Settings and its sheets
-        val st = settings()
-        st.previewSounds("Test sounds OK: made and fetched over https", at(9, 12))
-        screen(st, st.shellView, "08-settings", tag)
-        sheet(st, st.shellView, st.maSheet(), "09-settings-music-assistant", tag)
-        sheet(st, st.shellView, st.soundsSheet(), "10-settings-test-sounds", tag)
-        sheet(st, st.shellView, st.diagnosticsSheet(), "11-settings-diagnostics", tag)
+        // the speakers list, the speaker page and Settings are drawn by AppHomeSpeakerTest and AppSettingsTest (screenshots-redesign/app)
         // a new session of a left and right pair: the Before you measure checklist
         AppState.speakerLayouts.put(B, SpeakerLayout.TWO_SIDES)
         val n = newSession()

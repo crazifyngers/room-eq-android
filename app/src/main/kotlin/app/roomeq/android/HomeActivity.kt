@@ -3,28 +3,40 @@ package app.roomeq.android
 import android.app.Activity
 import android.content.Intent
 import android.os.Bundle
-import android.widget.Button
+import android.text.SpannableStringBuilder
+import android.text.Spanned
+import android.text.style.ForegroundColorSpan
+import android.view.View
+import android.view.ViewGroup
 import android.widget.LinearLayout
-import android.widget.TextView
 import app.roomeq.android.engine.SessionSummary
 import app.roomeq.android.ma.MaPlayer
-import app.roomeq.android.ui.Buttons
+import app.roomeq.android.ui.Fmt
 import app.roomeq.android.ui.HomeText
-import app.roomeq.android.ui.Shell
-import app.roomeq.android.ui.Tone
 import app.roomeq.android.ui.Ui
 import app.roomeq.android.ui.dp
+import app.roomeq.android.ui.kit.AppScreen
+import app.roomeq.android.ui.kit.AttentionCard
+import app.roomeq.android.ui.kit.BottomActionBar
+import app.roomeq.android.ui.kit.Icon
+import app.roomeq.android.ui.kit.KitButton
+import app.roomeq.android.ui.kit.KitCard
+import app.roomeq.android.ui.kit.LeadState
+import app.roomeq.android.ui.kit.ListGroup
+import app.roomeq.android.ui.kit.Trailing
+import app.roomeq.android.ui.kit.ValueRow
 
 /**
  * The first screen: the speakers list (redesign 2026-12, mockup screen 1). One row per Music Assistant player with what Room EQ has on it,
  * taken from this phone's own records (the sessions' Apply and Undo events); nothing is read from or written to a speaker for the list.
  * Below them, a row per speaker this phone has sessions of that Music Assistant does not list (not connected, renamed or removed there,
- * or imported), so those sessions stay reachable. A row opens that speaker's page. The connection is one quiet line at the bottom; when it is down a banner offers Reconnect. The gear
- * at the top right opens Settings. No bottom bar: the bar exists only inside a session.
+ * or imported), so those sessions stay reachable. A row opens that speaker's page. The connection is one quiet line under the list; when it
+ * is down the line becomes a banner with Reconnect. Before Music Assistant is set up, an empty state explains it, with the one filled
+ * button, Connect Music Assistant, at the bottom (it opens Settings). The gear at the top right opens Settings.
  */
 class HomeActivity : Activity() {
     private lateinit var ui: Ui
-    private lateinit var shell: Shell
+    private lateinit var screen: AppScreen
     private var players: List<MaPlayer> = emptyList()
     private var serverVersion: String? = null
     private var connecting = false
@@ -33,19 +45,20 @@ class HomeActivity : Activity() {
     /** The [AppState.credentialsVersion] the list last connected with: Settings bumps it, and the list connects again on its return. */
     private var credentialsSeen = -1
     private val preview get() = intent.getBooleanExtra(EXTRA_PREVIEW, false)
+    /** Screenshot and UI tests: Music Assistant is not set up (the preview otherwise counts as set up). */
+    private var previewNotSetUp = false
     /** "Now" for the dates; the screenshot test fixes it. */
     internal var nowMs: () -> Long = System::currentTimeMillis
-    internal val shellView: Shell get() = shell
+    internal val screenView: AppScreen get() = screen
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         AppState.init(this)
         ui = Ui(this, AppState.connLog)
-        shell = Shell(this, ui)
-        shell.header("Room EQ", BuildConfigCompat.version(this).ifEmpty { null }, null)
-        shell.onSettings { openSettings() }
-        shell.bar(emptyList(), "") {}
-        shell.show()
+        screen = AppScreen(this, big = true)
+        screen.title("Room EQ", BuildConfigCompat.version(this).ifEmpty { null })
+        screen.action(Icon.GEAR, "Settings", "header-settings") { openSettings() }
+        screen.show()
         render()
         if (!preview) { credentialsSeen = AppState.credentialsVersion; if (hasCredentials()) connect() }
     }
@@ -78,32 +91,33 @@ class HomeActivity : Activity() {
 
     // ------------------------------------------------------------------------------------------------ the screen
 
+    /** True while the list is connected: Music Assistant answered, and no later connect has failed. */
+    private val connected get() = serverVersion != null && !connectError
+
     internal fun render() {
-        ui.reset()
-        crashNotice()
-        connectionBanner()
-        val stored = AppState.secure.hasToken() || preview
+        val stored = AppState.secure.hasToken() || (preview && !previewNotSetUp)
         val others = storedOnly()
+        screen.clear()
+        crashNotice()
+        if (!stored) emptyState()
+        else if (connectError && !connecting) connectionBanner()
         if (players.isEmpty() && others.isEmpty()) {
-            val card = ui.rowCard()
-            when {
-                connecting -> card.row("Looking for speakers…", "Asking Music Assistant", chevron = false, tag = "no-speakers")
-                serverVersion != null -> card.row("No speakers", "Music Assistant reports no players.", chevron = false, tag = "no-speakers")
-                !stored -> card.row("No speakers yet", "Connect Music Assistant in Settings first.", tag = "no-speakers") { openSettings() }
-                else -> card.row("No speakers yet", "Not connected to Music Assistant.", chevron = false, tag = "no-speakers")
-            }
+            if (stored) noSpeakers()
         } else {
-            val card = ui.rowCard()
-            players.forEach { p -> speakerRow(card, p) }
-            others.forEach { s -> storedOnlyRow(card, s) }
+            val list = ListGroup(this)
+            players.forEach { p -> list.add(speakerRow(p)) }
+            others.forEach { s -> list.add(storedOnlyRow(s)) }
+            screen.add(list, 12)
         }
         connectionLine()
-        shell.footer()
+        screen.setBar(if (stored) null else BottomActionBar(this).also { bar ->
+            bar.primary("Connect Music Assistant") { openSettings() }.tag = "open-settings"
+        })
     }
 
-    private fun speakerRow(card: app.roomeq.android.ui.RowCard, p: MaPlayer) {
+    private fun speakerRow(p: MaPlayer): View {
         val why = when { p.dspForcedOffByGroup -> "Grouped"; !p.available -> "Unavailable"; else -> null }
-        card.row(p.name, stateLines(p.playerId), value = why, valueTone = if (why != null) Tone.WARN else Tone.NEUTRAL, tag = "speaker-${p.playerId}") {
+        return row(p.name, p.playerId, why) {
             openSpeaker(p.playerId, p.name, p.dspForcedOffByGroup, arrayOf(p.playbackState ?: "unknown", app.roomeq.android.core.DisplayFmt.volume(p.volumeText), p.provider))
         }
     }
@@ -118,49 +132,84 @@ class HomeActivity : Activity() {
             .sortedBy { it.speakerName.lowercase() }
     }
 
-    private fun storedOnlyRow(card: app.roomeq.android.ui.RowCard, s: SessionSummary) {
-        card.row(s.speakerName, stateLines(s.playerId), value = if (serverVersion != null) "Not in Music Assistant" else "Not connected", valueTone = Tone.WARN,
-            tag = "speaker-${s.playerId}") { openSpeaker(s.playerId, s.speakerName, grouped = false, facts = null) }
-    }
+    private fun storedOnlyRow(s: SessionSummary): View =
+        row(s.speakerName, s.playerId, if (connected) "Not in Music Assistant" else "Not connected") { openSpeaker(s.playerId, s.speakerName, grouped = false, facts = null) }
 
-    /** The state line and the measured line of a speaker's row. */
-    private fun stateLines(playerId: String): String {
+    /**
+     * One speaker's row: its icon tile (teal while Room EQ is on it), the name, the state line (ink when Room EQ is on, else muted), the
+     * measured line and, in amber, [note] (Grouped, Unavailable, Not connected, Not in Music Assistant).
+     */
+    private fun row(name: String, playerId: String, note: String?, onClick: () -> Unit): View {
+        val s = screen.s
         val st = HomeText.speakerState(playerId, sessions, AppState.snapshots.last(playerId)?.label, nowMs(),
             stereoPair = AppState.speakerLayouts.get(playerId) == app.roomeq.android.engine.SpeakerLayout.TWO_SIDES)
-        return listOfNotNull(st.state, st.measured).joinToString("\n")
+        val text = SpannableStringBuilder()
+        fun line(t: String, color: Int) {
+            if (text.isNotEmpty()) text.append('\n')
+            val at = text.length
+            text.append(t)
+            text.setSpan(ForegroundColorSpan(color), at, text.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        }
+        line(st.state, if (st.onSpeaker) s.ink else s.muted)
+        st.measured?.let { line(it, s.muted) }
+        note?.let { line(it, s.warn) }
+        val r = ValueRow(this, name, text, Icon.SPEAKER, if (st.onSpeaker) LeadState.OK else LeadState.NEUTRAL, Trailing.Chevron, onClick = onClick)
+        r.tag = "speaker-$playerId"
+        return r
     }
 
     /** A crash last time: one row that leads to Settings, Diagnostics (the report and the heap dump are there). */
     private fun crashNotice() {
         if (AppState.crashes(this).last() == null) return
-        ui.rowCard().finding(Tone.ERROR, "The app closed unexpectedly last time", "Open Settings, Diagnostics to copy the report.", tag = "crash") { openSettings() }
+        val list = ListGroup(this)
+        list.add(ValueRow(this, "The app closed unexpectedly last time", "Open Settings, Diagnostics to copy the report.", Icon.WARN, LeadState.WARN, Trailing.Chevron) { openSettings() }.also { it.tag = "crash" })
+        screen.add(list, 12)
     }
 
-    /** The banner of a connection that is down, with Reconnect (none while connected, connecting, or before anything is set up). */
-    private fun connectionBanner() {
-        if (connecting || serverVersion != null) return
-        val stored = AppState.secure.hasToken() || preview
-        if (!stored) {
-            ui.callouts().set(listOf(Tone.WARN to "Music Assistant is not set up. Enter its address and token in Settings."))
-            ui.btn("Open Settings", primary = true) { openSettings() }.tag = "open-settings"
-            return
+    /** Before Music Assistant is set up: what it is for. The one action, Connect Music Assistant, is the bottom bar's filled button. */
+    private fun emptyState() {
+        val card = KitCard(this).lines("Not set up yet", "Connect Music Assistant", "Room EQ finds your speakers through Music Assistant. Add its address and token in Settings, and they appear here.")
+        card.tag = "no-speakers"
+        screen.add(card, 12)
+    }
+
+    /** Music Assistant is set up but there is nothing to list yet. */
+    private fun noSpeakers() {
+        val list = ListGroup(this)
+        val r = when {
+            connecting -> ValueRow(this, "Looking for speakers…", "Asking Music Assistant", Icon.SPEAKER)
+            connected -> ValueRow(this, "No speakers", "Music Assistant reports no players.", Icon.SPEAKER)
+            else -> ValueRow(this, "No speakers yet", "Not connected to Music Assistant.", Icon.SPEAKER)
         }
-        if (!connectError) return
-        ui.callouts().set(listOf(Tone.ERROR to "Not connected to Music Assistant. The connection log is in Settings, Diagnostics."))
-        val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; tag = "conn-banner" }
-        row.addView(Button(this).apply { text = "Reconnect"; tag = "reconnect"; Buttons.style(this, ui.pal, true); setOnClickListener { connect() } },
-            LinearLayout.LayoutParams(0, android.view.ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        ui.add(row)
+        r.tag = "no-speakers"
+        list.add(r)
+        screen.add(list, 12)
+    }
+
+    /** The banner of a connection that is down, with Reconnect (the quiet line turned into a card). */
+    private fun connectionBanner() {
+        val card = AttentionCard(this, "Music Assistant", "Not connected to Music Assistant. The connection log is in Settings, Diagnostics.")
+        card.tag = "conn-banner"
+        val b = KitButton(this, "Reconnect", KitButton.Kind.OUTLINE, small = true, onColor = screen.s.ink)
+        b.tag = "reconnect"
+        b.setOnClickListener { connect() }
+        card.addView(b, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(8) })
+        screen.add(card, 12)
     }
 
     /** The one quiet connection line under the list. */
     private fun connectionLine() {
-        val text = when {
+        val s = screen.s
+        val text: CharSequence = when {
             connecting -> "Connecting to Music Assistant…"
-            serverVersion != null -> "${app.roomeq.android.ui.Fmt.count(players.size, "speaker")} from Music Assistant · connected"
-            else -> null
-        } ?: return
-        ui.add(TextView(this).apply { this.text = text; tag = "conn-line"; textSize = 12f; setTextColor(ui.pal.text2); setPadding(dp(4), 0, 0, 0) }, top = 12)
+            connected -> SpannableStringBuilder("${Fmt.count(players.size, "speaker")} from Music Assistant · ").also { b ->
+                val at = b.length
+                b.append("connected")
+                b.setSpan(ForegroundColorSpan(s.ok), at, b.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            }
+            else -> return
+        }
+        screen.caption(text, 12, "conn-line")
     }
 
     // ------------------------------------------------------------------------------------------------ navigation
@@ -180,8 +229,20 @@ class HomeActivity : Activity() {
     /** Screenshot and UI tests: the sessions list as given. */
     internal fun previewSessions(list: List<SessionSummary>) { sessions = list; render() }
 
-    /** Screenshot and UI tests: the connection failed (the banner with Reconnect). */
+    /** Screenshot and UI tests: the first connect failed (the banner with Reconnect; no speakers listed from Music Assistant). */
     internal fun previewConnectError() { players = emptyList(); serverVersion = null; connecting = false; connectError = true; render() }
+
+    /** Screenshot and UI tests: a later connect failed after the list was shown: the speakers and the server version stay, as in a real failure. */
+    internal fun previewConnectFailedAgain() = connectFailed()
+
+    /** Screenshot and UI tests: the list is connecting. */
+    internal fun previewConnecting() { connecting = true; connectError = false; render() }
+
+    /** Screenshot and UI tests: Music Assistant is not set up yet (no address and token): the empty state with Connect Music Assistant. */
+    internal fun previewNoMusicAssistant() { players = emptyList(); serverVersion = null; connecting = false; connectError = false; previewNotSetUp = true; render() }
+
+    /** What a failed connect does (connect() calls it after clearing [connecting]): it only marks the error, so the speakers and the version stay. */
+    private fun connectFailed() { connecting = false; connectError = true; render() }
 
     private fun connect() {
         connecting = true; connectError = false; render()
@@ -191,7 +252,7 @@ class HomeActivity : Activity() {
             // on every connect, a level-match gain a comparison left on is switched off (once, with a notice)
             runCatching { AppState.safetyCheck(list.filter { it.available && !it.dspForcedOffByGroup }.map { it.playerId }) }.onFailure { AppState.connLog.error("Level match gain check", it) }
             info to list
-        }, always = { connecting = false }, failed = { connectError = true; render() }, retry = { connect() }) { (info, list) ->
+        }, always = { connecting = false }, failed = { connectFailed() }, retry = { connect() }) { (info, list) ->
             showPlayers(info.serverVersion.toString(), list)
             showSafetyNotice()
         }

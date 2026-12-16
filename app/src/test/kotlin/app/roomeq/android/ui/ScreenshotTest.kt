@@ -15,8 +15,6 @@ import app.roomeq.android.AppState
 import app.roomeq.android.HomeActivity
 import app.roomeq.android.MainActivity
 import app.roomeq.android.SessionActivity
-import app.roomeq.android.SettingsActivity
-import app.roomeq.android.SpeakerActivity
 import app.roomeq.android.core.analysis.CombineMode
 import app.roomeq.android.core.analysis.CompressionResult
 import app.roomeq.android.core.analysis.CompressionStatus
@@ -93,7 +91,7 @@ class ScreenshotTest {
         TimeZone.setDefault(TimeZone.getTimeZone("America/New_York"))
         out = File("build/screenshots/$tag").apply { deleteRecursively(); mkdirs() }
         println("FAKE choices: " + FitChoices.toggle(Fake.fit).joinToString { "${it.optionLabel()} rms %.2f max %+.2f".format(it.residualRmsDb, it.residualMaxDb) } + " | picks " + Fake.fit.picks.keys + " | same-case " + FitChoices.columns(Fake.sameFit).size)
-        home(); micCheck(); sessions(); stepSheets()
+        micCheck(); stepSheets()
         sheets(tag)
     }
 
@@ -132,18 +130,6 @@ class ScreenshotTest {
     // ---------------------------------------------------------------- screens
 
     private fun preview(cls: Class<out Activity>) = Intent(org.robolectric.RuntimeEnvironment.getApplication(), cls).putExtra(HomeActivity.EXTRA_PREVIEW, true)
-
-    private fun home() {
-        val a = Robolectric.buildActivity(HomeActivity::class.java, preview(HomeActivity::class.java)).setup().get()
-        val dsp = Fake.dsp()
-        AppState.prefs.edit().putString("last_player", "up_living").commit()
-        AppState.fingerprints.put(OurFingerprint("up_living", 0, DspEditor.hashOf(dsp["filters"]!!.jsonArray[0].jsonObject)))
-        a.showPlayers("2.10.14", Fake.players())
-        a.previewSessions(Fake.summaries())
-        settle()
-        shoot(a, "01-home", null)
-        full(a, "01-home")   // the speakers list has no sheets; the speaker page's and Settings' sheets are shot by ScreensTest
-    }
 
     private fun micCheck() {
         val a = Robolectric.buildActivity(MainActivity::class.java, preview(MainActivity::class.java)).setup().get()
@@ -330,18 +316,7 @@ class ScreenshotTest {
 
     private fun scenario(f: () -> Unit) = f()
 
-    /** The speaker page: what is on the speaker now with Undo, the speaker's sessions, the tools and New measurement. */
-    private fun sessions() {
-        val i = preview(SpeakerActivity::class.java).putExtra("player_id", FakeSession.NEUTRAL_ID).putExtra("name", FakeSession.NEUTRAL_NAME)
-        val a = Robolectric.buildActivity(SpeakerActivity::class.java, i).setup().get()
-        a.previewSessions(FakeSession.summariesOf())
-        settle()
-        shoot(a, "14-sessions", null)
-        // Settings
-        val s = Robolectric.buildActivity(SettingsActivity::class.java, preview(SettingsActivity::class.java)).setup().get()
-        settle()
-        shoot(s, "15-settings", null)
-    }
+    // The speakers list, the speaker page and Settings are shot by AppHomeSpeakerTest and AppSettingsTest (app/build/screenshots-redesign).
 
     // ---------------------------------------------------------------- rendering
 

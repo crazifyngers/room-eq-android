@@ -15,7 +15,6 @@ import android.view.View.MeasureSpec
 import android.view.ViewGroup
 import android.widget.Button
 import android.widget.TextView
-import app.roomeq.android.AppState
 import app.roomeq.android.CompareActivity
 import app.roomeq.android.HomeActivity
 import app.roomeq.android.MeterCalActivity
@@ -43,7 +42,6 @@ import app.roomeq.android.engine.StreamResampledException
 import app.roomeq.android.engine.StreamUnconfirmedException
 import app.roomeq.android.engine.VolumeRules
 import app.roomeq.android.ma.DspEditor
-import app.roomeq.android.ma.DspSnapshot
 import app.roomeq.android.ma.NativeRate
 import app.roomeq.android.ma.SetupPlan
 import app.roomeq.android.ma.UndoResult
@@ -96,9 +94,9 @@ import java.util.concurrent.Executor
  *  - app, internal / public entry point: Ui.showError, Ui.confirmFacts, Ui.runningDialog (the call site of "Checking the mic" is copied),
  *    Ui.run with a throwing job (the real failure path), SessionActivity.askStop / deleteSession / requestVolume / reenableDialog / onBackPressed /
  *    micResultFinished / micResultStopped / micResultFailed, MeasureTab.askRemoveLastSpot (a.measureTab), SpeakerActivity.askDelete,
- *    SettingsActivity.askForgetToken, CompareDialogs.*, MeterCalActivity.askReading, HomeActivity.showSafetyNotice.
+ *    SettingsActivity.askForgetToken / previewCalImportError, CompareDialogs.*, MeterCalActivity.askReading, HomeActivity.showSafetyNotice.
  *  - app, private method called by reflection on the real Activity: SessionActivity.askChain / askResampled / askCompression /
- *    askMeasureAnyway / restoreCondition / newSessionWithOtherConditions, SpeakerActivity.undo, SettingsActivity.askSaveDump,
+ *    askMeasureAnyway / restoreCondition / newSessionWithOtherConditions, SettingsActivity.askSaveDump,
  *    MeterCalActivity.askClear / save / showStopped / showFailed / showDiscarded / start (with a no-op executor).
  *  - REPLICA (the dialog is built inside a lambda that needs a live Music Assistant, so the same Ui helper is called with the same literals):
  *    Play test sounds (x2), Overwrite the preset?, Turn on Music Assistant's DSP?, Undo? (Undo anyway), Save preset?, The speaker's other EQ
@@ -518,20 +516,11 @@ class DialogRolesGalleryTest {
                 "Music Assistant's DSP is off for this speaker. Applying turns it on, which also turns on: parametric EQ with 5 bands; tone control (bass +2 dB, treble 0 dB).",
                 ok = "Apply and turn them on", cancel = "Cancel") {} }
         }
-        fun seedSnapshot() = AppState.snapshots.push(DspSnapshot(PAGE_ID, "apply Harman (raw)", FakeSession.at(9, 14), Fake.dsp()))
         // SessionActivity.undo has no plain 'Undo?' question any more: the Undo button says what it restores, only the changed-speaker question below remains
         g.step("undo-live-changed", Expect("Undo?", positive = "Keep current settings" to EXPECTED, negative = "Undo anyway" to ALTERNATIVE), make = ::session, via = "app: UndoFlow.handle (the one helper of the start screen and the session)") { a ->
             opened { UndoFlow.handle((a as SessionActivity).uiView, UndoResult.LiveChanged("settings changed: input_gain"), undoForced = {}, onNothing = {}, onRestored = {}) }
         }
-        g.step("undo-home", Expect("Undo the last change on $PAGE_NAME?", positive = "Undo" to EXPECTED, negative = "Cancel" to CANCEL), replica = { a ->
-            opened { Ui(a).confirmFacts("Undo the last change on $PAGE_NAME?", listOf("Restores the setup from before" to "apply Harman (raw)", "Saved" to FitText.dateTime(FakeSession.at(9, 14)), "Active EQ bands then" to "4"),
-                "If music is playing, Music Assistant restarts playback.", "Undo") {} }
-        }, make = ::speakerPage, via = "app: SpeakerActivity.undo") { a ->
-            val s = a as SpeakerActivity
-            seedSnapshot()
-            s.previewSessions(FakeSession.summaries()); settle()
-            opened { call(s, "undo") }
-        }
+        // The speaker page's Undo is a bottom sheet (SpeakerActivity.undoSheet), not a dialog: it is checked in AppHomeSpeakerTest.
         g.step("save-preset", Expect("Save preset?", positive = "Save" to EXPECTED, negative = "Cancel" to CANCEL), make = ::session, via = "REPLICA: Ui.confirm as in savePreset") { a ->
             opened { (a as SessionActivity).uiView.confirm("Save preset?", "Saves $speaker's whole current sound-processing chain (with this app's fit on) as the Music Assistant preset \"${DspEditor.presetName(speaker, "Harman")}\".", "Save") {} }
         }
@@ -565,6 +554,9 @@ class DialogRolesGalleryTest {
         // ---- 4. Settings and HomeActivity
         g.step("heap-dump-save", Expect("Save the heap dump", positive = "Save" to EXPECTED, negative = "Cancel" to CANCEL), make = ::settings, via = "app: SettingsActivity.askSaveDump") { a -> opened { call(a, "askSaveDump") } }
         g.step("forget-token", Expect("Forget the token?", positive = "Forget token" to DESTRUCTIVE, negative = "Keep" to CANCEL), make = ::settings, via = "app: SettingsActivity.askForgetToken") { a -> (a as SettingsActivity).askForgetToken() }
+        g.step("calibration-import-error", Expect("Not a calibration file", positive = "Close" to EXPECTED), make = ::settings, via = "app: SettingsActivity.previewCalImportError (Ui.showError with Details)") { a ->
+            opened { (a as SettingsActivity).previewCalImportError() }
+        }
         g.step("safety-notice", Expect(CompareText.SAFETY_TITLE, positive = "OK" to EXPECTED), make = ::home, via = "app: HomeActivity.showSafetyNotice") { a ->
             SafetyNotice.post(SafetyResult.LEFT_ON_MESSAGE); (a as HomeActivity).showSafetyNotice(); settle(); a.safetyDialog
         }

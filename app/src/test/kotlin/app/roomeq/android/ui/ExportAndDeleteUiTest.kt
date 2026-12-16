@@ -128,7 +128,7 @@ class ExportAndDeleteUiTest {
         a.previewSessions(listOf(summary(ids[0], "Speaker 1"), summary(ids[1], "Speaker 1"))); settle()
         // press and hold: the session's menu (the same as its ⋯), with Export and a red Delete session
         assertTrue(row(a, ids[0]).performLongClick()); settle()
-        val menu = latestRoot()
+        val menu = a.screenView.root   // the menu is a sheet inside the screen, not a dialog window
         assertNotNull("the session menu is a sheet", find(menu) { it.tag == "sheet-session-menu" })
         assertNotNull(find(menu) { it.tag == "menu-export" })
         assertNotNull(find(menu) { it.tag == "menu-delete-session" })
@@ -143,7 +143,7 @@ class ExportAndDeleteUiTest {
         val keep = find(d.window!!.decorView) { it is TextView && it.text.toString() == "Keep" }!!; keep.performClick(); settle()
         assertEquals(2, ours().size)
         row(a, ids[0]).performLongClick(); settle()
-        find(latestRoot()) { it.tag == "menu-delete-session" }!!.performClick(); settle()
+        find(a.screenView.root) { it.tag == "menu-delete-session" }!!.performClick(); settle()
         val d2 = ShadowDialog.getLatestDialog() as AlertDialog
         val del = find(d2.window!!.decorView) { it is TextView && it.text.toString() == "Delete" }!!
         assertNotNull(del.background); del.performClick()
@@ -159,7 +159,7 @@ class ExportAndDeleteUiTest {
         a.previewSessions(listOf(summary(id, "Speaker 1"))); settle()
         val more = find(a.window.decorView) { it.tag == "session-$id-more" }!!
         more.performClick(); settle()
-        val menu = latestRoot()
+        val menu = a.screenView.root
         assertNotNull(find(menu) { it.tag == "sheet-session-menu" })
         assertTrue(text(find(menu) { it.tag == "menu-delete-session" }!!).contains("Delete session"))
         find(menu) { it.tag == "menu-export" }!!.performClick(); settle()
