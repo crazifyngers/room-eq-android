@@ -28,10 +28,15 @@ class ResultsTab(private val s: SessionActivity) {
     /** Draws the tab: the results of [rs] (from [state]) with the "Fit a curve" footer, or a line when nothing is measured yet. */
     fun bind(rs: ResultsState?) {
         val ui = s.ui; val shell = s.shellView
-        if (rs == null) { ui.reset(); ui.caption("Nothing measured yet. Measure the first spot on the Measure tab."); shell.footer(); return }
+        if (rs == null) { ui.reset(); ui.add(app.roomeq.android.ui.kit.Kit.text(s, "Nothing measured yet. Measure the first spot on the Measure tab.", app.roomeq.android.ui.kit.Tokens.Type.BODY, app.roomeq.android.ui.kit.Tokens.of(s).muted), top = 8); shell.footer(); return }
         val acts = actions()
         s.results.bind(rs, acts)
-        shell.footer(shell.footerButton("Fit a curve") { acts.onFitCurve?.invoke() }.apply { tag = "fit-a-curve"; isEnabled = !(ui.busy || s.previewBusy) })
+        // the forward action of Results: the EQ tab's Add a curve sheet (SessionActivity.fitACurve; EqTab has no entry point of its own)
+        val row = android.widget.LinearLayout(s).apply { orientation = android.widget.LinearLayout.HORIZONTAL }
+        row.addView(app.roomeq.android.ui.kit.KitButton(s, "Fit a curve", app.roomeq.android.ui.kit.KitButton.Kind.FILLED).apply {
+            tag = "fit-a-curve"; isEnabled = !(ui.busy || s.previewBusy); setOnClickListener { acts.onFitCurve?.invoke() }
+        }, android.widget.LinearLayout.LayoutParams(0, android.view.ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        shell.footer(row)
     }
 
     /** The volume button of Results: the volume control while the conditions can still be set; once a spot is kept the volume is fixed for the session, so it starts a new session instead. */
@@ -70,8 +75,22 @@ class ResultsTab(private val s: SessionActivity) {
         val choice = compressionChoice ?: ses.events.lastOrNull { it.type == SavedSession.EVENT_COMPRESSION }?.detail
         val top = if (ses.channelMode == ChannelMode.COMBINED && app.roomeq.android.ma.PlayerChannels.isStereo(ses.outputChannels) && (ses.outputChannels != null || ses.speakerLayout != null))
             listOf(Triple(Tone.INFO, "Both sides played together", app.roomeq.android.engine.COMBINED_RESULTS_NOTE.removePrefix("Combined: both sides played together. "))) else emptyList()
-        ResultsState(ses.positions, st, SessionMath.rangeHz(cal), speaker, combined, combineError, comp, choice, streamNotes() + splNotes(), topNotes = top + driftTop(), spl = splScale())
+        ResultsState(ses.positions, st, SessionMath.rangeHz(cal), speaker, combined, combineError, comp, choice, streamNotes() + splNotes(), topNotes = top + driftTop(), spl = splScale(),
+            fitRangeHz = fitRangeOf(ses.positions), target = targetOf(ses))
     }
+
+    /**
+     * The fit range of the session (Hz), as the fit works it out: the mic calibration's range, the high-pass, and the measured roll-off of the main
+     * spot (the first spot when there is none). Null without settings or spots.
+     */
+    private fun fitRangeOf(ps: List<app.roomeq.android.engine.PositionResult>): Pair<Double, Double>? = with(s) {
+        val st = session?.settings ?: return@with null
+        val m = ps.firstOrNull { it.isMlp } ?: ps.firstOrNull() ?: return@with null
+        runCatching { SessionMath.effectiveRange(cal, st.highPass, m.response.freqHz, m.response.levelDb) }.getOrNull()?.let { it.lowHz to it.highHz }
+    }
+
+    /** The target of the session's latest fitted curve, as that fit aligned it to the measurement (null: no curve fitted in this run of the screen). */
+    private fun targetOf(ses: SavedSession): Pair<DoubleArray, DoubleArray>? = ses.fits.asReversed().firstNotNullOfOrNull { f -> s.outcomes[f.id] }?.let { o -> o.freqHz to o.targetDb }
 
     /** How the dB SPL numbers were made, as a note in the full quality table. */
     private fun splNotes(): List<Pair<Tone, String>> = s.splScale()?.let { listOf(Tone.INFO to it.methodLine()) } ?: emptyList()
@@ -101,10 +120,10 @@ class ResultsTab(private val s: SessionActivity) {
         val both = if (resultsSide != 2) emptyList() else Side.entries.mapNotNull { sd ->
             val c = combinedOf(sd); val one = ses.positionsOf(sd).singleOrNull()
             val (f, db) = when { c != null -> c.freqHz to c.levelDb; one != null -> one.response.freqHz to one.response.levelDb; else -> return@mapNotNull null }
-            CurveView.Series(sd.word, f, SessionMath.smoother.smooth(f, db), ui.pal.side(sd), 2.5f)
+            app.roomeq.android.ui.kit.ChartKitMore.side(app.roomeq.android.ui.kit.Tokens.of(s), sd == Side.L, sd.word, f, SessionMath.smoother.smooth(f, db))
         }
         ResultsState(ps, st, SessionMath.rangeHz(cal), speaker, combinedOf(side), null, comp, choice, streamNotes() + splNotes(), sideChips = true, sideSel = resultsSide, topNotes = top + driftTop(), both = both,
-            sideRange = sideRange(ses, ::combinedOf), sideName = side.word, spl = splScale(), sideStates = sideStates)
+            sideRange = sideRange(ses, ::combinedOf), sideName = side.word, spl = splScale(), sideStates = sideStates, fitRangeHz = fitRangeOf(ses.positions))
     }
 
     /**
