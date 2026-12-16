@@ -205,7 +205,7 @@ internal fun CurvesScreen.applySheet(nodeId: String): BottomSheetView {
         val sides: List<Side?> = if (want.stereo) Side.entries else listOf(null)
         sides.forEach { sd ->
             val w = if (sd == null) want.bands else want.side(sd)
-            val h = when {
+            val h: List<Band> = when {
                 have == null -> emptyList()
                 sd == null -> if (have.stereo) emptyList() else have.bands
                 else -> if (have.stereo) have.side(sd) else emptyList()

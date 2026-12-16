@@ -96,7 +96,7 @@ class FitSettingsForm(
             }
             row.tag = "set-shelves"
             sheet.row(row)
-            refreshers += { row.setValue(shelvesValue()); ((row.trailingView as? KitSwitch)?.checked = settings.allowLowShelf || settings.allowHighShelf) }
+            refreshers += { row.setValue(shelvesValue()); (row.trailingView as? KitSwitch)?.checked = settings.allowLowShelf || settings.allowHighShelf }
         }
 
         // ---- Advanced, in the same sheet

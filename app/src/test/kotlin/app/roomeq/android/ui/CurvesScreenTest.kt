@@ -606,7 +606,7 @@ class CurvesScreenTest {
         assertTrue("no filled button", listOf(delete, keep).none { it.tag == DialogRole.EXPECTED })
     }
 
-    @Test @Config(qualifiers = "w412dp-h915dp-notnight-420dpi") fun `deleting asks with a role dialog: a red Delete, a quiet Keep and no filled button`() {
+    @Test @Config(qualifiers = "w412dp-h915dp-notnight-420dpi") fun `deleting asks with a role dialog, a red Delete, a quiet Keep and no filled button`() {
         val w = world(); val r = rig(); r.screen.bind(state(w), actions(r.log)); r.screen.openNode("curve-2"); val pal = r.screen.pal
         // a curve with a pass on the speaker: the applied wording, then the second question about its passes
         r.screen.confirmDeleteCurve("curve-2"); var d = latestDialog()
