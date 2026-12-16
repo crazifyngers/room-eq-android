@@ -376,8 +376,9 @@ class MeasureResultsRedesignShotsTest {
     }
 
     @Test fun `the spot menu is a sheet with its buttons in one row, not a sheet-high gap`() {
-        val a = live(); a.previewSession(example(3)); a.showScreen("measure"); settle()
-        ShotKit.tagged(a.shellView.root, "spot-2-more").performClick(); settle()
+        // (5 spots: the fixture's own 3 carry a fit, and a session with a fit has no Remove)
+        val a = live(); a.previewSession(example(5)); a.showScreen("measure"); settle()
+        ShotKit.tagged(a.shellView.root, "spot-4-more").performClick(); settle()
         val sh = a.measureTab.openSheet!!
         val dm = a.resources.displayMetrics
         ShotKit.layout(a.findViewById<ViewGroup>(android.R.id.content), dm.widthPixels, dm.heightPixels)
