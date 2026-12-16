@@ -181,7 +181,14 @@ class Ui(private val a: Activity, private val log: EventLog = EventLog()) {
     fun callouts() = add(Callouts(a, pal))
     fun graph(): CurveView = add(CurveView(a))
 
-    fun toast(t: String) { if (!runner.closed) main.post { if (!runner.closed) Toast.makeText(a, t, Toast.LENGTH_LONG).show() } }
+    /**
+     * Runs [r] on the UI thread, unless the screen has been shut down (before the post or by the time it comes up). Every post from a
+     * worker thread (a job's progress, a background read) goes through here, not through [main] directly: a late post must never touch
+     * the views of a destroyed screen (in a test it ran inside the next test's setup, before the Android environment existed).
+     */
+    fun post(r: () -> Unit) { if (!runner.closed) main.post { if (!runner.closed) r() } }
+
+    fun toast(t: String) = post { Toast.makeText(a, t, Toast.LENGTH_LONG).show() }
 
     // ---------------------------------------------------------------- work
 
