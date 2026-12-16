@@ -59,7 +59,7 @@ class ResultsMemoryProbeTest {
         val shell = Shell(a, ui); shell.header("Living Room", "Session 2:05 PM", "volume 85 %")
         val curves = CurvesScreen(a, ui, shell)
         fun cs(i: Int) = CurvesState(s, "Living Room", outcome = { o["curve-1"] }, fitProgressText = "Fit $i of 40", fittingNodeId = "curve-1", fitFraction = i / 40.0, canUndo = true, reenableOffered = false,
-            otherEqLine = "Other EQ: off", highPassNote = "30 Hz high-pass", applyFacts = { ApplyFacts("30 Hz 24 dB", "kept", "Parametric EQ (user)", "off", "kept") })
+            otherEqLine = "Other EQ: off", applyFacts = { ApplyFacts("30 Hz 24 dB", "kept", "Parametric EQ (user)", "off", "kept") })
         curves.bind(cs(0), CurvesActions()); curves.openNode("curve-1"); curves.bind(cs(1), CurvesActions())
         var total = 0L
         repeat(28) { i -> val a0 = allocated(); curves.bind(cs(i + 2), CurvesActions()); total += allocated() - a0 }

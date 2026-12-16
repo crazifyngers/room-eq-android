@@ -92,11 +92,18 @@ internal object FakeSession {
         fun count(n: Int) = "$n ${if (n == 1) "filter" else "filters"}"
         for (sd in (if (want.stereo) Side.entries else listOf<Side?>(null))) {
             val h = if (sd == null) have.bands else have.side(sd); val w = if (sd == null) want.bands else want.side(sd)
-            if (ApplyDiff.lines(AppEq(h), AppEq(w)).isEmpty()) continue
-            val same = ApplyDiff.sameCount(h, w)
+            val same = sameCount(h, w)
+            if (same == h.size && same == w.size) continue
             ch += ApplyChange(ApplyChange.Kind.BANDS, sd, "${sd?.word ?: "Filters"}: ${count(h.size)} \u2192 ${count(w.size)} (${w.size - same} new or changed, ${h.size - same} removed, $same the same).")
         }
         return AppliedView(AppliedState(false, null, ch + extra), have, want, NOW)
+    }
+
+    /** How many of [want] are on [have] unchanged (same type, frequency within 1 %, gain and Q within 0.05), each matched once. */
+    private fun sameCount(have: List<Band>, want: List<Band>): Int {
+        fun equal(a: Band, b: Band) = a.type == b.type && kotlin.math.abs(a.frequency - b.frequency) <= 0.01 * b.frequency && kotlin.math.abs(a.gain - b.gain) < 0.05 && kotlin.math.abs(a.q - b.q) < 0.05
+        val used = HashSet<Int>()
+        return want.count { w -> have.indices.firstOrNull { it !in used && equal(have[it], w) }?.also { used += it } != null }
     }
 
     /** [bands] with one filter dropped and one gain changed (an older choice of the same curve). */

@@ -124,10 +124,11 @@ class CurvesScreenTest {
         w: World, canUndo: Boolean = true, reenable: Boolean = true, fitting: String? = null, fittingNode: String? = null, block: RefineBlock? = null, shown: Map<String, String> = emptyMap(),
         outcomes: Map<String, FitOutcome> = w.outcomes, facts: ApplyFacts = ApplyFacts("30 Hz 24 dB", "kept", "Parametric EQ (user)", "off", "kept"),
         applied: (String, String) -> AppliedView? = { _, _ -> null }, undoIsApplyOf: (String) -> Boolean = { true }, undoRestores: String? = null, stale: String? = null,
+        fitDefaults: FitDefaults = FitDefaults.BUILT_IN,
     ) = CurvesState(
         w.s, "Living Room", outcome = { outcomes[it] }, shownOption = { shown[it] }, fitProgressText = fitting, fittingNodeId = fittingNode, canUndo = canUndo, undoBeforeMs = if (canUndo) UNDO_AT else null,
-        undoIsApplyOf = undoIsApplyOf, reenableOffered = reenable, otherEqLine = "Other EQ: switched off (1 filter) · limiter kept", highPassNote = "30 Hz high-pass", refineBlock = block,
-        applyFacts = { facts }, applied = applied, undoRestores = undoRestores, staleWarning = stale,
+        undoIsApplyOf = undoIsApplyOf, reenableOffered = reenable, otherEqLine = "Other EQ: switched off (1 filter) · limiter kept", refineBlock = block,
+        applyFacts = { facts }, applied = applied, undoRestores = { undoRestores }, staleWarning = { stale }, fitDefaults = { fitDefaults },
     )
 
     private val removing = ApplyFacts("30 Hz 24 dB", "kept", "Parametric EQ (user)", "off", "kept",
@@ -224,7 +225,7 @@ class CurvesScreenTest {
     private fun pairShots(tag: String) {
         val (ss, so) = FakeSession.stereoSession()
         val left = so["fit-1"]!!; val right = so["fit-1:R"]!!
-        var r = rig(); r.screen.bind(CurvesState(ss, "Living Room", outcome = { left }, outcomeRight = { right }, highPassNote = "30 Hz high-pass"), actions(r.log)); r.screen.openNode("curve-1")
+        var r = rig(); r.screen.bind(CurvesState(ss, "Living Room", outcome = { left }, outcomeRight = { right }), actions(r.log)); r.screen.openNode("curve-1")
         shot(r, "pair-left", tag)
         r.screen.side = app.roomeq.android.engine.Side.R; r.screen.openNode("curve-1"); shot(r, "pair-right", tag)
         val w = world(); r = rig(); r.screen.bind(state(w), actions(r.log)); r.screen.openNode("curve-2")
@@ -506,6 +507,69 @@ class CurvesScreenTest {
 
     // ------------------------------------------------------------------------------------------------------------ the fit settings sheet
 
+    @Test fun `Reset in a curve's fit settings goes back to the saved fit defaults, not the built-in values`() {
+        val custom = FitDefaults.BUILT_IN.copy(maxFilters = 9, flatnessDb = 2.0, maxBoostDb = 4.5, combineMode = app.roomeq.android.core.analysis.CombineMode.ROOM,
+            allowHighShelf = false, mlpWeight = 2.5, smoothingScale = 2.0, peakAllowGoalDb = 2.0, fitTimeLimitSec = 60)
+        assertNull("the custom defaults make valid settings", custom.problem())
+        assertFalse("the custom defaults differ from the built-in ones", custom == FitDefaults.BUILT_IN)
+        val w = world(); val r = rig(); r.screen.bind(state(w, fitDefaults = custom), actions(r.log)); r.screen.openNode("curve-2")
+        val form = r.screen.fitSettingsSheet("curve-2"); val sh = form.sheet
+        val fitted = w.s.chosenFit("curve-2")!!.params.settings
+        assertEquals("the sheet opens with the curve's own settings", fitted, form.settings)
+        stepper(sh, "Decrease Max filters").performClick(); ShotKit.tagged(ShotKit.tagged(sh, "set-spots"), "seg-0").performClick()
+        clickIn(sh, "fit-reset")
+        assertEquals("Reset gives every fit setting of the saved defaults", custom, FitDefaults.of(form.settings))
+        assertEquals("the curve keeps its own target", fitted.target, form.settings.target)
+        assertEquals("9", textOf(sh, "set-max-filters-value")); assertEquals("±2.0 dB", textOf(sh, "set-flatness-value")); assertEquals("4.5 dB", textOf(sh, "set-max-boost-value"))
+        assertEquals("Low shelf only", plain((ShotKit.tagged(sh, "set-shelves") as app.roomeq.android.ui.kit.ValueRow).valueView.text.toString()))
+    }
+
+    @Test fun `Allow shelves keeps low only and high only - the switch sets both, a tap on the row picks one`() {
+        val w = world(); val r = rig(); r.screen.bind(state(w), actions(r.log)); r.screen.openNode("curve-2")
+        val form = r.screen.fitSettingsSheet("curve-2"); val sh = form.sheet
+        val row = ShotKit.tagged(sh, "set-shelves") as app.roomeq.android.ui.kit.ValueRow
+        val sw = ShotKit.tagged(sh, "set-shelves-switch") as app.roomeq.android.ui.kit.KitSwitch
+        fun pick(i: Int) { clickIn(sh, "set-shelves"); val ed = form.lastEditor!!; assertEquals("sheet-shelves", ed.tag); assertTrue(ed.isShowing); clickIn(ed, "shelves-$i"); assertFalse(ed.isShowing) }
+        pick(1)
+        assertTrue(form.settings.allowLowShelf && !form.settings.allowHighShelf); assertEquals("Low shelf only", plain(row.valueView.text.toString())); assertTrue(sw.checked)
+        assertTrue(FitSettingsForm.summary(form.settings, stereo = false, isPass = false).contains("low shelf"))
+        pick(2)
+        assertTrue(!form.settings.allowLowShelf && form.settings.allowHighShelf); assertEquals("High shelf only", plain(row.valueView.text.toString())); assertTrue(sw.checked)
+        // the switch: off turns both off, on turns both on
+        sw.performClick()
+        assertTrue(!form.settings.allowLowShelf && !form.settings.allowHighShelf); assertEquals("No shelves", plain(row.valueView.text.toString())); assertFalse(sw.checked)
+        sw.performClick()
+        assertTrue(form.settings.allowLowShelf && form.settings.allowHighShelf); assertEquals("Low and high shelf", plain(row.valueView.text.toString())); assertTrue(sw.checked)
+        pick(3); assertTrue(!form.settings.allowLowShelf && !form.settings.allowHighShelf); assertFalse(sw.checked)
+        pick(0); assertTrue(form.settings.allowLowShelf && form.settings.allowHighShelf)
+        assertEquals("the switch is spoken as one", "Allow shelves", sw.contentDescription)
+    }
+
+    @Test fun `max boost and flatness take any value the app always took, typed on the stepper's value`() {
+        val w = world(); val r = rig(); r.screen.bind(state(w), actions(r.log)); r.screen.openNode("curve-2")
+        val form = r.screen.fitSettingsSheet("curve-2"); val sh = form.sheet
+        fun type(tag: String, v: String) = run {
+            clickIn(sh, "$tag-value"); val ed = form.lastEditor!!; assertEquals("sheet-edit", ed.tag)
+            (ShotKit.tagged(ed, "field-0") as EditText).setText(v); clickIn(ed, "field-done"); ed
+        }
+        // values between and beyond the stepper's steps, as the typed fields of the old form took them
+        assertFalse(type("set-max-boost", "4.5").isShowing); assertEquals(4.5, form.settings.maxBoostDb, 0.0); assertEquals("4.5 dB", textOf(sh, "set-max-boost-value"))
+        assertFalse(type("set-max-boost", "0.5").isShowing); assertEquals(0.5, form.settings.maxBoostDb, 0.0)
+        assertFalse(type("set-max-boost", "15").isShowing); assertEquals(15.0, form.settings.maxBoostDb, 0.0)
+        assertFalse(type("set-flatness", "1.25").isShowing); assertEquals(1.25, form.settings.flatnessDb, 0.0); assertEquals("±1.25 dB", textOf(sh, "set-flatness-value"))
+        // today's refusals, in words; the setting stays as it was
+        var ed = type("set-max-boost", "0")
+        assertTrue(ed.isShowing); textOf(ed, "field-error").let { m -> assertTrue(m, m.startsWith("Largest boost per filter must be above")) }; assertEquals(15.0, form.settings.maxBoostDb, 0.0)
+        ed.dismiss()
+        ed = type("set-flatness", "3.5")
+        assertTrue(ed.isShowing); textOf(ed, "field-error").let { m -> assertTrue(m, m.startsWith("Flatness goal must be")) }; assertEquals(1.25, form.settings.flatnessDb, 0.0)
+        ed.dismiss()
+        ed = type("set-flatness", "abc"); assertEquals("Flatness goal: enter a number", textOf(ed, "field-error")); ed.dismiss()
+        // the steppers go on from a typed value
+        stepper(sh, "Increase Flatness goal").performClick(); assertEquals(1.75, form.settings.flatnessDb, 1e-9)
+        stepper(sh, "Decrease Max boost per filter").performClick(); assertEquals(14.0, form.settings.maxBoostDb, 1e-9)
+    }
+
     @Test @Config(qualifiers = "w412dp-h915dp-notnight-420dpi") fun `the fit settings sheet keeps changes as the curve's draft, fits only on its button and resets to the defaults`() {
         val w = world(); val r = rig(); r.screen.bind(state(w), actions(r.log)); r.screen.openNode("curve-2")
         val form = r.screen.fitSettingsSheet("curve-2"); val sh = form.sheet
@@ -597,8 +661,9 @@ class CurvesScreenTest {
         val rows = cells.drop(5).chunked(5)
         assertEquals(shown.size, rows.count { it.size == 5 && it[1] == "Peak" })
         assertEquals("numbered 1.. and low to high", shown.indices.map { (it + 1).toString() to plain(Fmt.hzCell(shown[it].frequency)) }, rows.map { it[0] to it[2] })
-        // the Apply diff names the type of a peak too
-        assertTrue(ApplyDiff.band(app.roomeq.android.core.fit.Band(app.roomeq.android.core.fit.BandType.PEAK, 63.0, 3.0, 2.0)).startsWith("Peak"))
+        // the Apply table's cell names a shelf's type; a peak is the usual filter, so its cell starts with the frequency
+        assertTrue(ApplyDiff.cell(app.roomeq.android.core.fit.Band(app.roomeq.android.core.fit.BandType.LOW_SHELF, 63.0, 3.0, 0.7)).startsWith(FitText.typeName(app.roomeq.android.core.fit.BandType.LOW_SHELF)))
+        assertTrue(ApplyDiff.cell(app.roomeq.android.core.fit.Band(app.roomeq.android.core.fit.BandType.PEAK, 63.0, 3.0, 2.0)).startsWith("63"))
     }
 
     private fun assertDeleteAnswers(d: AlertDialog, deleteLabel: String, pal: Pal) {
@@ -653,7 +718,7 @@ class CurvesScreenTest {
         val left = so["fit-1"]!!; val right = so["fit-1:R"]!!
         fun lines(o: FitOutcome) = listOf(ChartRange.Line(o.freqHz, o.smoothedDb), ChartRange.Line(o.freqHz, o.predictedDb), ChartRange.Line(o.freqHz, o.targetDb))
         fun band(o: FitOutcome) = ChartRange.Band(o.freqHz, o.targetDb, o.flatnessDb)
-        var r = rig(); r.screen.bind(CurvesState(ss, "Living Room", outcome = { left }, outcomeRight = { right }, highPassNote = "30 Hz high-pass"), actions(r.log)); r.screen.openNode("curve-1")
+        var r = rig(); r.screen.bind(CurvesState(ss, "Living Room", outcome = { left }, outcomeRight = { right }), actions(r.log)); r.screen.openNode("curve-1")
         val l = chartOf(r).yRange; r.screen.side = app.roomeq.android.engine.Side.R; r.screen.openNode("curve-1"); val rr = chartOf(r).yRange
         assertNotNull("the Left chart has a given range", l); assertEquals("Left and Right share one range", l, rr)
         // it holds every point of both sides (trace, prediction, target and the goal band's edges)
@@ -706,13 +771,13 @@ class CurvesScreenTest {
         val back = app.roomeq.android.engine.SessionFile.decode(app.roomeq.android.engine.SessionFile.encode(w.s)); back.syncTree()
         val shown = HashMap<String, FitOutcome>()
         for (id in listOf("curve-2", "curve-2-pass-1")) shown[id] = Retune.show(back, back.chosenFit(id)!!)
-        r = rig(); r.screen.bind(CurvesState(back, "Living Room", outcome = { shown[it] }, highPassNote = "30 Hz high-pass"), actions(r.log)); r.screen.openNode("curve-2")
+        r = rig(); r.screen.bind(CurvesState(back, "Living Room", outcome = { shown[it] }), actions(r.log)); r.screen.openNode("curve-2")
         assertTargetAndGoal(chartOf(r), shown["curve-2"]!!, k)
         r.screen.openNode("curve-2-pass-1"); assertTargetAndGoal(chartOf(r), shown["curve-2-pass-1"]!!, k)
         // stereo: Left and Right
         val (ss, so) = FakeSession.stereoSession()
         val left = so["fit-1"]!!; val right = so["fit-1:R"]!!
-        r = rig(); r.screen.bind(CurvesState(ss, "Living Room", outcome = { left }, outcomeRight = { right }, highPassNote = "30 Hz high-pass"), actions(r.log)); r.screen.openNode("curve-1")
+        r = rig(); r.screen.bind(CurvesState(ss, "Living Room", outcome = { left }, outcomeRight = { right }), actions(r.log)); r.screen.openNode("curve-1")
         assertTargetAndGoal(chartOf(r), left, k, "Left: ")
         r.screen.side = app.roomeq.android.engine.Side.R; r.screen.openNode("curve-1")
         assertTargetAndGoal(chartOf(r), right, k, "Right: ")

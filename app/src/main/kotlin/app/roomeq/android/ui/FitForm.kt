@@ -3,6 +3,7 @@ package app.roomeq.android.ui
 import android.content.Context
 import android.text.InputType
 import android.view.View
+import android.view.accessibility.AccessibilityNodeInfo
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.TextView
@@ -23,6 +24,8 @@ import app.roomeq.android.ui.kit.Tokens
 import app.roomeq.android.ui.kit.Trailing
 import app.roomeq.android.ui.kit.ValueRow
 import app.roomeq.android.ui.kit.switchRow
+import kotlin.math.abs
+import kotlin.math.round
 
 /** What the fit settings sheet edits: one curve or refine pass ("Fit this curve"), or the user's defaults in Settings ("Save"). */
 enum class FitSheetMode { CURVE, DEFAULTS }
@@ -79,25 +82,22 @@ class FitSettingsForm(
         else stepRow("Max filters", (if (stereo) "Per side on stereo" else "Per channel") + "; the fit may use fewer", "set-max-filters",
             { settings.maxFilters.toString() }, { settings.maxFilters > FitLimits.MIN_FILTERS }, { settings.maxFilters < FitLimits.MAX_FILTERS },
             { change(settings.copy(maxFilters = settings.maxFilters - 1)) }, { change(settings.copy(maxFilters = settings.maxFilters + 1)) })
-        stepRow("Flatness goal", "The teal band on the graph", "set-flatness", { "±${Fmt.plainDb(settings.flatnessDb)}${Fmt.NB}dB" },
+        // the steppers go 0.5 dB / 1 dB at a time; a tap on the value types any value the app always took (flatness 0.5 to 3 dB, boost above 0 dB)
+        stepRow("Flatness goal", "The teal band on the graph", "set-flatness", { "±${dbText(settings.flatnessDb)}${Fmt.NB}dB" },
             { settings.flatnessDb - FitLimits.FLATNESS_STEP_DB >= FitLimits.MIN_FLATNESS_DB - 1e-9 }, { settings.flatnessDb + FitLimits.FLATNESS_STEP_DB <= FitLimits.MAX_FLATNESS_DB + 1e-9 },
-            { change(settings.copy(flatnessDb = settings.flatnessDb - FitLimits.FLATNESS_STEP_DB)) }, { change(settings.copy(flatnessDb = settings.flatnessDb + FitLimits.FLATNESS_STEP_DB)) })
+            { change(settings.copy(flatnessDb = settings.flatnessDb - FitLimits.FLATNESS_STEP_DB)) }, { change(settings.copy(flatnessDb = settings.flatnessDb + FitLimits.FLATNESS_STEP_DB)) }) {
+            numberEditor("Flatness goal", "Filters are added only where the predicted result is further than this from the target (the same idea as REW's flatness target): 0.5 to 3${Fmt.NB}dB.",
+                listOf(Field("Flatness goal (± dB, 0.5 to 3)", Fmt.plain(settings.flatnessDb)))) { v -> settings.copy(flatnessDb = num(v[0], "Flatness goal")) }
+        }
         stepRow("Max boost per filter", "Total EQ never goes above 0${Fmt.NB}dB", "set-max-boost", { "${Fmt.plain(settings.maxBoostDb)}${Fmt.NB}dB" },
             { settings.maxBoostDb > FitLimits.MAX_BOOST_STEPPER_MIN_DB }, { settings.maxBoostDb < FitLimits.MAX_BOOST_STEPPER_MAX_DB },
-            {
-                val mb = settings.maxBoostDb - FitLimits.MAX_BOOST_STEP_DB
-                change(settings.copy(maxBoostDb = mb, shelfMaxBoostDb = minOf(settings.shelfMaxBoostDb, FitLimits.maxShelfBoostDb(mb))))
-            },
-            { change(settings.copy(maxBoostDb = settings.maxBoostDb + FitLimits.MAX_BOOST_STEP_DB)) })
-        spotsRow()
-        if (raw) {
-            val row = switchRow(ctx, "Allow shelves", shelvesValue(), settings.allowLowShelf || settings.allowHighShelf, inSheet = true) { on ->
-                change(settings.copy(allowLowShelf = on, allowHighShelf = on))
-            }
-            row.tag = "set-shelves"
-            sheet.row(row)
-            refreshers += { row.setValue(shelvesValue()); (row.trailingView as? KitSwitch)?.checked = settings.allowLowShelf || settings.allowHighShelf }
+            { withMaxBoost(settings.maxBoostDb - FitLimits.MAX_BOOST_STEP_DB).let { change(it) } },
+            { change(settings.copy(maxBoostDb = settings.maxBoostDb + FitLimits.MAX_BOOST_STEP_DB)) }) {
+            numberEditor("Max boost per filter", "Any value above 0${Fmt.NB}dB. The combined fit never goes above 0${Fmt.NB}dB, and a boost is still kept broad enough not to ring.",
+                listOf(Field("Largest boost of one filter (dB, above 0)", Fmt.plain(settings.maxBoostDb)))) { v -> withMaxBoost(num(v[0], "Largest boost of one filter")) }
         }
+        spotsRow()
+        if (raw) shelvesRow()
 
         // ---- Advanced, in the same sheet
         advanced = sheet.advanced(expanded = false)
@@ -136,7 +136,7 @@ class FitSettingsForm(
                 }
             }
             valueRow("Peak limit, second choice", "Empty follows the flatness goal", "set-peak-goal",
-                { settings.peakAllowGoalDb?.let { Fmt.withUnit(Fmt.plainDb(it), "dB") } ?: "follows the flatness goal (${Fmt.withUnit(Fmt.plainDb(settings.flatnessDb), "dB")})" }) {
+                { settings.peakAllowGoalDb?.let { Fmt.withUnit(Fmt.plainDb(it), "dB") } ?: "follows the flatness goal (${Fmt.withUnit(dbText(settings.flatnessDb), "dB")})" }) {
                 numberEditor("Peak limit, second choice", PEAK_HELP, listOf(Field("Peak limit, second choice (dB, 0 to 6, or empty)", settings.peakAllowGoalDb?.let { Fmt.plain(it) } ?: "", hint = "follows the flatness goal (${Fmt.plain(settings.flatnessDb)})"))) { v ->
                     settings.copy(peakAllowGoalDb = v[0].trim().let { t -> if (t.isEmpty()) null else (t.toDoubleOrNull() ?: throw IllegalArgumentException("Peak limit, second choice: enter a number or leave it empty")) })
                 }
@@ -173,16 +173,59 @@ class FitSettingsForm(
 
     private fun refresh() = refreshers.forEach { it() }
 
-    private fun shelvesValue() = when {
-        settings.allowLowShelf && settings.allowHighShelf -> "Low and high shelf"
-        settings.allowLowShelf -> "Low shelf only"
-        settings.allowHighShelf -> "High shelf only"
-        else -> "No shelves"
+    private fun shelvesValue() = SHELVES.first { it.second == settings.allowLowShelf && it.third == settings.allowHighShelf }.first
+
+    /** [settings] with the max boost per filter [mb]; the shelf's largest boost comes down with it when it would be over the new limit. */
+    private fun withMaxBoost(mb: Double) = settings.copy(maxBoostDb = mb, shelfMaxBoostDb = minOf(settings.shelfMaxBoostDb, FitLimits.maxShelfBoostDb(mb)))
+
+    /**
+     * "Allow shelves": the switch turns both shelves on or off (the mockup's control); a tap on the row picks low and high, low only, high
+     * only or none, the four choices the app always had (two switches before the redesign). The value under the label says which.
+     */
+    private fun shelvesRow() {
+        val sw = KitSwitch(ctx, settings.allowLowShelf || settings.allowHighShelf).apply {
+            tag = "set-shelves-switch"; contentDescription = "Allow shelves"
+            onChange = { on -> change(settings.copy(allowLowShelf = on, allowHighShelf = on)) }
+            accessibilityDelegate = object : View.AccessibilityDelegate() {
+                override fun onInitializeAccessibilityNodeInfo(host: View, info: AccessibilityNodeInfo) {
+                    super.onInitializeAccessibilityNodeInfo(host, info)
+                    info.className = android.widget.Switch::class.java.name; info.isCheckable = true; info.isChecked = checked
+                }
+            }
+        }
+        val row = ValueRow(ctx, "Allow shelves", shelvesValue(), trailing = Trailing.Control(sw), inSheet = true) { shelvesPicker() }.apply { tag = "set-shelves" }
+        sheet.row(row)
+        refreshers += { row.setValue(shelvesValue()); sw.checked = settings.allowLowShelf || settings.allowHighShelf }
     }
 
-    private fun stepRow(label: String, hint: String, tag: String, value: () -> String, canMinus: () -> Boolean, canPlus: () -> Boolean, minus: () -> Unit, plus: () -> Unit) {
+    /** Which shelves the fit may try: both, low only, high only or none. */
+    private fun shelvesPicker() {
+        val ed = BottomSheetView(ctx, "Shelves", "A shelf is only tried where the response stays above (or below) the target for at least half an octave at that end of the fit range.").apply { tag = "sheet-shelves" }
+        SHELVES.forEachIndexed { i, (name, low, high) ->
+            ed.add(OptionCard(ctx, name, null, low == settings.allowLowShelf && high == settings.allowHighShelf) {
+                ed.dismiss(); change(settings.copy(allowLowShelf = low, allowHighShelf = high))
+            }.apply { tag = "shelves-$i" }, topDp = if (i == 0) 4 else 8)
+        }
+        ed.bar.button("Cancel", KitButton.Kind.TEXT) { ed.dismiss() }.tag = "field-cancel"
+        lastEditor = ed
+        present(ed)
+    }
+
+    /** A stepper row; [onValueTap] (when given) makes the value itself a 48 dp tap target that opens an editor to type any valid value. */
+    private fun stepRow(label: String, hint: String, tag: String, value: () -> String, canMinus: () -> Boolean, canPlus: () -> Boolean, minus: () -> Unit, plus: () -> Unit,
+                        onValueTap: (() -> Unit)? = null) {
         val st = Stepper(ctx, value(), label, { if (canMinus()) minus() }, { if (canPlus()) plus() })
         st.valueView.tag = "$tag-value"
+        if (onValueTap != null) st.valueView.apply {
+            minHeight = ctx.dp(Tokens.Size.TOUCH); isClickable = true; isFocusable = true; background = Kit.ripple(null)
+            setOnClickListener { onValueTap() }
+            accessibilityDelegate = object : View.AccessibilityDelegate() {
+                override fun onInitializeAccessibilityNodeInfo(host: View, info: AccessibilityNodeInfo) {
+                    super.onInitializeAccessibilityNodeInfo(host, info)
+                    info.addAction(AccessibilityNodeInfo.AccessibilityAction(AccessibilityNodeInfo.ACTION_CLICK, "Type the $label"))
+                }
+            }
+        }
         val row = ValueRow(ctx, label, hint, trailing = Trailing.Control(st), inSheet = true).apply { this.tag = tag }
         sheet.row(row)
         refreshers += { st.setValue(value()); st.setLimits(canMinus(), canPlus()) }
@@ -275,13 +318,19 @@ class FitSettingsForm(
     }
 
     companion object {
+        /** The shelf choices: name, low shelf allowed, high shelf allowed. */
+        val SHELVES = listOf(Triple("Low and high shelf", true, true), Triple("Low shelf only", true, false), Triple("High shelf only", false, true), Triple("No shelves", false, false))
+
+        /** A dB value with one decimal ("1.5"), or as typed when it has more ("1.25"), so a typed value is never shown rounded. */
+        fun dbText(v: Double): String = if (abs(v * 10 - round(v * 10)) < 1e-9) Fmt.plainDb(v) else Fmt.plain(v)
+
         private const val PEAK_HELP = "How much higher than the most accurate fit's leftover peak a fewest-filters fit may leave: 0 to 6${Fmt.NB}dB. The second limit follows the flatness goal when it is empty."
 
         /** The fit settings in one line, for the row that opens this sheet: "≤ 15 filters · ±1.5 dB · boost ≤ 5 dB · shelves · main ×2". */
         fun summary(st: SessionSettings, stereo: Boolean, isPass: Boolean, passFilters: Int = 0): String {
             val parts = ArrayList<String>()
             parts += if (isPass) "≤${Fmt.NB}${passFilters + st.refineMaxNewFilters} filters (${st.refineMaxNewFilters} new)" else "≤${Fmt.NB}${st.maxFilters} filters" + if (stereo) " per side" else ""
-            parts += "±${Fmt.plainDb(st.flatnessDb)}${Fmt.NB}dB"
+            parts += "±${dbText(st.flatnessDb)}${Fmt.NB}dB"
             parts += "boost ≤${Fmt.NB}${Fmt.plain(st.maxBoostDb)}${Fmt.NB}dB"
             if (!isPass) parts += when {
                 st.allowLowShelf && st.allowHighShelf -> "shelves"

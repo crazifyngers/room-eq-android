@@ -861,7 +861,7 @@ class SessionActivity : Activity() {
     // ---------------------------------------------------------------- settings
 
     /** The conditions and the mode as typed now; the target and the fit settings are per curve (a placeholder target here, never fitted). */
-    private fun readSettings(): SessionSettings? = try {
+    internal fun readSettings(): SessionSettings? = try {
         // a new session starts with the user's default distortion limits (Settings); a session already measured keeps its own
         val base = session?.settings ?: app.roomeq.android.ui.DefaultsStore.of(this).distortion().applyTo(SessionSettings(playerId, speaker, BuiltInTargets.FLAT, eqRateHz = engine?.streamRateHz ?: LegacyRate.HZ))
         base.copy(

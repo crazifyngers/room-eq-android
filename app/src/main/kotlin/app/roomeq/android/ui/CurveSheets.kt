@@ -1,6 +1,9 @@
 package app.roomeq.android.ui
 
 import android.app.Activity
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.graphics.Typeface
 import android.text.InputType
 import android.view.Gravity
@@ -159,7 +162,7 @@ internal fun CurvesScreen.refineSheet(curveId: String): BottomSheetView {
         else "Start refine puts this fit (${Fmt.count(has, "filter")}) on ${state.speaker} first, then asks you to measure.").apply { tag = "refine-what" }, topDp = 12)
     if (block != null) {
         sheet.add(AttentionCard(a, "Refine can't start yet", block.message).apply { tag = "refine-block" }, topDp = 12)
-        block.restores.forEach { r -> sheet.add(KitButton(a, r.label, KitButton.Kind.OUTLINE, small = true).apply { tag = "restore-${r.kind}"; setOnClickListener { act.restoreCondition(r.kind) } }, topDp = 6) }
+        block.restores.forEach { r -> sheet.add(KitButton(a, r.label, KitButton.Kind.OUTLINE, small = true).apply { tag = "restore-${r.kind}"; setOnClickListener { sheet.dismiss(); act.restoreCondition(r.kind) } }, topDp = 6) }
     }
     sheet.bar.button("Cancel", KitButton.Kind.TEXT) { sheet.dismiss() }.tag = "cancel"
     sheet.bar.button("Start refine", KitButton.Kind.FILLED, fill = true) { sheet.dismiss(); act.refine(curveId, RefineChoice(n, mainOnly)) }.apply { tag = "start-refine"; isEnabled = block == null && !state.busy }
@@ -291,7 +294,7 @@ internal fun CurvesScreen.showUndo() { present(undoSheet()) }
 internal fun CurvesScreen.undoSheet(): BottomSheetView {
     val time = state.undoBeforeMs?.let { FitText.timeShort(it) }
     val sheet = BottomSheetView(a, "Undo on ${state.speaker}?", "Puts back what was on ${state.speaker} before ${time ?: "the last apply"}.").apply { tag = "sheet-undo" }
-    val restores = state.undoRestores?.replaceFirstChar { it.uppercase() } ?: "The setup from before ${time ?: "the last apply"}"
+    val restores = state.undoRestores()?.replaceFirstChar { it.uppercase() } ?: "The setup from before ${time ?: "the last apply"}"
     sheet.add(KitCard(a).lines("Restores", restores, "The rest of the speaker's sound processing goes back to how it was then too. Nothing plays.").apply { tag = "undo-restores" }, topDp = 4)
     sheet.bar.button("Cancel", KitButton.Kind.TEXT) { sheet.dismiss() }.tag = "undo-cancel"
     sheet.bar.button("Undo", KitButton.Kind.FILLED, icon = Icon.UNDO, fill = true) { sheet.dismiss(); act.undo() }.apply { tag = "undo-confirm"; isEnabled = !state.busy }
@@ -362,7 +365,7 @@ internal fun CurvesScreen.filtersText(nodeId: String): String? {
 internal fun CurvesScreen.copyFilters(nodeId: String) {
     val t = filtersText(nodeId) ?: return
     val ok = runCatching {
-        (a.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager).setPrimaryClip(android.content.ClipData.newPlainText("Filters", t))
+        (a.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("Filters", t))
     }.isSuccess
     if (ok) snack("Filters copied as text") else ui.toast("Could not copy the filters.")
 }

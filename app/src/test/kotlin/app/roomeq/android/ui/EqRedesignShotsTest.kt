@@ -149,6 +149,18 @@ class EqRedesignShotsTest {
         lay(a)   // the frame is laid out again as the phone has it
     }
 
+    /** The whole scrolling body of a session screen at its full height (the parts below the fold too: bars, filter table, total boost), alone. */
+    private fun screenFull(a: SessionActivity, name: String) {
+        lay(a)
+        val col = (ShotKit.find(a.shellView.root) { it is android.widget.ScrollView } as android.widget.ScrollView).getChildAt(0)
+        col.measure(MeasureSpec.makeMeasureSpec(col.width, MeasureSpec.EXACTLY), MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED))
+        col.layout(0, 0, col.measuredWidth, col.measuredHeight)
+        val bmp = Bitmap.createBitmap(col.measuredWidth, col.measuredHeight, Bitmap.Config.ARGB_8888)
+        val c = Canvas(bmp); c.drawColor(Tokens.of(a).bg); col.draw(c)
+        save(bmp, "$name-full")
+        lay(a)   // the frame is laid out again as the phone has it
+    }
+
     /** The screen of a shell: shot + the rules of its body and footer. */
     private fun screenShot(a: Activity, shell: Shell, name: String) { shoot(a, name); rulesOf(a, shell.root.getChildAt(2), "$name body"); rulesOf(a, shell.footer, "$name footer") }
 
@@ -391,6 +403,7 @@ class EqRedesignShotsTest {
             part("08 two choices") {
                 openCurve(a, w.c1)
                 screenShot(a, a.shellView, "08-curve-two-choices")
+                screenFull(a, "08-curve-two-choices")
                 val cols = FitChoices.columns(w.out["fit-1"]!!)
                 val segs = ShotKit.findAll(host(a), { (it.tag as? String)?.startsWith("seg-") == true }).map { it.tag as String }
                 expect(cols.size >= 2 && segs.size >= 2) { "08: the choices do not differ: ${cols.size} column(s), cards $segs" }
@@ -466,7 +479,7 @@ class EqRedesignShotsTest {
             shell.onBack {}; shell.backDescription("Back to all curves")
             val screen = CurvesScreen(act, ui, shell)
             screen.bind(CurvesState(w.s, "Speaker A", outcome = { id -> w.s.chosenFit(id)?.let { w.out[it.id] } },
-                fitProgressText = "Searching filters: 6 of 10 · 0:21 · about 0:24 left", fittingNodeId = w.c3, fitFraction = 0.46, highPassNote = "30 Hz high-pass"), CurvesActions())
+                fitProgressText = "Searching filters: 6 of 10 · 0:21 · about 0:24 left", fittingNodeId = w.c3, fitFraction = 0.46), CurvesActions())
             screen.openNode(w.c3); shell.show(); settle()
             screenShot(act, shell, "07-curve-fitting")
             val bar = find(act, "fit-bar") as? ProgressBar
@@ -498,6 +511,9 @@ class EqRedesignShotsTest {
             expect(texts(find(a, "chip-0")!!).first().startsWith("Left") && texts(find(a, "chip-1")!!).first().startsWith("Right")) { "11: chips say ${texts(find(a, "chip-0")!!)} / ${texts(find(a, "chip-1")!!)}" }
             val left = (find(a, "chart") as? CurveView)?.yRange
             screenShot(a, a.shellView, "11-curve-stereo")
+            screenFull(a, "11-curve-stereo")
+            // the chips are not a legend here (the chart shows one side in the usual colours): no colour swatch on either
+            expect((0..1).all { (find(a, "chip-$it") as TextView).compoundDrawablesRelative[0] !is ChipSwatch }) { "11: a side chip has a colour swatch" }
             expect((find(a, "chart") as? CurveView)?.series?.all { it.name.startsWith("Left: ") } == true) { "11: Left chart series: ${(find(a, "chart") as? CurveView)?.series?.map { it.name }}" }
             tap(a, "chip-1")
             val right = (find(a, "chart") as? CurveView)?.yRange

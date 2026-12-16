@@ -98,7 +98,6 @@ class CurvesState(
     val undoIsApplyOf: (String) -> Boolean = { true },
     val reenableOffered: Boolean = false,
     val otherEqLine: String? = null,
-    val highPassNote: String? = null,
     val applyFacts: (nodeId: String) -> ApplyFacts = { ApplyFacts() },
     val refineBlock: RefineBlock? = null,
     val live: Boolean = true,
@@ -111,12 +110,15 @@ class CurvesState(
     val measuredWith: List<Pair<String, String>> = emptyList(),
     /** Individual sessions: the level difference (offers Match side levels only when it is supported). */
     val sideLevel: SideLevelDifference? = null,
-    /** What Undo puts back, in words ("the 8-filter Harman fit applied at 6:58 PM"); null = not known (the sheet then names the time only). */
-    val undoRestores: String? = null,
-    /** The stale-chain guard: the speaker's other EQ changed since this measurement (a saved session), said before the chart. */
-    val staleWarning: String? = null,
-    /** The user's fit defaults (Settings): a curve's "Reset" goes back to them. */
-    val fitDefaults: FitDefaults = FitDefaults.BUILT_IN,
+    /**
+     * What Undo puts back, in words ("the 8-filter Harman fit applied at 6:58 PM"); null = not known (the sheet then names the time only).
+     * Read only when the Undo sheet opens (the state is bound again every 500 ms while a fit runs).
+     */
+    val undoRestores: () -> String? = { null },
+    /** The stale-chain guard: the speaker's other EQ changed since this measurement (a saved session), said before the chart; read when the curve screen draws. */
+    val staleWarning: () -> String? = { null },
+    /** The user's fit defaults (Settings): a curve's "Reset" goes back to them; read when the fit settings sheet opens. */
+    val fitDefaults: () -> FitDefaults = { FitDefaults.BUILT_IN },
 )
 
 /** The callbacks. Every one defaults to "nothing" so a test can set only what it taps. */
@@ -311,7 +313,7 @@ class CurvesScreen(internal val a: Activity, internal val ui: Ui, internal val s
     internal fun settingsChangedSinceFit(id: String): Boolean = drafts[id]?.let { d -> fittedSettings(id)?.let { it != d } } == true
 
     /** The user's defaults as settings for a node ([settingsOf] with the default fit settings). */
-    internal fun defaultsFor(id: String): SessionSettings = state.fitDefaults.applyTo(settingsOf(id))
+    internal fun defaultsFor(id: String): SessionSettings = state.fitDefaults().applyTo(settingsOf(id))
 
     /** The fit settings sheet of a node; its button fits with them, a change is kept as the node's draft. */
     internal fun fitSettingsSheet(nodeId: String): FitSettingsForm {
@@ -377,11 +379,5 @@ class CurvesScreen(internal val a: Activity, internal val ui: Ui, internal val s
         val l = outcomeOf(id, Side.L)?.second ?: return null
         val r = outcomeOf(id, Side.R)?.second ?: return null
         return ChartRange.shared(rangeOf(l), rangeOf(r))
-    }
-
-    companion object {
-        const val MIN_FILTERS = FitLimits.MIN_FILTERS
-        /** Up to 20 per channel (per side in Individual sessions). */
-        const val MAX_FILTERS = FitLimits.MAX_FILTERS
     }
 }

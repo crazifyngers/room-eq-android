@@ -67,7 +67,7 @@ class EqTab(private val s: SessionActivity) {
             fitProgressText = run?.text(), fittingNodeId = fittingNode, busy = ui.busy || previewBusy,
             canUndo = undoSnap != null, undoBeforeMs = undoSnap?.takenAtMillis,
             undoIsApplyOf = { id -> UndoOffer.isApplyOf(undoSnap?.label, ses.curveOf(id)?.let { c -> ses.displayName(c) }) }, reenableOffered = remainingOff().isNotEmpty(),
-            otherEqLine = otherEqLine(), highPassNote = ses.settings.highPass?.let { "${OtherEqText.hp(it)} high-pass" },
+            otherEqLine = otherEqLine(),
             applyFacts = { id -> applyFacts(id) }, refineBlock = refineBlock, live = !fromSaved,
             outcomeRight = { id -> ses.chosenFit(id)?.takeIf { it.right != null }?.let { outcomes[it.id + SessionActivity.RIGHT] } },
             fitFraction = run?.fraction() ?: Double.NaN,
@@ -75,9 +75,10 @@ class EqTab(private val s: SessionActivity) {
             fitRangeHz = SessionMath.rangeHz(cal),
             measuredWith = measuredFacts(ses).filter { it.first != "Sample rate" },
             sideLevel = ses.sideLevelDifference(),
-            undoRestores = undoSnap?.let { snap -> undoRestores(ses, snap.config) },
-            staleWarning = staleWarning(ses),
-            fitDefaults = DefaultsStore.of(this).fit(),
+            // read on demand: bind runs every 500 ms while a fit is running
+            undoRestores = { undoSnap?.let { snap -> undoRestores(ses, snap.config) } },
+            staleWarning = { staleWarning(ses) },
+            fitDefaults = { DefaultsStore.of(this).fit() },
         ), actions())
         if (curves.openNodeId != null && liveDsp == null && liveDspTried == null) readLiveDsp()
     } }

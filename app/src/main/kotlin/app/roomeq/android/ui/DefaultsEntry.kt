@@ -4,10 +4,8 @@ import android.app.Activity
 import android.content.Context
 import android.text.InputType
 import android.view.View
-import android.view.ViewGroup
 import android.widget.EditText
 import android.widget.FrameLayout
-import android.widget.TextView
 import app.roomeq.android.engine.MeasureKind
 import app.roomeq.android.ui.kit.BottomSheetView
 import app.roomeq.android.ui.kit.Kit
@@ -40,23 +38,26 @@ object DefaultsEntry {
         return "H2 ${Fmt.withUnit(Fmt.plain(d.h2Pct), "%")} · H3 ${Fmt.withUnit(Fmt.plain(d.h3Pct), "%")} · H4–H5 ${Fmt.withUnit(Fmt.plain(d.h45Pct), "%")}"
     }
 
-    /** Settings › New curves start with › Fit defaults: the fit settings sheet in defaults mode; Save keeps them for every new curve. */
-    fun openFitDefaults(a: Activity, ui: Ui): FitSettingsForm {
+    /**
+     * Settings › New curves start with › Fit defaults: the fit settings sheet in defaults mode; Save keeps them for every new curve. [onSaved]
+     * runs after a save (Settings redraws its row with [fitDefaultsLine]). Saving the built-in values forgets the saved set instead.
+     */
+    fun openFitDefaults(a: Activity, ui: Ui, onSaved: () -> Unit = {}): FitSettingsForm {
         val store = DefaultsStore.of(a)
         lateinit var form: FitSettingsForm
         form = FitSettingsForm(a, store.fit().applyTo(FitDefaults.BASE), FitDefaults.BASE, MeasureKind.RAW, stereo = true, sideLevel = null, mode = FitSheetMode.DEFAULTS,
             present = { sh -> host(a)?.let { sh.showIn(it) } }) { s ->
-            store.saveFit(FitDefaults.of(s))
+            FitDefaults.of(s).let { d -> if (d == FitDefaults.BUILT_IN) store.clearFit() else store.saveFit(d) }
             form.sheet.dismiss()
-            relabel(a, "row-fit-defaults", fitDefaultsLine(a))
+            onSaved()
             snack(a, "Fit defaults saved. New curves start with them.")
         }
         host(a)?.let { form.sheet.showIn(it) }
         return form
     }
 
-    /** Settings › New curves start with › Distortion limits: H2, H3 and H4-H5 (%, 0.1 to 30) for new sessions. */
-    fun openDistortionLimits(a: Activity, ui: Ui): BottomSheetView {
+    /** Settings › New curves start with › Distortion limits: H2, H3 and H4-H5 (%, 0.1 to 30) for new sessions. [onSaved] runs after a save. */
+    fun openDistortionLimits(a: Activity, ui: Ui, onSaved: () -> Unit = {}): BottomSheetView {
         val s = Tokens.of(a)
         val store = DefaultsStore.of(a)
         val sheet = BottomSheetView(a, "Distortion limits", "A new session starts with these. Sessions you already measured keep theirs.").apply { tag = "sheet-distortion-defaults" }
@@ -83,9 +84,10 @@ object DefaultsEntry {
         sheet.bar.button("Save", KitButton.Kind.FILLED, fill = true) {
             try {
                 fun d(e: EditText, what: String) = e.text.toString().trim().toDoubleOrNull()?.takeIf { it.isFinite() } ?: throw IllegalArgumentException("$what: enter a number")
-                store.saveDistortion(DistortionDefaults(d(h2, "H2 limit"), d(h3, "H3 limit"), d(h45, "H4/H5 limit")))
+                val lim = DistortionDefaults(d(h2, "H2 limit"), d(h3, "H3 limit"), d(h45, "H4/H5 limit"))
+                if (lim == DistortionDefaults.BUILT_IN) store.clearDistortion() else store.saveDistortion(lim)
                 sheet.dismiss()
-                relabel(a, "row-distortion-limits", distortionLimitsLine(a))
+                onSaved()
                 snack(a, "Distortion limits saved. New sessions start with them.")
             } catch (e: IllegalArgumentException) { err.text = e.message ?: "Not a valid limit"; err.visibility = View.VISIBLE }
         }.tag = "dist-save"
@@ -96,13 +98,4 @@ object DefaultsEntry {
     private fun host(a: Activity): FrameLayout? = a.findViewById(android.R.id.content)
 
     private fun snack(a: Activity, text: String) { host(a)?.let { Snackbar.show(it, Snackbar(a, text).apply { tag = "snackbar" }, a.dp(16)) } }
-
-    /** Puts the saved values on the Settings row tagged [tag] (its second line), so the row is right without rebuilding the screen. */
-    private fun relabel(a: Activity, tag: String, line: String) {
-        val row = host(a)?.findViewWithTag<View>(tag) as? ViewGroup ?: return
-        val texts = ArrayList<TextView>()
-        fun walk(v: View) { if (v is TextView) texts += v else if (v is ViewGroup) for (i in 0 until v.childCount) walk(v.getChildAt(i)) }
-        walk(row)
-        texts.getOrNull(1)?.text = line
-    }
 }

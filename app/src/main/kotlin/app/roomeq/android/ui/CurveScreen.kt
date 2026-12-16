@@ -65,7 +65,7 @@ class CurveScreen(private val c: CurvesScreen) {
         state.otherEqLine?.let { line -> ui.add(Kit2.caption(a, line).apply { tag = "other-eq" }, top = 2) }
         // 3. what affects trust, before the graph
         if (spots != null && spots < FEW_SPOTS) ui.add(AttentionCard(a, "From ${spotsText(spots)}", FEW_SPOTS_WARNING).apply { tag = "few-spots-warning" }, top = 10)
-        state.staleWarning?.let { ui.add(AttentionCard(a, "The speaker changed", it).apply { tag = "stale-warning" }, top = 10) }
+        state.staleWarning()?.let { ui.add(AttentionCard(a, "The speaker changed", it).apply { tag = "stale-warning" }, top = 10) }
         if (curve.legacy || session.rootIsLegacyRefine) ui.add(Kit2.caption(a, SessionTree.LEGACY_REFINE_MESSAGE).apply { tag = "legacy-note" }, top = 8)
 
         if (fitting) { fittingView(id); return }
@@ -137,20 +137,18 @@ class CurveScreen(private val c: CurvesScreen) {
 
     // ------------------------------------------------------------------------------------------------------------ the chart
 
-    /** Left and Right of an Individual fit: one chip each, with its filter count; both charts share one level range. */
+    /**
+     * Left and Right of an Individual fit: one chip each, with its filter count; both charts share one level range. No colour swatch: the chart
+     * shows one side at a time in the usual measured / target / predicted colours, and its legend names the side.
+     */
     private fun CurvesScreen.sideChips(id: String) {
-        val k = Tokens.of(a)
         val f = session.chosenFit(id) ?: return
         val key = shownKey(id) ?: f.option
         val counts = listOf(f.optionBands(key).size, f.right?.optionBands(key)?.size ?: 0)
         val row = ChipRow(a).apply { tag = "side-chips" }
-        lateinit var chips: List<FilterChip>
-        chips = Side.entries.mapIndexed { i, sd ->
-            FilterChip(a, "${sd.word} · ${Fmt.count(counts[i], "filter")}", side == sd, if (i == 0) k.sideLeft else k.sideRight) {
-                side = sd; chips.forEachIndexed { j, ch -> ch.setOn(j == i) }; render()
-            }.apply { tag = "chip-$i" }
+        Side.entries.forEachIndexed { i, sd ->
+            row.add(FilterChip(a, "${sd.word} · ${Fmt.count(counts[i], "filter")}", side == sd) { side = sd; render() }.apply { tag = "chip-$i" })
         }
-        chips.forEach { row.add(it) }
         ui.add(row, top = 8)
     }
 

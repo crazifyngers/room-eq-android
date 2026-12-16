@@ -181,6 +181,10 @@ class DefaultsStore(private val prefs: SharedPreferences) {
 
     /** Forgets every saved default (back to the built-in values). */
     fun clear() { prefs.edit().apply { (FIT_KEYS + DIST_KEYS).forEach { remove(it) } }.apply() }
+    /** Forgets the saved fit defaults only (saving the built-in values does this, so the Settings row says "The built-in values"). */
+    fun clearFit() { prefs.edit().apply { FIT_KEYS.forEach { remove(it) } }.apply() }
+    /** Forgets the saved distortion limits only. */
+    fun clearDistortion() { prefs.edit().apply { DIST_KEYS.forEach { remove(it) } }.apply() }
 
     private fun str(k: String): String? = runCatching { prefs.getString(k, null) }.getOrNull()
     private fun dbl(k: String): Double? = str(k)?.toDoubleOrNull()?.takeIf { it.isFinite() }
