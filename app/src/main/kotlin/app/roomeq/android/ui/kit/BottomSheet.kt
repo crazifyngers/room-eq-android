@@ -67,6 +67,8 @@ class BottomSheetView(ctx: Context, title: String, subtitle: String? = null, pri
     private var onDismiss: (() -> Unit)? = null
     /** What had the focus before the sheet took it; it gets it back when the sheet closes. */
     private var focusBefore: View? = null
+    /** The host's other children, hidden from accessibility while the sheet is open, each with the value it had before. */
+    private var hidden: List<Pair<View, Int>> = emptyList()
 
     /** True while the sheet is shown. */
     val isShowing: Boolean get() = overlay?.parent != null
@@ -103,8 +105,9 @@ class BottomSheetView(ctx: Context, title: String, subtitle: String? = null, pri
 
     /**
      * Shows the sheet over [host] (the screen's root FrameLayout, not a dialog window): a scrim behind it, the sheet at the bottom. It
-     * takes the focus, so Back closes it before it reaches the activity. A sheet already shown is first closed (without its old
-     * onDismiss). Returns the overlay.
+     * takes the focus, so Back closes it before it reaches the activity. It is modal for TalkBack too: the host's other children are
+     * hidden from accessibility while it is open (the scrim only blocks touch), and get their earlier setting back when it closes. A
+     * sheet already shown is first closed (without its old onDismiss). Returns the overlay.
      */
     fun showIn(host: FrameLayout, onDismiss: () -> Unit = {}): FrameLayout {
         detach()
@@ -113,6 +116,8 @@ class BottomSheetView(ctx: Context, title: String, subtitle: String? = null, pri
         o.addView(this, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM))
         host.addView(o, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         overlay = o; this.onDismiss = onDismiss
+        hidden = (0 until host.childCount).map { host.getChildAt(it) }.filter { it !== o }.map { it to it.importantForAccessibility }
+        hidden.forEach { (v, _) -> v.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS }
         o.requestFocus()
         return o
     }
@@ -126,8 +131,9 @@ class BottomSheetView(ctx: Context, title: String, subtitle: String? = null, pri
         cb?.invoke()
     }
 
-    /** Removes the sheet and its overlay without calling onDismiss. */
+    /** Removes the sheet and its overlay without calling onDismiss, and shows the host's other children to accessibility again. */
     private fun detach() {
+        hidden.forEach { (v, was) -> v.importantForAccessibility = was }; hidden = emptyList()
         overlay?.let { o -> o.removeView(this); (o.parent as? ViewGroup)?.removeView(o) }
         (parent as? ViewGroup)?.removeView(this)
         overlay = null; onDismiss = null; focusBefore = null

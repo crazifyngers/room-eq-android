@@ -326,6 +326,12 @@ class KitGalleryTest {
         // the sheet stays inside 92 % of the screen and its action bar stays on screen
         assertTrue(sh.height <= (a.resources.displayMetrics.heightPixels * 0.92f + 1))
         assertTrue("the sheet's bar is on screen", sh.bar.bottom <= sh.height)
+        // modal for TalkBack too: while the sheet is open the screen behind it is hidden from accessibility, so a swipe cannot reach
+        // (and a double-tap cannot press) a control there; the sheet's own controls stay reachable
+        val behindRow = ShotKit2.find(p.root) { it is ValueRow }!!
+        assertEquals(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS, p.root.importantForAccessibility)
+        assertFalse("a control behind the open sheet is not a TalkBack stop", behindRow.isImportantForAccessibility)
+        assertTrue("the sheet's own buttons are", ShotKit2.find(sh.bar) { it is Button }!!.isImportantForAccessibility)
 
         // one divider list: a view that is not a row gets no line and is not counted
         val rl = RowList(a); rl.row(View(a)); rl.put(View(a)); rl.row(View(a)); rl.row(View(a))
@@ -334,20 +340,44 @@ class KitGalleryTest {
         // closing: Back (through the activity, so it does not leave the screen), the scrim, dismiss(); onDismiss runs once each time, and
         // the same sheet can be shown again
         a.setContentView(p.host)
+        // each way of closing gives every child of the host back the accessibility setting it had (here AUTO and YES), also after
+        // the sheet was shown again while open
+        val behind = View(a).apply { importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES }
+        p.host.addView(behind, 0, FrameLayout.LayoutParams(0, 0))
+        fun hiddenBehind(how: String) {
+            assertEquals(how, View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS, p.root.importantForAccessibility)
+            assertEquals(how, View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS, behind.importantForAccessibility)
+            assertFalse(how, behindRow.isImportantForAccessibility)
+        }
+        fun shownAgain(how: String) {
+            assertEquals(how, View.IMPORTANT_FOR_ACCESSIBILITY_AUTO, p.root.importantForAccessibility)
+            assertEquals(how, View.IMPORTANT_FOR_ACCESSIBILITY_YES, behind.importantForAccessibility)
+            assertTrue(how, behindRow.isImportantForAccessibility)
+        }
         var closed = 0
         sh.showIn(p.host) { closed++ }   // shown again while it is open: replaced, not "already has a parent"
         org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(200))
         layout(a, a.window.decorView)   // key events only go to laid-out views
         assertTrue("the open sheet holds the focus, so Back goes to it", ShotKit2.tagged(p.host, "sheet-overlay").hasFocus())
         assertTrue(sh.isShowing)
+        hiddenBehind("shown again while open")
         a.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_BACK)); a.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_BACK))
         assertFalse("Back closes the sheet", sh.isShowing); assertEquals(1, closed); assertFalse("Back stayed on the screen", a.isFinishing)
         assertNull(ShotKit2.find(p.host) { it.tag == "sheet-overlay" })
+        shownAgain("after Back")
         sh.showIn(p.host) { closed++ }
+        hiddenBehind("open")
         assertTrue(BottomSheetView.handleBack(p.host)); assertEquals(2, closed); assertFalse(BottomSheetView.handleBack(p.host))
+        shownAgain("after handleBack")
         sh.showIn(p.host) { closed++ }
         ShotKit2.tagged(p.host, "sheet-overlay").performClick(); assertEquals(3, closed); assertFalse(sh.isShowing)
-        sh.dismiss(); assertEquals("dismiss on a closed sheet does nothing", 3, closed)
+        shownAgain("after a scrim tap")
+        sh.showIn(p.host) { closed++ }
+        hiddenBehind("open")
+        sh.dismiss(); assertEquals(4, closed); assertFalse(sh.isShowing)
+        shownAgain("after dismiss()")
+        sh.dismiss(); assertEquals("dismiss on a closed sheet does nothing", 4, closed)
+        shownAgain("after dismiss() on a closed sheet")
     }
 
     private fun charts(a: Activity, tag: String, fx: Fixture) {
@@ -481,6 +511,89 @@ class KitGalleryTest {
 
     @Test @Config(qualifiers = "w412dp-h915dp-notnight-420dpi") fun light() = gallery("light")
     @Test @Config(qualifiers = "w412dp-h915dp-night-420dpi") fun dark() = gallery("dark")
+
+    /** A kit chart with two named lines from the fixture's fit, attached to [a] (no screenshot). */
+    private fun readoutChart(a: Activity, o: FitOutcome): CurveView {
+        val s = Tokens.of(a)
+        val cv = CurveView(a).apply {
+            ChartKit.style(this, "Level (dB)")
+            series = listOf(ChartKit.measured(s, "Measured", o.freqHz, o.smoothedDb), ChartKit.predicted(s, "Predicted with EQ", o.freqHz, o.predictedDb))
+        }
+        a.setContentView(FrameLayout(a).apply { addView(cv) })
+        return cv
+    }
+
+    @Test @Config(qualifiers = "w412dp-h915dp-notnight-420dpi") fun `the chart readout works without touch`() {
+        val a = activity(); val cv = readoutChart(a, fixture().o)
+        fun actions() = cv.createAccessibilityNodeInfo().actionList
+        fun has(label: String) = actions().any { it.label == label }
+        fun act(label: String) {
+            val x = actions().firstOrNull { it.label == label } ?: error("no action '$label' in ${actions().map { it.label }}")
+            assertTrue(label, cv.performAccessibilityAction(x.id, null))
+        }
+        fun at(hz: Double) {
+            assertEquals(hz, cv.crosshairHz!!, 1e-9)
+            assertEquals("the description is the readout", cv.readoutText(hz), cv.contentDescription.toString())
+        }
+        // before any readout TalkBack can still stop on the chart (it says what the chart shows) and offers the Read at actions
+        assertNull(cv.crosshairHz)
+        assertTrue(cv.isImportantForAccessibility); assertEquals("Graph: Level (dB) by frequency", cv.contentDescription.toString())
+        for (hz in CurveView.READ_AT_HZ) assertTrue("Read at ${Fmt.hzU(hz)}", has("Read at ${Fmt.hzU(hz)}"))
+        assertFalse("nothing to move or clear yet", has("Move readout left") || has("Move readout right") || has("Clear readout"))
+        act("Read at ${Fmt.hzU(100.0)}"); at(100.0)
+        assertTrue(cv.contentDescription.toString(), cv.contentDescription.toString().startsWith("100${NB}Hz: Measured ") && cv.contentDescription.toString().contains("Predicted with EQ"))
+        // one gridline at a time; from a tap between gridlines, to the next one
+        act("Move readout right"); at(200.0)
+        act("Move readout left"); act("Move readout left"); at(50.0)
+        act("Move readout left"); at(20.0); assertFalse("no gridline left of 20 Hz", has("Move readout left"))
+        act("Read at ${Fmt.hzU(10000.0)}"); at(10000.0)
+        act("Move readout right"); at(20000.0); assertFalse("no gridline right of 20 kHz", has("Move readout right"))
+        cv.crosshairHz = 700.0
+        act("Move readout left"); at(500.0)
+        cv.crosshairHz = 700.0
+        act("Move readout right"); at(1000.0)
+        act("Clear readout"); assertNull(cv.crosshairHz); assertEquals("Graph: Level (dB) by frequency", cv.contentDescription.toString())
+        // a chart that takes no taps offers no readout actions either
+        val readAt = actions().first { it.label == "Read at ${Fmt.hzU(1000.0)}" }.id
+        cv.crosshairEnabled = false
+        assertTrue(actions().none { it.label?.startsWith("Read at") == true })
+        assertFalse(cv.performAccessibilityAction(readAt, null)); assertNull(cv.crosshairHz)
+    }
+
+    @Test @Config(qualifiers = "w412dp-h915dp-notnight-420dpi") fun `the chart readout follows the lines it reads`() {
+        val a = activity(); val o = fixture().o; val s = Tokens.of(a)
+        val cv = readoutChart(a, o)
+        cv.crosshairHz = 100.0
+        assertTrue(cv.contentDescription.toString().contains("Measured"))
+        // new lines while the crosshair is shown: TalkBack reads the new names and values, not the old ones
+        val before = cv.contentDescription.toString()
+        val raised = DoubleArray(o.smoothedDb.size) { o.smoothedDb[it] + 6.0 }
+        cv.series = listOf(ChartKit.measured(s, "Shifted", o.freqHz, raised))
+        val d = cv.contentDescription.toString()
+        assertEquals(cv.readoutText(100.0), d)
+        val now = "Shifted ${ChartReadout.format(ChartReadout.valueAt(o.freqHz, raised, 100.0)!!, "dB")}"
+        assertTrue(d, d.contains(now)); assertFalse(before, before.contains(now))
+        assertFalse(d, d.contains("Measured") || d.contains("Predicted"))
+        // a new unit, or a new axis title that names one
+        cv.yUnit = "%"; assertTrue(cv.contentDescription.toString(), cv.contentDescription.toString().contains("${NB}%"))
+        cv.yUnit = null; assertTrue(cv.contentDescription.toString(), cv.contentDescription.toString().contains("${NB}dB"))
+        cv.yLabel = "Level re fundamental (%)"; assertTrue(cv.contentDescription.toString(), cv.contentDescription.toString().contains("${NB}%"))
+        assertEquals(cv.readoutText(100.0), cv.contentDescription.toString())
+    }
+
+    @Test @Config(qualifiers = "w412dp-h915dp-notnight-420dpi") fun `a switch row's click event says on or off`() {
+        val a = activity()
+        var state: Boolean? = null
+        val row = switchRow(a, "Allow shelves", "Low and high shelf", checked = true) { state = it }
+        a.setContentView(FrameLayout(a).apply { addView(row) })
+        row.performClick(); assertEquals(false, state)
+        val ev = android.view.accessibility.AccessibilityEvent(android.view.accessibility.AccessibilityEvent.TYPE_VIEW_CLICKED)
+        row.onInitializeAccessibilityEvent(ev)
+        assertEquals(android.widget.Switch::class.java.name, ev.className.toString()); assertFalse("the event has the new state", ev.isChecked)
+        row.performClick()
+        val ev2 = android.view.accessibility.AccessibilityEvent(android.view.accessibility.AccessibilityEvent.TYPE_VIEW_CLICKED)
+        row.onInitializeAccessibilityEvent(ev2); assertTrue(ev2.isChecked)
+    }
 
     @Test @Config(qualifiers = "w412dp-h915dp-night-420dpi") fun `the kit follows the phone's dark mode`() {
         val a = activity()
