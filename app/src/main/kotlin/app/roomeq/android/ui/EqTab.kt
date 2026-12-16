@@ -20,6 +20,7 @@ import app.roomeq.android.engine.curveOf
 import app.roomeq.android.engine.displayName
 import app.roomeq.android.engine.fitsOf
 import app.roomeq.android.engine.nodeOfFit
+import app.roomeq.android.engine.pass
 import app.roomeq.android.engine.passesOf
 import app.roomeq.android.engine.rootIsLegacyRefine
 import app.roomeq.android.ma.OtherEqMode
@@ -92,13 +93,21 @@ class EqTab(private val s: SessionActivity) {
         if (prev != null) {
             val ev = ses.events.lastOrNull { it.type == SavedSession.EVENT_APPLY && ses.nodeOfFit(it.fitId)?.id == prev && it !== ses.appliedEventOf(stack.last()) }
             val n = had?.bandCount ?: ev?.let { e -> ses.chosenFit(prev)?.optionBands(e.option ?: "")?.size }
-            return "the ${n?.let { "$it-filter " } ?: ""}${curves.nodeName(prev)} fit" + (ev?.let { " applied at ${FitText.timeShort(it.atMs)}" } ?: "")
+            return "the ${n?.let { "$it-filter " } ?: ""}${nodeLabel(ses, prev)} fit" + (ev?.let { " applied at ${FitText.timeShort(it.atMs)}" } ?: "")
         }
         return when {
             had == null -> "the speaker without a fit from this app"
             else -> "the ${had.bandCount}-filter fit this app had on the speaker before"
         }
     } }
+
+    /** A node's shown name from the session alone (the curves view may not be bound yet on the first bind). */
+    private fun nodeLabel(ses: SavedSession, id: String): String {
+        ses.curve(id)?.let { return FitText.nbUnits(ses.displayName(it)) }
+        val p = ses.pass(id) ?: return id
+        val c = ses.curve(p.curveId)?.let { FitText.nbUnits(ses.displayName(it)) } ?: p.curveId
+        return "$c · refine pass ${ses.passesOf(p.curveId).indexOf(p) + 1}"
+    }
 
     /** The stale-chain guard of a saved session, said before the chart: the speaker's other EQ changed since this measurement. Null when not known or the same. */
     private fun staleWarning(ses: SavedSession): String? { with(s) {
