@@ -173,6 +173,8 @@ class NavigationBar(ctx: Context, items: List<Pair<String, Icon>>, selected: Int
  */
 class Snackbar(ctx: Context, text: CharSequence, icon: Icon? = Icon.CHECK, action: String? = null, onAction: () -> Unit = {}) : LinearLayout(ctx) {
     private val hide = Runnable { dismiss() }
+    /** How long [show] keeps the bar up; the timer starts when the bar is on a window (again after a re-attach). */
+    private var hideMs = 0L
 
     init {
         val s = Tokens.of(ctx)
@@ -194,6 +196,8 @@ class Snackbar(ctx: Context, text: CharSequence, icon: Icon? = Icon.CHECK, actio
         (parent as? ViewGroup)?.removeView(this)
     }
 
+    override fun onAttachedToWindow() { super.onAttachedToWindow(); if (hideMs > 0) { removeCallbacks(hide); postDelayed(hide, hideMs) } }
+
     override fun onDetachedFromWindow() { removeCallbacks(hide); super.onDetachedFromWindow() }
 
     companion object {
@@ -204,11 +208,11 @@ class Snackbar(ctx: Context, text: CharSequence, icon: Icon? = Icon.CHECK, actio
         fun show(host: FrameLayout, bar: Snackbar, bottomPx: Int, ms: Long = 4000L) {
             for (i in host.childCount - 1 downTo 0) (host.getChildAt(i) as? Snackbar)?.dismiss()
             bar.dismiss()
+            bar.hideMs = ms
             val c = host.context
             host.addView(bar, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM).apply {
                 leftMargin = c.dp(12); rightMargin = c.dp(12); bottomMargin = bottomPx
             })
-            bar.postDelayed(bar.hide, ms)
         }
     }
 }

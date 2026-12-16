@@ -414,7 +414,7 @@ object Buttons {
     private fun stateful(b: Button, pal: Pal, content: android.graphics.drawable.Drawable, fg: Int) {
         val ctx = b.context
         val states = android.graphics.drawable.StateListDrawable().apply {
-            addState(intArrayOf(-android.R.attr.state_enabled), app.roomeq.android.ui.kit.Kit.disabledShape(ctx, ctx.dpF(10)))
+            addState(intArrayOf(-android.R.attr.state_enabled), app.roomeq.android.ui.kit.Kit.disabledShape(ctx, ctx.dpF(10), Tokens.of(pal.dark)))
             addState(intArrayOf(), content)
         }
         b.background = RippleDrawable(ColorStateList.valueOf(pal.rippleStrong), states, null)

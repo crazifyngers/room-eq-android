@@ -65,6 +65,8 @@ class BottomSheetView(ctx: Context, title: String, subtitle: String? = null, pri
     val bar = BottomActionBar(ctx, background = Tokens.of(ctx).surface)
     private var overlay: Overlay? = null
     private var onDismiss: (() -> Unit)? = null
+    /** What had the focus before the sheet took it; it gets it back when the sheet closes. */
+    private var focusBefore: View? = null
 
     /** True while the sheet is shown. */
     val isShowing: Boolean get() = overlay?.parent != null
@@ -106,6 +108,7 @@ class BottomSheetView(ctx: Context, title: String, subtitle: String? = null, pri
      */
     fun showIn(host: FrameLayout, onDismiss: () -> Unit = {}): FrameLayout {
         detach()
+        focusBefore = host.findFocus()
         val o = Overlay(context).apply { setBackgroundColor(s.scrim) }
         o.addView(this, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM))
         host.addView(o, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
@@ -117,8 +120,9 @@ class BottomSheetView(ctx: Context, title: String, subtitle: String? = null, pri
     /** Closes the sheet and calls the onDismiss of [showIn] once. Does nothing when it is not shown. */
     fun dismiss() {
         if (overlay == null) return
-        val cb = onDismiss
+        val cb = onDismiss; val back = focusBefore
         detach()
+        back?.takeIf { it.isAttachedToWindow }?.requestFocus()
         cb?.invoke()
     }
 
@@ -126,7 +130,7 @@ class BottomSheetView(ctx: Context, title: String, subtitle: String? = null, pri
     private fun detach() {
         overlay?.let { o -> o.removeView(this); (o.parent as? ViewGroup)?.removeView(o) }
         (parent as? ViewGroup)?.removeView(this)
-        overlay = null; onDismiss = null
+        overlay = null; onDismiss = null; focusBefore = null
     }
 
     /** The scrim: a tap on it, or Back while the sheet is open, closes the sheet. */

@@ -90,10 +90,8 @@ object Kit {
      * The one disabled look of every button in the app (kit and older screens): a flat [Tokens.Scheme.surface3] fill and a 1.5 dp
      * [Tokens.Scheme.muted] outline (at least 3:1 against the card, see WidgetsTest), [radiusPx] corners. The label goes muted too.
      */
-    fun disabledShape(ctx: Context, radiusPx: Float): GradientDrawable {
-        val s = Tokens.of(ctx)
-        return shape(s.surface3, radiusPx, s.muted, ctx.dp(1.5))
-    }
+    fun disabledShape(ctx: Context, radiusPx: Float, s: Tokens.Scheme = Tokens.of(ctx)): GradientDrawable =
+        shape(s.surface3, radiusPx, s.muted, ctx.dp(1.5))
 }
 
 /**
