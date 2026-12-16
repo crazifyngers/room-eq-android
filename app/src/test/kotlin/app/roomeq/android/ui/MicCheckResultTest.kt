@@ -151,12 +151,12 @@ class MicCheckResultTest {
         // the Microphone row of the Measure tab's checklist says "Calibrated" (the green check mark is in the picker and the result dialog)
         val row = tagged(a.shellView.root, "row-mic")!!
         val rt = texts(row)
-        assertTrue(rt, "Calibrated" in rt && "No calibration file" !in rt)
+        assertTrue(rt, "calibrated" in rt.lowercase() && "no calibration file" !in rt.lowercase())
         openPicker(a)
-        val callout = tagged(shown()[0].window!!.decorView, "cal-status") as TextView
+        val callout = tagged(a.measureTab.openSheet!!, "cal-status") as TextView
         assertTrue(callout.text.toString(), callout.text.startsWith("\u2713 Calibration file loaded"))
         assertEquals(pal.okFg, callout.currentTextColor)
-        shown().forEach { it.dismiss() }
+        a.measureTab.closeMicSheet(); settle()
         val d = a.micResultFinished(good)!!; settle()
         val line = tagged(d.window!!.decorView, "check-rows")!!.let { r -> (r as ViewGroup).let { g -> (0 until g.childCount).map { g.getChildAt(it) as TextView }.first { "Calibration file" in it.text } } }
         assertTrue(line.text.toString(), line.text.startsWith("\u2713 Loaded"))
@@ -169,9 +169,9 @@ class MicCheckResultTest {
         val s = a.calStatus()
         assertEquals(Tone.WARN, s.tone); assertTrue(s.line, "No calibration file" in s.line && "relative to the mic" in s.line)
         val rt = texts(tagged(a.shellView.root, "row-mic")!!)
-        assertTrue(rt, "No calibration file" in rt)   // the checklist row says it too
+        assertTrue(rt, "no calibration file" in rt.lowercase())   // the checklist row says it too
         openPicker(a)
-        val callout = tagged(shown()[0].window!!.decorView, "cal-status") as TextView
+        val callout = tagged(a.measureTab.openSheet!!, "cal-status") as TextView
         assertEquals(pal.warnFg, callout.currentTextColor)
         assertFalse(callout.text.toString(), "\u2713" in callout.text)
     }

@@ -66,7 +66,7 @@ class SplShotTest {
             write(col, name, tag, shell.pal.bg); return texts(col)
         }
         val sh = screen.qualitySheet()
-        val body = sh.root
+        val body: View = sh
         body.measure(MeasureSpec.makeMeasureSpec(dm.widthPixels, MeasureSpec.EXACTLY), MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED)); body.layout(0, 0, body.measuredWidth, body.measuredHeight)
         write(body, name, tag, shell.pal.card); return texts(body)
     }

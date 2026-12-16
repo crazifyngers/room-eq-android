@@ -78,22 +78,30 @@ class ResultsAttentionTest {
     private fun tap(r: Rig, tag: String) { ShotKit.layout(r.shell.root, r.a.resources.displayMetrics.widthPixels, r.a.resources.displayMetrics.heightPixels); ShotKit.tagged(r.shell.root, tag).performClick() }
     private fun texts(v: View): List<String> = (if (v is TextView) listOf(v.text.toString()) else emptyList()) + ((v as? ViewGroup)?.let { g -> (0 until g.childCount).flatMap { texts(g.getChildAt(it)) } } ?: emptyList())
     private fun all(r: Rig) = texts(r.ui.root).joinToString("\n")
+    /** An item's title: the bold lead of its one line (\"Compression found\", \"Right: Clipping\"). */
+    private fun itemTitle(v: View): String {
+        val tv = ShotKit.find(v) { it is TextView } as TextView
+        val sp = tv.text as android.text.Spanned
+        val b = sp.getSpans(0, sp.length, android.text.style.StyleSpan::class.java).first()
+        return sp.subSequence(0, sp.getSpanEnd(b)).toString().removeSuffix(":")
+    }
 
     @Test @Config(qualifiers = "w412dp-h915dp-notnight-420dpi") fun attentionBlockShowsRedThenAmberAboveTheTabsOnEveryTab() {
         val r = rig()
         for (t in 0..3) {
             r.show(flagged(), t, 0)
             val boxes = tagged(r, "attention-box-")
-            assertEquals("tab $t: one box per tone", 2, boxes.size)
+            assertEquals("tab $t: one amber card", 1, boxes.size)
             val title = tagged(r, "attention-title"); assertEquals(1, title.size)
-            assertEquals("Needs attention", (title[0] as TextView).text.toString())
-            assertTrue("the heading sits in the first box", (title[0].parent as View) === boxes[0])
+            val n = tagged(r, "attention-item-").size
+            assertEquals("$n things to look at", (title[0] as TextView).text.toString())
+            assertTrue("the heading sits in the card", ((title[0].parent as View).parent as View) === boxes[0])
             val col = r.ui.col
-            val idxBox = col.indexOfChild(boxes[0]); val idxTabs = (0 until col.childCount).first { col.getChildAt(it) is Tabs }
-            assertTrue("tab $t: block above the tabs", idxBox in 0 until idxTabs && col.indexOfChild(boxes[1]) < idxTabs)
+            val idxBox = col.indexOfChild(boxes[0]); val idxTabs = (0 until col.childCount).first { col.getChildAt(it) is app.roomeq.android.ui.kit.SegmentedControl }
+            assertTrue("tab $t: card above the segments", idxBox in 0 until idxTabs)
         }
         val items = tagged(r, "attention-item-")
-        val titles = items.map { texts(it).first() }
+        val titles = items.map { itemTitle(it) }
         println("attention items: $titles")
         assertTrue(titles.first().startsWith("Very low SNR"))               // red first
         assertTrue(titles.contains("Compression found"))                     // the title that already exists, not a new one
@@ -109,7 +117,7 @@ class ResultsAttentionTest {
 
     @Test @Config(qualifiers = "w412dp-h915dp-notnight-420dpi") fun attentionBlockIsAbsentForACleanSession() {
         val r = rig()
-        for (t in 0..3) { r.show(clean(), t, 0); assertTrue("tab $t", tagged(r, "attention-").isEmpty()); assertFalse(all(r).contains("Needs attention")) }
+        for (t in 0..3) { r.show(clean(), t, 0); assertTrue("tab $t", tagged(r, "attention-").isEmpty()); assertFalse(all(r).contains("to look at")) }
     }
 
     @Test @Config(qualifiers = "w412dp-h915dp-notnight-420dpi") fun attentionBlockDoesNotChangeWithTheChip() {
@@ -121,7 +129,7 @@ class ResultsAttentionTest {
     @Test @Config(qualifiers = "w412dp-h915dp-notnight-420dpi") fun tapOnAnItemGoesToItsTabOrSpot() {
         val r = rig()
         r.show(flagged(), 0, 0)
-        val items = tagged(r, "attention-item-"); val titles = items.map { texts(it).first() }
+        val items = tagged(r, "attention-item-"); val titles = items.map { itemTitle(it) }
         // compression: its tab, chips untouched
         tap(r, "attention-item-${titles.indexOf("Compression found")}")
         assertEquals(3, r.screen.tab)
@@ -134,14 +142,14 @@ class ResultsAttentionTest {
         // the default fixture: print what it reports (the spot-specific finding is checked below if there is one)
         val one = state(Fake.positions, Fake.compOk())
         r.show(one, 0, 0)
-        val rows = tagged(r, "attention-item-").map { it.tag as String to texts(it).first() }
+        val rows = tagged(r, "attention-item-").map { it.tag as String to itemTitle(it) }
         println("default fixture items: $rows")
         val vol = rows.first { it.second == "Turn the volume down" }.first
         tap(r, vol); println("after tapping the volume item: tab ${r.screen.tab} spot ${r.screen.spot}")
         assertEquals(1, r.screen.tab)
         // a finding that names one spot selects that spot's chip on the Quality tab
         r.show(state(Fake.positions.mapIndexed { i, p -> if (i == 2) p.copy(clippedSamples = 12) else p }, Fake.compOk()), 0, 0)
-        val clip = tagged(r, "attention-item-").first { texts(it).first() == "Clipping" }
+        val clip = tagged(r, "attention-item-").first { itemTitle(it) == "Clipping" }
         tap(r, clip.tag as String)
         assertEquals(1, r.screen.tab); assertEquals(3, r.screen.spot)
     }
@@ -185,15 +193,15 @@ class ResultsAttentionTest {
         val r = rig()
         for (sel in 0..2) {
             r.show(individual(sel, clean(), flagged()), 0, 0)
-            val items = tagged(r, "attention-item-").map { texts(it).first() }
+            val items = tagged(r, "attention-item-").map { itemTitle(it) }
             assertTrue("chip $sel: the Right side's problems are listed: $items", items.isNotEmpty() && items.all { it.startsWith("Right: ") })
             assertTrue(items.toString(), items.any { it == "Right: Compression found" })
         }
         // and the other way round, and both sides at once
         r.show(individual(1, flagged(), clean()), 0, 0)
-        assertTrue(tagged(r, "attention-item-").map { texts(it).first() }.all { it.startsWith("Left: ") })
+        assertTrue(tagged(r, "attention-item-").map { itemTitle(it) }.all { it.startsWith("Left: ") })
         r.show(individual(0, flagged(), flagged()), 0, 0)
-        val both = tagged(r, "attention-item-").map { texts(it).first() }
+        val both = tagged(r, "attention-item-").map { itemTitle(it) }
         assertTrue(both.toString(), both.any { it.startsWith("Left: ") } && both.any { it.startsWith("Right: ") })
         // nothing wrong on either side: no block
         r.show(individual(0, clean(), clean()), 0, 0); assertTrue(tagged(r, "attention-").isEmpty())
@@ -202,13 +210,13 @@ class ResultsAttentionTest {
     @Test @Config(qualifiers = "w412dp-h915dp-notnight-420dpi") fun tapOnTheOtherSidesItemSwitchesToThatSideAndOpensItsTab() {
         val r = rig()
         r.show(individual(0, clean(), flagged()), 0, 0)
-        val titles = tagged(r, "attention-item-").map { texts(it).first() }
+        val titles = tagged(r, "attention-item-").map { itemTitle(it) }
         tap(r, "attention-item-${titles.indexOf("Right: Compression found")}")
         assertEquals(listOf(1), r.sideTaps); assertEquals(3, r.screen.tab)
         // an item of the side already shown stays on this screen
         r.sideTaps.clear()
         r.show(individual(1, clean(), flagged()), 0, 0)
-        tap(r, "attention-item-${tagged(r, "attention-item-").map { texts(it).first() }.indexOf("Right: Compression found")}")
+        tap(r, "attention-item-${tagged(r, "attention-item-").map { itemTitle(it) }.indexOf("Right: Compression found")}")
         assertTrue(r.sideTaps.isEmpty()); assertEquals(3, r.screen.tab)
     }
 
@@ -233,12 +241,14 @@ class ResultsAttentionTest {
         val tappable = rows.filter { it.hasOnClickListeners() }; val plain = rows.filter { !it.hasOnClickListeners() }
         println("tappable ${tappable.map { texts(it) }} plain ${plain.map { texts(it) }}")
         assertTrue(tappable.isNotEmpty() && plain.isNotEmpty())
+        // kit rows: a tappable one ends in a chevron icon and has a ripple; a plain one ends in its texts
+        fun last(v: View) = (v as ViewGroup).getChildAt(v.childCount - 1)
         tappable.forEach { row ->
-            assertTrue("chevron: ${texts(row)}", texts(row).last() == "›")
+            assertTrue("chevron: ${texts(row)}", last(row) is android.widget.ImageView)
             assertTrue("48 dp: ${row.height}", row.height >= r.a.dp(48))
-            assertNotNull("ripple", row.foreground)
+            assertTrue("ripple", row.background is android.graphics.drawable.RippleDrawable)
         }
-        plain.forEach { row -> assertFalse("no chevron: ${texts(row)}", texts(row).contains("›")); assertNull(row.foreground) }
+        plain.forEach { row -> assertFalse("no chevron: ${texts(row)}", last(row) is android.widget.ImageView) }
         // a one-line row is centered in its 48 dp
         val card = RowCard(r.a, r.ui.pal)
         val one = card.finding(Tone.WARN, "Short", null, tag = "x", onClick = {})
@@ -312,7 +322,7 @@ class ResultsAttentionTest {
         val a = live(); a.previewSession(s); settle()
         for (side in 0..2) {
             a.resultsSide = side; a.showScreen("results"); settle()
-            val items = ShotKit.findAll(a.shellView.root, { (it.tag as? String)?.startsWith("attention-item-") == true }).map { texts(it).first() }
+            val items = ShotKit.findAll(a.shellView.root, { (it.tag as? String)?.startsWith("attention-item-") == true }).map { itemTitle(it) }
             assertTrue("chip $side: $items", items.contains("Right: Clipping"))
             assertTrue("chip $side: every item names its side: $items", items.all { it.startsWith("Left: ") || it.startsWith("Right: ") })
             assertFalse("chip $side: Left has no clipping: $items", items.contains("Left: Clipping"))

@@ -1,31 +1,37 @@
 package app.roomeq.android.ui
 
-import android.graphics.Typeface
+import android.content.res.ColorStateList
 import android.text.InputType
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
-import android.widget.Button
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.SeekBar
-import android.widget.TextView
 import app.roomeq.android.core.DisplayFmt
 import app.roomeq.android.engine.VolumeRules
+import app.roomeq.android.ui.kit.Kit
+import app.roomeq.android.ui.kit.KitButton
+import app.roomeq.android.ui.kit.Stepper
+import app.roomeq.android.ui.kit.Tokens
 
 /**
- * The speaker's volume on the session screen. "-" and "+" move it by one; the slider and the number box only prepare a value
- * that "Set volume" writes. All writing, asking and reading back is the screen's (the callbacks); this view only shows what it is given:
- * the volume Music Assistant reports, why the control is locked, and the last result or error. Nothing here plays anything.
+ * The speaker's volume in the Measure tab's Volume sheet (kit look; the checklist row has the same − value + inline). \"−\" and \"+\" move it
+ * by one; the slider and the number box only prepare a value that \"Set volume\" writes. All writing, asking (a jump of more than 10 steps)
+ * and reading back is the screen's (the callbacks); this view only shows what it is given: the volume Music Assistant reports, why the
+ * control is locked, and the last result or error. Nothing here plays anything.
  */
 class VolumeView(private val ui: Ui, private val onStep: (Int) -> Unit, private val onSet: (Int) -> Unit, private val onBadInput: (String) -> Unit) {
     private val ctx = ui.col.context
-    private val pal = ui.pal
-    private val value = TextView(ctx).apply { textSize = 28f; setTypeface(typeface, Typeface.BOLD); setTextColor(pal.text); gravity = Gravity.CENTER; minWidth = ctx.dp(96) }
-    private val minus = button("\u2212", "Volume down by one") { onStep(-1) }
-    private val plus = button("+", "Volume up by one") { onStep(+1) }
+    private val k = Tokens.of(ctx)
+    private val stepper = Stepper(ctx, "?", "Volume", onMinus = { onStep(-1) }, onPlus = { onStep(+1) }).apply {
+        // the spoken names say what one tap does (the stepper keeps its icons in the buttons' tags)
+        minus.contentDescription = "Volume down by one"; plus.contentDescription = "Volume up by one"
+        valueView.textSize = Tokens.Type.TITLE
+    }
     private val slider = SeekBar(ctx).apply {
-        max = 100; minimumHeight = ctx.dp(48); contentDescription = "Volume slider"
+        max = 100; minimumHeight = ctx.dp(Tokens.Size.TOUCH); contentDescription = "Volume slider"
+        progressTintList = ColorStateList.valueOf(k.accent); thumbTintList = ColorStateList.valueOf(k.accent); progressBackgroundTintList = ColorStateList.valueOf(k.surface3)
         setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
             override fun onProgressChanged(s: SeekBar?, p: Int, fromUser: Boolean) { if (fromUser) entry.setText(p.toString()) }
             override fun onStartTrackingTouch(s: SeekBar?) {}
@@ -33,31 +39,29 @@ class VolumeView(private val ui: Ui, private val onStep: (Int) -> Unit, private 
         })
     }
     private val entry = EditText(ctx).apply {
-        inputType = InputType.TYPE_CLASS_NUMBER; isSingleLine = true; textSize = 16f; setTextColor(pal.text); setHintTextColor(pal.text2)
-        hint = "0 to 100"; minHeight = ctx.dp(48); contentDescription = "Volume, 0 to 100"
+        inputType = InputType.TYPE_CLASS_NUMBER; isSingleLine = true; textSize = Tokens.Type.LEAD; setTextColor(k.ink); setHintTextColor(k.faint)
+        hint = "0 to 100"; minHeight = ctx.dp(Tokens.Size.TOUCH); contentDescription = "Volume, 0 to 100"
+        background = Kit.shape(k.surface, ctx.dpF(12f), k.border, ctx.dp(1))
+        setPadding(ctx.dp(14), ctx.dp(10), ctx.dp(14), ctx.dp(10))
         setOnEditorActionListener { _, _, _ -> commit(); true }
     }
-    private val set = button("Set volume", "Write this volume to the speaker") { commit() }.also { Buttons.style(it, pal, true) }
-    private val note = ui.callouts()
-    private val caption = ui.caption()
+    private val set = KitButton(ctx, "Set volume", KitButton.Kind.TONAL).apply { contentDescription = "Write this volume to the speaker"; tag = "vol-set"; setOnClickListener { commit() } }
+    private val note = Kit.text(ctx, "", Tokens.Type.BODY, k.ink).apply { tag = "vol-result"; visibility = View.GONE }
+    private val caption = Kit.text(ctx, "", Tokens.Type.CAPTION, k.muted)
 
     init {
-        val top = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
-        top.addView(minus, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        top.addView(value, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginStart = ctx.dp(8); marginEnd = ctx.dp(8) })
-        top.addView(plus, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        ui.add(top)
-        ui.add(slider)
-        val row = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
-        row.addView(entry, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        row.addView(set, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginStart = ctx.dp(8) })
-        ui.add(row)
-        // callouts and caption were added (in this order) before the rows above: move them to the end
-        (note.parent as ViewGroup).let { p -> p.removeView(note); p.removeView(caption); ui.add(note); ui.add(caption) }
-    }
-
-    private fun button(label: String, desc: String, f: () -> Unit) = Button(ctx).apply {
-        text = label; contentDescription = desc; Buttons.style(this, pal, false); textSize = 22f; setOnClickListener { f() }
+        ui.add(LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER
+            addView(stepper, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        }, top = 4)
+        ui.add(slider, top = 4)
+        ui.add(LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+            addView(entry, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            addView(set, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginStart = ctx.dp(10) })
+        }, top = 8)
+        ui.add(note, top = 10)
+        ui.add(caption, top = 6)
     }
 
     private fun commit() {
@@ -71,15 +75,15 @@ class VolumeView(private val ui: Ui, private val onStep: (Int) -> Unit, private 
      */
     fun bind(volume: Double?, lock: String?, working: Boolean, result: Pair<Tone, String>?) {
         val v = volume?.let { Math.round(it).toInt() }
-        value.text = if (v == null) "?" else DisplayFmt.volume(v.toString())
+        stepper.setValue(if (v == null) "?" else DisplayFmt.volume(v.toString()))
         val usable = lock == null && !working
-        minus.isEnabled = usable && v != null && v > 0
-        plus.isEnabled = usable && v != null && v < 100
+        stepper.setLimits(usable && v != null && v > 0, usable && v != null && v < 100)
         slider.isEnabled = usable; entry.isEnabled = usable; set.isEnabled = usable
         if (v != null && !slider.isPressed) slider.progress = v
         if (v != null && !entry.hasFocus()) entry.setText(v.toString())
-        note.set(listOfNotNull(result))
+        note.text = result?.second ?: ""
+        note.setTextColor(when (result?.first) { Tone.OK -> k.ok; Tone.ERROR -> k.danger; Tone.WARN -> k.warn; else -> k.ink })
         note.visibility = if (result == null) View.GONE else View.VISIBLE
-        caption.text = lock ?: if (working) "Setting the volume…" else "Changes the volume of the speaker in Music Assistant. Nothing plays. \u2212 and + move it by 1; a jump of more than ${VolumeRules.BIG_JUMP} asks first."
+        caption.text = lock ?: if (working) "Setting the volume\u2026" else "Changes the volume of the speaker in Music Assistant. Nothing plays. \u2212 and + move it by 1; a jump of more than ${VolumeRules.BIG_JUMP} asks first."
     }
 }

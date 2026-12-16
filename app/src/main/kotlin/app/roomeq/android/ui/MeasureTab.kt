@@ -1,82 +1,119 @@
 package app.roomeq.android.ui
 
+import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
-import android.widget.CheckBox
+import android.widget.FrameLayout
 import android.widget.LinearLayout
-import android.widget.TextView
 import app.roomeq.android.AppState
 import app.roomeq.android.MeterCalActivity
 import app.roomeq.android.SessionActivity
 import app.roomeq.android.capture.AudioInputs
 import app.roomeq.android.core.DisplayFmt
-import app.roomeq.android.engine.CalNames
 import app.roomeq.android.engine.ChannelMode
 import app.roomeq.android.engine.MeasureMode
 import app.roomeq.android.engine.SessionMath
 import app.roomeq.android.engine.Side
+import app.roomeq.android.engine.SpotNames
 import app.roomeq.android.engine.positionsOf
 import app.roomeq.android.ma.OtherEqMode
+import app.roomeq.android.ui.kit.AttentionCard
+import app.roomeq.android.ui.kit.Badge
+import app.roomeq.android.ui.kit.BottomSheetView
+import app.roomeq.android.ui.kit.FactGrid
+import app.roomeq.android.ui.kit.Icon
+import app.roomeq.android.ui.kit.Kit
+import app.roomeq.android.ui.kit.KitButton
+import app.roomeq.android.ui.kit.KitCard
+import app.roomeq.android.ui.kit.LeadState
+import app.roomeq.android.ui.kit.ListGroup
+import app.roomeq.android.ui.kit.MeasuredWithStrip
+import app.roomeq.android.ui.kit.OptionCard
+import app.roomeq.android.ui.kit.SectionLabel
+import app.roomeq.android.ui.kit.Stepper
+import app.roomeq.android.ui.kit.Tokens
+import app.roomeq.android.ui.kit.Trailing
+import app.roomeq.android.ui.kit.ValueRow
+import app.roomeq.android.ui.kit.switchRow
 
 /*
- * The Measure tab of a session (redesign 2026-12, mockup screens 4-6). Before the first spot it starts with the "Before you measure" checklist
- * (Microphone, Mic level, Volume, High-pass, Other EQ on the speaker, Method; Speakers for a stereo pair; the speaker type while it is unknown;
- * the sample rate while it needs confirming), each row showing its value and opening its sheet. Once the first spot is kept the checklist becomes
- * one read-only "Measured with" line. Under it: the spots, the running spot's card, and the forward buttons. The measuring itself (the engine,
- * the mic check, the volume writes) stays in SessionActivity; this file builds the tab and its sheets.
+ * The Measure tab of a session (redesign 2026-12, mockup screens 4-6), built with the kit (ui/kit). One tab, three states:
+ *  - before the first spot: the "Before you measure" checklist (Microphone, Mic level, Volume with its inline stepper, High-pass, Other EQ on
+ *    the speaker, Method; Speakers for a stereo pair; the speaker type while it is unknown; the sample rate while it needs confirming), each row
+ *    with its value and an ok / warn / neutral state and its sheet, then the first-spot card and a filled "Measure main spot";
+ *  - during a spot: the Measured with strip, the spot's card (SpotCard) and the spots so far; Stop (red outline, asks first) and Details in the bar;
+ *  - between spots: the Measured with strip, one row per spot (verdict, lowest SNR, distortion, compression once), the advice card, the volume
+ *    hint and the bar that follows the data (under 3 spots "Measure next spot" is filled, from 3 spots "Done → Results" is; it never blocks).
+ * The measuring itself (the engine, the mic check, the volume writes) stays in SessionActivity; this file builds the tab and its sheets.
+ * The sheets are kit bottom sheets (BottomSheetView) over the activity's content view; [openSheet] is the one shown.
  */
 
-/** One row of the "Before you measure" checklist. [tag] identifies the row for taps ("mic", "level", "vol", "hp", "oeq", "mode", "layout", "sweeps", "rate"). [editable] false: no chevron. */
-class ChecklistRow(val tag: String, val title: String, val sub: String?, val value: String?, val editable: Boolean = true, val tone: Tone = Tone.NEUTRAL)
+/** One row of the "Before you measure" checklist. [tag] identifies the row for taps ("mic", "level", "vol", "hp", "oeq", "mode", "layout", "sweeps", "rate"). */
+class ChecklistRow(val tag: String, val title: String, val value: String?, val icon: Icon, val lead: LeadState = LeadState.NEUTRAL, val editable: Boolean = true)
 
-/** One spot of the Measure list: the title ("Spot 1 · main spot"), its second line, the verdict (a tick / "!" in its tone) and the line under it. */
-class SpotRow(val title: String, val sub: String?, val verdictMark: String, val verdictTone: Tone)
+/** One spot of the Measure list: its name, the line of numbers (lowest SNR, distortion), the compression line (only on the spot that has the check), its verdict and badge. */
+class SpotRow(val title: String, val sub: String?, val ok: Boolean, val compression: String? = null, val badge: String? = null)
 
 class MeasureState(
     val spots: List<SpotRow>,
-    /** A measurement (or any job) runs: the footer is empty, the spot card has its own Stop. */
+    /** A measurement (or any job) runs: the bar holds Stop and Details. */
     val busy: Boolean,
     val measuring: Boolean,
-    /** "Measure another spot" / "Measure the first spot" / "Measure moving mic". */
+    /** The filled or outline measure button's label ("Measure main spot", "Measure next spot", "Measure spot 4"); empty: no new spot can be measured. */
     val measureLabel: String,
     val canMeasure: Boolean,
-    /** The last spot can be removed (its row has a ⋯ menu with "Remove this spot"). */
+    /** The last spot can be removed (its row has a ⋯ menu with Remove). */
     val canRemove: Boolean,
-    /** The mic has to be checked first (a line under the list). */
+    /** A note under the list (the mic has to be checked first, a saved session ...). */
     val hint: String? = null,
-    /** Individual: the side check after the first spot (red: a silent side, amber: both sides the same), null = nothing to say. */
+    /** Individual: the side check after the first spot (ERROR: a silent side, WARN: both sides the same), null = nothing to say. */
     val sideCheck: Pair<Tone, String>? = null,
     /** Its two buttons, the first keeps going ("Redo spot" / "Keep Individual"). */
     val sideActions: List<String> = emptyList(),
-    /** The spot that is being measured now (null: none): shown as one card under the spots, it goes away by itself when the spot ends. */
+    /** The spot that is being measured now (null: none): shown as one card, it goes away by itself when the spot ends. */
     val card: SpotCard? = null,
-    /** One line of advice on where to put the mic for the next spot; shown between spots, after at least one spot (null: none). */
-    val nextSpotAdvice: String? = null,
+    /** The advice card between spots (lead, note); null: none. */
+    val advice: Pair<String, String>? = null,
     /** The "Before you measure" rows (empty once a spot is kept, and in a saved session). */
     val checklist: List<ChecklistRow> = emptyList(),
-    /** The read-only "Measured with" line once the conditions are fixed (null while the checklist shows). */
-    val measuredWith: String? = null,
+    /** The read-only "Measured with" facts once the conditions are fixed (empty while the checklist shows). */
+    val measuredWith: List<String> = emptyList(),
+    /** The first-spot card (lead, note) before the first spot; null otherwise. */
+    val firstSpot: Pair<String, String>? = null,
+    /** The volume hint between spots (the bass distortion or the SNR says the volume should change); null: none. */
+    val volumeHint: String? = null,
+    /** True from 3 spots on: \"Done → Results\" is the filled button. */
+    val enough: Boolean = false,
 )
 
 class MeasureActions(
     val onSpot: (index: Int) -> Unit = {},
     val onMeasure: () -> Unit = {},
-    /** The last spot's ⋯ menu: "Remove this spot". The activity asks first. */
+    /** The last spot's ⋯ menu (Remove). The activity asks first. */
     val onRemove: () -> Unit = {},
     val onStop: () -> Unit = {},
     /** A side-check button ([MeasureState.sideActions] index). */
     val onSideAction: (Int) -> Unit = {},
-    /** "Done measuring → Results". */
+    /** "Done → Results". */
     val onDone: () -> Unit = {},
     /** A checklist row ([ChecklistRow.tag]). */
     val onRow: (tag: String) -> Unit = {},
-    /** "New session with other conditions" (under the Measured with line). */
+    /** "New session with other conditions" (under the Measured with strip). */
     val onNewSession: () -> Unit = {},
 )
 
 class MeasureTab(private val s: SessionActivity) {
-    /** The open Microphone sheet (null: none). */
-    private var micSheetNow: Sheet? = null
+    private val k get() = Tokens.of(s)
+    /** The sheet shown now (null: none). */
+    private var sheetNow: BottomSheetView? = null
+    /** The Microphone sheet, while it is the one shown. */
+    private var micSheetNow: BottomSheetView? = null
+    /** When the last mic check came in (its level object), for \"Checked 6:14 PM\". */
+    private var lastLevel: Any? = null
+    private var levelAtMs: Long? = null
+
+    /** The kit sheet shown over this screen now, or null (tests and screenshots read it). */
+    val openSheet: BottomSheetView? get() = sheetNow?.takeIf { it.isShowing }
 
     /** Builds the tab from the session's state into the shell. */
     fun bind() { draw(state(), actions()) }
@@ -87,10 +124,7 @@ class MeasureTab(private val s: SessionActivity) {
         val ses = session
         val busy = ui.busy || previewBusy
         val measuring = busy && !settingVolume
-        val rows = positions.mapIndexed { i, p ->
-            val (tone, text) = results.verdict(i)
-            SpotRow(spotName(p), listOfNotNull(if (p.mode == MeasureMode.SWEEP_SPOTS) "${p.sweeps.size} sweeps" else "moving mic", text.takeIf { tone != Tone.OK && it.isNotEmpty() }).joinToString(" · "), if (tone == Tone.OK) "\u2713" else "!", if (tone == Tone.OK) Tone.OK else Tone.WARN)
-        }
+        if (level !== lastLevel) { lastLevel = level; levelAtMs = if (level != null) System.currentTimeMillis() else null }
         val canAdd = !fromSaved && (ses == null || ses.passes.isEmpty())
         val canRemove = !fromSaved && positions.isNotEmpty() && ses?.passes.isNullOrEmpty() && ses?.fits.isNullOrEmpty()
         val hint = when {
@@ -101,19 +135,45 @@ class MeasureTab(private val s: SessionActivity) {
             else -> null
         }
         val first = positions.isEmpty()
-        val gate = positions.isEmpty() && setupBlocker() != null
+        val gate = first && setupBlocker() != null
         val sc = ses?.sideCheck?.takeIf { !fromSaved && !sideCheckAck && ses.channelMode == ChannelMode.INDIVIDUAL && positions.size == 2 && ses.passes.isEmpty() && ses.fits.isEmpty() }
-        val rows2 = if (ses?.channelMode == ChannelMode.INDIVIDUAL) sideRows() else rows
+        val rows = if (ses?.channelMode == ChannelMode.INDIVIDUAL) sideRows() else spotRows()
         val card = spotCard.takeIf { measuring || it?.failedShown == true }
-        val advice = SessionActivity.NEXT_SPOT_ADVICE.takeIf { !measuring && !first && canAdd }
         val editable = conditionsEditable()
         val list = if (editable) checklist() else emptyList()
-        val mw = if (editable || ses == null) null else measuredWithLine()
-        val label = if (!canAdd) "" else if (first) (if (modeMoving) "Measure moving mic" else "Measure the first spot") else (if (modeMoving) "Measure another moving mic" else "Measure another spot")
-        MeasureState(rows2, busy, measuring, label, canMeasure = canAdd && !busy && !gate, canRemove = canRemove && !busy, hint = hint,
+        val mw = if (editable || ses == null) emptyList() else measuredFactsShort()
+        val n = rows.size
+        val word = if (modeMoving && first || ses?.positions?.lastOrNull()?.mode == MeasureMode.MOVING_MIC) "moving mic" else "spot"
+        val label = when {
+            !canAdd -> ""
+            first -> if (nextIsMlp) (if (modeMoving) "Measure main spot (moving mic)" else "Measure main spot") else (if (modeMoving) "Measure moving mic" else "Measure the first spot")
+            n < FEW_SPOTS -> "Measure next $word"
+            else -> "Measure $word ${n + 1}"
+        }
+        val advice = if (!canAdd || first || measuring) null else adviceFor(n)
+        val vh = if (!canAdd || first || measuring) null else results.volumeHint()
+        MeasureState(rows, busy, measuring, label, canMeasure = canAdd && !busy && !gate, canRemove = canRemove && !busy, hint = hint,
             sideCheck = if (!canAdd) null else sc?.text()?.let { (if (sc.kind == app.roomeq.android.engine.SideCheck.Kind.SILENT_SIDE) Tone.ERROR else Tone.WARN) to it },
             sideActions = if (!canAdd) emptyList() else sc?.actions() ?: emptyList(),
-            card = card, nextSpotAdvice = if (!canAdd) null else advice, checklist = list, measuredWith = mw)
+            card = card, advice = advice, checklist = list, measuredWith = mw,
+            firstSpot = if (first && canAdd && !measuring) firstSpotText() else null,
+            volumeHint = vh?.let { "$it Volume is fixed for this session, so start a new session to change it." },
+            enough = n >= FEW_SPOTS)
+    }
+
+    /** The first-spot card: where the mic goes, and whether this spot becomes the main spot. */
+    private fun firstSpotText(): Pair<String, String> = with(s) {
+        val lead = if (modeMoving) "Start with the mic at ear height where you usually sit, pointing at the ceiling. When the pink noise plays, move it slowly around the listening area."
+            else "Put the mic where you usually sit, at ear height, pointing at the ceiling."
+        val note = if (nextIsMlp) "This becomes the main spot. The fit can give it extra weight." else "This spot is not marked as the main spot (Method). The fit then counts every spot the same."
+        lead to note
+    }
+
+    /** The advice card between spots: under 3 spots why more are needed, from 3 on that it is enough; both say where the next one goes. */
+    private fun adviceFor(n: Int): Pair<String, String> {
+        val where = "For the next one, move ${Fmt.withUnit("30\u201360", "cm")} from the last spot, at ear height and away from the back wall."
+        return if (n < FEW_SPOTS) "Measure at least $FEW_SPOTS spots for a fit." to "One spot only measures the bass at one chair. The fit warns under $FEW_SPOTS spots but does not stop you. $where"
+        else "$FEW_SPOTS spots is enough to fit." to "More spots spread across the listening area make the bass correction fit the room rather than one chair. $where"
     }
 
     private fun actions() = MeasureActions(
@@ -127,37 +187,50 @@ class MeasureTab(private val s: SessionActivity) {
         onNewSession = { s.startNewSession() },
     )
 
-    /** "Measured with volume 90 % · high-pass 30 Hz · 24 dB · other EQ switched off: nothing was on · 48 kHz (from Music Assistant)". */
+    /** \"Measured with volume 90 % · high-pass 30 Hz · 24 dB · ...\" as one line (the session details and older callers). */
     internal fun measuredWithLine(): String? {
         val ses = s.session ?: return null
-        // "Switched off: nothing was on" reads "switched off: ..." inside the line; an all-capitals word (a mic's name) stays as it is
-        fun lower(v: String) = if (v.length > 1 && v[0].isUpperCase() && v[1].isLowerCase()) v.replaceFirstChar { it.lowercase() } else v
-        return s.measuredFacts(ses).joinToString(" · ") { (k, v) -> "${if (k == "Other EQ") "other EQ" else k.replaceFirstChar { it.lowercase() }} ${lower(v)}" }
+        return measuredFacts(ses).joinToString(" \u00B7 ")
     }
 
-    /** The "Before you measure" rows: what the first spot is measured with. */
+    /** The Measured with facts, each \"key value\" in lower case (\"volume 90 %\", \"high-pass 30 Hz · 24 dB\", \"other EQ switched off: nothing was on\"). */
+    private fun measuredFacts(ses: app.roomeq.android.engine.SavedSession): List<String> {
+        // \"Switched off: nothing was on\" reads \"switched off: ...\" inside the line; an all-capitals word (a mic's name) stays as it is
+        fun lower(v: String) = if (v.length > 1 && v[0].isUpperCase() && v[1].isLowerCase()) v.replaceFirstChar { it.lowercase() } else v
+        return s.measuredFacts(ses).map { (key, v) -> "${if (key == "Other EQ") "other EQ" else key.replaceFirstChar { it.lowercase() }} ${lower(v)}" }
+    }
+
+    private fun measuredFactsShort(): List<String> = s.session?.let { measuredFacts(it) } ?: emptyList()
+
+    /** The \"Before you measure\" rows: what the first spot is measured with. */
     internal fun checklist(): List<ChecklistRow> = with(s) {
         val dev = devices.getOrNull(deviceIdx)
         val cs = calStatus()
         val rows = ArrayList<ChecklistRow>()
-        rows += ChecklistRow("mic", "Microphone", dev?.let { AudioInputs.label(it) } ?: "No input chosen",
-            when (cs.tone) { Tone.OK -> "Calibrated"; Tone.ERROR -> "Calibration not usable"; else -> "No calibration file" }, tone = if (cs.tone == Tone.OK) Tone.NEUTRAL else cs.tone)
+        val rate = level?.sampleRate?.takeIf { it > 0 }?.let { Fmt.hzU(it.toDouble()) }
+        val calWord = when (cs.tone) { Tone.OK -> "calibrated"; Tone.ERROR -> "calibration not usable"; else -> "no calibration file" }
+        rows += ChecklistRow("mic", "Microphone", listOfNotNull(dev?.let { AudioInputs.label(it) } ?: "No input chosen", calWord, rate).joinToString(" \u00B7 "), Icon.MIC,
+            if (dev != null && cs.tone == Tone.OK) LeadState.OK else LeadState.WARN)
         val lc = level
-        rows += ChecklistRow("level", "Mic level", if (lc != null && micReady()) "Room noise ${Fmt.dbfsU(lc.noiseRmsDbfs)} · peak ${Fmt.dbfsU(lc.peakDbfs)}" else "Listens for ${Fmt.withUnit("3", "s")}; no sound is played",
-            if (micReady()) "\u2713 Checked" else "Not checked", tone = if (micReady()) Tone.OK else Tone.WARN)
-        rows += ChecklistRow("vol", "Volume", "Music Assistant volume", volumeNow?.let { DisplayFmt.volume(Math.round(it).toString()) } ?: "?")
+        rows += ChecklistRow("level", "Mic level",
+            if (lc != null && micReady()) listOfNotNull(levelAtMs?.let { "Checked ${Fmt.timeShort12(it)}" } ?: "Checked", "room noise ${Fmt.dbfsU(lc.noiseRmsDbfs)}").joinToString(" \u00B7 ")
+            else "Not checked \u00B7 listens for ${Fmt.withUnit("3", "s")}, no sound is played", Icon.EAR, if (micReady()) LeadState.OK else LeadState.WARN)
+        rows += ChecklistRow("vol", "Volume", "Music Assistant volume", Icon.SPEAKER)
         val hpNow = runCatching { highPassView.value() }
-        rows += ChecklistRow("hp", "High-pass", if (otherEqView.adopt) "Uses the speaker's existing filter" else null,
-            hpNow.getOrNull()?.let { hpShort(it) } ?: if (hpNow.isFailure) "Cutoff missing" else "Off", tone = if (hpNow.isFailure) Tone.WARN else Tone.NEUTRAL)
+        val hpText = hpNow.getOrNull()?.let { "${Fmt.withUnit(it.slopeDb.toString(), "dB/oct")} Butterworth at ${it.frequencyText()}" + if (otherEqView.adopt) " \u00B7 the speaker's own" else "" } ?: if (hpNow.isFailure) "Cutoff missing" else "Off"
+        rows += ChecklistRow("hp", "High-pass", hpText, Icon.TUNE, if (hpNow.isFailure) LeadState.WARN else LeadState.NEUTRAL)
         val oeqOff = otherEqView.mode == OtherEqMode.OFF
         val offCount = liveOtherEq?.count { it.enabled }?.let { n -> (n - if (otherEqView.adopt) 1 else 0).coerceAtLeast(0) }
-        rows += ChecklistRow("oeq", "Other EQ on the speaker", if (oeqOff && offCount != null && offCount > 0) "${Fmt.count(offCount, "filter")} will be switched off" else null, if (oeqOff) "Switch off while measuring" else "Keep")
-        rows += ChecklistRow("mode", "Method", if (modeMoving) "Pink noise while you move the mic, ${Fmt.withUnit(mmSeconds.toInt().toString(), "s")}" else "${sweeps} sweeps per spot", if (modeMoving) "Moving mic" else "Spots")
+        rows += ChecklistRow("oeq", "Other EQ on the speaker",
+            if (oeqOff) "Switch off while measuring" + (if (offCount != null && offCount > 0) " \u00B7 ${Fmt.count(offCount, "filter")}" else "") else "Keep", Icon.TUNE)
+        val rateText = engine?.sessionRate()?.let { app.roomeq.android.ma.NativeRate.khz(it.playHz) } ?: ratePick()?.let { app.roomeq.android.ma.NativeRate.khz(it.rate) }
+        rows += ChecklistRow("mode", "Method",
+            listOfNotNull(if (modeMoving) "Moving mic \u00B7 ${Fmt.withUnit(mmSeconds.toInt().toString(), "s")}" else "Spots \u00B7 $sweeps sweeps each", rateText).joinToString(" \u00B7 "), Icon.BARS)
         rows += channelRows()
         ratePick()?.let { pk ->
             // read from Music Assistant when the session opens; an ambiguous rate is confirmed in its sheet before the first sweep
             val ask = pk.needsConfirm && !pk.userConfirmed && engine?.rateLocked != true
-            if (ask) rows += ChecklistRow("rate", "Sample rate", "Music Assistant does not say which rate is the speaker's own: confirm it", "Confirm ${app.roomeq.android.ma.NativeRate.khz(pk.rate)}", tone = Tone.WARN)
+            if (ask) rows += ChecklistRow("rate", "Sample rate", "Confirm ${app.roomeq.android.ma.NativeRate.khz(pk.rate)}: Music Assistant does not say which rate is the speaker's own", Icon.INFO, LeadState.WARN)
         }
         rows
     }
@@ -169,93 +242,202 @@ class MeasureTab(private val s: SessionActivity) {
         if (!app.roomeq.android.ma.PlayerChannels.isStereo(oc)) return@with emptyList<ChecklistRow>()
         val layout = AppState.speakerLayouts.get(playerId)
         val rows = ArrayList<ChecklistRow>()
-        if (layout == null) rows += ChecklistRow("layout", "Speaker type", "One speaker, or a left and right pair", "Choose", tone = Tone.WARN)
-        if (layout == app.roomeq.android.engine.SpeakerLayout.TWO_SIDES) rows += ChecklistRow("sweeps", "Speakers", if (chosenSweeps == ChannelMode.INDIVIDUAL) "Each spot: left, then right" else "Left and right pair",
-            when (chosenSweeps) { ChannelMode.INDIVIDUAL -> "Individual"; ChannelMode.COMBINED -> "Combined"; else -> "Choose" }, tone = if (chosenSweeps == null) Tone.WARN else Tone.NEUTRAL)
+        if (layout == null) rows += ChecklistRow("layout", "Speaker type", "Choose: one speaker, or a left and right pair", Icon.SPEAKER, LeadState.WARN)
+        if (layout == app.roomeq.android.engine.SpeakerLayout.TWO_SIDES) rows += ChecklistRow("sweeps", "Speakers",
+            when (chosenSweeps) {
+                ChannelMode.INDIVIDUAL -> "Individual (recommended) \u00B7 left, then right"
+                ChannelMode.COMBINED -> "Combined \u00B7 both at once"
+                else -> "Choose: Individual (recommended) or Combined"
+            }, Icon.SPEAKER, if (chosenSweeps == null) LeadState.WARN else LeadState.NEUTRAL)
         rows
     }
 
-    /** Measure rows of an Individual session: one per spot, with its left and right verdicts. */
+    /** The spots of a Combined or one-speaker session: the verdict, the numbers and the compression line from the Results state. */
+    private fun spotRows(): List<SpotRow> = with(s) {
+        val ses = session ?: return@with emptyList<SpotRow>()
+        val w = ses.settings.mlpWeight
+        positions.mapIndexed { i, p ->
+            val f = results.spotSummary(i)
+            SpotRow(spotTitle(p.name), f.second, f.first == Tone.OK, f.third,
+                badge = if (p.isMlp && ses.settings.combineMode == app.roomeq.android.core.analysis.CombineMode.SEAT && w > 1.0) "counts \u00D7${Fmt.plain(w)}" else null)
+        }
+    }
+
+    /** \"Main spot\" for the main spot, else the spot's own name (\"Spot 2\", \"Moving mic 3\"). */
+    private fun spotTitle(name: String) = if (SpotNames.isMain(name)) "Main spot" else SpotNames.plain(name)
+
+    /** Measure rows of an Individual session: one per spot, its left and right numbers on two lines. */
     private fun sideRows(): List<SpotRow> = with(s) {
         val ses = session ?: return@with emptyList<SpotRow>()
         val st = ses.settings
         val bySide = Side.entries.associateWith { side ->
             val ps = ses.positionsOf(side)
             verdicts.setState(ResultsState(ps, st, SessionMath.rangeHz(cal), speaker, null, null, ses.compressionOf(side), null, emptyList(), spl = splScale()))
-            ps.indices.map { verdicts.verdict(it) }
+            ps.indices.map { verdicts.spotSummary(it) }
         }
         val names = ses.positionsOf(Side.L).map { it.name }
-        if (names.isEmpty()) return@with emptyList<SpotRow>()
-        names.mapIndexed { k, _ ->
+        names.mapIndexed { k, name ->
             val l = bySide[Side.L]!!.getOrNull(k); val r = bySide[Side.R]!!.getOrNull(k)
-            // one problem per side (the full list is on Results); "and N more" instead of a bare "+N"
-            fun problem(v: Pair<Tone, String>?): String? = v?.takeIf { it.first != Tone.OK && it.second.isNotEmpty() }?.second?.let { t ->
-                val more = Regex(""" · \+(\d+)$""").find(t)?.groupValues?.get(1)?.toIntOrNull() ?: 0
-                val list = t.replace(Regex(""" · \+\d+$"""), "").split(" · ")
-                list.first() + (if (list.size - 1 + more > 0) " and ${list.size - 1 + more} more" else "")
-            }
-            fun part(w: String, v: Pair<Tone, String>?, p: app.roomeq.android.engine.PositionResult?) = "$w: ${p?.let { if (it.mode == MeasureMode.SWEEP_SPOTS) "${it.sweeps.size} sweeps" else "moving mic" } ?: "-"}${problem(v)?.let { ", $it" } ?: ", OK"}"
             val ok = l?.first == Tone.OK && r?.first == Tone.OK
-            SpotRow(spotName(ses.positionsOf(Side.L)[k]), part("Left", l, ses.positionsOf(Side.L).getOrNull(k)) + "\n" + part("Right", r, ses.positionsOf(Side.R).getOrNull(k)), if (ok) "\u2713" else "!", if (ok) Tone.OK else Tone.WARN)
+            val comp = listOfNotNull(l?.third?.let { "Left: ${it.replaceFirstChar { c -> c.lowercase() }}" }, r?.third?.let { "Right: ${it.replaceFirstChar { c -> c.lowercase() }}" }).joinToString("\n").ifEmpty { null }
+            SpotRow(spotTitle(name), "Left: ${l?.second ?: "-"}\nRight: ${r?.second ?: "-"}", ok, comp)
         }
     }
 
     // ------------------------------------------------------------------------------------------------ the view
 
-    /** Draws [st] into the shell (checklist or Measured with, spots, the running spot's card, the footer). */
+    /** Draws [st] into the shell (checklist or Measured with, the spots, the running spot's card, the cards, the bar). */
     fun draw(st: MeasureState, act: MeasureActions) {
-        val ui = s.ui; val shell = s.shellView; val a = s
+        val ui = s.ui; val a = s
         ui.reset()
         if (st.checklist.isNotEmpty()) {
-            ui.cap("Before you measure")
-            val c = ui.rowCard()
-            st.checklist.forEach { r -> c.row(r.title, r.sub, r.value, chevron = r.editable, valueTone = r.tone, tag = "row-${r.tag}", onClick = if (r.editable && !st.busy) ({ act.onRow(r.tag) }) else null) }
-        } else if (st.measuredWith != null) {
-            val c = ui.rowCard()
-            c.row("Measured with", st.measuredWith, chevron = false, tag = "measured-with")
-            if (!st.busy) c.row("New session with other conditions", "This session stays as it is", titleColor = ui.pal.accent, tag = "new-session") { act.onNewSession() }
+            ui.add(SectionLabel(a, "Before you measure"), top = 0)
+            val g = ListGroup(a)
+            st.checklist.forEach { r -> g.add(checklistRow(r, st, act)) }
+            ui.add(g, top = 0)
+        } else if (st.measuredWith.isNotEmpty()) {
+            ui.add(MeasuredWithStrip(a, st.measuredWith).apply { tag = "measured-with" }, top = 4)
+            if (!st.busy) ui.add(KitButton(a, "New session with other conditions", KitButton.Kind.TEXT, small = true).apply {
+                tag = "new-session"; setOnClickListener { act.onNewSession() }
+            }, top = 2).also { (it.layoutParams as LinearLayout.LayoutParams).width = ViewGroup.LayoutParams.WRAP_CONTENT }
         }
+        st.firstSpot?.let { (lead, note) -> ui.add(KitCard(a).lines("First spot", lead, note).apply { tag = "first-spot" }, top = 14) }
         val card = st.card
-        if (st.spots.isEmpty() && card == null) {
-            ui.cap("Spots")
-            ui.rowCard().row("No spot measured yet", "Put the mic at ear height where you usually sit, then press the button below.", chevron = false)
-        } else if (st.spots.isNotEmpty()) {
-            ui.cap("Spots")
-            val c = ui.rowCard()
-            val last = st.spots.lastIndex
-            val more: ((Int) -> (() -> Unit)?) = { i -> if (i == last && st.canRemove && !st.busy) ({ act.onRemove() }) else null }
-            st.spots.forEachIndexed { i, r -> c.row(r.title, r.sub, r.verdictMark, valueTone = r.verdictTone, tag = "spot-$i", more = more(i), onClick = { act.onSpot(i) }) }
-            if (card == null) ui.caption("Tap a spot to open its results.")
-        }
         if (card != null) {
             (card.root.parent as? ViewGroup)?.removeView(card.root)
-            ui.add(card.root, top = if (st.spots.isEmpty()) 8 else 12)
+            if (card.levelSource == null) card.levelSource = { liveLevel() }
+            ui.add(card.root, top = 12)
+            card.refreshLevel()
         }
-        if (card == null) st.nextSpotAdvice?.let { ui.caption(it) }
-        st.sideCheck?.let { (tone, msg) ->
-            ui.callouts().set(listOf(tone to msg))
+        if (st.spots.isNotEmpty()) {
+            ui.add(SectionLabel(a, if (card != null) "Spots so far" else "Spots"), top = 0)
+            val g = ListGroup(a)
+            val last = st.spots.lastIndex
+            st.spots.forEachIndexed { i, r -> g.add(spotRow(i, r, menu = i == last && st.canRemove && !st.busy, tappable = !st.busy, act = act)) }
+            ui.add(g, top = 0)
+        }
+        st.advice?.let { (lead, note) -> ui.add(KitCard(a).lines(null, lead, note).apply { tag = "advice" }, top = 12) }
+        st.volumeHint?.let { ui.add(AttentionCard(a, "Volume hint", it).apply { tag = "volume-hint" }, top = 12) }
+        st.sideCheck?.let { (_, msg) ->
+            ui.add(AttentionCard(a, "Side check", msg).apply { tag = "side-check-card" }, top = 12)
             val row = LinearLayout(a).apply { orientation = LinearLayout.HORIZONTAL; tag = "side-check" }
             st.sideActions.forEachIndexed { i, label ->
-                row.addView(android.widget.Button(a).apply { text = label; tag = "side-action-$i"; Buttons.style(this, ui.pal, i == 0); setOnClickListener { act.onSideAction(i) } },
+                row.addView(KitButton(a, label, if (i == 0) KitButton.Kind.FILLED else KitButton.Kind.OUTLINE).apply { tag = "side-action-$i"; setOnClickListener { act.onSideAction(i) } },
                     LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { if (i > 0) marginStart = a.dp(8) })
             }
-            ui.add(row)
+            ui.add(row, top = 8)
         }
-        st.hint?.let { ui.callouts().set(listOf(Tone.INFO to it)) }
+        st.hint?.let { ui.add(noteLine(it).apply { tag = "measure-hint" }, top = 12) }
+        bar(st, act, card)
+    }
+
+    /** The bar under the tab: Stop and Details while a spot runs; else the measure button and Done → Results, the filled one following the data. */
+    private fun bar(st: MeasureState, act: MeasureActions, card: SpotCard?) {
+        val a = s; val shell = s.shellView
+        val row = LinearLayout(a).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; tag = "measure-bar" }
+        fun add(v: View, fill: Boolean) = row.addView(v, LinearLayout.LayoutParams(if (fill) 0 else ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, if (fill) 1f else 0f).apply { if (row.childCount > 0) marginStart = a.dp(10) })
         if (st.measuring) {
-            // the spot card has the Stop button; a job without a card (the screenshot harness, a refine pass) keeps the footer one
-            if (card == null) shell.footer(shell.footerButton("Stop measuring", primary = false) { act.onStop() }.also { it.tag = "stop" }) else shell.footer()
-        } else {
-            val hasSpots = st.spots.isNotEmpty()
-            val canGo = st.measureLabel.isNotBlank()
-            // with a spot kept the filled button is the way forward (Results), measuring another spot is the quiet one
-            val m = shell.footerButton(st.measureLabel, primary = !hasSpots) { act.onMeasure() }.also { it.tag = "measure"; it.isEnabled = st.canMeasure && !st.busy }
-            // during an Individual side check the side-check buttons are the expected next step (one filled button), so Done is quiet then
-            val d = shell.footerButton("Done measuring \u2192 Results", primary = st.sideActions.isEmpty()) { act.onDone() }.also { it.tag = "done"; it.isEnabled = !st.busy }
-            // a saved session cannot take new spots: its measure button has no label, so it is left out (Done still leads on to Results)
-            val buttons = if (hasSpots && canGo) listOf(d, m) else if (hasSpots) listOf(d) else listOfNotNull(m.takeIf { canGo })
-            shell.footer(*buttons.toTypedArray())
+            if (card != null && !card.failedShown) {
+                // the spot card's own Stop and Details (they live as long as the card)
+                (card.stopButton.parent as? ViewGroup)?.removeView(card.stopButton)
+                (card.detailsButton.parent as? ViewGroup)?.removeView(card.detailsButton)
+                // the gap between them is a zero-height spacer: a bare View with wrap_content would take the whole height of the screen
+                add(card.stopButton, false)
+                row.addView(View(a), LinearLayout.LayoutParams(0, 0, 1f))
+                add(card.detailsButton, false)
+            } else {
+                // a job without a card (a refine pass, the screenshot harness): one Stop
+                add(KitButton(a, "Stop measuring", KitButton.Kind.DESTRUCTIVE).apply { tag = "stop"; setOnClickListener { act.onStop() } }, true)
+            }
+            shell.footer(row); return
         }
+        val hasSpots = st.spots.isNotEmpty()
+        val canGo = st.measureLabel.isNotBlank()
+        // the side-check buttons are the expected next step while they show (one filled button on the screen): the bar is quiet then
+        val side = st.sideActions.isNotEmpty()
+        val measureFilled = !side && (!hasSpots || !st.enough)
+        val doneFilled = !side && hasSpots && (st.enough || !canGo)
+        val m = KitButton(a, st.measureLabel, if (measureFilled) KitButton.Kind.FILLED else KitButton.Kind.OUTLINE, icon = if (!hasSpots) Icon.PLAY else null).apply {
+            tag = "measure"; isEnabled = st.canMeasure && !st.busy; setOnClickListener { act.onMeasure() }
+        }
+        val d = KitButton(a, "Done \u2192 Results", if (doneFilled) KitButton.Kind.FILLED else KitButton.Kind.OUTLINE).apply {
+            tag = "done"; isEnabled = !st.busy; setOnClickListener { act.onDone() }
+        }
+        when {
+            // a saved session cannot take new spots: its measure button has no label, so only Done shows
+            hasSpots && !canGo -> add(d, true)
+            hasSpots -> if (measureFilled) { add(d, false); add(m, true) } else { add(m, false); add(d, true) }
+            canGo -> add(m, true)
+        }
+        if (row.childCount == 0) shell.footer() else shell.footer(row)
+    }
+
+    /** A checklist row: icon tile in its state, label, value; Volume has the inline stepper, the others a chevron to their sheet. */
+    private fun checklistRow(r: ChecklistRow, st: MeasureState, act: MeasureActions): View {
+        val a = s
+        val icon = when (r.lead) { LeadState.OK -> Icon.CHECK; LeadState.WARN -> Icon.WARN; else -> r.icon }
+        val tap: (() -> Unit)? = if (r.editable && !st.busy) ({ act.onRow(r.tag) }) else null
+        val trailing = if (r.tag == "vol") Trailing.Control(volumeStepper()) else if (r.editable) Trailing.Chevron else Trailing.None
+        return ValueRow(a, r.title, r.value, icon = icon, lead = r.lead, trailing = trailing, onClick = tap).apply { tag = "row-${r.tag}" }
+    }
+
+    /** What a − or + tap of the Volume row does: one step through [SessionActivity.requestVolume] (tap = true: a single step never asks). Tests watch it. */
+    internal var volumeStep: (Int) -> Unit = { d -> s.requestVolume(d, tap = true) }
+
+    /** − 90 % +: one volume step per tap (a tap never asks); the typed value is in the Volume sheet (the row's tap), where a jump of more than 10 steps asks first. */
+    private fun volumeStepper(): Stepper = with(s) {
+        val v = volumeNow?.let { Math.round(it).toInt() }
+        val lock = app.roomeq.android.engine.VolumeRules.fixedNote(positions.size, ui.busy || previewBusy)
+        val usable = lock == null && !settingVolume && v != null
+        Stepper(this, if (v == null) "?" else DisplayFmt.volume(v.toString()), "Volume", onMinus = { volumeStep(-1) }, onPlus = { volumeStep(+1) }).apply {
+            // (the − and + views keep their own tags: the Stepper stores its icons there)
+            tag = "vol-stepper"; valueView.tag = "vol-value"
+            setLimits(usable && v!! > 0, usable && v!! < 100)
+        }
+    }
+
+    /** One spot as a row: the verdict tile, the name (and the main spot's weight), its numbers; a tap opens its results, the last one has a ⋯ menu. */
+    private fun spotRow(i: Int, r: SpotRow, menu: Boolean, tappable: Boolean, act: MeasureActions): View {
+        val a = s
+        val value = listOfNotNull(r.sub, r.compression).joinToString("\n").ifEmpty { null }
+        val more: View? = if (!menu) null else FrameLayout(a).apply {
+            tag = "spot-$i-more"; contentDescription = "Spot menu"; isClickable = true; isFocusable = true
+            background = Kit.ripple(null)
+            addView(Kit.icon(a, Icon.MORE, k.faint), FrameLayout.LayoutParams(a.dp(Tokens.Size.ICON), a.dp(Tokens.Size.ICON), Gravity.CENTER))
+            layoutParams = ViewGroup.LayoutParams(a.dp(Tokens.Size.TOUCH), a.dp(Tokens.Size.TOUCH))
+            setOnClickListener { act.onRemove() }
+        }
+        val row = ValueRow(a, r.title, value, icon = if (r.ok) Icon.CHECK else Icon.WARN, lead = if (r.ok) LeadState.OK else LeadState.WARN,
+            trailing = more?.let { Trailing.Control(it) } ?: Trailing.None, onClick = if (tappable) ({ act.onSpot(i) }) else null)
+        row.tag = "spot-$i"
+        row.valueView.fontFeatureSettings = Tokens.Type.TABULAR
+        r.badge?.let { b ->
+            // the badge follows the name on its line
+            val texts = row.labelView.parent as LinearLayout
+            val at = texts.indexOfChild(row.labelView)
+            texts.removeView(row.labelView)
+            texts.addView(LinearLayout(a).apply {
+                orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+                // wrap_content: the label's own match_parent from the column would leave the badge no width (and a tall, one-letter-wide badge)
+                addView(row.labelView, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+                addView(Badge(a, b).apply { maxLines = 1 }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginStart = a.dp(6) })
+            }, at)
+        }
+        return row
+    }
+
+    /** A quiet note with an info icon (a saved session, a setting to answer first). */
+    private fun noteLine(t: String): View = LinearLayout(s).apply {
+        orientation = LinearLayout.HORIZONTAL; gravity = Gravity.TOP
+        setPadding(s.dp(4), s.dp(4), s.dp(4), s.dp(4))
+        addView(Kit.icon(s, Icon.INFO, k.muted, Tokens.Size.ICON_SMALL), LinearLayout.LayoutParams(s.dp(18), s.dp(18)).apply { topMargin = s.dp(1) })
+        addView(Kit.text(s, t, Tokens.Type.BODY, k.muted), LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginStart = s.dp(10) })
+    }
+
+    /** The live mic level for the spot card: the last block's peak and the room noise of the mic check; null while the mic is closed. */
+    private fun liveLevel(): SpotCard.LevelReading? = with(s) {
+        if (!input.isOpen) return@with null
+        SpotCard.LevelReading(SpotCard.peakDbfs(input.livePeak), level?.noiseRmsDbfs)
     }
 
     // ------------------------------------------------------------------------------------------------ the checklist's sheets
@@ -266,92 +448,112 @@ class MeasureTab(private val s: SessionActivity) {
             "mic" -> micSheet()
             "level" -> s.levelCheck()
             "mode" -> modeSheet()
-            "vol" -> holderSheet("Volume", null, listOf(s.volumeHolder), "Done") { s.refreshVolume(force = true) }.also { s.refreshVolume(force = true) }
-            "hp" -> holderSheet("High-pass", null, listOf(s.hpHolder), "Done")
-            "oeq" -> holderSheet("Other EQ on this speaker", null, listOf(s.oeqHolder), "Done")
+            "vol" -> volumeSheet()
+            "hp" -> holderSheet("High-pass", "Chosen before the first spot and on from the first sweep. Nothing is written until you measure.", listOf(s.hpHolder), "sheet-hp")
+            "oeq" -> holderSheet("Other EQ on this speaker", null, listOf(s.oeqHolder), "sheet-oeq")
             "layout" -> layoutSheet()
             "sweeps" -> sweepsSheet()
             "rate" -> rateSheet()
         }
     }
 
-    /** A bottom sheet that hosts [holders] (views built once, moved in and out); closing hands them back and redraws. */
-    private fun holderSheet(title: String, text: String?, holders: List<View>, done: String, onClose: () -> Unit = {}): Sheet {
-        s.refreshHighPass()
-        val sh = s.ui.sheet().title(title).text(text)
-        holders.forEach { h -> (h.parent as? ViewGroup)?.removeView(h); sh.add(h, top = 0) }
-        sh.primary(done) { sh.dismiss() }
-        sh.onDismiss = { holders.forEach { h -> (h.parent as? ViewGroup)?.removeView(h) }; onClose(); s.render() }
-        return sh.show()
+    /** Shows [sh] over the screen as the one sheet; closing it redraws the tab (and runs [onClose] first). */
+    private fun show(sh: BottomSheetView, tag: String, onClose: () -> Unit = {}): BottomSheetView {
+        sh.tag = tag
+        sheetNow?.takeIf { it !== sh }?.dismiss()
+        sheetNow = sh
+        sh.showIn(s.findViewById<FrameLayout>(android.R.id.content)) { if (sheetNow === sh) sheetNow = null; onClose(); s.render() }
+        return sh
     }
 
-    /** Method: Spots or Moving mic, sweeps per spot or the moving-mic time, the main spot, and the test sounds' sample rate. */
-    internal fun modeSheet(): Sheet = with(s) {
-        val sh = ui.sheet().title("Method")
-        sh.root.tag = "sheet-mode"
+    /** A bottom sheet that hosts [holders] (views built once, moved in and out); closing hands them back and redraws. */
+    private fun holderSheet(title: String, text: String?, holders: List<View>, tag: String, onClose: () -> Unit = {}): BottomSheetView {
+        s.refreshHighPass()
+        val sh = BottomSheetView(s, title, text)
+        holders.forEach { h -> (h.parent as? ViewGroup)?.removeView(h); sh.add(h) }
+        sh.bar.primary("Done") { sh.dismiss() }.tag = "done"
+        // hand the holders back only from this sheet (a newer sheet may already hold them)
+        return show(sh, tag) { holders.forEach { h -> if (h.parent === sh.body) sh.body.removeView(h) }; onClose() }
+    }
+
+    /** Volume: the typed value and the slider (the checklist row's stepper moves it by one); a jump of more than 10 steps asks first. */
+    internal fun volumeSheet(): BottomSheetView {
+        s.refreshVolume(force = true)
+        return holderSheet("Volume", "Music Assistant's volume for this speaker. Nothing plays.", listOf(s.volumeHolder), "sheet-vol") { s.refreshVolume(force = true) }
+    }
+
+    /** Method: Spots or Moving mic, sweeps per spot or the moving-mic time, the main spot, and the test sounds' sample rate under Advanced. */
+    internal fun modeSheet(): BottomSheetView = with(s) {
+        val sh = BottomSheetView(this, "Method", "How each spot is measured. Fixed once the first spot is kept.")
         var moving = modeMoving
-        fun numberField(v: String) = android.widget.EditText(this).apply {
-            setText(v); inputType = android.text.InputType.TYPE_CLASS_NUMBER; isSingleLine = true; textSize = 16f
-            setTextColor(ui.pal.text); minHeight = dp(48)
-        }
-        val sweepsEdit = numberField(sweeps.toString())
-        val mmEdit = numberField(mmSeconds.toInt().toString())
-        val mlp = CheckBox(this).apply { text = "The next spot is the main spot"; isChecked = nextIsMlp; textSize = 14f; setTextColor(ui.pal.text) }
+        var n = sweeps
+        var sec = mmSeconds.coerceIn(MM_MIN_S, MM_MAX_S).let { Math.round(it / MM_STEP_S) * MM_STEP_S }.coerceIn(MM_MIN_S, MM_MAX_S)
+        var mlp = nextIsMlp
         fun draw() {
             sh.body.removeAllViews()
-            sh.option("Spots (sweeps)", "A few sweeps per spot, the mic nudged a few inches between them.", on = !moving, tag = "mode-spots") { moving = false; draw() }
-            sh.option("Moving mic (pink noise)", "Pink noise plays while you move the mic slowly around the listening area.", on = moving, tag = "mode-moving") { moving = true; draw() }
-            sh.note(if (moving) "Moving-mic time (seconds)" else "Sweeps per spot")
-            (if (moving) mmEdit else sweepsEdit).let { e -> (e.parent as? ViewGroup)?.removeView(e); sh.add(e) }
-            if (positions.none { it.isMlp }) sh.add(mlp)
-            sh.note(FitText.MLP_DEFINITION, top = 4)
+            sh.add(OptionCard(this, "Spots (sweeps)", "A few sweeps per spot, the mic nudged a few inches between them.", !moving) { moving = false; draw() }.apply { tag = "mode-spots" }, topDp = 4)
+            sh.add(OptionCard(this, "Moving mic (pink noise)", "Pink noise plays while you move the mic slowly around the listening area.", moving) { moving = true; draw() }.apply { tag = "mode-moving" }, topDp = 8)
+            if (!moving) {
+                val stp = Stepper(this, n.toString(), "Sweeps per spot", onMinus = { n = (n - 1).coerceAtLeast(1); draw() }, onPlus = { n = (n + 1).coerceAtMost(10); draw() }).apply { setLimits(n > 1, n < 10) }
+                sh.row(ValueRow(this, "Sweeps per spot", "1 to 10", trailing = Trailing.Control(stp), inSheet = true).apply { tag = "mode-sweeps" })
+            } else {
+                // the engine takes 10 to 60 s (the hosted pink-noise file is 70 s long): the control cannot go outside that
+                val stp = Stepper(this, Fmt.withUnit(sec.toInt().toString(), "s"), "Moving-mic time",
+                    onMinus = { sec = (sec - MM_STEP_S).coerceAtLeast(MM_MIN_S); draw() }, onPlus = { sec = (sec + MM_STEP_S).coerceAtMost(MM_MAX_S); draw() }).apply { setLimits(sec > MM_MIN_S, sec < MM_MAX_S) }
+                sh.row(ValueRow(this, "Moving-mic time", "${Fmt.withUnit(MM_MIN_S.toInt().toString(), "s")} to ${Fmt.withUnit(MM_MAX_S.toInt().toString(), "s")}", trailing = Trailing.Control(stp), inSheet = true).apply { tag = "mode-mm" })
+            }
+            if (positions.none { it.isMlp }) sh.row(switchRow(this, "The next spot is the main spot", FitText.MLP_DEFINITION, mlp, inSheet = true) { mlp = it }.apply { tag = "mode-mlp" })
             // the test sounds' sample rate (read from Music Assistant when the session opens)
             ratePick()?.let { pk ->
-                sh.note("Advanced", top = 14)
+                val adv = sh.advanced()
                 val r = engine?.sessionRate()
                 val value = r?.let { rateValue(it) } ?: app.roomeq.android.ma.NativeRate.khz(pk.rate)
                 // changeable only while Music Assistant leaves the speaker's own rate open (as the checklist's Sample rate row); otherwise read only
                 val ask = pk.needsConfirm && !pk.userConfirmed && engine?.rateLocked != true
-                if (ask) sh.option("Test-sound sample rate", "Confirm ${app.roomeq.android.ma.NativeRate.khz(pk.rate)}", on = false, tag = "mode-rate") { sh.dismiss(); rateSheet() }
-                else sh.note("Test-sound sample rate: $value", top = 4).also { it.tag = "mode-rate-value" }
+                if (ask) adv.row(ValueRow(this, "Test-sound sample rate", "Confirm ${app.roomeq.android.ma.NativeRate.khz(pk.rate)}", trailing = Trailing.Chevron, inSheet = true) { sh.dismiss(); rateSheet() }.apply { tag = "mode-rate" })
+                else adv.row(Kit.text(this, "Test-sound sample rate: $value", Tokens.Type.BODY, k.ink).apply { tag = "mode-rate-value"; minHeight = dp(48); gravity = Gravity.CENTER_VERTICAL })
             }
         }
         draw()
-        sh.primary("Done") {
-            sweepsEdit.text.toString().toIntOrNull()?.takeIf { it in 1..10 }?.let { sweeps = it }
-            mmEdit.text.toString().toDoubleOrNull()?.takeIf { it in 5.0..300.0 }?.let { mmSeconds = it }
-            modeMoving = moving; nextIsMlp = mlp.isChecked
+        sh.bar.primary("Done") {
+            sweeps = n; mmSeconds = sec; modeMoving = moving; nextIsMlp = mlp
             sh.dismiss()
-        }
-        sh.onDismiss = { render() }
-        sh.show()
+        }.tag = "done"
+        show(sh, "sheet-mode")
     }
 
-    /** Microphone: the input, its calibration file, and the last level check. */
-    internal fun micSheet(): Sheet = with(s) {
-        val sh = ui.sheet().title("Microphone")
-        sh.root.tag = "sheet-mic"
+    /** Microphone: the input, its calibration file, the last level check; load a calibration file or calibrate dB SPL from here. */
+    internal fun micSheet(): BottomSheetView = with(s) {
+        val sh = BottomSheetView(this, "Microphone", "The input the sweeps are recorded from. The gain stays the same for the whole session.")
         fun draw() {
             sh.body.removeAllViews()
-            if (devices.isEmpty()) sh.note("No audio input found. Plug in the USB mic.")
-            devices.forEachIndexed { i, d -> sh.option(AudioInputs.label(d), null, on = i == deviceIdx, tag = "mic-$i") { if (input.isOpen && positions.isNotEmpty()) ui.toast("The mic stays as it is for the whole session (fixed gain).") else { deviceIdx = i; loadCal(); draw() } } }
+            if (devices.isEmpty()) sh.add(Kit.text(this, "No audio input found. Plug in the USB mic.", Tokens.Type.BODY, k.muted))
+            devices.forEachIndexed { i, d ->
+                sh.add(OptionCard(this, AudioInputs.label(d), null, i == deviceIdx) {
+                    if (input.isOpen && positions.isNotEmpty()) ui.toast("The mic stays as it is for the whole session (fixed gain).") else { deviceIdx = i; loadCal(); draw() }
+                }.apply { tag = "mic-$i" }, topDp = if (i == 0) 4 else 8)
+            }
             val cs = calStatus()
-            sh.add(Callouts.callout(this, ui.pal, cs.tone, cs.line, plain = true).apply { tag = "cal-status" }, top = 10)
+            sh.add(Kit.text(this, cs.line, Tokens.Type.BODY, when (cs.tone) { Tone.OK -> k.ok; Tone.ERROR -> k.danger; else -> k.warn }).apply { tag = "cal-status" }, topDp = 12)
             level?.let { l ->
                 val sc = splScale()
-                val kv = KvList(this, ui.pal).apply { set(listOf("Room noise (RMS)" to Fmt.dbfsU(l.noiseRmsDbfs), "Peak" to Fmt.dbfsU(l.peakDbfs)) + (if (sc != null) listOf("Room noise (${sc.unitTag()})" to sc.text(l.noiseRmsDbfs).substringBefore(" (")) else emptyList()) + listOf("Clipped samples" to l.clippedSamples.toString(), "Sample rate" to Fmt.hzU(l.sampleRate.toDouble()))) }
-                sh.add(kv, top = 10)
-                shownDriftNote()?.let { n -> sh.add(Callouts.callout(this, ui.pal, Tone.WARN, n, plain = true).apply { tag = "drift-note" }, top = 8) }
-                sh.note(if (l.warnings.isEmpty()) "Keep the mic gain and the speaker volume the same for the whole session." else l.warnings.joinToString(" "), top = 6)
+                val facts = listOf("Room noise (RMS)" to Fmt.dbfsU(l.noiseRmsDbfs), "Peak" to Fmt.dbfsU(l.peakDbfs)) +
+                    (if (sc != null) listOf("Room noise (${sc.unitTag()})" to sc.text(l.noiseRmsDbfs).substringBefore(" (")) else emptyList()) +
+                    listOf("Clipped samples" to l.clippedSamples.toString(), "Sample rate" to Fmt.hzU(l.sampleRate.toDouble()))
+                sh.add(FactGrid(this, facts).apply { tag = "mic-facts" }, topDp = 12)
+                shownDriftNote()?.let { n -> sh.add(AttentionCard(this, "Mic gain", n).apply { tag = "drift-note" }, topDp = 8) }
+                sh.add(Kit.text(this, if (l.warnings.isEmpty()) "Keep the mic gain and the speaker volume the same for the whole session." else l.warnings.joinToString(" "), Tokens.Type.VALUE, k.muted), topDp = 8)
             }
+            sh.row(ValueRow(this, "Check the mic level", "Listens for ${Fmt.withUnit("3", "s")}; no sound is played", icon = Icon.EAR, trailing = Trailing.Chevron, inSheet = true) { levelCheck() }.apply { tag = "mic-check" })
+            sh.row(ValueRow(this, "Load calibration file", calName ?: "The mic's own file (frequency and dB lines)", icon = Icon.FILE, trailing = Trailing.Chevron, inSheet = true) { pickFile(SessionActivity.REQ_CAL) }.apply { tag = "mic-load-cal" })
+            if (!fromSaved) sh.row(ValueRow(this, "Calibrate dB SPL", "With an SPL meter", icon = Icon.MIC, trailing = Trailing.Chevron, inSheet = true) {
+                startActivity(MeterCalActivity.intent(this, playerId, speaker, device()?.let { AudioInputs.key(it) }))
+            }.apply { tag = "mic-spl" })
         }
         draw()
-        sh.secondary("Load calibration file") { pickFile(SessionActivity.REQ_CAL) }
-        if (!fromSaved) sh.secondary("Calibrate dB SPL with an SPL meter") { startActivity(MeterCalActivity.intent(this, playerId, speaker, device()?.let { AudioInputs.key(it) })) }
-        sh.primary("Check the mic level (no sound)") { levelCheck() }
-        sh.onDismiss = { micSheetNow = null; render() }
+        sh.bar.primary("Done") { sh.dismiss() }.tag = "done"
         micSheetNow = sh
-        sh.show()
+        show(sh, "sheet-mic") { if (micSheetNow === sh) micSheetNow = null }
     }
 
     /** Called after the level check or a calibration file: closes the mic sheet when it is open. */
@@ -365,48 +567,44 @@ class MeasureTab(private val s: SessionActivity) {
     }.also { it.onDismiss = { s.render() } }.show()
 
     /** Speakers of a pair: Individual (left, then right; recommended) or Combined (both at once). */
-    internal fun sweepsSheet(): Sheet = with(s) {
-        val sh = ui.sheet().title("Speakers").text("How each spot measures the left and right sides.")
-        sh.root.tag = "sheet-sweeps"
+    internal fun sweepsSheet(): BottomSheetView = with(s) {
+        val sh = BottomSheetView(this, "Speakers", "How each spot measures the left and right sides.")
         var pick = chosenSweeps
-        lateinit var done: android.widget.Button
+        lateinit var done: KitButton
         fun draw() {
             sh.body.removeAllViews()
-            sh.option("Individual (left, then right) · recommended", app.roomeq.android.engine.ChannelPlan.INDIVIDUAL_TEXT, on = pick == ChannelMode.INDIVIDUAL, tag = "sweeps-individual") { pick = ChannelMode.INDIVIDUAL; draw() }
-            sh.option("Combined (both at once)", app.roomeq.android.engine.ChannelPlan.COMBINED_TEXT, on = pick == ChannelMode.COMBINED, tag = "sweeps-combined") { pick = ChannelMode.COMBINED; draw() }
+            sh.add(OptionCard(this, "Individual (left, then right)", app.roomeq.android.engine.ChannelPlan.INDIVIDUAL_TEXT, pick == ChannelMode.INDIVIDUAL, badge = Badge(this, "recommended", Badge.Kind.ACCENT)) { pick = ChannelMode.INDIVIDUAL; draw() }.apply { tag = "sweeps-individual" }, topDp = 4)
+            sh.add(OptionCard(this, "Combined (both at once)", app.roomeq.android.engine.ChannelPlan.COMBINED_TEXT, pick == ChannelMode.COMBINED) { pick = ChannelMode.COMBINED; draw() }.apply { tag = "sweeps-combined" }, topDp = 8)
             done.isEnabled = pick != null
         }
-        done = sh.primary("Done", enabled = pick != null) { chosenSweeps = pick; pick?.let { log.add("Sweeps: ${it.key}") }; sh.dismiss() }.also { it.tag = "done" }
+        done = sh.bar.primary("Done") { chosenSweeps = pick; pick?.let { log.add("Sweeps: ${it.key}") }; sh.dismiss() }.also { it.tag = "done" }
         draw()
-        sh.onDismiss = { render() }
-        sh.show()
+        show(sh, "sheet-sweeps")
     }
 
-    /** The rate-confirm sheet: what Music Assistant reports, the candidates, "Use the selected rate". Before the first sweep only. */
-    internal fun rateSheet(): Sheet? = with(s) {
+    /** The rate-confirm sheet: what Music Assistant reports, the candidates, \"Use the selected rate\". Before the first sweep only. */
+    internal fun rateSheet(): BottomSheetView? = with(s) {
         val e = engine
         val pk = ratePick() ?: return null
-        val sh = ui.sheet().title("Sample rate").text("The test sounds should be made at the rate $speaker plays natively, so Music Assistant does not resample them. ${pk.reason.replaceFirstChar { it.uppercase() }}.")
-        sh.root.tag = "sheet-rate"
+        val sh = BottomSheetView(this, "Sample rate", "The test sounds should be made at the rate $speaker plays natively, so Music Assistant does not resample them. ${pk.reason.replaceFirstChar { it.uppercase() }}.")
         var pick = pk.rate
         fun draw() {
             sh.body.removeAllViews()
-            sh.note("What Music Assistant reports", top = 0)
-            sh.add(TextView(this).apply { text = reportedText(pk.reported); textSize = 14f; setTextColor(ui.pal.text); setTextIsSelectable(true) })
-            pk.warnings.forEach { w -> sh.add(Callouts.callout(this, ui.pal, Tone.WARN, w)) }
-            sh.note("Rate for the test sounds")
-            (listOf(pk.rate) + pk.candidates).distinct().forEach { r ->
-                sh.option(app.roomeq.android.ma.NativeRate.khz(r), if (r == pk.rate) "Suggested from what Music Assistant reports" else null, on = pick == r, tag = "rate-$r") { pick = r; draw() }
+            sh.add(SectionLabel(this, "What Music Assistant reports"))
+            sh.add(Kit.text(this, reportedText(pk.reported), Tokens.Type.BODY, k.ink).apply { setTextIsSelectable(true) })
+            pk.warnings.forEach { w -> sh.add(AttentionCard(this, "Check this", w), topDp = 8) }
+            sh.add(SectionLabel(this, "Rate for the test sounds"))
+            (listOf(pk.rate) + pk.candidates).distinct().forEachIndexed { i, r ->
+                sh.add(OptionCard(this, app.roomeq.android.ma.NativeRate.khz(r), if (r == pk.rate) "Suggested from what Music Assistant reports" else null, pick == r) { pick = r; draw() }.apply { tag = "rate-$r" }, topDp = if (i == 0) 0 else 8)
             }
         }
         draw()
-        sh.primary("Use the selected rate") {
+        sh.bar.button("Cancel", KitButton.Kind.TEXT) { sh.dismiss() }.tag = "cancel"
+        sh.bar.primary("Use the selected rate") {
             runCatching { (e ?: throw IllegalStateException("not connected")).choosePlaybackRate(pick) }.onSuccess { log.add("Sample rate confirmed by you: ${app.roomeq.android.ma.NativeRate.khz(pick)}") }.onFailure { err -> val say = PlainError.say(err); ui.showError("Sample rate", say.plain, details = say.details) }
             sh.dismiss()
         }.tag = "rate-use"
-        sh.secondary("Cancel").tag = "cancel"
-        sh.onDismiss = { render() }
-        sh.show()
+        show(sh, "sheet-rate")
     }
 
     /** What Music Assistant reports about the speaker's rates, in plain words (the raw line stays in the log and the export). */
@@ -418,19 +616,32 @@ class MeasureTab(private val s: SessionActivity) {
 
     // ------------------------------------------------------------------------------------------------ the spots' menu
 
-    /** The last spot's ⋯ menu: it holds Remove, which asks before anything is deleted (the recorder cannot bring a removed spot back, so no Undo). */
-    internal fun openSpotMenu(): Sheet? = with(s) {
+    /**
+     * The last spot's ⋯ menu: Remove (red), which asks before anything is deleted (the recorder cannot bring a removed spot back, so no Undo).
+     * \"Make main spot\" is not here: the main spot is part of each spot's stored name and of the spot lists the fits keep, so it is chosen
+     * before a spot is measured (Method, \"The next spot is the main spot\").
+     */
+    internal fun openSpotMenu(): BottomSheetView? = with(s) {
         if (ui.busy || positions.isEmpty()) return null
         val name = spotName(positions.last().name)
-        ui.sheet().title(name).text("Its sweeps and results are part of this session.").also { sh ->
-            sh.danger("Remove this spot") { sh.dismiss(); askRemoveLastSpot() }
-            sh.secondary("Cancel")
-        }.show()
+        val sh = BottomSheetView(this, name, "Its sweeps and results are part of this session.")
+        sh.bar.button("Cancel", KitButton.Kind.TEXT) { sh.dismiss() }.tag = "cancel"
+        // a zero-height spacer (the kit's spacer() is wrap_content, which a bare View turns into the whole height of the sheet)
+        sh.bar.row.addView(View(this), LinearLayout.LayoutParams(0, 0, 1f))
+        sh.bar.button("Remove this spot", KitButton.Kind.DESTRUCTIVE) { sh.dismiss(); askRemoveLastSpot() }.tag = "spot-remove"
+        show(sh, "sheet-spot-menu")
     }
 
     internal fun askRemoveLastSpot(): android.app.AlertDialog? = with(s) {
         if (ui.busy || positions.isEmpty()) return null
         val name = spotName(positions.last().name)
         ui.confirmDestructive("Remove $name?", "Its sweeps and results are deleted from this session.", ok = "Remove", cancel = "Keep") { removeLastSpot() }
+    }
+
+    companion object {
+        /** The moving-mic time the engine takes (SessionSettings: 10 to 60 s; the hosted pink-noise file is 70 s long), and the stepper's step. */
+        const val MM_MIN_S = 10.0
+        const val MM_MAX_S = 60.0
+        const val MM_STEP_S = 5.0
     }
 }

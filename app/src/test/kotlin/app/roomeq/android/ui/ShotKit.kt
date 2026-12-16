@@ -43,6 +43,12 @@ internal object ShotKit {
     /** The screen dimmed with [sheet] at the bottom. */
     fun sheet(a: Activity, shell: Shell, sheet: Sheet, name: String, tag: String) = sheetView(a, shell, sheet.root, name, tag)
 
+    /** The same for a kit bottom sheet (shown over the activity's content view, or not shown at all). */
+    fun sheet(a: Activity, shell: Shell, sheet: app.roomeq.android.ui.kit.BottomSheetView, name: String, tag: String) = sheetView(a, shell, sheet, name, tag)
+
+    /** Every text under [v], one per line (TextViews and Buttons), for assertions on a sheet or a card. */
+    fun text(v: View): String = (if (v is android.widget.TextView) v.text.toString() + "\n" else "") + ((v as? android.view.ViewGroup)?.let { g -> (0 until g.childCount).joinToString("") { text(g.getChildAt(it)) } } ?: "")
+
     /** Same for a sheet that the activity opened itself: [sh] is the view tagged "sheet" in the dialog's window. */
     fun sheetView(a: Activity, shell: Shell, sh: View, name: String, tag: String) {
         val dm = a.resources.displayMetrics
