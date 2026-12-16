@@ -7,8 +7,10 @@ import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RectF
 import android.graphics.Typeface
+import android.os.Bundle
 import android.view.MotionEvent
 import android.view.View
+import android.view.accessibility.AccessibilityNodeInfo
 import app.roomeq.android.ui.kit.ChartReadout
 import app.roomeq.android.ui.kit.Tokens
 import kotlin.math.abs
@@ -22,6 +24,9 @@ import kotlin.math.pow
  * Frequency-response graph: a title, a log frequency axis 20 Hz-20 kHz with gridlines at 20, 50, 100, 200, 500, 1k, 2k, 5k,
  * 10k and 20k, a level axis with gridlines every 5 or 10 dB, axis labels, and a legend with a colour key for every trace and
  * shading under the plot. The height follows the width: about 230 dp of plot plus the title, axes and legend.
+ *
+ * Without touch (TalkBack, switch access) the crosshair is placed with accessibility actions of the chart ("Read at 100 Hz", "Move
+ * readout right", ...); the chart's content description is then the readout, kept up to date when the lines or the unit change.
  */
 class CurveView(ctx: Context) : View(ctx) {
     class Series(val name: String, val f: DoubleArray, val db: DoubleArray, val color: Int, val width: Float = 2f, val dashed: Boolean = false)
@@ -35,7 +40,7 @@ class CurveView(ctx: Context) : View(ctx) {
     private val pal = Pal.of(ctx)
 
     var series: List<Series> = emptyList()
-        set(v) { field = v; requestLayout(); invalidate() }
+        set(v) { field = v; describe(); requestLayout(); invalidate() }
     var goal: Goal? = null
         set(v) { field = v; requestLayout(); invalidate() }
     /** The range the fit corrected (Hz): lightly shaded; everything outside it is greyed out. Null = no shading. */
@@ -45,9 +50,9 @@ class CurveView(ctx: Context) : View(ctx) {
     var rangeLabels: Pair<String, String>? = null
         set(v) { field = v; requestLayout(); invalidate() }
     var title: String = ""
-        set(v) { field = v; requestLayout(); invalidate() }
+        set(v) { field = v; describe(); requestLayout(); invalidate() }
     var yLabel: String = "Level (dB)"
-        set(v) { field = v; invalidate() }
+        set(v) { field = v; describe(); invalidate() }
     /** Spans (Hz) the fit skipped for low SNR: hatched grey ("Excluded: low SNR" in the legend). */
     var excluded: List<Pair<Double, Double>> = emptyList()
         set(v) { field = v; requestLayout(); invalidate() }
@@ -72,15 +77,24 @@ class CurveView(ctx: Context) : View(ctx) {
         set(v) { field = v; requestLayout(); invalidate() }
     /** A tap on the plot puts a crosshair there and reads out each named line at that frequency; a tap on it again, or outside the plot, clears it. */
     var crosshairEnabled: Boolean = true
-    /** Where the crosshair is (Hz); null = none. Set by a tap, or in code. */
+        set(v) { field = v; describe() }
+    /** Where the crosshair is (Hz); null = none. Set by a tap, by an accessibility action, or in code. */
     var crosshairHz: Double? = null
-        set(v) { field = v; contentDescription = v?.let { readoutText(it) }; invalidate() }
+        set(v) { field = v; describe(); invalidate() }
     /** The level unit for the readout (\"dB\", \"%\"); null = the unit in brackets at the end of [yLabel]. */
     var yUnit: String? = null
+        set(v) { field = v; describe() }
 
     companion object {
         /** A series is drawn [Series.width] * LINE_SCALE dp wide. */
         const val LINE_SCALE = 0.75f
+        /** Where the "Read at" accessibility actions put the crosshair (Hz). */
+        val READ_AT_HZ = listOf(50.0, 100.0, 1000.0, 10000.0)
+        /** Ids of the chart's accessibility actions (above the framework's 0x01xxxxxx and below the app's 0x7fxxxxxx resource ids). */
+        private const val ACTION_BASE = 1 shl 28
+        private const val ACTION_LEFT = ACTION_BASE + 0x10
+        private const val ACTION_RIGHT = ACTION_BASE + 0x11
+        private const val ACTION_CLEAR = ACTION_BASE + 0x12
     }
 
     private val d = ctx.resources.displayMetrics.density
@@ -417,6 +431,47 @@ class CurveView(ctx: Context) : View(ctx) {
     /** The readout in words (the crosshair's content description): "1.02 kHz: Average 3.4 dB, Target 1.0 dB". */
     fun readoutText(hz: Double): String =
         Fmt.hzU(hz) + ": " + readings(hz).joinToString(", ") { "${it.name} ${it.text}" }.ifEmpty { "no line here" }
+
+    /** True when the crosshair can be placed (by a tap or an accessibility action). */
+    private val readable get() = crosshairEnabled && series.isNotEmpty()
+
+    /**
+     * The content description: the readout while the crosshair is shown (worked out again whenever the lines, the label or the unit
+     * change, so TalkBack never reads old values); without it, what the chart shows, so TalkBack stops on it and offers its actions.
+     */
+    private fun describe() {
+        contentDescription = crosshairHz?.let { readoutText(it) } ?: if (readable) "${title.ifEmpty { "Graph" }}: $yLabel by frequency" else null
+    }
+
+    /** The gridline next to the crosshair, to the right ([dir] > 0) or the left; null at the end of the axis or with no crosshair. */
+    private fun gridStep(dir: Int): Double? {
+        val cur = crosshairHz ?: return null
+        return if (dir > 0) ticks.firstOrNull { it > cur * (1 + 1e-9) } else ticks.lastOrNull { it < cur * (1 - 1e-9) }
+    }
+
+    override fun onInitializeAccessibilityNodeInfo(info: AccessibilityNodeInfo) {
+        super.onInitializeAccessibilityNodeInfo(info)
+        if (!readable) return
+        READ_AT_HZ.forEachIndexed { i, hz -> info.addAction(AccessibilityNodeInfo.AccessibilityAction(ACTION_BASE + i, "Read at ${Fmt.hzU(hz)}")) }
+        if (gridStep(-1) != null) info.addAction(AccessibilityNodeInfo.AccessibilityAction(ACTION_LEFT, "Move readout left"))
+        if (gridStep(1) != null) info.addAction(AccessibilityNodeInfo.AccessibilityAction(ACTION_RIGHT, "Move readout right"))
+        if (crosshairHz != null) info.addAction(AccessibilityNodeInfo.AccessibilityAction(ACTION_CLEAR, "Clear readout"))
+    }
+
+    override fun performAccessibilityAction(action: Int, arguments: Bundle?): Boolean {
+        if (readable) {
+            val hz = when (action) {
+                in ACTION_BASE until ACTION_BASE + READ_AT_HZ.size -> READ_AT_HZ[action - ACTION_BASE]
+                ACTION_LEFT -> gridStep(-1)
+                ACTION_RIGHT -> gridStep(1)
+                ACTION_CLEAR -> if (crosshairHz != null) { crosshairHz = null; announceForAccessibility("Readout cleared"); return true } else null
+                else -> null
+            }
+            // the description changes with the crosshair, but TalkBack does not re-read a focused node on its own: say the readout
+            if (hz != null) { crosshairHz = hz; announceForAccessibility(readoutText(hz)); return true }
+        }
+        return super.performAccessibilityAction(action, arguments)
+    }
 
     private val crossP = Paint().apply { isAntiAlias = true; strokeWidth = px(1f); style = Paint.Style.STROKE }
     private val boxTextP = Paint().apply { isAntiAlias = true; textSize = ctx.spF(12); fontFeatureSettings = "tnum" }

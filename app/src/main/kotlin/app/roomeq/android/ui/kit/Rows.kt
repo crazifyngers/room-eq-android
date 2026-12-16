@@ -112,6 +112,12 @@ fun switchRow(ctx: Context, label: CharSequence, value: CharSequence? = null, ch
             super.onInitializeAccessibilityNodeInfo(host, info)
             info.className = android.widget.Switch::class.java.name; info.isCheckable = true; info.isChecked = sw.checked
         }
+
+        // the click event carries the new state too, as a Switch's does, so TalkBack says "on" or "off" after a toggle
+        override fun onInitializeAccessibilityEvent(host: View, event: android.view.accessibility.AccessibilityEvent) {
+            super.onInitializeAccessibilityEvent(host, event)
+            event.className = android.widget.Switch::class.java.name; event.isChecked = sw.checked
+        }
     }
     return row
 }
