@@ -105,8 +105,15 @@ class BottomActionBar(ctx: Context, background: Int = Tokens.of(ctx).bg) : Linea
     fun button(text: CharSequence, kind: KitButton.Kind, icon: Icon? = null, small: Boolean = false, fill: Boolean = false, onClick: () -> Unit): KitButton =
         add(KitButton(context, text, kind, small = small, icon = icon).apply { setOnClickListener { onClick() } }, fill)
 
-    /** Pushes what follows to the right. */
-    fun spacer(): View = add(View(context), fill = true)
+    /**
+     * Pushes what follows to the right. It is 0 dp tall: a bare View measured as WRAP_CONTENT takes all the height its parent offers,
+     * so in a screen's footer or a sheet the bar would grow over the content above it.
+     */
+    fun spacer(): View {
+        val v = View(context)
+        row.addView(v, LayoutParams(0, 0, 1f).apply { if (row.childCount > 0) marginStart = context.dp(10) })
+        return v
+    }
 
     /** A muted note in the bar (\"Score at the end\"). */
     fun caption(text: CharSequence): TextView = add(Kit.text(context, text, Tokens.Type.VALUE, s.muted))
