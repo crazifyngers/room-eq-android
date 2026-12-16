@@ -121,7 +121,7 @@ internal fun CurvesScreen.compareSheet(): BottomSheetView {
         list.row(row)
     }
     sheet.add(list, topDp = 8)
-    sheet.bar.add(View(a).apply { layoutParams = LinearLayout.LayoutParams(0, 0, 1f) })   // a bare spacer() takes the free height of a bounded sheet bar
+    sheet.bar.row.addView(View(a), LinearLayout.LayoutParams(0, 0, 1f))   // 0 dp tall: bar.add() and bar.spacer() measure a bare View as WRAP_CONTENT, which takes the sheet's free height
     sheet.bar.button("Close", KitButton.Kind.TEXT) { sheet.dismiss() }.tag = "close"
     return sheet
 }
@@ -424,7 +424,7 @@ internal fun CurvesScreen.confirmDeletePass(passId: String) {
 /** The full filters-vs-error table; tapping a row picks exactly that many filters ("picked from the table"). */
 internal fun CurvesScreen.countsSheet(nodeId: String): BottomSheetView {
     val sheet = BottomSheetView(a, "All filter counts", "Tap a row to use exactly that many filters. Each row is the lowest error found with that many filters; more filters help less and less.").apply { tag = "sheet-counts" }
-    sheet.bar.add(View(a).apply { layoutParams = LinearLayout.LayoutParams(0, 0, 1f) })   // a bare spacer() takes the free height of a bounded sheet bar
+    sheet.bar.row.addView(View(a), LinearLayout.LayoutParams(0, 0, 1f))   // 0 dp tall: bar.add() and bar.spacer() measure a bare View as WRAP_CONTENT, which takes the sheet's free height
     sheet.bar.button("Close", KitButton.Kind.TEXT) { sheet.dismiss() }.tag = "close"
     val (r, o) = outcomeOf(nodeId) ?: return sheet
     val table = r.searchTable

@@ -164,6 +164,9 @@ class EqRedesignShotsTest {
     private fun checkSheet(a: Activity, name: String, sh: BottomSheetView) {
         val n = filled(sh.bar).size
         expect(n <= 1) { "$name: the sheet's bar has $n filled buttons (at most one)" }
+        // a view in the bar measured as WRAP_CONTENT takes the sheet's free height and hides the body (a blank sheet)
+        expect(sh.bar.height in 1 until a.dp(160)) { "$name: the sheet's bar is ${sh.bar.height} px tall (a spacer taking the free height?)" }
+        expect(sh.body.childCount == 0 || sh.scroll.height >= a.dp(48)) { "$name: the sheet's body is ${sh.scroll.height} px tall (hidden by the bar?)" }
         rulesOf(a, sh, name)
     }
 
