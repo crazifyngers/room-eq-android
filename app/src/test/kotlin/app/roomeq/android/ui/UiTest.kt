@@ -75,7 +75,7 @@ class UiTest {
         return c.setup().get().also { it.previewSaved(s, out); settle() }
     }
     /** The speaker page of [playerId] (preview: nothing is read); the sessions come from previewSessions. */
-    private fun speakerPage(playerId: String = "up_living", name: String = "Living Room"): SpeakerActivity {
+    private fun speakerPage(playerId: String = FakeSession.NEUTRAL_ID, name: String = FakeSession.NEUTRAL_NAME): SpeakerActivity {
         val i = SpeakerActivity.intent(RuntimeEnvironment.getApplication(), playerId, name).putExtra(HomeActivity.EXTRA_PREVIEW, true)
         val c = Robolectric.buildActivity(SpeakerActivity::class.java, i); controllers += c
         return c.setup().get().also { it.nowMs = { FakeSession.NOW }; settle() }
@@ -88,7 +88,7 @@ class UiTest {
         val ids = listOf("20261205-090400-p-0001", "20261204-194000-p-0002")
         for (id in ids) store.save(SavedSession(id, 1L, 1L, "v0.3.1", 22, "player-1", "Speaker 1", "40", MeasureKind.RAW, SessionStatus.ENDED, app.roomeq.android.engine.SessionSettings("player-1", "Speaker 1")))
         val h = speakerPage()
-        val list = FakeSession.summaries().take(2).mapIndexed { k, s -> app.roomeq.android.engine.SessionSummary(ids[k], s.createdAtMs, s.updatedAtMs, s.speakerName, s.playerId, s.kind, s.status, s.positions, s.targetName, s.applied, s.fits, s.appVersion, curves = s.curves, appliedAtMs = s.appliedAtMs) }
+        val list = FakeSession.summaries().take(2).mapIndexed { k, s -> app.roomeq.android.engine.SessionSummary(ids[k], s.createdAtMs, s.updatedAtMs, FakeSession.NEUTRAL_NAME, FakeSession.NEUTRAL_ID, s.kind, s.status, s.positions, s.targetName, s.applied, s.fits, s.appVersion, curves = s.curves, appliedAtMs = s.appliedAtMs) }
         h.previewSessions(list)
         val root = h.shellView.root; lay(root)
         val newest = text(ShotKit.tagged(root, "session-${ids[0]}")); val older = text(ShotKit.tagged(root, "session-${ids[1]}"))

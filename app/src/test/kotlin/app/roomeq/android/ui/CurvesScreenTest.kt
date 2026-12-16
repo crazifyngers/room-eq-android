@@ -291,12 +291,15 @@ class CurvesScreenTest {
         assertTrue(texts(ShotKit.tagged(r.shell.root, "eq-on-speaker")).toString(), texts(ShotKit.tagged(r.shell.root, "eq-on-speaker")).contains("Harman · refine pass 1"))
         assertTrue(texts(ShotKit.tagged(r.shell.root, "eq-undo")).single().startsWith("Undo: back to before "))
         click(r, "eq-undo"); assertEquals("undo", r.log.last())
-        // nothing applied from this session and nothing to undo: no card; an undo entry alone: the card says nothing is from this session
+        // nothing applied from this session: no card and no Undo, with or without an undo entry (that entry is another session's: undone from the speaker page)
         run {
             val rn = rig(); rn.screen.bind(state(World(blank(), emptyMap()), canUndo = false), actions(rn.log)); rn.shell.show(); ShotKit.layout(rn.shell.root, rn.a.resources.displayMetrics.widthPixels, rn.a.resources.displayMetrics.heightPixels)
             assertTrue(tags(rn.shell.root) { it == "eq-on-speaker" || it == "eq-undo" }.isEmpty()); assertFalse(texts(rn.shell.root).contains("On the speaker now"))
             val ru = rig(); ru.screen.bind(state(World(blank(), emptyMap())), actions(ru.log)); ru.shell.show(); ShotKit.layout(ru.shell.root, ru.a.resources.displayMetrics.widthPixels, ru.a.resources.displayMetrics.heightPixels)
-            assertTrue(texts(ShotKit.tagged(ru.shell.root, "eq-on-speaker")).contains("Nothing from this session")); assertEquals(1, tags(ru.shell.root) { it == "eq-undo" }.size)
+            assertTrue(tags(ru.shell.root) { it == "eq-on-speaker" || it == "eq-undo" }.isEmpty()); assertFalse(texts(ru.shell.root).contains("On the speaker now"))
+            // this session's node is on the speaker but the last undo entry is not its apply: the card, no Undo
+            val ro = rig(); ro.screen.bind(state(w).let { st -> CurvesState(st.session, st.speaker, outcome = st.outcome, canUndo = true, undoBeforeMs = UNDO_AT, undoIsApplyOf = { false }) }, actions(ro.log)); ro.shell.show(); ShotKit.layout(ro.shell.root, ro.a.resources.displayMetrics.widthPixels, ro.a.resources.displayMetrics.heightPixels)
+            assertEquals(1, tags(ro.shell.root) { it == "eq-on-speaker" }.size); assertTrue(tags(ro.shell.root) { it == "eq-undo" }.isEmpty())
         }
         // row -> node -> tree (the way back is the header's ‹, wired by the activity: SessionActivity tests)
         click(r, "node-curve-2"); assertEquals("curve-2", r.screen.openNodeId); assertEquals("node:curve-2", r.log.last())

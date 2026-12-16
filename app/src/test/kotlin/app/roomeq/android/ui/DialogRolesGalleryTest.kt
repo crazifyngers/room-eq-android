@@ -142,7 +142,8 @@ class DialogRolesGalleryTest {
 
     private fun plain(): Activity = build(Activity::class.java, null)
     private fun session(): SessionActivity = build(SessionActivity::class.java, intentOf(SessionActivity::class.java).putExtra("player_id", "up_living").putExtra("name", "Living Room").putExtra("kind", "RAW"))
-    private fun speakerPage(): SpeakerActivity = build(SpeakerActivity::class.java, intentOf(SpeakerActivity::class.java).putExtra(SpeakerActivity.EXTRA_PLAYER, "up_living").putExtra(SpeakerActivity.EXTRA_NAME, "Living Room")).also { it.nowMs = { FakeSession.NOW } }
+    /** A speaker's page of a neutral speaker ([PAGE_ID], [PAGE_NAME]). */
+    private fun speakerPage(): SpeakerActivity = build(SpeakerActivity::class.java, intentOf(SpeakerActivity::class.java).putExtra(SpeakerActivity.EXTRA_PLAYER, PAGE_ID).putExtra(SpeakerActivity.EXTRA_NAME, PAGE_NAME)).also { it.nowMs = { FakeSession.NOW } }
     private fun settings(): SettingsActivity = build(SettingsActivity::class.java, intentOf(SettingsActivity::class.java)).also { it.nowMs = { FakeSession.NOW } }
     private fun home(): HomeActivity = build(HomeActivity::class.java, intentOf(HomeActivity::class.java)).also { it.nowMs = { FakeSession.NOW } }
     private fun compare(): CompareActivity = build(CompareActivity::class.java, intentOf(CompareActivity::class.java).putExtra("player_id", "up_living").putExtra("name", "Living Room")).also {
@@ -516,13 +517,13 @@ class DialogRolesGalleryTest {
                 "Music Assistant's DSP is off for this speaker. Applying turns it on, which also turns on: parametric EQ with 5 bands; tone control (bass +2 dB, treble 0 dB).",
                 ok = "Apply and turn them on", cancel = "Cancel") {} }
         }
-        fun seedSnapshot() = AppState.snapshots.push(DspSnapshot("up_living", "apply Harman (raw)", FakeSession.at(9, 14), Fake.dsp()))
+        fun seedSnapshot() = AppState.snapshots.push(DspSnapshot(PAGE_ID, "apply Harman (raw)", FakeSession.at(9, 14), Fake.dsp()))
         // SessionActivity.undo has no plain 'Undo?' question any more: the Undo button says what it restores, only the changed-speaker question below remains
         g.step("undo-live-changed", Expect("Undo?", positive = "Keep current settings" to EXPECTED, negative = "Undo anyway" to ALTERNATIVE), make = ::session, via = "app: UndoFlow.handle (the one helper of the start screen and the session)") { a ->
             opened { UndoFlow.handle((a as SessionActivity).uiView, UndoResult.LiveChanged("settings changed: input_gain"), undoForced = {}, onNothing = {}, onRestored = {}) }
         }
-        g.step("undo-home", Expect("Undo the last change on $speaker?", positive = "Undo" to EXPECTED, negative = "Cancel" to CANCEL), replica = { a ->
-            opened { Ui(a).confirmFacts("Undo the last change on $speaker?", listOf("Restores the setup from before" to "apply Harman (raw)", "Saved" to FitText.dateTime(FakeSession.at(9, 14)), "Active EQ bands then" to "4"),
+        g.step("undo-home", Expect("Undo the last change on $PAGE_NAME?", positive = "Undo" to EXPECTED, negative = "Cancel" to CANCEL), replica = { a ->
+            opened { Ui(a).confirmFacts("Undo the last change on $PAGE_NAME?", listOf("Restores the setup from before" to "apply Harman (raw)", "Saved" to FitText.dateTime(FakeSession.at(9, 14)), "Active EQ bands then" to "4"),
                 "If music is playing, Music Assistant restarts playback.", "Undo") {} }
         }, make = ::speakerPage, via = "app: SpeakerActivity.undo") { a ->
             val s = a as SpeakerActivity
@@ -760,5 +761,11 @@ class DialogRolesGalleryTest {
             d.getButton(AlertDialog.BUTTON_NEGATIVE).performClick(); settle()
             assertEquals(1, retried)
         } finally { runCatching { ui?.shutdown() }; dismissAll(); destroyAll() }
+    }
+
+    private companion object {
+        /** The neutral speaker of the speaker-page steps. */
+        const val PAGE_ID = "up_speaker_a"
+        const val PAGE_NAME = "Speaker A"
     }
 }

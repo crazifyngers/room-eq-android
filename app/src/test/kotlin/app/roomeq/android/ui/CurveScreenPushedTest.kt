@@ -345,6 +345,21 @@ class CurveScreenPushedTest {
         done()
     }
 
+    @Test fun `the EQ tab offers no Undo for an undo entry this session did not write`() {
+        java.util.TimeZone.setDefault(java.util.TimeZone.getTimeZone("America/New_York"))
+        // this session applied curve-1, but the speaker's last undo entry is another session's apply: Undo is the speaker page's, not this tab's
+        val (s, out) = world(); val a = saved(s, out, applied = true, undo = true, undoLabel = "apply Another curve (saved session)")
+        a.showScreen("eq"); a.curvesScreen.showTree(); lay(a.shellView.root)
+        assertNotNull(ShotKit.find(a.shellView.root) { it.tag == "eq-on-speaker" })
+        assertTrue("no Undo beside this session's node", tagsOf(a.shellView.root) { it == "eq-undo" }.isEmpty())
+        // the same for a raw measurement's switch-off
+        done()
+        val b = saved(s, out, applied = true, undo = true, undoLabel = "disable ours (raw)")
+        b.showScreen("eq"); b.curvesScreen.showTree(); lay(b.shellView.root)
+        assertTrue(tagsOf(b.shellView.root) { it == "eq-undo" }.isEmpty())
+        done()
+    }
+
     @Test fun `an unfitted curve keeps its Not fitted yet pill`() {
         val (s, out) = world(); val a = saved(s, out)
         a.showScreen("eq"); a.curvesScreen.showAddCurve(); settle(); tapIn("opt-B&K"); tapIn("add-curve-confirm")

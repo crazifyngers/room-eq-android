@@ -138,7 +138,7 @@ class ScreenshotTest {
         val dsp = Fake.dsp()
         AppState.prefs.edit().putString("last_player", "up_living").commit()
         AppState.fingerprints.put(OurFingerprint("up_living", 0, DspEditor.hashOf(dsp["filters"]!!.jsonArray[0].jsonObject)))
-        a.showPlayers("2.10.14", "28", Fake.players())
+        a.showPlayers("2.10.14", Fake.players())
         a.previewSessions(Fake.summaries())
         settle()
         shoot(a, "01-home", null)
@@ -332,9 +332,9 @@ class ScreenshotTest {
 
     /** The speaker page: what is on the speaker now with Undo, the speaker's sessions, the tools and New measurement. */
     private fun sessions() {
-        val i = preview(SpeakerActivity::class.java).putExtra("player_id", "up_living").putExtra("name", "Living Room")
+        val i = preview(SpeakerActivity::class.java).putExtra("player_id", FakeSession.NEUTRAL_ID).putExtra("name", FakeSession.NEUTRAL_NAME)
         val a = Robolectric.buildActivity(SpeakerActivity::class.java, i).setup().get()
-        a.previewSessions(Fake.summaries())
+        a.previewSessions(FakeSession.summariesOf())
         settle()
         shoot(a, "14-sessions", null)
         // Settings

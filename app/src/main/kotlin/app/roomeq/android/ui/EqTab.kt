@@ -83,7 +83,7 @@ class EqTab(private val s: SessionActivity) {
         undo = { s.undo() },
         reenableOtherEq = { s.reenableOtherEq() },
         savePreset = { id -> s.savePreset(id) },
-        restoreCondition = { kind -> s.restoreConditionFromSheet(kind) },
+        restoreCondition = { kind -> s.restoreCondition(kind) },
         onNodeChanged = { id -> s.render(); if (id != null) s.readLiveDsp() },
     )
 }
@@ -114,21 +114,19 @@ internal fun CurvesScreen.drawTree() {
     if (s.curves.any { shownStored(it.id) != null }) ui.btn("Compare curves") { showCompare() }.tag = "compare"
 }
 
-/** "On the speaker now": the node of this session that is on the speaker (by the session's records), with Undo beside it naming what it restores. */
+/**
+ * "On the speaker now": the node of this session that is on the speaker (by the session's records); none, no card. Undo sits beside it only when
+ * the speaker's last undo entry is that node's own apply ([CurvesState.undoIsApplyOf], as the curve's Applied footer): an entry of another
+ * session or of a raw measurement's switch-off is undone from the speaker page, never recorded in this session.
+ */
 private fun CurvesScreen.onSpeakerCard() {
-    val on = session.appliedNodeId
-    if (on == null && !state.canUndo) return
+    val on = session.appliedNodeId ?: return
     ui.cap("On the speaker now")
     val card = ui.rowCard()
-    val at = on?.let { appliedAtMs(it) }
-    card.row(on?.let { nodeName(it) } ?: "Nothing from this session", at?.let { "Applied ${FitText.timeShort(it)}" + (countLine(on)?.let { c -> " · $c" } ?: "") }, chevron = false, tag = "eq-on-speaker")
-    if (state.canUndo) {
-        val row = android.widget.LinearLayout(a).apply { orientation = android.widget.LinearLayout.HORIZONTAL; setPadding(a.dp(14), 0, a.dp(14), a.dp(12)) }
-        row.addView(android.widget.Button(a).apply {
-            text = state.undoBeforeMs?.let { "Undo: back to before ${FitText.timeShort(it)}" } ?: "Undo the last change"
-            tag = "eq-undo"; isEnabled = !state.busy; Buttons.style(this, pal, false); setOnClickListener { act.undo() }
-        }, android.widget.LinearLayout.LayoutParams(0, android.view.ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        card.custom(row)
+    val at = appliedAtMs(on)
+    card.row(nodeName(on), at?.let { "Applied ${FitText.timeShort(it)}" + (countLine(on)?.let { c -> " · $c" } ?: "") }, chevron = false, tag = "eq-on-speaker")
+    if (state.canUndo && state.undoIsApplyOf(on)) {
+        card.custom(buttonRow(a, pal, state.undoBeforeMs?.let { "Undo: back to before ${FitText.timeShort(it)}" } ?: "Undo the last change", "eq-undo", enabled = !state.busy) { act.undo() })
     }
 }
 

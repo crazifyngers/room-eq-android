@@ -4,17 +4,13 @@ import android.app.Activity
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
-import android.widget.LinearLayout
-import android.widget.TextView
 import app.roomeq.android.capture.displayNameOf
-import app.roomeq.android.engine.EventLog
 import app.roomeq.android.engine.SessionFileException
 import app.roomeq.android.engine.SessionStatus
 import app.roomeq.android.engine.SessionSummary
 import app.roomeq.android.engine.SpeakerLayout
 import app.roomeq.android.engine.enabledChainBands
 import app.roomeq.android.engine.parametricBandsLenient
-import app.roomeq.android.ui.Buttons
 import app.roomeq.android.ui.CompareBack
 import app.roomeq.android.ui.FitText
 import app.roomeq.android.ui.Fmt
@@ -23,17 +19,18 @@ import app.roomeq.android.ui.PlainError
 import app.roomeq.android.ui.ResultsView
 import app.roomeq.android.ui.Shell
 import app.roomeq.android.ui.Sheet
+import app.roomeq.android.ui.SpeakerTypeSheet
 import app.roomeq.android.ui.Tone
 import app.roomeq.android.ui.Ui
 import app.roomeq.android.ui.UndoFlow
-import app.roomeq.android.ui.dp
+import app.roomeq.android.ui.buttonRow
 import app.roomeq.android.ui.menuItem
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 
 /**
  * One speaker's page (redesign 2026-12, mockup screen 2), opened from a row of the speakers list. From the top: what is on the speaker now
- * (from this phone's records, plus the speaker's DSP read once when the page opens: read only) with Undo beside it, the sessions of this speaker
+ * (from this phone's records, plus the speaker's DSP read each time the page shows: read only) with Undo beside it, the sessions of this speaker
  * (row ⋯ and press-and-hold: Export, Delete), the tools (Listen and compare, Speaker DSP) and a filled New measurement at the bottom. The header ⋯
  * holds Speaker type and Import session. Back returns to the speakers list.
  */
@@ -44,7 +41,10 @@ class SpeakerActivity : Activity() {
     internal var speaker = ""; private set
     private var grouped = false
     private var sessions: List<SessionSummary> = emptyList()
-    /** The speaker's DSP config as read when the page opened (read only; null: not read yet or the read failed). */
+    /**
+     * The speaker's DSP config as last read (read only; null: not read yet or the read failed). It may be older than a save made since, so
+     * ownership is only looked up in it ([app.roomeq.android.ma.DspEditor.ownedIn]), never settled from it.
+     */
     private var dsp: JsonObject? = null
     private var dspError: String? = null
     private val preview get() = intent.getBooleanExtra(HomeActivity.EXTRA_PREVIEW, false)
@@ -69,10 +69,10 @@ class SpeakerActivity : Activity() {
         shell.bar(emptyList(), "") {}
         shell.show()
         render()
-        if (!preview) readSpeaker()
     }
 
-    override fun onResume() { super.onResume(); if (!preview) loadSessions() }
+    /** The sessions and the DSP are read again every time the page shows (a session opened from here may have applied or undone since). */
+    override fun onResume() { super.onResume(); if (!preview) { loadSessions(); readSpeaker() } }
     override fun onDestroy() { ui.shutdown(); super.onDestroy() }
 
     private fun layoutText(): String = when (AppState.speakerLayouts.get(playerId)) {
@@ -122,18 +122,14 @@ class SpeakerActivity : Activity() {
             readBackLine(),
         ).joinToString("\n").ifEmpty { null }
         card.row(st.state.removePrefix("Room EQ on · ").let { if (st.onSpeaker) it else st.state }, sub, chevron = false, tag = "state-now")
-        val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(dp(14), 0, dp(14), dp(12)) }
-        row.addView(android.widget.Button(this).apply {
-            text = snap?.let { "Undo: back to before ${FitText.timeShort(it.takenAtMillis)}" } ?: "Nothing to undo"
-            tag = "undo"; isEnabled = snap != null && !grouped; Buttons.style(this, ui.pal, false); setOnClickListener { undo() }
-        }, LinearLayout.LayoutParams(0, android.view.ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        card.custom(row)
+        card.custom(buttonRow(this, ui.pal, snap?.let { "Undo: back to before ${FitText.timeShort(it.takenAtMillis)}" } ?: "Nothing to undo", "undo",
+            enabled = snap != null && !grouped) { undo() })
     }
 
     /** What the DSP read says about this app's filter (null: not read). */
     private fun readBackLine(): String? {
         val d = dsp ?: return dspError?.let { "The speaker could not be read: $it" }
-        val idx = runCatching { AppState.editor.locate(playerId, d) }.getOrNull()
+        val idx = runCatching { AppState.editor.ownedIn(playerId, d)?.filterIndex }.getOrNull()
         val bands = idx?.let { i -> runCatching { parametricBandsLenient(AppState.editor.filters(d)[i] as JsonObject).bands.size }.getOrNull() }
         return if (bands != null) "Read from the speaker: this app's fit, ${Fmt.count(bands, "filter")}" else "Read from the speaker: no fit from this app"
     }
@@ -159,7 +155,7 @@ class SpeakerActivity : Activity() {
         return show(sh)
     }
 
-    internal fun speakerTypeSheet(): Sheet = show(speakerTypeSheet(this, ui, playerId, speaker, AppState.connLog) {})
+    internal fun speakerTypeSheet(): Sheet = show(SpeakerTypeSheet.build(ui, playerId, speaker, AppState.connLog) {})
 
     /** A session row's ⋯ (and press-and-hold): Export and a red Delete that asks first. */
     internal fun sessionMenu(s: SessionSummary): Sheet {
@@ -184,7 +180,7 @@ class SpeakerActivity : Activity() {
 
     /** The speaker's DSP chain, read only: its state, the filters in order and this app's fit. */
     internal fun dspSheet(): Sheet {
-        val sh = ui.sheet().title("Speaker DSP").text("What $speaker has now, as Music Assistant reported it when this page opened. Nothing here changes the speaker.")
+        val sh = ui.sheet().title("Speaker DSP").text("What $speaker has now, as Music Assistant reported it when this page was last shown. Nothing here changes the speaker.")
         sh.root.tag = "sheet-dsp"
         val d = dsp
         if (d == null) sh.note(dspError?.let { "The speaker could not be read: $it" } ?: if (AppState.secure.hasToken()) "Reading the speaker…" else "Connect Music Assistant in Settings first.")
@@ -196,7 +192,7 @@ class SpeakerActivity : Activity() {
     /** The speaker's notes, DSP chain and this app's EQ (built into the current [ui] target). */
     private fun speakerFacts(d: JsonObject) {
         val enabled = (d["enabled"] as? JsonPrimitive)?.content == "true"
-        val oursIdx = runCatching { AppState.editor.locate(playerId, d) }.getOrNull()
+        val oursIdx = runCatching { AppState.editor.ownedIn(playerId, d)?.filterIndex }.getOrNull()
         val undoSteps = (AppState.snapshots as? PrefsSnapshotStore)?.count(playerId) ?: 0
         val facts = intent.getStringArrayExtra(EXTRA_FACTS)
         ui.kv().set(listOfNotNull(
@@ -233,19 +229,14 @@ class SpeakerActivity : Activity() {
 
     // ------------------------------------------------------------------------------------------------ data and navigation
 
-    private fun loadSessions() {
-        AppState.background.execute {
-            val l = runCatching { AppState.sessionStore.list() }.getOrDefault(emptyList())
-            ui.main.post { if (!isDestroyed) { sessions = l; render() } }
-        }
-    }
+    private fun loadSessions() { AppState.loadSessions(this, ui) { sessions = it; render() } }
 
     /** Screenshot and UI tests: the sessions as given. */
     internal fun previewSessions(list: List<SessionSummary>) { sessions = list; render() }
     /** Screenshot and UI tests: the speaker's DSP as if read. */
     internal fun previewDsp(d: JsonObject?) { dsp = d; render() }
 
-    /** One read of the speaker's DSP (read only), for the state card and the Speaker DSP sheet. */
+    /** One read of the speaker's DSP (read only), for the state card and the Speaker DSP sheet; each time the page shows. */
     private fun readSpeaker() {
         if (!AppState.secure.hasToken() || playerId.isEmpty()) return
         AppState.background.execute {
@@ -260,7 +251,7 @@ class SpeakerActivity : Activity() {
 
     private fun openSession() {
         if (grouped) { ui.toast("$speaker is grouped: ungroup it in Music Assistant first."); return }
-        startActivity(Intent(this, SessionActivity::class.java).putExtra("player_id", playerId).putExtra("name", speaker).putExtra("kind", "RAW"))
+        startActivity(Intent(this, SessionActivity::class.java).putExtra("player_id", playerId).putExtra("name", speaker))
     }
 
     private fun openSaved(id: String) { startActivity(Intent(this, SessionActivity::class.java).putExtra("id", id)) }
@@ -304,7 +295,13 @@ class SpeakerActivity : Activity() {
         val name = displayNameOf(contentResolver, uri)
         ui.run("Importing $name", {
             val text = contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() } ?: throw IllegalStateException("the file could not be opened")
-            try { AppState.sessionStore.import(text).let { (s, had) -> (if (had) "$name: this phone already has that session (${s.speakerName}); nothing was changed." else "Imported ${s.speakerName}: ${Fmt.count(s.positions.size, "spot")}, ${Fmt.count(s.fits.size, "fit")}.") to (null as SessionFileException?) } }
+            try {
+                AppState.sessionStore.import(text).let { (s, had) ->
+                    // a session of another speaker is listed under that speaker on the speakers list (a row is kept for it there)
+                    val where = if (s.playerId != playerId) " It is under ${s.speakerName} on the speakers list." else ""
+                    (if (had) "$name: this phone already has that session (${s.speakerName}); nothing was changed.$where" else "Imported ${s.speakerName}: ${Fmt.count(s.positions.size, "spot")}, ${Fmt.count(s.fits.size, "fit")}.$where") to (null as SessionFileException?)
+                }
+            }
             catch (e: SessionFileException) { "" to e }
         }) { (msg, err) ->
             if (err != null) {
@@ -320,35 +317,11 @@ class SpeakerActivity : Activity() {
         const val EXTRA_PLAYER = "player_id"
         const val EXTRA_NAME = "name"
         const val EXTRA_GROUPED = "grouped"
-        const val EXTRA_AVAILABLE = "available"
         /** What Music Assistant said about the player when the list was read: playback state, volume, player provider (shown in Speaker DSP). */
         const val EXTRA_FACTS = "facts"
         const val REQ_IMPORT = 31
 
-        fun intent(ctx: Context, playerId: String, name: String, grouped: Boolean = false, available: Boolean = true): Intent =
-            Intent(ctx, SpeakerActivity::class.java).putExtra(EXTRA_PLAYER, playerId).putExtra(EXTRA_NAME, name).putExtra(EXTRA_GROUPED, grouped).putExtra(EXTRA_AVAILABLE, available)
-
-        /**
-         * "Speaker type": one speaker, or a left and right pair (remembered per speaker). The same sheet on the speaker page (⋯) and on the
-         * session's checklist; [onPicked] runs after the answer is stored.
-         */
-        internal fun speakerTypeSheet(a: Activity, ui: Ui, playerId: String, speaker: String, log: EventLog, onPicked: (String) -> Unit): Sheet {
-            val sh = ui.sheet().title("Speaker type").text(app.roomeq.android.engine.ChannelPlan.LAYOUT_QUESTION + " Music Assistant sends stereo to it; this is remembered for $speaker.")
-            sh.root.tag = "sheet-layout"
-            var pick = AppState.speakerLayouts.get(playerId)
-            lateinit var done: android.widget.Button
-            fun draw() {
-                sh.body.removeAllViews()
-                sh.option("Left and right pair", "Two drivers or boxes that play different sides.", on = pick == SpeakerLayout.TWO_SIDES, tag = "layout-pair") { pick = SpeakerLayout.TWO_SIDES; draw() }
-                sh.option("One speaker", "One box; both channels play the same thing (most single smart speakers).", on = pick == SpeakerLayout.ONE, tag = "layout-one") { pick = SpeakerLayout.ONE; draw() }
-                done.isEnabled = pick != null
-            }
-            done = sh.primary("Done", enabled = pick != null) {
-                pick?.let { AppState.speakerLayouts.put(playerId, it); log.add("Speaker type: ${if (it == SpeakerLayout.ONE) "one speaker" else "left and right pair"} (remembered for $speaker)"); onPicked(it) }
-                sh.dismiss()
-            }.also { it.tag = "done" }
-            draw()
-            return sh
-        }
+        fun intent(ctx: Context, playerId: String, name: String, grouped: Boolean = false): Intent =
+            Intent(ctx, SpeakerActivity::class.java).putExtra(EXTRA_PLAYER, playerId).putExtra(EXTRA_NAME, name).putExtra(EXTRA_GROUPED, grouped)
     }
 }

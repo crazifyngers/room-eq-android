@@ -355,8 +355,6 @@ class SettingsActivity : Activity() {
         }
     }
 
-    /** Screenshot and UI tests: the inputs as given. */
-    internal fun previewDevices(list: List<AudioDeviceInfo>) { devices = list; render() }
 
     companion object { const val REQ_CAL = 12 }
 }

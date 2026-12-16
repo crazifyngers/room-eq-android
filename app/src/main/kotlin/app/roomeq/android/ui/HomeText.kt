@@ -23,16 +23,6 @@ object HomeText {
         }
     }
 
-    /** The grey line of a session row: "Today 9:04 AM · 2 curves" (spots instead when it has no curve yet; "stopped partway" when unfinished). */
-    fun sessionLine(s: SessionSummary, nowMs: Long, zone: TimeZone = TimeZone.getDefault()): String {
-        val what = when {
-            (s.curves ?: 0) > 0 -> Fmt.count(s.curves!!, "curve")
-            s.fits > 0 -> Fmt.count(s.fits, "fit")
-            else -> Fmt.count(s.positions, "spot") + " · no curve yet"
-        }
-        return whenText(s.createdAtMs, nowMs, zone) + " · " + what
-    }
-
     /**
      * The sessions marked "On speaker": per speaker, the session whose Apply (by this phone's records, not undone) is the newest. Only what this
      * app did is known: a change made in Music Assistant itself is not seen here.

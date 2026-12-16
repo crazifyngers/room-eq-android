@@ -141,6 +141,17 @@ object AppState {
      */
     @Volatile var credentialsVersion = 0
 
+    /**
+     * The saved sessions' summaries, read off the main thread (the speakers list and a speaker's page). [onDone] runs on the main thread, and
+     * not at all when [a] is gone by then.
+     */
+    internal fun loadSessions(a: android.app.Activity, ui: app.roomeq.android.ui.Ui, onDone: (List<app.roomeq.android.engine.SessionSummary>) -> Unit) {
+        background.execute {
+            val l = runCatching { sessionStore.list() }.getOrDefault(emptyList())
+            ui.main.post { if (!a.isDestroyed) onDone(l) }
+        }
+    }
+
     /** The speaker opened last (the key the start screen used before the redesign), and its name: Settings' dB SPL calibration plays on it. */
     var lastPlayer: Pair<String, String>?
         get() = prefs.getString("last_player", null)?.let { id -> id to (prefs.getString("last_player_name", null) ?: id) }

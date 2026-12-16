@@ -292,7 +292,7 @@ class SessionScreensTest {
     }
 
     @Test @Config(qualifiers = "w412dp-h915dp-notnight-420dpi") fun `the speaker page has no separate Refine entry`() {
-        val i = SpeakerActivity.intent(RuntimeEnvironment.getApplication(), "up_living", "Living Room").putExtra(HomeActivity.EXTRA_PREVIEW, true)
+        val i = SpeakerActivity.intent(RuntimeEnvironment.getApplication(), FakeSession.NEUTRAL_ID, FakeSession.NEUTRAL_NAME).putExtra(HomeActivity.EXTRA_PREVIEW, true)
         val h = Robolectric.buildActivity(SpeakerActivity::class.java, i).setup().get(); settle()
         val t = text(h.findViewById<ViewGroup>(android.R.id.content))
         assertFalse(t, "Refine the current EQ" in t)

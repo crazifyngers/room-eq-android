@@ -18,7 +18,8 @@ import app.roomeq.android.ui.dp
 /**
  * The first screen: the speakers list (redesign 2026-12, mockup screen 1). One row per Music Assistant player with what Room EQ has on it,
  * taken from this phone's own records (the sessions' Apply and Undo events); nothing is read from or written to a speaker for the list.
- * A row opens that speaker's page. The connection is one quiet line at the bottom; when it is down a banner offers Reconnect. The gear
+ * Below them, a row per speaker this phone has sessions of that Music Assistant does not list (not connected, renamed or removed there,
+ * or imported), so those sessions stay reachable. A row opens that speaker's page. The connection is one quiet line at the bottom; when it is down a banner offers Reconnect. The gear
  * at the top right opens Settings. No bottom bar: the bar exists only inside a session.
  */
 class HomeActivity : Activity() {
@@ -82,7 +83,8 @@ class HomeActivity : Activity() {
         crashNotice()
         connectionBanner()
         val stored = AppState.secure.hasToken() || preview
-        if (players.isEmpty()) {
+        val others = storedOnly()
+        if (players.isEmpty() && others.isEmpty()) {
             val card = ui.rowCard()
             when {
                 connecting -> card.row("Looking for speakers…", "Asking Music Assistant", chevron = false, tag = "no-speakers")
@@ -93,17 +95,39 @@ class HomeActivity : Activity() {
         } else {
             val card = ui.rowCard()
             players.forEach { p -> speakerRow(card, p) }
+            others.forEach { s -> storedOnlyRow(card, s) }
         }
         connectionLine()
         shell.footer()
     }
 
     private fun speakerRow(card: app.roomeq.android.ui.RowCard, p: MaPlayer) {
-        val st = HomeText.speakerState(p.playerId, sessions, AppState.snapshots.last(p.playerId)?.label, nowMs(),
-            stereoPair = AppState.speakerLayouts.get(p.playerId) == app.roomeq.android.engine.SpeakerLayout.TWO_SIDES)
         val why = when { p.dspForcedOffByGroup -> "Grouped"; !p.available -> "Unavailable"; else -> null }
-        card.row(p.name, listOfNotNull(st.state, st.measured).joinToString("\n"), value = why, valueTone = if (why != null) Tone.WARN else Tone.NEUTRAL,
-            tag = "speaker-${p.playerId}") { openSpeaker(p) }
+        card.row(p.name, stateLines(p.playerId), value = why, valueTone = if (why != null) Tone.WARN else Tone.NEUTRAL, tag = "speaker-${p.playerId}") {
+            openSpeaker(p.playerId, p.name, p.dspForcedOffByGroup, arrayOf(p.playbackState ?: "unknown", app.roomeq.android.core.DisplayFmt.volume(p.volumeText), p.provider))
+        }
+    }
+
+    /**
+     * The speakers this phone has sessions of that are not in Music Assistant's list: every one while it is not connected, and one renamed or
+     * removed there or imported from another phone. One per speaker, named as in its newest session, so its sessions stay reachable.
+     */
+    private fun storedOnly(): List<SessionSummary> {
+        val listed = players.map { it.playerId }.toSet()
+        return sessions.filter { it.playerId.isNotEmpty() && it.playerId !in listed }.sortedByDescending { it.createdAtMs }.distinctBy { it.playerId }
+            .sortedBy { it.speakerName.lowercase() }
+    }
+
+    private fun storedOnlyRow(card: app.roomeq.android.ui.RowCard, s: SessionSummary) {
+        card.row(s.speakerName, stateLines(s.playerId), value = if (serverVersion != null) "Not in Music Assistant" else "Not connected", valueTone = Tone.WARN,
+            tag = "speaker-${s.playerId}") { openSpeaker(s.playerId, s.speakerName, grouped = false, facts = null) }
+    }
+
+    /** The state line and the measured line of a speaker's row. */
+    private fun stateLines(playerId: String): String {
+        val st = HomeText.speakerState(playerId, sessions, AppState.snapshots.last(playerId)?.label, nowMs(),
+            stereoPair = AppState.speakerLayouts.get(playerId) == app.roomeq.android.engine.SpeakerLayout.TWO_SIDES)
+        return listOfNotNull(st.state, st.measured).joinToString("\n")
     }
 
     /** A crash last time: one row that leads to Settings, Diagnostics (the report and the heap dump are there). */
@@ -143,20 +167,15 @@ class HomeActivity : Activity() {
 
     private fun openSettings() { startActivity(Intent(this, SettingsActivity::class.java)) }
 
-    private fun openSpeaker(p: MaPlayer) {
-        AppState.lastPlayer = p.playerId to p.name
-        startActivity(SpeakerActivity.intent(this, p.playerId, p.name, grouped = p.dspForcedOffByGroup, available = p.available)
-            .putExtra(SpeakerActivity.EXTRA_FACTS, arrayOf(p.playbackState ?: "unknown", app.roomeq.android.core.DisplayFmt.volume(p.volumeText), p.provider)))
+    /** [facts]: what Music Assistant said about the player (null for a speaker that is not in its list). */
+    private fun openSpeaker(playerId: String, name: String, grouped: Boolean, facts: Array<String>?) {
+        AppState.lastPlayer = playerId to name
+        startActivity(SpeakerActivity.intent(this, playerId, name, grouped = grouped).apply { if (facts != null) putExtra(SpeakerActivity.EXTRA_FACTS, facts) })
     }
 
     // ------------------------------------------------------------------------------------------------ data
 
-    private fun loadSessions() {
-        AppState.background.execute {
-            val l = runCatching { AppState.sessionStore.list() }.getOrDefault(emptyList())
-            ui.main.post { if (!isDestroyed) { sessions = l; render() } }
-        }
-    }
+    private fun loadSessions() { AppState.loadSessions(this, ui) { sessions = it; render() } }
 
     /** Screenshot and UI tests: the sessions list as given. */
     internal fun previewSessions(list: List<SessionSummary>) { sessions = list; render() }
@@ -173,13 +192,13 @@ class HomeActivity : Activity() {
             runCatching { AppState.safetyCheck(list.filter { it.available && !it.dspForcedOffByGroup }.map { it.playerId }) }.onFailure { AppState.connLog.error("Level match gain check", it) }
             info to list
         }, always = { connecting = false }, failed = { connectError = true; render() }, retry = { connect() }) { (info, list) ->
-            showPlayers(info.serverVersion.toString(), info.schemaVersion.toString(), list)
+            showPlayers(info.serverVersion.toString(), list)
             showSafetyNotice()
         }
     }
 
     /** The connection facts and the speaker list (also used by the screenshot test with fake players). */
-    internal fun showPlayers(serverVersion: String, @Suppress("UNUSED_PARAMETER") schema: String, list: List<MaPlayer>) {
+    internal fun showPlayers(serverVersion: String, list: List<MaPlayer>) {
         this.serverVersion = serverVersion; players = list; connecting = false; connectError = false
         render()
     }

@@ -1542,9 +1542,7 @@ class SessionActivity : Activity() {
     }
 
     /** A "Restore" button of the refine condition check (the Refine sheet). */
-    internal fun restoreConditionFromSheet(kind: String) = restoreCondition(kind)
-
-    private fun restoreCondition(kind: String) {
+    internal fun restoreCondition(kind: String) {
         val m = refineCheck?.mismatches?.firstOrNull { it.what.name == kind } ?: return
         val curveId = refineCurve ?: return
         val flow = RefineFlow(AppState.connection, engine(), AppState.dspService(), AppState.editor)

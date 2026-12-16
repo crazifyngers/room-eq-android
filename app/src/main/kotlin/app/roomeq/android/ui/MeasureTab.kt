@@ -8,7 +8,6 @@ import android.widget.TextView
 import app.roomeq.android.AppState
 import app.roomeq.android.MeterCalActivity
 import app.roomeq.android.SessionActivity
-import app.roomeq.android.SpeakerActivity
 import app.roomeq.android.capture.AudioInputs
 import app.roomeq.android.core.DisplayFmt
 import app.roomeq.android.engine.CalNames
@@ -306,13 +305,15 @@ class MeasureTab(private val s: SessionActivity) {
             (if (moving) mmEdit else sweepsEdit).let { e -> (e.parent as? ViewGroup)?.removeView(e); sh.add(e) }
             if (positions.none { it.isMlp }) sh.add(mlp)
             sh.note(FitText.MLP_DEFINITION, top = 4)
-            // the test sounds' sample rate (read from Music Assistant when the session opens; changeable before the first sweep)
+            // the test sounds' sample rate (read from Music Assistant when the session opens)
             ratePick()?.let { pk ->
                 sh.note("Advanced", top = 14)
                 val r = engine?.sessionRate()
                 val value = r?.let { rateValue(it) } ?: app.roomeq.android.ma.NativeRate.khz(pk.rate)
-                if (engine?.rateLocked == true) sh.note("Test-sound sample rate: $value", top = 4)
-                else sh.option("Test-sound sample rate", value, on = false, tag = "mode-rate") { sh.dismiss(); rateSheetFromMode() }
+                // changeable only while Music Assistant leaves the speaker's own rate open (as the checklist's Sample rate row); otherwise read only
+                val ask = pk.needsConfirm && !pk.userConfirmed && engine?.rateLocked != true
+                if (ask) sh.option("Test-sound sample rate", "Confirm ${app.roomeq.android.ma.NativeRate.khz(pk.rate)}", on = false, tag = "mode-rate") { sh.dismiss(); rateSheet() }
+                else sh.note("Test-sound sample rate: $value", top = 4).also { it.tag = "mode-rate-value" }
             }
         }
         draw()
@@ -325,8 +326,6 @@ class MeasureTab(private val s: SessionActivity) {
         sh.onDismiss = { render() }
         sh.show()
     }
-
-    private fun rateSheetFromMode() { rateSheet() }
 
     /** Microphone: the input, its calibration file, and the last level check. */
     internal fun micSheet(): Sheet = with(s) {
@@ -361,7 +360,7 @@ class MeasureTab(private val s: SessionActivity) {
     internal fun micSheetOpen() = micSheetNow?.isShowing == true
     internal fun refreshMicSheet() { micSheetNow?.takeIf { it.isShowing }?.let { micSheet() } }
 
-    internal fun layoutSheet(): Sheet = SpeakerActivity.speakerTypeSheet(s, s.ui, s.playerId, s.speaker, s.log) { picked ->
+    internal fun layoutSheet(): Sheet = SpeakerTypeSheet.build(s.ui, s.playerId, s.speaker, s.log) { picked ->
         if (picked == app.roomeq.android.engine.SpeakerLayout.ONE) s.chosenSweeps = null
     }.also { it.onDismiss = { s.render() } }.show()
 

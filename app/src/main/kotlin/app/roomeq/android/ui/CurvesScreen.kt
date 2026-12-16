@@ -99,7 +99,8 @@ class CurvesState(
     val undoBeforeMs: Long? = null,
     /**
      * Whether the entry Undo would restore is the apply of THIS node ([UndoOffer.isApplyOf]). The footer's Undo shows only then: the entry is the last DSP write
-     * of any kind (a switch-off for a raw measurement, another curve's apply), and a button beside "Applied" must not undo something else. Those are undone from Home.
+     * of any kind (a switch-off for a raw measurement, another curve's apply), and a button beside "Applied" must not undo something else. Those are undone from the
+     * speaker page.
      */
     val undoIsApplyOf: (String) -> Boolean = { true },
     val reenableOffered: Boolean = false,

@@ -28,6 +28,7 @@ import app.roomeq.android.engine.SpeakerLayout
 import app.roomeq.android.engine.syncTree
 import app.roomeq.android.ma.DspSnapshot
 import app.roomeq.android.ma.MaPlayer
+import app.roomeq.android.ma.OurFingerprint
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -72,6 +73,7 @@ class RedesignStructureTest {
     private fun tap(root: View, tag: String) { lay(root); ShotKit.tagged(root, tag).performClick(); settle() }
     private fun lay(root: View) { val dm = RuntimeEnvironment.getApplication().resources.displayMetrics; ShotKit.layout(root, dm.widthPixels, dm.heightPixels) }
     private fun plain(s: String) = s.replace('\u00A0', ' ').replace('\u202F', ' ')
+    private fun text(v: View): String = (if (v is android.widget.TextView) v.text.toString() + "\n" else "") + ((v as? android.view.ViewGroup)?.let { g -> (0 until g.childCount).joinToString("") { text(g.getChildAt(it)) } } ?: "")
 
     // ------------------------------------------------------------------------------------------------ neutral fixtures
 
@@ -108,7 +110,7 @@ class RedesignStructureTest {
     }
 
     private fun home(): HomeActivity = build(HomeActivity::class.java, preview(HomeActivity::class.java)).also {
-        it.nowMs = { now }; it.showPlayers("2.7.0", "28", players()); it.previewSessions(summaries()); settle()
+        it.nowMs = { now }; it.showPlayers("2.7.0", players()); it.previewSessions(summaries()); settle()
     }
 
     private fun speaker(id: String = A, name: String = "Speaker A"): SpeakerActivity =
@@ -119,7 +121,7 @@ class RedesignStructureTest {
     private fun settings(): SettingsActivity = build(SettingsActivity::class.java, preview(SettingsActivity::class.java)).also { it.nowMs = { now } }
 
     private fun newSession(id: String = B, name: String = "Speaker B"): SessionActivity =
-        build(SessionActivity::class.java, preview(SessionActivity::class.java).putExtra("player_id", id).putExtra("name", name).putExtra("kind", "RAW"))
+        build(SessionActivity::class.java, preview(SessionActivity::class.java).putExtra("player_id", id).putExtra("name", name))
 
     private fun savedSession(): SessionActivity {
         val (s, out) = saved()
@@ -238,10 +240,83 @@ class RedesignStructureTest {
 
     @Test fun `the new-curve defaults rows say they are not available yet`() {
         val s = settings()
-        lay(s.shellView.root)
-        assertNotNull(ShotKit.find(s.shellView.root) { it.tag == "row-fit-defaults" })
-        assertNotNull(ShotKit.find(s.shellView.root) { it.tag == "row-distortion-limits" })
-        assertEquals("Not available yet", DefaultsEntry.NOT_AVAILABLE)
+        tap(s.shellView.root, "row-fit-defaults")
+        assertEquals(DefaultsEntry.NOT_AVAILABLE, org.robolectric.shadows.ShadowToast.getTextOfLatestToast())
+        org.robolectric.shadows.ShadowToast.reset()
+        tap(s.shellView.root, "row-distortion-limits")
+        assertEquals("Not available yet", org.robolectric.shadows.ShadowToast.getTextOfLatestToast())
+        done()
+    }
+
+    @Test fun `the speaker page never settles a pending save from a config it read earlier`() {
+        AppState.init(RuntimeEnvironment.getApplication())
+        // a save whose answer was lost: its record waits for the next fresh read; the page's config is older and does not have it
+        val pending = OurFingerprint(A, 0, "a-save-not-in-this-config")
+        AppState.fingerprints.putPending(pending)
+        val sp = speaker()
+        sp.previewDsp(Fake.dsp()); settle()
+        sp.render(); sp.dspSheet(); settle()
+        assertEquals("still pending after the state card and the DSP sheet", pending.hash, AppState.fingerprints.getPending(A)?.hash)
+        assertNull("nothing committed from the old config", AppState.fingerprints.get(A))
+        AppState.fingerprints.clearPending(A)
+        done()
+    }
+
+    @Test fun `the speakers of stored sessions stay listed when Music Assistant is down or does not list them`() {
+        TimeZone.setDefault(zone)
+        AppState.init(RuntimeEnvironment.getApplication())
+        val store = AppState.sessionStore
+        val id = "20261204-185804-struct-0001"
+        store.save(SavedSession(id, at(18, 58, 4), at(19, 10, 4), "v0.3.8", 40, A, "Speaker A", "32", MeasureKind.RAW, SessionStatus.ENDED,
+            app.roomeq.android.engine.SessionSettings(A, "Speaker A")))
+        try {
+            // Music Assistant down: the speaker of the stored session is a row, marked not connected
+            val h = build(HomeActivity::class.java, preview(HomeActivity::class.java)).also { it.nowMs = { now } }
+            h.previewConnectError(); h.previewSessions(store.list().filter { it.id == id }); settle(); lay(h.shellView.root)
+            val row = text(ShotKit.tagged(h.shellView.root, "speaker-$A"))
+            assertTrue(row, row.contains("Speaker A") && row.contains("Not connected"))
+            assertNotNull("the banner offers Reconnect", ShotKit.find(h.shellView.root) { it.tag == "reconnect" })
+            tap(h.shellView.root, "speaker-$A")
+            val toPage = shadowOf(h).nextStartedActivity
+            assertEquals(SpeakerActivity::class.java.name, toPage.component!!.className)
+            assertEquals(A, toPage.getStringExtra(SpeakerActivity.EXTRA_PLAYER))
+            // connected, but Music Assistant no longer lists that speaker (renamed, removed or imported): the row says so
+            h.showPlayers("2.7.0", players().filter { it.playerId != A }); settle(); lay(h.shellView.root)
+            assertTrue(text(ShotKit.tagged(h.shellView.root, "speaker-$A")).contains("Not in Music Assistant"))
+            // its page needs no Music Assistant: the session opens, exports and deletes
+            val sp = build(SpeakerActivity::class.java, toPage.putExtra(HomeActivity.EXTRA_PREVIEW, true)).also { it.nowMs = { now } }
+            val mine = store.list().filter { it.id == id }
+            sp.previewSessions(mine); settle()
+            tap(sp.shellView.root, "session-$id")
+            assertEquals(id, shadowOf(sp).nextStartedActivity.getStringExtra("id"))
+            val menu = sp.sessionMenu(mine.single()); settle()
+            ShotKit.tagged(menu.root, "menu-export").performClick(); settle()
+            val export = shadowOf(sp).nextStartedActivity
+            assertEquals(id, export.getStringExtra("id")); assertEquals(SessionActivity.THEN_EXPORT, export.getStringExtra(SessionActivity.EXTRA_THEN))
+            val ask = sp.askDelete(mine.single())!!; settle()
+            ask.getButton(AlertDialog.BUTTON_POSITIVE).performClick(); settle()
+            assertTrue("deleted", store.list().none { it.id == id })
+        } finally { store.delete(id); done() }
+    }
+
+    @Test fun `the Method sheet changes the sample rate only while Music Assistant leaves it open`() {
+        fun pick(open: Boolean) = app.roomeq.android.ma.RatePick(44_100, open, "reason", 44_100, if (open) listOf(44_100, 48_000) else listOf(44_100), emptyList(),
+            app.roomeq.android.ma.PlayerRates(listOf(app.roomeq.android.ma.RateBits(44_100, 16)) + if (open) listOf(app.roomeq.android.ma.RateBits(48_000, 16)) else emptyList(),
+                app.roomeq.android.ma.RatesSource.SAMPLE_RATES_SETTING))
+        val n = newSession()
+        n.previewRatePick = pick(open = false)
+        val fixed = n.measureTab.modeSheet(); settle()
+        assertNull("a settled rate is not offered for change", ShotKit.find(fixed.root) { it.tag == "mode-rate" })
+        assertTrue(plain((ShotKit.tagged(fixed.root, "mode-rate-value") as android.widget.TextView).text.toString()).startsWith("Test-sound sample rate: "))
+        fixed.dismiss(); settle()
+        n.previewRatePick = pick(open = true)
+        val open = n.measureTab.modeSheet(); settle()
+        assertNotNull("an open rate is confirmed here or on the checklist", ShotKit.find(open.root) { it.tag == "mode-rate" })
+        n.previewRatePick = pick(open = true).confirmed()
+        open.dismiss(); settle()
+        val confirmed = n.measureTab.modeSheet(); settle()
+        assertNull("once confirmed it is read only", ShotKit.find(confirmed.root) { it.tag == "mode-rate" })
+        confirmed.dismiss(); settle()
         done()
     }
 
