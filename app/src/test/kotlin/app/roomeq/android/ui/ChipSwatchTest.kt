@@ -66,7 +66,7 @@ class ChipSwatchTest {
         for (i in 0..2) assertNull("Left selected: the series chips are the legend", chip(r, "side-$i").swatchDrawable)
     }
 
-    @Test fun `every chart names its lines: chips on Response and Noise, the chart's own legend on Distortion and Compression`() {
+    @Test fun `every chart names its lines, chips on Response and Noise, the chart's own legend on Distortion and Compression`() {
         val r = rig()
         for (tab in 0..3) {
             r.bind(state(), tab = tab)

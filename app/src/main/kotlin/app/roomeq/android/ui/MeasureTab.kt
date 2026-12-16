@@ -465,7 +465,8 @@ class MeasureTab(private val s: SessionActivity) {
         val sh = BottomSheetView(s, title, text)
         holders.forEach { h -> (h.parent as? ViewGroup)?.removeView(h); sh.add(h) }
         sh.bar.primary("Done") { sh.dismiss() }.tag = "done"
-        return show(sh, tag) { holders.forEach { h -> (h.parent as? ViewGroup)?.removeView(h) }; onClose() }
+        // hand the holders back only from this sheet (a newer sheet may already hold them)
+        return show(sh, tag) { holders.forEach { h -> if (h.parent === sh.body) sh.body.removeView(h) }; onClose() }
     }
 
     /** Volume: the typed value and the slider (the checklist row's stepper moves it by one); a jump of more than 10 steps asks first. */
