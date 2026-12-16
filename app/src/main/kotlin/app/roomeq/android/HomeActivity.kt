@@ -168,7 +168,7 @@ class HomeActivity : Activity() {
     private fun openSettings() { startActivity(Intent(this, SettingsActivity::class.java)) }
 
     /** [facts]: what Music Assistant said about the player (null for a speaker that is not in its list). */
-    private fun openSpeaker(playerId: String, name: String, grouped: Boolean, facts: Array<String>?) {
+    private fun openSpeaker(playerId: String, name: String, grouped: Boolean, facts: Array<String?>?) {
         AppState.lastPlayer = playerId to name
         startActivity(SpeakerActivity.intent(this, playerId, name, grouped = grouped).apply { if (facts != null) putExtra(SpeakerActivity.EXTRA_FACTS, facts) })
     }
