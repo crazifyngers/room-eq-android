@@ -47,7 +47,11 @@ Source: https://github.com/music-assistant/server, licensed under the Apache Lic
 
 Music Assistant is a trademark of its project; this app is not affiliated with it.
 
-## 3. Libraries used (not copied into this repository)
+## 3. Material Icons (Apache-2.0)
+
+Source: https://github.com/google/material-design-icons (the icons' SVG path data). Copied into `app/src/main/res/drawable/ic_kit_*.xml` (20 icons: back, more, gear, chevron, down, check, warning, mic, speaker, bars, tune, undo, plus, minus, hearing, play, info, link, file, bug), used by the component kit in `app/src/main/kotlin/app/roomeq/android/ui/kit/`. Licensed under the Apache License 2.0, the same licence as this repository (see `LICENSE`). Unchanged except that each path is wrapped in an Android vector drawable.
+
+## 4. Libraries used (not copied into this repository)
 
 | Library | Licence |
 | --- | --- |
@@ -60,7 +64,7 @@ Music Assistant is a trademark of its project; this app is not affiliated with i
 | Robolectric (tests) | MIT |
 | Gradle wrapper (`gradle/wrapper/gradle-wrapper.jar`) | Apache-2.0 |
 
-## 4. Published methods used (no code copied)
+## 5. Published methods used (no code copied)
 
 - Room EQ Wizard (REW) documentation: https://www.roomeqwizard.com/help/ (acoustic timing reference, automatic EQ rules, calibration-file format, target curve formats).
 - Farina, "Simultaneous measurement of impulse response and distortion with a swept-sine technique", AES 108th Convention, 2000 (exponential sweep and its inverse filter).

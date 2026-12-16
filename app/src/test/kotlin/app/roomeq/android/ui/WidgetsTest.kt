@@ -43,9 +43,9 @@ class WidgetsTest {
         for (p in listOf(Pal(false), Pal(true))) assertTrue(ratio(p.hatch, over(p.plotBg, p.excludedFill)) >= 3.0)
     }
 
-    @Test fun `dialog surface is 1e2226 in dark and its text and buttons have 4_5 to 1`() {
+    @Test fun `dialog surface is the design token surface and its text and buttons have 4_5 to 1`() {
         val p = Pal(true)
-        assertEquals(Color.rgb(0x1e, 0x22, 0x26), p.card)
+        assertEquals(app.roomeq.android.ui.kit.Tokens.dark.surface, p.card); assertEquals(Color.rgb(0x1a, 0x1d, 0x1c), p.card)
         for (q in listOf(Pal(false), p)) {
             assertTrue(ratio(q.text, q.card) >= 4.5); assertTrue(ratio(q.text2, q.card) >= 4.5)
             assertTrue(ratio(q.onAccent, q.accent) >= 4.5); assertTrue(ratio(q.onDanger, q.danger) >= 4.5)

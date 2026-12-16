@@ -1,0 +1,19 @@
+/* The colour variables of the approved redesign mockup (room-eq-redesign-mockups.html, lines 8-25), copied verbatim. TokensTest checks Tokens.kt against them. */
+:root{
+  --bg:#F6F6F3; --surface:#FFFFFF; --surface2:#EFEFEA; --surface3:#E6E6E0;
+  --ink:#1A1C1A; --muted:#5B5F5A; --faint:#8A8E88; --border:#D8D9D2;
+  --accent:#0A6B66; --on-accent:#FFFFFF; --accent-c:#CBE9E4; --on-accent-c:#05302D;
+  --warn:#9A5B00; --warn-c:#FBE8CC; --danger:#B3261E; --danger-c:#F9DEDC; --ok:#2C7A35;
+  --s-meas:#1A1C1A; --s-spot:#9EA39B; --s-target:#6B706A; --s-pred:#0A6B66; --s-noise:#B9BDB5;
+  --s-h2:#C2560C; --s-h3:#2F64B5; --band:rgba(10,107,102,.13);
+  --page:#E9E9E4; --frame:#1D1F1E;
+}
+[data-theme=dark]{
+  --bg:#111312; --surface:#1A1D1C; --surface2:#222625; --surface3:#2B302E;
+  --ink:#E4E7E3; --muted:#A3A9A4; --faint:#747B76; --border:#343A38;
+  --accent:#62CFC4; --on-accent:#00302C; --accent-c:#124541; --on-accent-c:#BFEDE7;
+  --warn:#F0B460; --warn-c:#3D2C10; --danger:#F2B8B5; --danger-c:#4A1A17; --ok:#86D38E;
+  --s-meas:#E4E7E3; --s-spot:#6A716C; --s-target:#9AA19C; --s-pred:#62CFC4; --s-noise:#4A514D;
+  --s-h2:#F29A5A; --s-h3:#8DB4F2; --band:rgba(98,207,196,.14);
+  --page:#0B0C0C; --frame:#000;
+}

@@ -5,8 +5,9 @@ import org.junit.jupiter.api.Test
 import java.io.File
 
 /**
- * Chart code gets every colour from [Pal]: no colour literals, no index into a colour array. Every Kotlin file of the app is scanned, so a new or
- * renamed file is checked without anyone listing it; the only exceptions are the [Pal] definition and the exact strings of [allowed].
+ * Chart code gets every colour from [Pal] or the design tokens: no colour literals, no index into a colour array. Every Kotlin file of the app is
+ * scanned, so a new or renamed file is checked without anyone listing it; the only exceptions are the [Pal] definition, the two theme blocks of
+ * the tokens and the exact strings of [allowed].
  */
 class ChartColorSourcesTest {
     private val root = File("src/main/kotlin")
@@ -14,6 +15,9 @@ class ChartColorSourcesTest {
 
     /** The file that defines [Pal]; the colour values live in its `class Pal(` block (first line of the class up to the closing brace in column 0) and nowhere else. */
     private val palFile = "app/roomeq/android/ui/Widgets.kt"
+
+    /** The design tokens: the theme colours are written once, in its `val light = Scheme(` and `val dark = Scheme(` blocks (up to the line `    )`). */
+    private val tokensFile = "app/roomeq/android/ui/kit/Tokens.kt"
 
     /**
      * Allowed exceptions, per file (path under src/main/kotlin), as exact strings that are cut out of a line before it is checked. Each entry needs a one-line
@@ -38,13 +42,17 @@ class ChartColorSourcesTest {
             for (s in strings) if (s !in text) problems += "$path: allow-list entry no longer occurs: $s"
         }
 
-        var palStart = false; var palEnd = false
+        var palStart = false; var palEnd = false; var schemes = 0
         for ((path, f) in files) {
-            var inPal = false
+            var inPal = false; var inScheme = false
             f.readLines().forEachIndexed { n, line ->
                 if (path == palFile) {
                     if (line.startsWith("class Pal(")) { inPal = true; palStart = true }
                     if (inPal) { if (line == "}") { inPal = false; palEnd = true }; return@forEachIndexed }
+                }
+                if (path == tokensFile) {
+                    if (line.startsWith("    val light = Scheme(") || line.startsWith("    val dark = Scheme(")) { inScheme = true; schemes++ }
+                    if (inScheme) { if (line == "    )") inScheme = false; return@forEachIndexed }
                 }
                 if (line.trimStart().let { it.startsWith("//") || it.startsWith("*") || it.startsWith("/*") }) return@forEachIndexed
                 var l = line
@@ -53,6 +61,8 @@ class ChartColorSourcesTest {
             }
         }
         if (palFile in files && !(palStart && palEnd)) problems += "$palFile: the class Pal block was not found (start=$palStart, end=$palEnd)"
+        if (tokensFile !in files) problems += "$tokensFile: the design tokens file does not exist (renamed? update tokensFile)"
+        else if (schemes != 2) problems += "$tokensFile: expected the light and the dark Scheme blocks, found $schemes"
         assertTrue(problems.isEmpty(), problems.joinToString("\n"))
     }
 
