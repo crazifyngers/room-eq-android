@@ -201,7 +201,7 @@ class CurvesScreen(internal val a: Activity, internal val ui: Ui, internal val s
     fun curveImported(name: String, text: String) { imported[name] = text; present(addCurveSheet(selected = name)) }
 
     /** After an Apply was read back: a short confirmation over the bottom bar, so no dialog has to be closed. */
-    fun appliedSnack() { snack("Applied to ${state.speaker} and read back") }
+    fun appliedSnack() { val sp = st?.speaker ?: return; snack("Applied to $sp and read back") }
 
     // ------------------------------------------------------------------------------------------------------------ sheets and snackbars
 
