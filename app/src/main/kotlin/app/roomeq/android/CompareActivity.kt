@@ -495,7 +495,7 @@ class CompareActivity : Activity() {
             try {
                 r.start(playerId, ea, eb, mode, n)
                 // B was tapped on the hub: the run starts on A as it always does, then goes on to B (the same press the user would make)
-                if (first == 1 && mode == ComparisonMode.SIGHTED) runCatching { r.pressB() }.onFailure { log.error("Comparison", it) }
+                if (first == 1 && mode == ComparisonMode.SIGHTED) runCatching { r.pressB() }.onFailure { log.error("Comparison", it); status("B could not be switched on, so A is playing. Tap B to try again.", Tone.WARN) }
                 ui.main.post { status(""); lastKey = null; refreshRun() }
             } catch (e: NoMusicException) {
                 ui.main.post { runner = null; showNoMusic(a, b, mode, n) }

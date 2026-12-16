@@ -257,7 +257,7 @@ class MeterCalActivity : Activity() {
         dialog = ui.roleDialog("Calibration finished", listOf(
             ui.dialogText("dB SPL is now calibrated: the mic level plus ${"%.1f".format(java.util.Locale.US, c.offsetDb)}\u00A0dB (meter ${"%.1f".format(java.util.Locale.US, reading)}\u00A0dB, mic ${"%.1f".format(java.util.Locale.US, m.dbfs)}\u00A0dBFS)."),
             ui.dialogText("New sessions show \"dB SPL (calibrated ${SplScale.dateText(c.atMs)})\". It holds while the mic gain stays as it is.", ui.pal.text2, top = 8),
-        ), listOf(DialogButton("Calibrate again", DialogRole.ALTERNATIVE) { note("Press Start to calibrate again.") }, DialogButton("Done", DialogRole.EXPECTED)))
+        ), listOf(DialogButton("Calibrate again", DialogRole.ALTERNATIVE) { note("Tick the box and press Start to calibrate again.") }, DialogButton("Done", DialogRole.EXPECTED)))
     }
 
     private fun showStopped() {

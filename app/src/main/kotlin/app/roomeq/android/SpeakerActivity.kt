@@ -442,13 +442,14 @@ class SpeakerActivity : Activity() {
             }
             catch (e: SessionFileException) { "" to e }
         }) { (msg, err) ->
-            if (err != null) {
-                // plain words in the dialog; the file's own error text sits under "Details"
-                val say = PlainError.say(err)
-                val plain = "$name was not imported and nothing on this phone was changed. ${say.plain}"
-                ui.showError("Session file", plain, details = say.details)
-            } else { loadSessions(); ui.toast(msg) }
+            if (err != null) showImportError(name, err) else { loadSessions(); ui.toast(msg) }
         }
+    }
+
+    /** A session file that was refused: plain words in the dialog, the file's own error text under "Details" (the gallery draws it too). */
+    internal fun showImportError(name: String, err: SessionFileException) {
+        val say = PlainError.say(err)
+        ui.showError("Session file", "$name was not imported and nothing on this phone was changed. ${say.plain}", details = say.details)
     }
 
     companion object {

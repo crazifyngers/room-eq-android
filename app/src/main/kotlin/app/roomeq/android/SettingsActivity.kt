@@ -300,7 +300,7 @@ class SettingsActivity : Activity() {
         sh.add(lone(KitButton(this, "Check test sounds", KitButton.Kind.TONAL).apply { tag = "sounds-check"; setOnClickListener { sh.dismiss(); checkSounds() } }), 10)
         soundsResult?.let { r ->
             val at = soundsAtMs?.let { FitText.timeShort(it) } ?: ""
-            if (soundsOk) sh.add(OkLine(this, "Test sounds are ready \u00B7 checked $at").apply { tag = "sounds-ok" }, 10)
+            if (soundsOk) sh.add(OkLine(this, "Check passed \u00B7 $at").apply { tag = "sounds-ok" }, 10)
             else sh.add(AttentionCard(this, "The test sound check failed", r).apply { tag = "sounds-failed" }, 10)
             if (soundsOk) sh.add(muted(r, Tokens.Type.CAPTION).apply { setTextIsSelectable(true); tag = "sounds-details" }, 4)
         }
@@ -317,6 +317,7 @@ class SettingsActivity : Activity() {
 
     /** Makes the test sounds and fetches one from the phone's own https server; nothing is played. */
     private fun checkSounds() {
+        if (ui.busy) { ui.toast("Still working on the previous step."); return }
         checking = true; render()
         ui.run("Making and checking the test sounds", { checkOnPhone() }, always = { checking = false }, failed = { render() }) { r ->
             soundsResult = r.text; soundsOk = r.ok; soundsAtMs = nowMs(); render()

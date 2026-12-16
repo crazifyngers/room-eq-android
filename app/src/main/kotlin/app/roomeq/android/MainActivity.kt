@@ -173,6 +173,8 @@ class MainActivity : Activity() {
         selected = devices.getOrNull(idx)
         showInput()
         loadCalFor(selected)
+        // the inputs changed (a mic plugged in or out): a running capture stops, as it did when the old input list was reloaded
+        if (capture?.isRunning == true) stopCapture()
     }
 
     private fun showInput() { inputRow.setValue(labels.getOrNull(selectedIdx) ?: "No input found") }

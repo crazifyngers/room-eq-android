@@ -97,13 +97,15 @@ object CompareScreens {
             st.repairsUncorrected?.let { sh.add(Kit.text(ctx, CompareText.REPAIR_NOTE, Tokens.Type.VALUE, s.muted).apply { tag = "hub-uncorrected-repair" }, 10) }
             st.setProblem?.let { sh.add(Kit.text(ctx, it, Tokens.Type.VALUE, s.muted).apply { tag = "hub-set-problem" }, 10) }
         }
-        sh.bar.button(if (info.auto) "Later" else "Cancel", KitButton.Kind.TEXT) { sh.dismiss(); onLater() }.tag = "match-cancel"
+        // Later, Cancel, a tap on the scrim and Back all close the sheet the same way: as Later (the old dialog could only be left by its button)
+        var started = false
+        sh.bar.button(if (info.auto) "Later" else "Cancel", KitButton.Kind.TEXT) { sh.dismiss() }.tag = "match-cancel"
         val go = sh.bar.primary("Match levels") {
             val m = picker.chosen ?: return@primary
-            sh.dismiss(); onStart(m)
+            started = true; sh.dismiss(); onStart(m)
         }
         go.tag = "match-go"; go.isEnabled = picker.hasChoice
-        sh.showIn(screen.root)
+        sh.showIn(screen.root) { if (!started) onLater() }
         return sh
     }
 
@@ -359,7 +361,7 @@ object CompareScreens {
         val bar = BottomActionBar(ctx)
         bar.button("Stop level match", KitButton.Kind.DESTRUCTIVE, small = true) { onStop() }.tag = "match-stop"
         bar.spacer()
-        bar.caption("Nothing is saved yet")
+        bar.caption("Gains are saved when you confirm")
         screen.setBar(bar)
     }
 }

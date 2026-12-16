@@ -483,6 +483,9 @@ class DialogRolesGalleryTest {
         g.step("delete-session-from-speaker", Expect("Delete this session?", positive = "Delete" to DESTRUCTIVE, negative = "Keep" to CANCEL), make = ::speakerPage, via = "app: SpeakerActivity.askDelete") { a ->
             (a as SpeakerActivity).askDelete(FakeSession.summaries()[0])
         }
+        g.step("session-import-error", Expect("Session file", positive = "Close" to EXPECTED), make = ::speakerPage, via = "app: SpeakerActivity.showImportError (Ui.showError with Details)") { a ->
+            opened { (a as SpeakerActivity).showImportError("session-a.json", app.roomeq.android.engine.SessionFileException("This is not a session file (not valid JSON).")) }
+        }
 
         fun whatText(): String {
             val s = Fake.settings
