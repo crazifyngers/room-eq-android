@@ -22,6 +22,13 @@ import app.roomeq.android.ui.kit.Tokens
  * file, the test-sound check).
  */
 object SettingsText {
+    /** A microphone as the user knows it: "Phone microphone", "UMM-6 (USB)"; the input's technical name stays in the mic sheet and the mic check. */
+    fun micName(d: android.media.AudioDeviceInfo): String = when {
+        d.type == android.media.AudioDeviceInfo.TYPE_BUILTIN_MIC -> "Phone microphone"
+        app.roomeq.android.capture.AudioInputs.isUsb(d) -> "${d.productName} (USB)"
+        else -> "${d.productName} (${app.roomeq.android.capture.AudioInputs.typeName(d).lowercase().replace('_', ' ')})"
+    }
+
     /** The Music Assistant row: "Connected · version 2.7.0 · token stored", "Not connected · token stored", "Not set up", "Connecting…". */
     fun maValue(connected: Boolean, connecting: Boolean, hasToken: Boolean, version: String?): String = when {
         connecting -> "Connecting\u2026"
@@ -37,7 +44,7 @@ object SettingsText {
             unreadable -> "The stored calibration file cannot be read"
             else -> "No calibration file"
         }
-        return file + if (splCalibrated) " \u00B7 dB SPL calibrated" else ""
+        return file + if (splCalibrated) " \u00B7 dB\u00A0SPL calibrated" else ""
     }
 
     /** The Source row of Test sounds. */

@@ -87,7 +87,7 @@ class SettingsActivity : Activity() {
         screen.onBack("Back to the speakers") { finish() }
         screen.show()
         am = getSystemService(Context.AUDIO_SERVICE) as AudioManager
-        if (!preview) mics = AudioInputs.list(am).map { MicEntry(AudioInputs.label(it), AudioInputs.key(it), it) }
+        if (!preview) mics = AudioInputs.list(am).map { MicEntry(SettingsText.micName(it), AudioInputs.key(it), it) }
         AppState.connLog.addListener(connListener)
         render()
     }
@@ -228,7 +228,7 @@ class SettingsActivity : Activity() {
     internal fun micSheet(m: MicEntry): BottomSheetView {
         val (cal, name, bad) = calOf(m)
         val spl = MeterCalActivity.micIdOfKey(cal, m.key)?.let { AppState.splCalibrations.get(it) }
-        val sh = BottomSheetView(this, m.label)
+        val sh = BottomSheetView(this, m.label, m.device?.let { "Input: ${AudioInputs.label(it)}" })
         val fileValue = when {
             cal != null -> CalNames.shown(name, cal.headerLines.firstOrNull()) + " \u00B7 " + Fmt.hzRange(cal.minHz, cal.maxHz)
             bad -> "Cannot be read"
@@ -362,7 +362,7 @@ class SettingsActivity : Activity() {
             sh.add(AttentionCard(this, "The app closed unexpectedly last time", "Copy the report and send it so the problem can be fixed.").apply { tag = "crash" })
             val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
             row.addView(KitButton(this, "Copy report", KitButton.Kind.OUTLINE, small = true).apply { tag = "crash-copy"; setOnClickListener { ui.copy("Crash report", c) } })
-            row.addView(KitButton(this, "Clear", KitButton.Kind.TEXT, small = true).apply {
+            row.addView(KitButton(this, "Clear", KitButton.Kind.DESTRUCTIVE, small = true).apply {
                 tag = "crash-dismiss"
                 setOnClickListener { AppState.crashes(this@SettingsActivity).dismiss(); HeapEvidence.clear(this@SettingsActivity); diagnosticsSheet() }
             }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginStart = dp(8) })

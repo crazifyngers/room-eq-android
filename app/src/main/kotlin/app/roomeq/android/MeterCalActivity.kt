@@ -124,7 +124,7 @@ class MeterCalActivity : Activity() {
 
     private fun readMic() {
         val d = device()
-        micName = d?.let { AudioInputs.label(it) } ?: "No input found"
+        micName = d?.let { app.roomeq.android.ui.SettingsText.micName(it) } ?: "No input found"
         val cal = d?.let { dev -> getSharedPreferences("cal", MODE_PRIVATE).getString("text.${AudioInputs.key(dev)}", null) }?.let { runCatching { MicCal.parse(it) }.getOrNull() }
         sens = cal?.sensFactorDb
         micId = micIdOf(cal, d)

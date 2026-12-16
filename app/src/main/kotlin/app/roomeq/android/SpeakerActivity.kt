@@ -133,7 +133,7 @@ class SpeakerActivity : Activity() {
         tools.add(ValueRow(this, "Speaker DSP", dspLine(), Icon.LINK, LeadState.NEUTRAL, Trailing.Chevron) { dspSheet() }.also { it.tag = "tool-dsp" })
         screen.add(tools)
         val bar = BottomActionBar(this)
-        bar.primary("New measurement", Icon.PLUS) { openSession() }.tag = "new-measurement"
+        bar.primary("New measurement") { openSession() }   // no icon: the kit draws a start icon at the far edge of a full-width button.tag = "new-measurement"
         screen.setBar(bar)
     }
 
@@ -183,7 +183,7 @@ class SpeakerActivity : Activity() {
         } else {
             // nothing of this app's is on the speaker by this phone's records: a plain card; an undo entry that is still stored stays reachable
             val note = readBack ?: if (st.measured == null) "Start with New measurement below." else null
-            val card = KitCard(this).lines("On the speaker now", st.state, note)
+            val card = KitCard(this).lines("ON THE SPEAKER NOW", st.state, note)   // the same heading as the state card
             card.tag = "state-now"
             if (undoLabel != null) {
                 val b = KitButton(this, undoLabel, KitButton.Kind.OUTLINE, small = true, icon = Icon.UNDO)
@@ -247,7 +247,7 @@ class SpeakerActivity : Activity() {
         val sh = BottomSheetView(this, HomeText.whenRow(s.createdAtMs, nowMs()), sessionLine(s))
         sh.tag = "sheet-session-menu"
         sh.row(ValueRow(this, "Export session", "Opens the session and saves it to Downloads/RoomEQ", trailing = Trailing.Chevron, inSheet = true) { sh.dismiss(); exportSaved(s.id) }.also { it.tag = "menu-export" })
-        val del = ValueRow(this, "Delete session", "Removes it from this phone.", trailing = Trailing.Chevron, inSheet = true) { sh.dismiss(); askDelete(s) }
+        val del = ValueRow(this, "Delete session", "Removes it from this phone.", inSheet = true) { sh.dismiss(); askDelete(s) }
         del.tag = "menu-delete-session"
         del.labelView.setTextColor(screen.s.danger)
         sh.row(del)
@@ -278,9 +278,9 @@ class SpeakerActivity : Activity() {
             "Puts $speaker back as it was before ${FitText.timeShort(snap.takenAtMillis)}. This writes the speaker's DSP; if music is playing, Music Assistant restarts playback.")
         sh.tag = "sheet-undo"
         val facts = ChainList(this)
-        facts.line("Restores the setup from before", snap.label, tag = "undo-restores")
-        facts.line("Saved", FitText.dateTime(snap.takenAtMillis), tag = "undo-saved")
-        facts.line("Active EQ bands then", bands.toString(), tag = "undo-bands")
+        facts.line("Undoes", HomeText.appliedCurve(snap.label)?.let { "Applying $it" } ?: snap.label, tag = "undo-restores")
+        facts.line("Puts back", if (bands > 0) nb(Fmt.count(bands, "filter")) else "No EQ filters", tag = "undo-bands")
+        facts.line("As it was at", HomeText.whenInline(snap.takenAtMillis, nowMs()), tag = "undo-saved")
         sh.add(facts, 4)
         sh.bar.button("Keep", KitButton.Kind.TEXT) { sh.dismiss() }.tag = "undo-keep"
         sh.bar.primary("Undo") { sh.dismiss(); runUndo(snap.label, force = false) }.tag = "undo-confirm"

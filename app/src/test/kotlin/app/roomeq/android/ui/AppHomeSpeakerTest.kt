@@ -208,7 +208,7 @@ class AppHomeSpeakerTest {
         val reconnect = ShotKit.tagged(h.screenView.root, "reconnect")
         assertEquals("Reconnect", (reconnect as android.widget.TextView).text.toString())
         assertNull("the banner replaces the line", find(h.screenView.root, "conn-line"))
-        assertTrue(text(ShotKit.tagged(h.screenView.root, "conn-banner")).contains("The connection log is in Settings, Diagnostics."))
+        assertTrue(text(ShotKit.tagged(h.screenView.root, "conn-banner")).contains("The connection log is in Settings \u203A Diagnostics."))
         assertTrue("Reconnect is not the screen's one filled button", filledButtons(h.screenView.root).isEmpty())
         // the stored speakers stay listed, each marked not connected
         assertTrue(text(ShotKit.tagged(h.screenView.root, "speaker-$A")).contains("Not connected"))
@@ -332,7 +332,7 @@ class AppHomeSpeakerTest {
         assertTrue(sh.isShowing)
         assertEquals("sheet-undo", sh.tag)
         val t = text(sh)
-        assertTrue(t, t.contains("Undo the last change?") && t.contains("apply Harman (saved session)") && t.contains("5") && t.contains("writes the speaker's DSP"))
+        assertTrue(t, t.contains("Undo the last change?") && t.contains("Applying Harman") && t.contains("5 filters") && t.contains("writes the speaker's DSP"))
         assertEquals("Keep", text(ShotKit.tagged(sh, "undo-keep")).trim())
         assertEquals("Undo", text(ShotKit.tagged(sh, "undo-confirm")).trim())
         assertEquals("the sheet's Undo is the one filled button", KitButton.Kind.FILLED, (ShotKit.tagged(sh, "undo-confirm") as KitButton).kind)

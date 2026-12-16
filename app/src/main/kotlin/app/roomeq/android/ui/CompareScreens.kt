@@ -71,7 +71,7 @@ object CompareScreens {
         sh.tag = "sheet-menu"
         sh.add(Kit.text(ctx, CompareText.LEVEL_NOTE, Tokens.Type.BODY, s.ink).apply { tag = "menu-level-note" }, 8)
         sh.add(Kit.text(ctx, CompareText.RESTART_NOTE, Tokens.Type.BODY, s.ink).apply { tag = "menu-restart-note" }, 12)
-        sh.bar.spacer()
+        CompareParts.spacer(sh.bar)
         sh.bar.button("Close", KitButton.Kind.TEXT) { sh.dismiss() }.tag = "close"
         return sh
     }
@@ -156,7 +156,7 @@ object CompareScreens {
                 card.tag = if (forB) "pick-b-$i" else "pick-a-$i"
                 sh.add(card, if (i == 0) 6 else 8)
             }
-            sh.bar.spacer()
+            CompareParts.spacer(sh.bar)
             sh.bar.button("Close", KitButton.Kind.TEXT) { sh.dismiss() }.tag = "close"
             return sh
         }
@@ -296,7 +296,7 @@ object CompareScreens {
         screen.caption(CompareText.RESTART_NOTE, 18, "blind-restart-note")
         val bar = BottomActionBar(ctx)
         bar.button("Stop test", KitButton.Kind.DESTRUCTIVE, small = true) { a.onStop() }.tag = "blind-stop"
-        bar.spacer()
+        CompareParts.spacer(bar)
         bar.caption(CompareText.SCORE_LATER)
         screen.setBar(bar)
     }
@@ -360,7 +360,7 @@ object CompareScreens {
         p.lastLine?.let { screen.caption(it, 8, "match-last") }
         val bar = BottomActionBar(ctx)
         bar.button("Stop level match", KitButton.Kind.DESTRUCTIVE, small = true) { onStop() }.tag = "match-stop"
-        bar.spacer()
+        CompareParts.spacer(bar)
         bar.caption("Gains are saved when you confirm")
         screen.setBar(bar)
     }

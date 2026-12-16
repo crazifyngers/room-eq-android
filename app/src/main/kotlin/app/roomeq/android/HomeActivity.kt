@@ -158,11 +158,11 @@ class HomeActivity : Activity() {
         return r
     }
 
-    /** A crash last time: one row that leads to Settings, Diagnostics (the report and the heap dump are there). */
+    /** A crash last time: one row that leads to Settings \u203A Diagnostics (the report and the heap dump are there). */
     private fun crashNotice() {
         if (AppState.crashes(this).last() == null) return
         val list = ListGroup(this)
-        list.add(ValueRow(this, "The app closed unexpectedly last time", "Open Settings, Diagnostics to copy the report.", Icon.WARN, LeadState.WARN, Trailing.Chevron) { openSettings() }.also { it.tag = "crash" })
+        list.add(ValueRow(this, "The app closed unexpectedly last time", "Open Settings \u203A Diagnostics to copy the report.", Icon.WARN, LeadState.WARN, Trailing.Chevron) { openSettings() }.also { it.tag = "crash" })
         screen.add(list, 12)
     }
 
@@ -188,7 +188,7 @@ class HomeActivity : Activity() {
 
     /** The banner of a connection that is down, with Reconnect (the quiet line turned into a card). */
     private fun connectionBanner() {
-        val card = AttentionCard(this, "Music Assistant", "Not connected to Music Assistant. The connection log is in Settings, Diagnostics.")
+        val card = AttentionCard(this, "Music Assistant", "Not connected to Music Assistant. The connection log is in Settings \u203A Diagnostics.")
         card.tag = "conn-banner"
         val b = KitButton(this, "Reconnect", KitButton.Kind.OUTLINE, small = true, onColor = screen.s.ink)
         b.tag = "reconnect"

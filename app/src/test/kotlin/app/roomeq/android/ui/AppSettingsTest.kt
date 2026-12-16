@@ -73,9 +73,9 @@ class AppSettingsTest {
     private fun at(h: Int, m: Int, day: Int = 5): Long = Calendar.getInstance(zone).apply { clear(); set(2026, Calendar.DECEMBER, day, h, m, 0) }.timeInMillis
 
     private val keyUsb = "USB Measurement Mic|USB_DEVICE"
-    private val labelUsb = "[USB] USB Measurement Mic (USB_DEVICE, id 12)"
+    private val labelUsb = "USB Measurement Mic (USB)"
     private val keyPhone = "Phone microphone|BUILTIN_MIC"
-    private val labelPhone = "Phone microphone (BUILTIN_MIC, id 3)"
+    private val labelPhone = "Phone microphone"
     private val speakerId = "up_speaker_a"
     private val speakerName = "Speaker A"
     private val micId: String get() = MeterCalActivity.micIdOfKey(Fake.cal, keyUsb)!!
@@ -302,7 +302,7 @@ class AppSettingsTest {
         s.previewSounds("Ready", at(9, 12))
         val root = s.screenView.root
         assertEquals("Connected" + dot + "version 2.7.0" + dot + "token stored", valueOf(root, "row-ma"))
-        assertEquals("Calibration calibration.txt" + dot + Fmt.hzRange(Fake.cal.minHz, Fake.cal.maxHz) + dot + "dB SPL calibrated", valueOf(root, "mic-0"))
+        assertEquals("Calibration calibration.txt" + dot + Fmt.hzRange(Fake.cal.minHz, Fake.cal.maxHz) + dot + "dB${nb}SPL calibrated", valueOf(root, "mic-0"))
         assertEquals("No calibration file", valueOf(root, "mic-1"))
         assertEquals("Level, RTA and input details", valueOf(root, "row-mic-check"))
         assertEquals("Served by this phone over HTTPS", valueOf(root, "row-sounds-source"))
@@ -710,7 +710,7 @@ class AppSettingsTest {
         assertEquals("Not connected" + dot + "token stored", SettingsText.maValue(false, false, true, "2.7.0"))
         assertEquals("No calibration file", SettingsText.micValue(null, null, false, false))
         assertEquals("The stored calibration file cannot be read", SettingsText.micValue(null, null, true, false))
-        assertEquals("Calibration a.txt" + dot + "10${nb}Hz to 20${nb}kHz" + dot + "dB SPL calibrated", SettingsText.micValue("a.txt", "10${nb}Hz to 20${nb}kHz", false, true))
+        assertEquals("Calibration a.txt" + dot + "10${nb}Hz to 20${nb}kHz" + dot + "dB${nb}SPL calibrated", SettingsText.micValue("a.txt", "10${nb}Hz to 20${nb}kHz", false, true))
         assertEquals("Served by this phone over HTTPS", SettingsText.soundsSource(false, "https://ignored.example/"))
         assertEquals("Hosted https folder fallback", SettingsText.soundsSource(true, ""))
         assertEquals("Not checked yet", SettingsText.soundsCheck(null, null))
