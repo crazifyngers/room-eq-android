@@ -42,6 +42,9 @@ import app.roomeq.android.engine.StreamCheckResult
 import app.roomeq.android.engine.StreamResampledException
 import app.roomeq.android.engine.StreamUnconfirmedException
 import app.roomeq.android.engine.VolumeRules
+import app.roomeq.android.engine.addRefinePass
+import app.roomeq.android.engine.passesOf
+import app.roomeq.android.engine.syncTree
 import app.roomeq.android.ma.DspEditor
 import app.roomeq.android.ma.DspSnapshot
 import app.roomeq.android.ma.NativeRate
@@ -96,7 +99,9 @@ import java.util.concurrent.Executor
  *  - app, internal / public entry point: Ui.showError, Ui.confirmFacts, Ui.runningDialog (the call site of "Checking the mic" is copied),
  *    Ui.run with a throwing job (the real failure path), SessionActivity.askStop / deleteSession / requestVolume / reenableDialog / onBackPressed /
  *    micResultFinished / micResultStopped / micResultFailed, MeasureTab.askRemoveLastSpot (a.measureTab), SpeakerActivity.askDelete,
- *    SettingsActivity.askForgetToken, CompareDialogs.*, MeterCalActivity.askReading, HomeActivity.showSafetyNotice.
+ *    SettingsActivity.askForgetToken, CompareDialogs.*, MeterCalActivity.askReading, HomeActivity.showSafetyNotice,
+ *    CurvesScreen.confirmDeleteCurve / confirmDeletePasses / confirmDeletePass (CurveSheets.kt; a CurvesScreen bound on a plain activity,
+ *    the way CurvesScreenTest builds one: red Delete outline, quiet Keep, nothing filled).
  *  - app, private method called by reflection on the real Activity: SessionActivity.askChain / askResampled / askCompression /
  *    askMeasureAnyway / restoreCondition / newSessionWithOtherConditions, SpeakerActivity.undo, SettingsActivity.askSaveDump,
  *    MeterCalActivity.askClear / save / showStopped / showFailed / showDiscarded / start (with a no-op executor).
@@ -233,6 +238,39 @@ class DialogRolesGalleryTest {
         CompareText.refusal(LevelMatchUntrustworthyException("Uncorrected", listOf())).message,
         listOf(listOf("Uncorrected", DisplayFmt.dbSigned(0.0), DisplayFmt.dbSigned(0.0)), listOf("B&K", DisplayFmt.dbSigned(-1.6), DisplayFmt.dbSigned(0.1)), listOf("Harman", DisplayFmt.dbSigned(-2.7), DisplayFmt.dbSigned(-0.1))),
         "Change against Uncorrected")
+
+    // ---- the delete confirms of the EQ tab's curves (CurveSheets.kt): built by a CurvesScreen on a plain activity, as CurvesScreenTest does
+
+    /** The CurvesScreen of the last [curvesActivity]. */
+    private var curves: CurvesScreen? = null
+
+    /**
+     * A plain activity with a [CurvesScreen] bound to the saved test session (curve-1 is on the speaker). [passes]: curve-2 has two refine passes
+     * (the newest one is [newestPass]).
+     */
+    private fun curvesActivity(passes: Boolean): Activity {
+        val a = plain()
+        val (s, out) = Fake.savedSession()
+        s.syncTree()
+        if (passes) {
+            s.addRefinePass("curve-2", FakeSession.at(10, 5, 3), Fake.positions.take(2), appliedBands = out["fit-2"]!!.bands)
+            s.addRefinePass("curve-2", FakeSession.at(10, 30, 3), Fake.positions.take(1), appliedBands = out["fit-2"]!!.bands)
+        }
+        val ui = Ui(a); val shell = Shell(a, ui)
+        shell.header("Speaker A", "Session 2:05 PM", null)
+        val screen = CurvesScreen(a, ui, shell)
+        screen.bind(CurvesState(s, "Speaker A"), CurvesActions())
+        curves = screen
+        return a
+    }
+    private val newestPass: String get() = curves!!.session.passesOf("curve-2").last().id
+
+    /** [d] (what the app opened) must also say [text] in its body: the table checks the title and the buttons, this the wording. */
+    private fun saying(d: Dialog?, text: String): Dialog? {
+        checkNotNull(d) { "the app showed no dialog" }
+        check(visibleTexts(d.window!!.decorView).any { norm(it) == norm(text) }) { "the dialog does not say '$text': ${visibleTexts(d.window!!.decorView)}" }
+        return d
+    }
 
     private val goodLevel = LevelCheck(-71.4, -52.3, 0, 48000, emptyList())
     private val badLevel = LevelCheck(-38.0, -1.0, 12, 48000, listOf("x"))
@@ -484,6 +522,20 @@ class DialogRolesGalleryTest {
         }
         g.step("delete-session-from-speaker", Expect("Delete this session?", positive = "Delete" to DESTRUCTIVE, negative = "Keep" to CANCEL), make = ::speakerPage, via = "app: SpeakerActivity.askDelete") { a ->
             (a as SpeakerActivity).askDelete(FakeSession.summaries()[0])
+        }
+
+        // ---- 3b. deleting on the EQ tab (CurveSheets.kt): the red Delete is an outline (DESTRUCTIVE), Keep is quiet (CANCEL), nothing is filled
+        g.step("delete-curve-not-applied", Expect(DELETE_CURVE_TITLE, positive = "Delete" to DESTRUCTIVE, negative = "Keep" to CANCEL), make = { curvesActivity(passes = false) }, via = "app: CurvesScreen.confirmDeleteCurve (curve not on the speaker)") { _ ->
+            saying(opened { curves!!.confirmDeleteCurve("curve-2") }, DELETE_CURVE_TEXT)
+        }
+        g.step("delete-curve-applied", Expect(DELETE_CURVE_TITLE, positive = "Delete" to DESTRUCTIVE, negative = "Keep" to CANCEL), make = { curvesActivity(passes = false) }, via = "app: CurvesScreen.confirmDeleteCurve (curve on the speaker)") { _ ->
+            saying(opened { curves!!.confirmDeleteCurve("curve-1") }, DELETE_CURVE_APPLIED)
+        }
+        g.step("delete-curve-and-passes", Expect("Delete its refine passes too?", positive = "Delete curve and 2 refine passes" to DESTRUCTIVE, negative = "Keep" to CANCEL), make = { curvesActivity(passes = true) }, via = "app: CurvesScreen.confirmDeletePasses (the second confirm of a curve with two passes)") { _ ->
+            opened { curves!!.confirmDeletePasses("curve-2") }
+        }
+        g.step("delete-refine-pass", Expect("Delete this refine pass?", positive = "Delete refine pass" to DESTRUCTIVE, negative = "Keep" to CANCEL), make = { curvesActivity(passes = true) }, via = "app: CurvesScreen.confirmDeletePass (the newest pass)") { _ ->
+            opened { curves!!.confirmDeletePass(newestPass) }
         }
 
         fun whatText(): String {

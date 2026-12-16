@@ -2,6 +2,8 @@ package app.roomeq.android.ui
 
 import android.graphics.Color
 import app.roomeq.android.engine.Side
+import app.roomeq.android.ui.kit.ChartKit
+import app.roomeq.android.ui.kit.Tokens
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -13,7 +15,8 @@ import kotlin.math.sqrt
 
 /**
  * The chart colour mappings of [Pal]: every line colour is at least 3:1 against the plot background in light and dark (WCAG 1.4.11),
- * the colours of one kind are pairwise distinct, and kinds that share a chart do not share a colour.
+ * the colours of one kind are pairwise distinct, and kinds that share a chart do not share a colour. A curve's own chart uses the fixed
+ * kit colours (ChartKit: measured, target dashed, predicted); the per-curve colours are the Compare chart's.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
@@ -68,8 +71,28 @@ class ChartColorsTest {
             assertDisjoint("Response: spots, noise floor, combined", spots, listOf(p.text2, p.ink))
             assertDisjoint("Both: the sides, and nothing else", listOf(p.left, p.right), listOf(p.ink, p.text2))
             assertDisjoint("Compression: difference, limit", listOf(p.accent), listOf(p.limitLine))
-            assertDisjoint("Curve detail: curves against measured and target", (0 until p.curveSlotCount).map { p.curve(it) }, listOf(p.measured, p.target))
-            assertDisjoint("Curve detail: curves against the goal band", (0 until p.curveSlotCount).map { p.curve(it) }, listOf(Color.rgb(Color.red(p.goalFill), Color.green(p.goalFill), Color.blue(p.goalFill))))
+            // the curve colours are only used on the Compare chart (one line per curve); a curve's own screen draws measured, target and
+            // predicted in their fixed colours (below), which a curve's line must not be mistaken for
+            val goal = Color.rgb(Color.red(p.goalFill), Color.green(p.goalFill), Color.blue(p.goalFill))
+            val fixed = Tokens.of(p.dark).let { k -> listOf(k.seriesMeasured, k.seriesTarget, k.seriesPredicted) }
+            assertDisjoint("Compare chart: curves against the fixed measured, target and predicted colours", (0 until p.curveSlotCount).map { p.curve(it) }, fixed)
+            assertDisjoint("Compare chart: curves against the goal band", (0 until p.curveSlotCount).map { p.curve(it) }, listOf(goal))
+        }
+    }
+
+    @Test fun `the curve chart has one fixed colour per meaning, whichever curve it shows`() {
+        for (p in themes) {
+            val k = Tokens.of(p.dark)
+            // ChartKit builds every series of a kit chart; the colour belongs to what the series is
+            val f = doubleArrayOf(50.0, 500.0, 5000.0); val db = doubleArrayOf(0.0, 1.0, 2.0)
+            val measured = ChartKit.measured(k, "Measured", f, db); val target = ChartKit.target(k, "Target", f, db); val predicted = ChartKit.predicted(k, "Predicted with EQ", f, db)
+            assertEquals(k.seriesMeasured, measured.color); assertEquals(k.seriesTarget, target.color); assertEquals(k.seriesPredicted, predicted.color)
+            assertTrue("the target is dashed, the others are solid", target.dashed && !measured.dashed && !predicted.dashed)
+            // the three are told apart by colour (the target also by its dashes), and each reaches 3:1 on the plot
+            assertDistinct("measured, target, predicted dark=${p.dark}", listOf(measured.color, target.color, predicted.color))
+            for (c in listOf(measured.color, target.color, predicted.color)) assertTrue("%.2f".format(ratio(c, p.plotBg)), ratio(c, p.plotBg) >= 3.0)
+            // Pal's chart colours for measured and target are these same ones
+            assertEquals(measured.color, p.measured); assertEquals(target.color, p.target)
         }
     }
 

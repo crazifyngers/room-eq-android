@@ -83,7 +83,7 @@ class EqTab(private val s: SessionActivity) {
 
     /**
      * What Undo puts back, in words, from the session's own records and the setup the undo entry holds: the earlier apply of this session
-     * when there is one ("the 8-filter Harman fit applied at 6:58 PM"), else what the entry says of this app's EQ. Reads only (no resolve).
+     * when there is one ("the 8-filter Harman fit applied at 6:58 PM"), else what the entry says of this app's fit. Reads only (no resolve).
      */
     private fun undoRestores(ses: SavedSession, before: JsonObject): String { with(s) {
         val had: AppEq? = runCatching { AppState.editor.locate(playerId, before, resolve = false)?.let { AppState.editor.filters(before)[it] as? JsonObject }?.let { AppEq.fromFilter(it) } }.getOrNull()
@@ -95,8 +95,8 @@ class EqTab(private val s: SessionActivity) {
             return "the ${n?.let { "$it-filter " } ?: ""}${curves.nodeName(prev)} fit" + (ev?.let { " applied at ${FitText.timeShort(it.atMs)}" } ?: "")
         }
         return when {
-            had == null -> "the speaker without this app's EQ"
-            else -> "the ${had.bandCount}-filter EQ this app had on the speaker before"
+            had == null -> "the speaker without a fit from this app"
+            else -> "the ${had.bandCount}-filter fit this app had on the speaker before"
         }
     } }
 

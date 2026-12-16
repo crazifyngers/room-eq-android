@@ -5,6 +5,7 @@ import android.content.Intent
 import android.os.Looper
 import android.view.View
 import android.view.ViewGroup
+import android.widget.FrameLayout
 import android.widget.TextView
 import app.roomeq.android.HomeActivity
 import app.roomeq.android.SessionActivity
@@ -73,7 +74,11 @@ class SessionScreensTest {
         }
         val firstNode = run { ShotKit.layout(a.shellView.root, a.resources.displayMetrics.widthPixels, a.resources.displayMetrics.heightPixels); ShotKit.find(a.shellView.root) { (it.tag as? String)?.startsWith("node-") == true }!!.tag as String }
         tap(a, firstNode); tap(a, "header-menu")
-        run { val m = text(dialogRoot()); assertTrue(m, m.contains("Compare curves") && m.contains("Export session") && m.contains("Delete session")) }   // one merged ⋯ on a curve's page
+        run {   // one merged ⋯ on a curve's page: the curve's items and the session's (Compare curves is on the EQ tab now)
+            val m = text(dialogRoot())
+            assertTrue(m, m.contains("Refine this curve") && m.contains("Copy filters as text") && m.contains("Export session") && m.contains("Delete session"))
+            assertFalse(m, m.contains("Compare curves"))
+        }
         ShadowDialog.getLatestDialog().dismiss(); settle()
         tap(a, "header-menu")
         val labels = text(dialogRoot())
@@ -119,9 +124,23 @@ class SessionScreensTest {
     private fun all(v: View, f: (View) -> Boolean): List<View> = (if (f(v)) listOf(v) else emptyList()) +
         ((v as? ViewGroup)?.let { g -> (0 until g.childCount).flatMap { all(g.getChildAt(it), f) } } ?: emptyList())
     private fun text(v: View): String = (if (v is TextView) v.text.toString() + "\n" else "") + ((v as? ViewGroup)?.let { g -> (0 until g.childCount).joinToString("") { text(g.getChildAt(it)) } } ?: "")
-    private fun tap(a: SessionActivity, tag: String) { ShotKit.layout(a.shellView.root, a.resources.displayMetrics.widthPixels, a.resources.displayMetrics.heightPixels); ShotKit.tagged(a.shellView.root, tag).performClick(); settle() }
+    /** A tree node of the EQ tab is tagged on the TreeNode, but its tap listener is on the card inside it. */
+    private fun tap(a: SessionActivity, tag: String) {
+        ShotKit.layout(a.shellView.root, a.resources.displayMetrics.widthPixels, a.resources.displayMetrics.heightPixels)
+        ShotKit.tagged(a.shellView.root, tag).let { (if (it is app.roomeq.android.ui.kit.TreeNode) it.card else it).performClick() }; settle()
+    }
     private fun tapBar(a: SessionActivity, key: String) { a.shellView.barButton(key)!!.performClick(); settle() }
     private fun dialogRoot(): View = ShadowDialog.getLatestDialog().window!!.decorView
+    private fun content(a: SessionActivity): FrameLayout = a.findViewById(android.R.id.content)
+    /** A kit sheet (add a curve, apply, refine, fit settings...): a view over the content frame, the one [CurvesScreen.sheet] holds. */
+    private fun kitShot(a: SessionActivity, name: String, tag: String) {
+        settle()
+        val sh = a.curvesScreen.sheet ?: error("$name: the screen showed no kit sheet")
+        check(sh.isShowing) { "$name: the kit sheet is not showing" }
+        ShotKit.sheetView(a, a.shellView, sh, name, tag)
+        sh.dismiss(); settle()
+    }
+    private fun tapIn(tag: String) { ShotKit.tagged(dialogRoot(), tag).performClick(); settle() }
     private fun sheetShot(a: SessionActivity, name: String, tag: String) {
         settle()
         val d = ShadowDialog.getLatestDialog()
@@ -158,7 +177,7 @@ class SessionScreensTest {
             tap(a, "spot-2"); ShotKit.screen(a, a.shellView, "s-13-results-spot3", tag)
             a.resultsScreen.tab = 0; a.resultsScreen.spot = 0; a.showScreen("results"); ShotKit.screen(a, a.shellView, "s-14-results-response", tag)
             a.showScreen("eq"); ShotKit.screen(a, a.shellView, "s-15-eq-before-fit", tag)
-            a.curvesScreen.showAddCurve(); settle(); sheetShot(a, "s-16-add-curve", tag); ShadowDialog.getLatestDialog().dismiss(); settle()
+            a.curvesScreen.showAddCurve(); settle(); kitShot(a, "s-16-add-curve", tag)
             done()
         }
         // Results and EQ are greyed until the first spot, so the empty Results text is drawn by its tab directly
@@ -173,11 +192,11 @@ class SessionScreensTest {
             a.showScreen("eq")
             val firstNode = a.curvesScreen.let { c -> ShotKit.layout(a.shellView.root, a.resources.displayMetrics.widthPixels, a.resources.displayMetrics.heightPixels); ShotKit.find(a.shellView.root) { (it.tag as? String)?.startsWith("node-") == true }!!.tag as String }
             tap(a, firstNode); ShotKit.screen(a, a.shellView, "s-24-saved-curve-detail", tag); ShotKit.full(a, a.shellView, "s-24-saved-curve-detail", tag)
-            tap(a, "apply"); sheetShot(a, "s-25-saved-apply", tag); ShadowDialog.getLatestDialog().dismiss(); settle()
+            tap(a, "apply"); kitShot(a, "s-25-saved-apply", tag)
             tap(a, "header-menu"); sheetShot(a, "s-26-saved-menu", tag); ShadowDialog.getLatestDialog().dismiss(); settle()
             tap(a, "header-menu"); sheetShot(a, "s-29-session-menu", tag); ShadowDialog.getLatestDialog().dismiss(); settle()
-            tap(a, "refine"); sheetShot(a, "s-27-saved-refine", tag); ShadowDialog.getLatestDialog().dismiss(); settle()
-            tap(a, "fit-settings"); sheetShot(a, "s-28-saved-fit-settings", tag); ShadowDialog.getLatestDialog().dismiss(); settle()
+            tap(a, "header-menu"); tapIn("menu-refine"); kitShot(a, "s-27-saved-refine", tag)   // Refine is in the curve's ⋯ menu
+            tap(a, "fit-settings"); kitShot(a, "s-28-saved-fit-settings", tag)
             done()
         }
     }
@@ -249,14 +268,24 @@ class SessionScreensTest {
         tapBar(a, "eq")
         assertNotNull("Add a curve", ShotKit.find(a.shellView.root) { it.tag == "add-curve" })
         assertNotNull(ShotKit.find(a.shellView.root) { it.tag == "compare" })
-        tap(a, "add-curve"); assertTrue(ShadowDialog.getLatestDialog().isShowing); ShadowDialog.getLatestDialog().dismiss(); settle()
+        tap(a, "add-curve")
+        assertNotNull("Add a curve opens its kit sheet", ShotKit.find(content(a)) { it.tag == "sheet-add-curve" }); assertTrue(a.curvesScreen.sheet!!.isShowing)
+        a.curvesScreen.sheet!!.dismiss(); settle()
+        assertNull(ShotKit.find(content(a)) { it.tag == "sheet-add-curve" })
         done()
     }
 
     @Test @Config(qualifiers = "w412dp-h915dp-notnight-420dpi") fun `no screen shows a spot count`() {
         val a = live(); a.previewMic(true, Fake.cal, "x.txt", Fake.level); a.previewSession(Fake.liveSession(Fake.positions))
         val spots = Regex("\\b\\d+ spots?\\b|\\bspot[s]? of \\d+|\\b\\d+ of \\d+ spots", RegexOption.IGNORE_CASE)
-        for (k in listOf("measure", "results", "eq")) { tapBar(a, k); assertNull("$k: ${spots.find(screenText(a))?.value}", spots.find(screenText(a))) }
+        for (k in listOf("measure", "results", "eq")) {
+            tapBar(a, k)
+            // the EQ tab's tree names its root once: "Measurement: N spots · M sweeps · no EQ" (the redesign's one place for the count); nothing else counts spots
+            val rootRow = if (k == "eq") ShotKit.find(a.shellView.root) { it.tag == "root" }?.let { text(it) } else null
+            val shown = rootRow?.let { screenText(a).replace(it, "") } ?: screenText(a)
+            assertNull("$k: ${spots.find(shown)?.value}", spots.find(shown))
+            rootRow?.let { assertTrue("the root row is the one place: $it", spots.find(it)?.value?.contains(" of ") != true) }
+        }
         done()
     }
 

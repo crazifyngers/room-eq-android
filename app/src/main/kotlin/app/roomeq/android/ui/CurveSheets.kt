@@ -188,7 +188,7 @@ internal fun CurvesScreen.applySheet(nodeId: String): BottomSheetView {
         have == null -> "Nothing from this app is on ${state.speaker} now."
         onNow != null -> "Replaces the ${haveN}-filter ${if (onNow == nodeId) "fit of this curve" else "${nodeName(onNow)} fit"}" +
             (session.appliedEventOf(onNow)?.let { " applied at ${FitText.timeShort(it.atMs)}" } ?: "")
-        else -> "Replaces the ${Fmt.count(haveN ?: 0, "filter")} of this app's EQ on ${state.speaker} now"
+        else -> "Replaces the ${haveN ?: 0}-filter fit from this app on ${state.speaker} now"
     }
     val sheet = BottomSheetView(a, "Apply to ${state.speaker}?", sub, maxHeightFraction = 0.94f).apply { tag = "sheet-apply" }
     sheet.body.tag = "apply-diff"
@@ -249,7 +249,7 @@ internal fun CurvesScreen.applySheet(nodeId: String): BottomSheetView {
     }
     changes.filter { it.kind == ApplyChange.Kind.GAIN }.forEach { ch -> line("${ch.side?.word ?: "Side"} level", after(ch, "${ch.side?.word ?: "Side"} level"), true, "apply-change-gain${ch.side?.let { "-" + it.key } ?: ""}", numbered = false) }
     changes.firstOrNull { it.kind == ApplyChange.Kind.DSP_OFF }?.let { ch -> line("Music Assistant's DSP", "turns on", true, "apply-change-dsp_off", numbered = false) }
-    changes.firstOrNull { it.kind == ApplyChange.Kind.EQ_OFF }?.let { ch -> line("This app's EQ", "switched on", true, "apply-change-eq_off", numbered = false) }
+    changes.firstOrNull { it.kind == ApplyChange.Kind.EQ_OFF }?.let { ch -> line("This app's fit", "switched on", true, "apply-change-eq_off", numbered = false) }
     val oeqChange = changes.firstOrNull { it.kind == ApplyChange.Kind.OTHER_EQ }
     when {
         facts.removes.isNotEmpty() -> line("Other EQ", "removed (${Fmt.count(facts.removes.size, "filter")})", true, "apply-row-removed", numbered = false)
@@ -290,7 +290,7 @@ private fun CurvesScreen.diffRow(no: String, now: String, after: String, header:
 /** Opens the Undo sheet: it says exactly what Undo restores before anything is written. */
 internal fun CurvesScreen.showUndo() { present(undoSheet()) }
 
-/** "Undo on <speaker>?": what Undo puts back (the earlier fit, or the speaker without this app's EQ), then Cancel and Undo. */
+/** "Undo on <speaker>?": what Undo puts back (the earlier fit, or the speaker without a fit from this app), then Cancel and Undo. */
 internal fun CurvesScreen.undoSheet(): BottomSheetView {
     val time = state.undoBeforeMs?.let { FitText.timeShort(it) }
     val sheet = BottomSheetView(a, "Undo on ${state.speaker}?", "Puts back what was on ${state.speaker} before ${time ?: "the last apply"}.").apply { tag = "sheet-undo" }
@@ -365,7 +365,10 @@ internal fun CurvesScreen.filtersText(nodeId: String): String? {
 /** "Copy filters as text": puts [filtersText] on the clipboard and says so in a snackbar. */
 internal fun CurvesScreen.copyFilters(nodeId: String) {
     val t = filtersText(nodeId) ?: return
-    if (ui.copy("Filters", t)) snack("Filters copied as text") else ui.toast("Could not copy the filters.")
+    val ok = runCatching {
+        (a.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager).setPrimaryClip(android.content.ClipData.newPlainText("Filters", t))
+    }.isSuccess
+    if (ok) snack("Filters copied as text") else ui.toast("Could not copy the filters.")
 }
 
 /** "Rename curve": blank = the automatic name (the target, plus the setting that tells it apart). */
