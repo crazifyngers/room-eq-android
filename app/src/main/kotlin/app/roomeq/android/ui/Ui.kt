@@ -181,7 +181,7 @@ class Ui(private val a: Activity, private val log: EventLog = EventLog()) {
     fun callouts() = add(Callouts(a, pal))
     fun graph(): CurveView = add(CurveView(a))
 
-    fun toast(t: String) = main.post { Toast.makeText(a, t, Toast.LENGTH_LONG).show() }
+    fun toast(t: String) { if (!runner.closed) main.post { if (!runner.closed) Toast.makeText(a, t, Toast.LENGTH_LONG).show() } }
 
     // ---------------------------------------------------------------- work
 
@@ -214,7 +214,7 @@ class Ui(private val a: Activity, private val log: EventLog = EventLog()) {
                 }
             },
         )
-        if (!started) toast("Still working on the previous step.")
+        if (!started && !runner.closed) toast("Still working on the previous step.")
     }
 
     /**
@@ -436,5 +436,6 @@ class Ui(private val a: Activity, private val log: EventLog = EventLog()) {
         toast("$label is too large to copy."); false
     }
 
-    fun shutdown() = worker.shutdownNow()
+    /** The screen is gone: a job still running finishes unseen (nothing is posted to the UI thread for it) and its worker is interrupted. */
+    fun shutdown() { runner.close(); worker.shutdownNow() }
 }

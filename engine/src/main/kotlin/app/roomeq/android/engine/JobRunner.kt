@@ -9,7 +9,9 @@ import java.util.concurrent.Executor
  *  - a failure is written to [log] as "HH:mm:ss ERROR <label>: <ExceptionClass>: <message>" on the worker thread, BEFORE the
  *    UI is told, so it is in the session export even when the screen is gone;
  *  - a user stop ([MeasurementCancelled]) is logged as a plain event, not as an error;
- *  - nothing is swallowed: [onFailure] always runs, also when the success callback itself throws.
+ *  - nothing is swallowed: [onFailure] always runs, also when the success callback itself throws;
+ *  - after [close] (the screen is gone) a job that was still running writes its log line but reports nothing to the UI thread, and
+ *    a report that was already queued there is dropped when its turn comes: a finished job never touches a destroyed screen.
  */
 class JobRunner(
     private val log: EventLog,
@@ -25,7 +27,13 @@ class JobRunner(
     @Volatile var busy = false
         private set
 
-    /** Returns false, and does nothing, while a job is still running. Call from the UI thread. */
+    @Volatile var closed = false
+        private set
+
+    /** The screen is gone: no job reports to the UI thread any more. The job already running is not stopped here (the owner interrupts its executor). */
+    fun close() { closed = true }
+
+    /** Returns false, and does nothing, while a job is still running or after [close]. Call from the UI thread. */
     fun <T> run(
         label: String,
         work: () -> T,
@@ -33,7 +41,7 @@ class JobRunner(
         onSuccess: (T) -> Unit,
         onFailure: (Throwable) -> Unit,
     ): Boolean {
-        if (busy) return false
+        if (busy || closed) return false
         busy = true
         onStart()
         val dropsBefore = drops?.count ?: 0
@@ -43,13 +51,15 @@ class JobRunner(
             r.exceptionOrNull()?.let { e ->
                 if (e is MeasurementCancelled) log.add("$label: stopped by the user") else if (e is app.roomeq.android.core.fit.FitCancelled) Unit else log.error(label, e)
             }
-            postToMain {
-                busy = false
-                r.onSuccess { v ->
-                    // the code that shows a result can fail too (a bad format string, a missing view): that is an error to log and
-                    // show, not an uncaught exception on the UI thread
-                    try { onSuccess(v) } catch (e: Exception) { log.error("$label (showing the result)", e); onFailure(e) }
-                }.onFailure(onFailure)
+            if (!closed) postToMain {
+                if (!closed) {
+                    busy = false
+                    r.onSuccess { v ->
+                        // the code that shows a result can fail too (a bad format string, a missing view): that is an error to log and
+                        // show, not an uncaught exception on the UI thread
+                        try { onSuccess(v) } catch (e: Exception) { log.error("$label (showing the result)", e); onFailure(e) }
+                    }.onFailure(onFailure)
+                }
             }
         }
         return true
