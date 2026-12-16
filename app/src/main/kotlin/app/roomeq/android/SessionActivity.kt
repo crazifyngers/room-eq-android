@@ -760,7 +760,7 @@ class SessionActivity : Activity() {
     @Synchronized private fun engine(): MeasurementEngine = engine ?: run {
         MeasurementEngine(AppState.connection, AppState.dspService(), AppState.editor, input, AppState.stimuli(), progress = { msg ->
             log.add(msg)
-            ui.main.post { progress(msg) }
+            ui.post { progress(msg) }
         }).also { engine = it }
     }
 
@@ -1082,7 +1082,7 @@ class SessionActivity : Activity() {
         if (prep == null) prep = e.prepare(playerId, MeasureKind.RAW, highPass = s.highPass, chainConfirmed = chainConfirmed, otherEq = s.otherEq, adoptHighPass = s.adoptUserHighPass, recordedOtherEq = recordedOtherEq())
         return if (s.mode == MeasureMode.SWEEP_SPOTS) e.measureSpot(playerId, name, isMlp, s.sweepsPerSpot, cal, s.nudgePauseMs,
             compressionCheck = positions.isEmpty(), fitRangeHz = SessionMath.rangeHz(cal))
-        else e.measureMovingMic(playerId, name, isMlp, s.movingMicSeconds, cal) { sec -> ui.main.post { progress("$name: %.0f of %.0f s integrated".format(sec, s.movingMicSeconds)) } }
+        else e.measureMovingMic(playerId, name, isMlp, s.movingMicSeconds, cal) { sec -> ui.post { progress("$name: %.0f of %.0f s integrated".format(sec, s.movingMicSeconds)) } }
     }
 
     /** Creates the saved record when the first position is done (what the measurement ran through is known by then) and adds [p]. */
@@ -1116,13 +1116,13 @@ class SessionActivity : Activity() {
         val e = engine()
         if (prep == null) prep = e.prepare(playerId, MeasureKind.RAW, highPass = s.highPass, chainConfirmed = chainConfirmed, otherEq = s.otherEq, adoptHighPass = s.adoptUserHighPass, recordedOtherEq = recordedOtherEq())
         val first = positions.isEmpty()
-        val before: (Side) -> Unit = { side -> ui.main.post { instr.reset(); openSteps(s, "$name · ${side.word}", MeasureKind.RAW, firstSpot = first, prepares = false) } }
+        val before: (Side) -> Unit = { side -> ui.post { instr.reset(); openSteps(s, "$name · ${side.word}", MeasureKind.RAW, firstSpot = first, prepares = false) } }
         if (s.mode == MeasureMode.SWEEP_SPOTS) return e.measureSpotSides(playerId, name, isMlp, s.sweepsPerSpot, cal, s.nudgePauseMs,
             compressionCheckSides = if (first) Side.entries.toSet() else emptySet(),
             fitRangeHz = SessionMath.rangeHz(cal), beforeSide = before)
         val out = Side.entries.associateWith { side ->
             before(side)
-            e.measureMovingMic(playerId, name, isMlp, s.movingMicSeconds, cal, side) { sec -> ui.main.post { progress("$name · ${side.word}: %.0f of %.0f s integrated".format(sec, s.movingMicSeconds)) } }
+            e.measureMovingMic(playerId, name, isMlp, s.movingMicSeconds, cal, side) { sec -> ui.post { progress("$name · ${side.word}: %.0f of %.0f s integrated".format(sec, s.movingMicSeconds)) } }
         }
         return MeasurementEngine.SidePair(out[Side.L]!!, out[Side.R]!!)
     }
@@ -1203,7 +1203,7 @@ class SessionActivity : Activity() {
         if (!intent.getBooleanExtra(HomeActivity.EXTRA_PREVIEW, false)) {
             reloadDevices()
             // what the speaker has now (silently; the re-enable offer needs it)
-            AppState.background.execute { val r = runCatching { readOtherEq() }.getOrNull(); ui.main.post { if (r != null) { liveOtherEq = r.filters; render() } } }
+            AppState.background.execute { val r = runCatching { readOtherEq() }.getOrNull(); ui.post { if (r != null) { liveOtherEq = r.filters; render() } } }
         }
     }
 
@@ -1403,7 +1403,7 @@ class SessionActivity : Activity() {
         AppState.background.execute {
             val r = runCatching { ApplyFlow.settle(AppState.connection, AppState.editor, pid, name, eq) }.getOrElse { log.error("Reading the speaker again after the failed apply", it); ApplyFlow.SettleResult(ApplyFlow.Settled.UNREADABLE, "The speaker could not be read again.") }
             log.add("apply interrupted: ${r.text}")
-            ui.main.post { ui.status(r.text, if (r.state == ApplyFlow.Settled.LANDED) Tone.OK else Tone.WARN); render() }
+            ui.post { ui.status(r.text, if (r.state == ApplyFlow.Settled.LANDED) Tone.OK else Tone.WARN); render() }
         }
     }
 
@@ -1477,7 +1477,7 @@ class SessionActivity : Activity() {
                 log.add(t.reenableEventDetail(r))
                 recorder?.event(SavedSession.EVENT_OTHER_EQ_ON, null, t.reenableEventDetail(r))
                 // what the speaker has now decides whether the offer stays
-                AppState.background.execute { val o = runCatching { readOtherEq() }.getOrNull(); ui.main.post { if (o != null) liveOtherEq = o.filters; render() } }
+                AppState.background.execute { val o = runCatching { readOtherEq() }.getOrNull(); ui.post { if (o != null) liveOtherEq = o.filters; render() } }
                 render()
             }
         }
@@ -1579,8 +1579,8 @@ class SessionActivity : Activity() {
         ui.run("Measuring with $name on", {
             val spots = s.positions.map { it.name to it.isMlp }.distinct().let { all -> if (refineChoice?.mainSeatOnly == true) all.filter { it.second }.ifEmpty { all } else all }
             try { PassOutcome.Done(flow.measurePass(s, curveId, chainConfirmed = chainConfirmed, spots = spots,
-                beforeSpot = { i, spot -> ui.main.post { instr.reset(); openSteps(s.settings, spot, MeasureKind.REFINE, firstSpot = false, prepares = i == 0) } },
-                onSpot = { _, p -> ui.main.post { steps?.let { m -> m.finish(p.warnings, p.analysisMs.values.sum()); spotCard?.update(m, instruction) } } })) }
+                beforeSpot = { i, spot -> ui.post { instr.reset(); openSteps(s.settings, spot, MeasureKind.REFINE, firstSpot = false, prepares = i == 0) } },
+                onSpot = { _, p -> ui.post { steps?.let { m -> m.finish(p.warnings, p.analysisMs.values.sum()); spotCard?.update(m, instruction) } } })) }
             catch (e: app.roomeq.android.engine.HighPassChainNeedsConfirmException) { PassOutcome.NeedsChain(e) }
             catch (e: StreamUnconfirmedException) { PassOutcome.Unconfirmed(e) }
             catch (e: RefineFlow.ConditionsDifferException) { PassOutcome.Differs(e) }
@@ -1661,7 +1661,7 @@ class SessionActivity : Activity() {
         readingDsp = true; liveDspTried = System.currentTimeMillis()
         AppState.background.execute {
             val r = runCatching { AppState.connection.getDsp(playerId) }
-            ui.main.post {
+            ui.post {
                 readingDsp = false
                 r.onSuccess { liveDsp = it; liveDspAt = System.currentTimeMillis(); liveDspError = null; appliedCache.clear() }
                     .onFailure { liveDspError = PlainError.say(it).plain; log.error("Applied state: the speaker could not be read", it) }

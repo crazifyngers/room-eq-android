@@ -181,7 +181,14 @@ class Ui(private val a: Activity, private val log: EventLog = EventLog()) {
     fun callouts() = add(Callouts(a, pal))
     fun graph(): CurveView = add(CurveView(a))
 
-    fun toast(t: String) = main.post { Toast.makeText(a, t, Toast.LENGTH_LONG).show() }
+    /**
+     * Runs [r] on the UI thread, unless the screen has been shut down (before the post or by the time it comes up). Every post from a
+     * worker thread (a job's progress, a background read) goes through here, not through [main] directly: a late post must never touch
+     * the views of a destroyed screen (in a test it ran inside the next test's setup, before the Android environment existed).
+     */
+    fun post(r: () -> Unit) { if (!runner.closed) main.post { if (!runner.closed) r() } }
+
+    fun toast(t: String) = post { Toast.makeText(a, t, Toast.LENGTH_LONG).show() }
 
     // ---------------------------------------------------------------- work
 
@@ -214,7 +221,7 @@ class Ui(private val a: Activity, private val log: EventLog = EventLog()) {
                 }
             },
         )
-        if (!started) toast("Still working on the previous step.")
+        if (!started && !runner.closed) toast("Still working on the previous step.")
     }
 
     /**
@@ -436,5 +443,6 @@ class Ui(private val a: Activity, private val log: EventLog = EventLog()) {
         toast("$label is too large to copy."); false
     }
 
-    fun shutdown() = worker.shutdownNow()
+    /** The screen is gone: a job still running finishes unseen (nothing is posted to the UI thread for it) and its worker is interrupted. */
+    fun shutdown() { runner.close(); worker.shutdownNow() }
 }

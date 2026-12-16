@@ -52,7 +52,9 @@ class TurnDownVolumeTest {
     private var fake: FakeMaServer? = null
     private var conn: MaConnection? = null
 
-    @After fun down() { conn?.close(); fake?.stop(); controllers.forEach { runCatching { it.pause().stop().destroy() } } }
+    // the screens go first: destroying one shuts its Ui, so the measurement still running on its worker reports nothing to the main looper
+    // (a late report would run inside the next test's Robolectric setup); then the connection and the fake server
+    @After fun down() { controllers.forEach { runCatching { it.pause().stop() }; it.destroy() }; conn?.close(); fake?.stop() }
 
     private fun settle() = shadowOf(Looper.getMainLooper()).idle()
     private fun until(ms: Long = 10_000, cond: () -> Boolean) { val end = System.currentTimeMillis() + ms; while (!cond() && System.currentTimeMillis() < end) { settle(); Thread.sleep(25) }; settle() }
