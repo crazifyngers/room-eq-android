@@ -42,6 +42,21 @@ object ApplyDiff {
 
     fun sameCount(have: List<Band>, want: List<Band>): Int { val used = HashSet<Int>(); return want.count { w -> have.indices.firstOrNull { it !in used && equal(have[it], w) }?.also { used += it } != null } }
 
+    /**
+     * The Apply sheet's table (redesign 2026-12): the filters on the speaker now and after, each list low to high, row by row (row i holds
+     * the i-th lowest of each; the shorter list leaves its cells empty). [same] marks a row whose two filters are equal.
+     */
+    class Row(val now: Band?, val after: Band?) { val same: Boolean get() = now != null && after != null && equal(now, after) }
+
+    fun rows(have: List<Band>, want: List<Band>): List<Row> {
+        val h = have.sortedBy { it.frequency }; val w = want.sortedBy { it.frequency }
+        return (0 until maxOf(h.size, w.size)).map { i -> Row(h.getOrNull(i), w.getOrNull(i)) }
+    }
+
+    /** One filter in a table cell: "61 Hz · −5.9 · Q 2.82" (a shelf or pass names its type first). */
+    fun cell(b: Band?): String = if (b == null) "—" else
+        (if (b.type == app.roomeq.android.core.fit.BandType.PEAK) "" else "${FitText.typeName(b.type)} ") + "${Fmt.hzU(b.frequency)} · ${Fmt.dbSigned(b.gain)} · Q${Fmt.NB}${Fmt.q(b.q)}"
+
     /** Every band line, left then right for a pair ([have] null: nothing of this app's is on the speaker, every band is added). */
     fun lines(have: AppEq?, want: AppEq): List<DiffLine> {
         if (want.stereo) return Side.entries.flatMap { s -> side(have?.takeIf { it.stereo }?.side(s) ?: emptyList(), want.side(s), s) }

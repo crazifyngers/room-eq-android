@@ -1,28 +1,19 @@
 package app.roomeq.android.ui
 
 import android.app.Activity
-import android.content.res.ColorStateList
-import android.graphics.Typeface
-import android.view.Gravity
-import android.view.View
-import android.view.ViewGroup
-import android.widget.LinearLayout
-import android.widget.ProgressBar
-import android.widget.TextView
-import app.roomeq.android.core.fit.BandType
+import android.widget.FrameLayout
 import app.roomeq.android.engine.Curve
 import app.roomeq.android.engine.FitChoices
 import app.roomeq.android.engine.FitOutcome
+import app.roomeq.android.engine.MeasureKind
 import app.roomeq.android.engine.RefinePass
 import app.roomeq.android.engine.SavedSession
 import app.roomeq.android.engine.SessionMath
 import app.roomeq.android.engine.SessionSettings
-import app.roomeq.android.engine.SessionTree
 import app.roomeq.android.engine.Side
 import app.roomeq.android.engine.SideLevelDifference
 import app.roomeq.android.engine.StoredFit
 import app.roomeq.android.engine.appliedEventOf
-import app.roomeq.android.engine.appliedNodeId
 import app.roomeq.android.engine.chosenFit
 import app.roomeq.android.engine.curve
 import app.roomeq.android.engine.curveOf
@@ -30,16 +21,18 @@ import app.roomeq.android.engine.displayName
 import app.roomeq.android.engine.node
 import app.roomeq.android.engine.pass
 import app.roomeq.android.engine.passesOf
-import app.roomeq.android.engine.rootIsLegacyRefine
 import app.roomeq.android.engine.syncTree
+import app.roomeq.android.ui.kit.BottomSheetView
+import app.roomeq.android.ui.kit.Icon
+import app.roomeq.android.ui.kit.Snackbar
 import java.util.Locale
 
 /*
- * Curves screen ("EQ" in the mockup): the tree of curves and refine passes with their shown names
- * (auto-suffix, editable), the detail of one node, and their sheets. Nothing starts by itself: an unfitted curve / pass shows its fit settings,
- * editable, and fits only on "Fit this curve"; Refine opens its settings and starts only on "Start refine". Apply is greyed "Applied · 9:14 AM" when
- * the speaker has exactly the selected choice, and its sheet lists exactly what changes. Plain view builders: no Activity logic, no Music Assistant
- * calls. The activity builds a [CurvesState], hands the taps back through [CurvesActions] and calls [CurvesScreen.bind] again after a change.
+ * The EQ tab (redesign 2026-12, mockup screens 9-13): the tree of curves and refine passes, one curve's screen, and their sheets. Nothing
+ * starts by itself: a curve fits only on "Fit this curve", a refine starts only on "Start refine". Apply is greyed "Applied · 9:14 AM" when
+ * the speaker has exactly the selected choice, with Undo beside it; the Apply sheet lists exactly what changes. Plain view builders: no
+ * Activity logic, no Music Assistant calls. The activity builds a [CurvesState], hands the taps back through [CurvesActions] and calls
+ * [CurvesScreen.bind] again after a change. The sheets are kit bottom sheets shown over the activity's content ([present]).
  */
 
 /** A fit from fewer spots than this gets the warning below (it never blocks Apply). */
@@ -53,7 +46,7 @@ data class RestoreAction(val kind: String, val label: String)
 data class RefineBlock(val message: String, val restores: List<RestoreAction> = emptyList())
 
 /**
- * What an Apply leaves as it is, row by row (greyed in the Apply sheet). A null text hides that row.
+ * What an Apply leaves as it is, row by row (the Apply sheet's speaker chain). A null text hides that row.
  */
 data class ApplyFacts(
     /** "30 Hz 24 dB" (the high-pass the speaker has/keeps), null = none. */
@@ -95,7 +88,7 @@ class CurvesState(
     val fittingNodeId: String? = null,
     val busy: Boolean = false,
     val canUndo: Boolean = false,
-    /** When the setup Undo restores was saved (the snapshot's time): the Undo button says "back to before <time>". Null = unknown (the button just says Undo). */
+    /** When the write Undo takes back was made (the snapshot's time). Null = unknown. */
     val undoBeforeMs: Long? = null,
     /**
      * Whether the entry Undo would restore is the apply of THIS node ([UndoOffer.isApplyOf]). The footer's Undo shows only then: the entry is the last DSP write
@@ -118,6 +111,12 @@ class CurvesState(
     val measuredWith: List<Pair<String, String>> = emptyList(),
     /** Individual sessions: the level difference (offers Match side levels only when it is supported). */
     val sideLevel: SideLevelDifference? = null,
+    /** What Undo puts back, in words ("the 8-filter Harman fit applied at 6:58 PM"); null = not known (the sheet then names the time only). */
+    val undoRestores: String? = null,
+    /** The stale-chain guard: the speaker's other EQ changed since this measurement (a saved session), said before the chart. */
+    val staleWarning: String? = null,
+    /** The user's fit defaults (Settings): a curve's "Reset" goes back to them. */
+    val fitDefaults: FitDefaults = FitDefaults.BUILT_IN,
 )
 
 /** The callbacks. Every one defaults to "nothing" so a test can set only what it taps. */
@@ -126,7 +125,7 @@ class CurvesActions(
     val addCurve: (targetName: String, importText: String?) -> Unit = { _, _ -> },
     /** "Import a curve file…": the activity opens its file picker, then calls [CurvesScreen.curveImported]. */
     val pickCurveFile: () -> Unit = {},
-    /** "Fit this curve" / "Fit with these settings": fit [nodeId] with these settings (the only way a fit starts). */
+    /** "Fit this curve" / "Fit again": fit [nodeId] with these settings (the only way a fit starts). */
     val fitAgain: (nodeId: String, settings: SessionSettings) -> Unit = { _, _ -> },
     /** A fit setting of an unfitted node changed (the activity keeps it with the curve). */
     val settingsChanged: (nodeId: String, settings: SessionSettings) -> Unit = { _, _ -> },
@@ -138,6 +137,7 @@ class CurvesActions(
     val refine: (curveId: String, choice: RefineChoice) -> Unit = { _, _ -> },
     val cancelFit: () -> Unit = {},
     val useBestSoFar: () -> Unit = {},
+    /** Confirmed in the Undo sheet. */
     val undo: () -> Unit = {},
     val reenableOtherEq: () -> Unit = {},
     val savePreset: (nodeId: String) -> Unit = {},
@@ -157,16 +157,20 @@ class CurvesScreen(internal val a: Activity, internal val ui: Ui, internal val s
     internal val pal = ui.pal
     internal var st: CurvesState? = null
     internal var act = CurvesActions()
-    /** The node whose detail is open (null = the tree). Survives [bind]. */
+    /** The node whose screen is open (null = the tree). Survives [bind]. */
     var openNodeId: String? = null; private set
     /** Curve files imported in this screen (name to text), offered in "Add a curve". */
     internal val imported = LinkedHashMap<String, String>()
-    /** The sheet last opened by this screen (tests tap inside it). */
+    /** The ⋯ menu last opened (the session's shared menu sheet; tests tap inside it). */
     var lastSheet: Sheet? = null; internal set
-    /** The side shown in the detail of an Individual fit. */
+    /** The kit sheet last shown by this screen (tests tap inside it). */
+    var sheet: BottomSheetView? = null; internal set
+    /** The side shown on the screen of an Individual fit. */
     var side: Side = Side.L
-    /** The fit settings being edited for an unfitted node (kept until it is fitted). */
+    /** The fit settings being edited for a node (kept until it is fitted). After a change the bottom bar reads "Fit again". */
     internal val drafts = HashMap<String, SessionSettings>()
+    /** Nodes whose filter table shows every filter ("Show all N filters" tapped). */
+    internal val allFilters = HashSet<String>()
 
     internal val state get() = st ?: error("CurvesScreen.bind(state, actions) first")
     internal val session get() = state.session
@@ -185,16 +189,38 @@ class CurvesScreen(internal val a: Activity, internal val ui: Ui, internal val s
     fun showTree() { openNodeId = null; render(); act.onNodeChanged(null) }
     fun openNode(id: String) { if (session.node(id) == null) return; openNodeId = id; render(); act.onNodeChanged(id) }
 
-    /** The Curves bar badge: the number of curves (tone OK); null when there are none. */
+    /** The EQ bar badge: the number of curves (tone OK); null when there are none. */
     fun badge(): Pair<String, Tone>? = st?.session?.curves?.size?.takeIf { it > 0 }?.let { it.toString() to Tone.OK }
 
-    fun showAddCurve() { lastSheet = addCurveSheet().show() }
-    fun showCompare() { lastSheet = compareSheet().show() }
+    fun showAddCurve() { present(addCurveSheet()) }
+    fun showCompare() { present(compareSheet()) }
     /** Opens the Refine sheet of [curveId] (again, with the condition check's answer in the state). */
-    fun showRefine(curveId: String) { lastSheet = refineSheet(curveId).show() }
+    fun showRefine(curveId: String) { present(refineSheet(curveId)) }
 
     /** The activity's picker returned a curve file: it is offered (and chosen) in the Add a curve sheet. */
-    fun curveImported(name: String, text: String) { imported[name] = text; lastSheet = addCurveSheet(selected = name).show() }
+    fun curveImported(name: String, text: String) { imported[name] = text; present(addCurveSheet(selected = name)) }
+
+    /** After an Apply was read back: a short confirmation over the bottom bar, so no dialog has to be closed. */
+    fun appliedSnack() { snack("Applied to ${state.speaker} and read back") }
+
+    // ------------------------------------------------------------------------------------------------------------ sheets and snackbars
+
+    /** The activity's content frame: kit sheets and snackbars are shown over it (a view overlay, not a dialog window). */
+    internal fun host(): FrameLayout? = a.findViewById(android.R.id.content)
+
+    /** Shows [sh] over the screen and remembers it as [sheet]. */
+    internal fun present(sh: BottomSheetView): BottomSheetView {
+        host()?.let { sh.showIn(it) }
+        sheet = sh
+        return sh
+    }
+
+    /** A snackbar just above the bottom bar. */
+    internal fun snack(text: String, icon: Icon? = Icon.CHECK) {
+        val h = host() ?: return
+        val bar = shell.footer.takeIf { it.visibility == android.view.View.VISIBLE }?.height ?: 0
+        Snackbar.show(h, Snackbar(a, text, icon).apply { tag = "snackbar" }, bar + a.dp(8))
+    }
 
     // ------------------------------------------------------------------------------------------------------------ pieces
 
@@ -216,12 +242,13 @@ class CurvesScreen(internal val a: Activity, internal val ui: Ui, internal val s
     }
     internal fun shownKey(id: String): String? = state.shownOption(id) ?: session.node(id)?.chosenOption ?: session.chosenFit(id)?.option
 
-    /** "7 filters · 1.42 dB" (a pair: "left 7 · right 8 filters · 1.42 dB"). */
-    internal fun countLine(id: String): String? {
-        val f = shownStored(id) ?: return null
-        val r = session.chosenFit(id)?.right?.optionFit(shownKey(id) ?: f.option)
-        return if (r == null) "${Fmt.count(f.bands.size, "filter")} · ${db2(f.residualRmsDb)}"
-        else "left: ${Fmt.count(f.bands.size, "filter")} · right: ${Fmt.count(r.bands.size, "filter")}"
+    /** "15 filters" of a node's shown choice (a pair: "left 12 · right 11 filters"); null when it has no fit. */
+    internal fun countText(id: String): String? {
+        val f = session.chosenFit(id) ?: return null
+        val key = shownKey(id) ?: f.option
+        val l = f.optionBands(key).size
+        val r = f.right?.optionBands(key)?.size ?: return Fmt.count(l, "filter")
+        return "left $l · right ${Fmt.count(r, "filter")}"
     }
 
     /** (primary outcome, the choice on screen) of a node for [side], or null. */
@@ -231,56 +258,77 @@ class CurvesScreen(internal val a: Activity, internal val ui: Ui, internal val s
         return r to (key?.let { r.choice(it) } ?: r)
     }
 
-    internal fun peakText(db: Double) = "${Fmt.NB}${Fmt.plainDb(db)}${Fmt.NB}dB"   // "≤ 1.0 dB" never wraps between its parts
+    /** The plain name of the choice [key] of [r] ("Most accurate", "Fewest filters, peaks within 1.0 dB", "Exactly 8 filters"). */
+    internal fun choiceName(key: String, r: FitOutcome, n: Int): String = when (val k = SessionMath.normaliseOption(key)) {
+        SessionMath.OPTION_ACCURATE -> "Most accurate"
+        SessionMath.OPTION_TIGHT -> "Fewest filters, peaks within ${Fmt.withUnit(Fmt.plainDb(r.peakAllowDb), "dB")}"
+        SessionMath.OPTION_GOAL -> "Fewest filters, peaks within ${Fmt.withUnit(Fmt.plainDb(r.peakAllowGoalDb), "dB")}"
+        SessionMath.OPTION_REFINE, "" -> "Refine fit"
+        else -> if (SessionMath.pickedN(k) != null) "Exactly ${Fmt.count(n, "filter")}" else FitText.nbUnits(SessionMath.optionName(k, n, r.peakAllowDb, r.peakAllowGoalDb))
+    }
 
-    /** The fit choices as seg buttons: one per distinct result (identical ones merge, as in the fit list). Each has its option key. */
-    internal fun choiceItems(r: FitOutcome, shown: FitOutcome): Pair<List<Triple<String, String, String>>, Int> {
-        val items = ArrayList<Triple<String, String, String>>()   // key, title, sub
-        FitChoices.columns(r).forEach { col ->
-            val k = col.keys.first()
-            val title = when (SessionMath.normaliseOption(k)) {
-                SessionMath.OPTION_ACCURATE -> "Most accurate"
-                SessionMath.OPTION_TIGHT -> "Fewest, peaks ≤${peakText(r.peakAllowDb)}"
-                SessionMath.OPTION_GOAL -> "Fewest, peaks ≤${peakText(r.peakAllowGoalDb)}"
-                else -> FitText.nbUnits(FitChoices.nameOf(col.outcome))
-            }
-            items += Triple(k, title, "${Fmt.count(col.outcome.bands.size, "filter")} · ${db2(col.outcome.residualRmsDb)}")
+    /** One title for the choices [keys] that give the same filters: "Most accurate and fewest filters, peaks within 1.0 dB". */
+    internal fun choicesTitle(keys: List<String>, r: FitOutcome, n: Int): String {
+        val names = keys.map { choiceName(it, r, n) }.distinct()
+        return names.mapIndexed { i, t -> if (i == 0) t else t.replaceFirstChar { it.lowercase() } }.joinToString(" and ")
+    }
+
+    /** "RMS error 1.06 dB · largest peak 1.98 dB" (the leftover peak above the target after the fit). */
+    internal fun errorLine(o: FitOutcome) = "RMS error ${db2(o.residualRmsDb)} · largest peak ${Fmt.withUnit(Fmt.plainDb(o.residualMaxDb), "dB")}"
+
+    /**
+     * The rule of the choices in one sentence with this fit's numbers: what "Fewest filters" picks and, here, what it saves for how much
+     * more error. Null when there is nothing to explain (a refine fit).
+     */
+    internal fun choiceRule(r: FitOutcome): String? {
+        val cols = FitChoices.columns(r)
+        if (cols.isEmpty()) return null
+        val acc = cols.firstOrNull { SessionMath.OPTION_ACCURATE in it.keys.map(SessionMath::normaliseOption) }?.outcome
+        val tight = cols.firstOrNull { SessionMath.OPTION_TIGHT in it.keys.map(SessionMath::normaliseOption) }
+        val rule = "\"Fewest filters\" picks the smallest count whose bass-weighted error is within ${Fmt.withUnit(Fmt.plainDb(r.rmsToleranceDb), "dB")} of the most accurate fit " +
+            "and whose peaks are no more than ${Fmt.withUnit(Fmt.plainDb(r.peakAllowDb), "dB")} higher."
+        if (cols.size == 1) return "$rule Here every choice gives the same ${Fmt.count(cols[0].outcome.bands.size, "filter")} (same result)."
+        if (acc == null || tight == null || tight.outcome === acc) return rule
+        val saved = acc.bands.size - tight.outcome.bands.size
+        val more = tight.outcome.residualRmsDb - acc.residualRmsDb
+        return if (saved > 0) "$rule Here it saves ${Fmt.count(saved, "filter")} for ${db2(more)} more RMS error." else rule
+    }
+
+    internal fun rangeText(): String? = state.fitRangeHz?.let { (lo, hi) -> "${Fmt.hzUWhole(lo)}–${Fmt.hzU(hi)}" }
+
+    /** The settings shown and edited for a node: its draft, else the ones its fit used, else the curve's. */
+    internal fun settingsOf(id: String): SessionSettings = drafts[id] ?: fittedSettings(id) ?: session.curve(id)?.settings ?: session.curveOf(id)?.settings ?: session.settings
+
+    /** The settings the node's fit was made with (null: not fitted). */
+    internal fun fittedSettings(id: String): SessionSettings? = session.chosenFit(id)?.params?.settings
+
+    /** True when the settings were changed after the fit: the bottom bar reads "Fit again". */
+    internal fun settingsChangedSinceFit(id: String): Boolean = drafts[id]?.let { d -> fittedSettings(id)?.let { it != d } } == true
+
+    /** The user's defaults as settings for a node ([settingsOf] with the default fit settings). */
+    internal fun defaultsFor(id: String): SessionSettings = state.fitDefaults.applyTo(settingsOf(id))
+
+    /** The fit settings sheet of a node; its button fits with them, a change is kept as the node's draft. */
+    internal fun fitSettingsSheet(nodeId: String): FitSettingsForm {
+        val isPass = session.pass(nodeId) != null
+        val kind = session.chosenFit(nodeId)?.kind ?: (if (isPass) MeasureKind.REFINE else MeasureKind.RAW)
+        val have = session.pass(nodeId)?.appliedBands?.size ?: 0
+        lateinit var form: FitSettingsForm
+        form = FitSettingsForm(a, settingsOf(nodeId), defaultsFor(nodeId), kind, stereo, state.sideLevel, FitSheetMode.CURVE, present = { present(it) }, passFilters = have) { s ->
+            drafts[nodeId] = s
+            form.sheet.dismiss()
+            act.fitAgain(nodeId, s)
         }
-        var sel = items.indexOfFirst { (k, _, _) -> FitChoices.columns(r).first { it.keys.first() == k }.keys.map { SessionMath.normaliseOption(it) }.contains(SessionMath.normaliseOption(shown.option)) }
-        if (sel < 0 && SessionMath.pickedN(shown.option) != null) {
-            items += Triple(shown.option, "${Fmt.count(shown.bands.size, "filter")}", "picked from the table · ${db2(shown.residualRmsDb)}")
-            sel = items.size - 1
+        form.onChange = { s ->
+            drafts[nodeId] = s
+            if (session.chosenFit(nodeId) == null) act.settingsChanged(nodeId, s)
         }
-        return items to sel
+        form.sheet.let { sh -> sh.showIn(host() ?: return@let) { render() } }
+        sheet = form.sheet
+        return form
     }
 
-    internal fun shelvesText(s: SessionSettings) = when {
-        s.allowLowShelf && s.allowHighShelf -> "shelves allowed"
-        s.allowLowShelf -> "low shelf only"
-        s.allowHighShelf -> "high shelf only"
-        else -> "no shelves"
-    }
-
-    internal fun rangeText(): String? = state.fitRangeHz?.let { (lo, hi) -> "${Fmt.hzUWhole(lo)} - ${Fmt.hzU(hi)}" }
-
-    /** "Up to 10 filters · flat within ±1.5 dB" and the gray line under it. */
-    internal fun settingsLines(s: SessionSettings): Pair<String, String> {
-        val head = "Up to ${Fmt.count(s.maxFilters, "filter")}${if (stereo) " per side" else ""} · flat within ±${Fmt.plainDb(s.flatnessDb)}${Fmt.NB}dB"
-        val parts = ArrayList<String>()
-        parts += "Boost up to ${Fmt.plain(s.maxBoostDb)}${Fmt.NB}dB per filter"
-        parts += shelvesText(s)
-        if (s.narrowBass) parts += "Q up to 10 below 200${Fmt.NB}Hz"
-        if (stereo && s.matchSideLevels) parts += "side levels matched"
-        return head to parts.joinToString(" · ")
-    }
-
-    /** "12 filters · boost up to 3 dB per filter · combined never above 0 dB" (the fit summary of the mockup). */
-    internal fun summaryLine(n: Int, s: SessionSettings, upTo: Boolean = false) =
-        "${if (upTo) "Up to " else ""}${Fmt.count(n, "filter")} · boost up to ${Fmt.plain(s.maxBoostDb)}${Fmt.NB}dB per filter · combined never above 0${Fmt.NB}dB"
-
-    internal fun settingsOf(id: String): SessionSettings = drafts[id] ?: session.chosenFit(id)?.params?.settings ?: session.curve(id)?.settings ?: session.curveOf(id)?.settings ?: session.settings
-
-    /** The Apply of [id] in this session (time), when it is the node on the speaker by the session's records. */
+    /** The Apply time of [id] in this session, when it is the node on the speaker by the session's records. */
     internal fun appliedAtMs(id: String): Long? = session.appliedEventOf(id)?.atMs
 
     /** How many spots the chosen fit of [id] used: one number, or left and right for an Individual fit. Empty when there is no fit. */
@@ -295,9 +343,9 @@ class CurvesScreen(internal val a: Activity, internal val ui: Ui, internal val s
     internal fun fromSpotsLine(counts: List<Int>) =
         if (counts.size == 2 && counts[0] != counts[1]) "From ${spotsText(counts[0])} (left) · ${spotsText(counts[1])} (right)" else "From ${spotsText(counts.first())}"
 
-    /** The fit range of [o] (or the mic calibration's), "40 Hz - 16.7 kHz"; null when none is known. */
+    /** The fit range of [o] (or the mic calibration's), "40 Hz–16.7 kHz"; null when none is known. */
     internal fun fitRangeOf(o: FitOutcome?): String? =
-        if (o != null && o.fitLowHz.isFinite() && o.fitHighHz.isFinite()) "${Fmt.hzUWhole(o.fitLowHz)} - ${Fmt.hzU(o.fitHighHz)}" else rangeText()
+        if (o != null && o.fitLowHz.isFinite() && o.fitHighHz.isFinite()) "${Fmt.hzUWhole(o.fitLowHz)}–${Fmt.hzU(o.fitHighHz)}" else rangeText()
 
     // ------------------------------------------------------------------------------------------------------------ render
 
@@ -310,10 +358,10 @@ class CurvesScreen(internal val a: Activity, internal val ui: Ui, internal val s
         if (id == null) drawTree() else curveScreen.render(id)
     }
 
-    /** The colour of a curve on every chart: its slot (from its id, stable across deletes) in [Pal.curve]. */
+    /** The colour of a curve on the Compare chart: its slot (from its id, stable across deletes) in [Pal.curve]. */
     internal fun curveColor(curveId: String): Int = pal.curve(CurveSlots.slot(curveId, session.curves.indexOfFirst { it.id == curveId }.coerceAtLeast(0)))
 
-    /** The level range of one outcome's chart (measured, predicted, target and the goal band), as [chart] draws it. */
+    /** The level range of one outcome's chart (measured, predicted, target and the goal band), as the chart draws it. */
     internal fun rangeOf(o: FitOutcome): ChartRange.Range = ChartRange.auto(
         listOf(ChartRange.Line(o.freqHz, o.smoothedDb), ChartRange.Line(o.freqHz, o.predictedDb), ChartRange.Line(o.freqHz, o.targetDb)),
         listOf(ChartRange.Band(o.freqHz, o.targetDb, o.flatnessDb)),
@@ -327,8 +375,8 @@ class CurvesScreen(internal val a: Activity, internal val ui: Ui, internal val s
     }
 
     companion object {
-        const val MIN_FILTERS = 1
+        const val MIN_FILTERS = FitLimits.MIN_FILTERS
         /** Up to 20 per channel (per side in Individual sessions). */
-        const val MAX_FILTERS = 20
+        const val MAX_FILTERS = FitLimits.MAX_FILTERS
     }
 }

@@ -1,174 +1,302 @@
 package app.roomeq.android.ui
 
+import android.content.Context
+import android.text.InputType
 import android.view.View
-import android.widget.Button
-import android.widget.CheckBox
 import android.widget.EditText
-import android.widget.Spinner
+import android.widget.LinearLayout
+import android.widget.TextView
 import app.roomeq.android.core.analysis.CombineMode
-import app.roomeq.android.core.fit.Ringing
-import app.roomeq.android.engine.FitOutcome
 import app.roomeq.android.engine.MeasureKind
 import app.roomeq.android.engine.SessionMath
 import app.roomeq.android.engine.SessionSettings
+import app.roomeq.android.engine.SideLevelDifference
+import app.roomeq.android.ui.kit.AdvancedExpander
+import app.roomeq.android.ui.kit.BottomSheetView
+import app.roomeq.android.ui.kit.Kit
+import app.roomeq.android.ui.kit.KitButton
+import app.roomeq.android.ui.kit.KitSwitch
+import app.roomeq.android.ui.kit.OptionCard
+import app.roomeq.android.ui.kit.SegmentedControl
+import app.roomeq.android.ui.kit.Stepper
+import app.roomeq.android.ui.kit.Tokens
+import app.roomeq.android.ui.kit.Trailing
+import app.roomeq.android.ui.kit.ValueRow
+import app.roomeq.android.ui.kit.switchRow
+
+/** What the fit settings sheet edits: one curve or refine pass ("Fit this curve"), or the user's defaults in Settings ("Save"). */
+enum class FitSheetMode { CURVE, DEFAULTS }
 
 /**
- * The fit settings (everything but the target curve), shared by the live fit and a saved session's re-fit. The common ones are
- * in the card; the rarely changed ones (goal, level, smoothing, shelves, tolerance, narrow filters, distortion limits) are in a
- * closed "Advanced" group. [card] is the card the form sits in (content after the form goes on there).
+ * The fit settings sheet (redesign 2026-12, mockup screen 11). On top the five settings that are changed most (max filters, flatness goal,
+ * max boost per filter, how the spots count, shelves); under "Advanced · N more", in the same sheet, every other fit setting with its value
+ * (a tap edits it in a small sheet of its own). The ranges are the ones the app always had; [SessionSettings] checks each value again.
+ *
+ * [base] is what the sheet starts from, [defaults] what "Reset" goes back to. [kind] REFINE (a refine pass) shows "Max new filters" and
+ * none of the settings a refine fit does not use (shelves, peak limits, error allowance, time limit). [stereo]: an Individual session
+ * ("per side"; Match side levels offered when [sideLevel] supports it). In [FitSheetMode.DEFAULTS] every setting is shown and the button
+ * saves. [present] shows a sheet over the screen (the small editors); [onSubmit] gets the settings when the filled button is tapped.
  */
-class FitForm(private val ui: Ui, private val kind: MeasureKind, card: Section, perSide: Boolean = false) {
-    private val smoothing = FitText.SMOOTHING
-    private var changed: (() -> Unit)? = null
+class FitSettingsForm(
+    private val ctx: Context,
+    base: SessionSettings,
+    private val defaults: SessionSettings,
+    private val kind: MeasureKind,
+    private val stereo: Boolean,
+    private val sideLevel: SideLevelDifference?,
+    private val mode: FitSheetMode,
+    private val present: (BottomSheetView) -> Unit,
+    /** Refine pass: how many filters it has already ("Added on top of the 9 filters it has"). */
+    private val passFilters: Int = 0,
+    private val onSubmit: (SessionSettings) -> Unit,
+) {
+    private val s = Tokens.of(ctx)
+    private val isPass = kind == MeasureKind.REFINE
+    private val raw = kind == MeasureKind.RAW || mode == FitSheetMode.DEFAULTS
+    /** The settings as edited so far. */
+    var settings: SessionSettings = base; private set
+    /** Called after every change (the curve keeps the edited settings as its draft). */
+    var onChange: ((SessionSettings) -> Unit)? = null
+    /** The small editor last opened (tests type into it). */
+    var lastEditor: BottomSheetView? = null; private set
 
-    private val combine: Spinner = ui.spinner("Weighting of spots", FitText.weightingOptions(2.0))
-    private val mlp: EditText = ui.edit("Main spot weight (1 to 3)", "2")
-    private val maxFilters: EditText = ui.edit("Maximum filters ${if (perSide) "per side" else "per channel"} (1 to 20; the fit may use fewer)", "10", number = true)
-    private val newFilters: EditText? = if (kind == MeasureKind.REFINE) ui.edit("New filters the refine may add (0 to 5)", "0", number = true) else null
+    val sheet = BottomSheetView(ctx,
+        if (mode == FitSheetMode.DEFAULTS) "Fit defaults" else "Fit settings",
+        if (mode == FitSheetMode.DEFAULTS) "New curves start with these. Reset in a curve's fit settings goes back to them."
+        else "For this ${if (isPass) "refine pass" else "curve"}. Fitting starts only when you tap the button.",
+    ).apply { tag = "sheet-fit-settings" }
 
-    private val flatness: EditText
-    private val alignLow: EditText
-    private val alignHigh: EditText
-    private val offset: EditText
-    private val smooth: Spinner
-    private val lowShelf: CheckBox?
-    private val highShelf: CheckBox?
-    private val shelfCut: EditText?
-    private val shelfBoost: EditText?
-    private val maxBoost: EditText
-    private val narrowBass: CheckBox
-    private val tolerance: EditText?
-    private val peakAllow: EditText?
-    private val peakAllowGoal: EditText?
-    private val distH2: EditText
-    private val distH3: EditText
-    private val distH45: EditText
-    private val timeLimitOn: CheckBox?
-    private val timeLimit: EditText?
+    private val refreshers = ArrayList<() -> Unit>()
+    val advanced: AdvancedExpander
+    private val error: TextView
+    val submit: KitButton
 
     init {
-        mlp.inputType = android.text.InputType.TYPE_CLASS_NUMBER or android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL
-        ui.caption(FitText.MLP_DEFINITION)
-        mlp.addTextChangedListener(object : android.text.TextWatcher {
-            override fun afterTextChanged(s: android.text.Editable?) = relabelWeighting()
-            override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
-            override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
-        })
-        ui.nestedCollapsible("Advanced", "Smoothing, peak limits, distortion limits")
-        flatness = ui.edit("Flatness goal (± dB, 0.5 to 3)", "1.5", number = true)
-        ui.caption("Filters are added only where the predicted result is further than this from the target (the same idea as REW's flatness target).")
-        alignLow = ui.edit("Level alignment from (Hz)", "300", number = true)
-        alignHigh = ui.edit("Level alignment to (Hz)", "3000", number = true)
-        offset = ui.edit("Level offset (dB, + raises the target)", "0", number = true, signed = true)
-        ui.caption("The 0 dB line is the target curve moved to the measurement's average level over this range, plus the offset.")
-        smooth = ui.spinner("Smoothing before the fit", smoothing.map { it.first })
-        ui.caption("Standard smoothing is 1/48 octave in the bass, widening to 1/3 octave in the treble. Smoother and Finer scale that width.")
-        maxBoost = ui.edit("Largest boost of one filter (dB, above 0)", "3", number = true)
-        ui.caption("The combined fit never goes above 0 dB, and a boost is still kept broad enough not to ring. A larger boost needs the room to give the data for it.")
-        if (kind == MeasureKind.RAW) {
-            lowShelf = ui.check("Allow a low shelf", true)
-            highShelf = ui.check("Allow a high shelf", true)
-            shelfCut = ui.edit("Shelf: deepest cut (dB, 0 to 15)", "15", number = true)
-            shelfBoost = ui.edit("Shelf: largest boost (dB, 0 to the filter limit)", "3", number = true)
-            ui.caption("A shelf is only tried where the response stays above (or below) the target for at least half an octave at that end of the fit range.")
-            tolerance = ui.edit("Bass-weighted-error allowance (dB, 0 to 1)", "0.3", number = true)
-            ui.caption("How much higher than the most accurate fit's bass-weighted error (average error, with the bass counting most) the two fewest-filters fits may be. Each of their filters is then widened as far as the data allows.")
-            peakAllow = ui.edit("Peak limit, first choice (dB, 0 to 6)", "1", number = true)
-            peakAllowGoal = ui.edit("Peak limit, second choice (dB, 0 to 6, or empty)", "", number = true)
-            ui.caption("How much higher than the most accurate fit's peak left after the fit a fewest-filters fit may leave. The second limit follows the flatness goal until you type a value.")
-        } else { lowShelf = null; highShelf = null; shelfCut = null; shelfBoost = null; tolerance = null; peakAllow = null; peakAllowGoal = null }
-        if (kind == MeasureKind.RAW) {
-            val on = ui.check("Time limit for fitting", false)
-            val secs = ui.edit("Time limit (seconds, 5 to 3600)", "30", number = true)
-            ui.caption("Off: the fit takes as long as the search needs. On: after this long the fit stops searching, uses the fit found so far and says so.")
-            secs.isEnabled = false; secs.alpha = 0.4f   // a switched-off field looks off, like the disabled buttons
-            on.setOnCheckedChangeListener { _, checked -> secs.isEnabled = checked && on.isEnabled; secs.alpha = if (secs.isEnabled) 1f else 0.4f; changed?.invoke() }
-            timeLimitOn = on; timeLimit = secs
-        } else { timeLimitOn = null; timeLimit = null }
-        narrowBass = ui.check("Narrow filters below 200 Hz (Q up to 10)", true)
-        ui.caption("Off: every filter is limited to Q ${Fmt.plain(app.roomeq.android.core.fit.FitConfig.DEFAULT_WIDE_ONLY_MAX_Q)}. Either way, boost filters must ring out within 500${Fmt.NB}ms, so very narrow boosts are not used.")
-        distH2 = ui.edit("Distortion limit H2 (%)", "3", number = true)
-        distH3 = ui.edit("Distortion limit H3 (%)", "1", number = true)
-        distH45 = ui.edit("Distortion limit H4 and H5 (%)", "0.5", number = true)
-        ui.caption("The distortion warning on the Results screen appears when a harmonic is over its limit for more than 1/3 octave, or for more than 10${Fmt.NB}% of the fit range. Defaults are from Fielder & Benjamin (JAES 1988).")
-        ui.resume(card)
-    }
-
-    /** [base] with every field read from the form (throws NumberFormatException / IllegalArgumentException with the reason). */
-    fun read(base: SessionSettings): SessionSettings {
-        fun d(e: EditText, what: String) = e.text.toString().trim().toDoubleOrNull() ?: throw IllegalArgumentException("$what: enter a number")
-        return base.copy(
-            combineMode = if (combine.selectedItemPosition == 0) CombineMode.SEAT else CombineMode.ROOM,
-            mlpWeight = d(mlp, "Main spot weight"),
-            maxFilters = maxFilters.text.toString().trim().toIntOrNull()?.also { require(it in 1..20) { "Maximum filters: 1 to 20" } } ?: throw IllegalArgumentException("Maximum filters: enter a whole number, 1 to 20"),
-            maxBoostDb = d(maxBoost, "Largest boost of one filter"),
-            refineMaxNewFilters = newFilters?.text?.toString()?.trim()?.toIntOrNull() ?: base.refineMaxNewFilters,
-            flatnessDb = d(flatness, "Flatness goal"),
-            alignLowHz = d(alignLow, "Level alignment from"), alignHighHz = d(alignHigh, "Level alignment to"),
-            levelOffsetDb = d(offset, "Level offset"),
-            smoothingScale = smoothing[smooth.selectedItemPosition].second,
-            allowLowShelf = lowShelf?.isChecked ?: base.allowLowShelf,
-            allowHighShelf = highShelf?.isChecked ?: base.allowHighShelf,
-            shelfMaxCutDb = shelfCut?.let { d(it, "Shelf deepest cut") } ?: base.shelfMaxCutDb,
-            shelfMaxBoostDb = shelfBoost?.let { d(it, "Shelf largest boost") } ?: base.shelfMaxBoostDb,
-            narrowBass = narrowBass.isChecked,
-            rmsToleranceDb = tolerance?.let { d(it, "Bass-weighted-error allowance") } ?: base.rmsToleranceDb,
-            peakAllowDb = peakAllow?.let { d(it, "Peak limit, first choice") } ?: base.peakAllowDb,
-            peakAllowGoalDb = if (peakAllowGoal == null) base.peakAllowGoalDb else peakAllowGoal.text.toString().trim().let { t -> if (t.isEmpty()) null else (t.toDoubleOrNull() ?: throw IllegalArgumentException("Peak limit, second choice: enter a number or leave it empty")) },
-            fitTimeLimitSec = if (timeLimitOn?.isChecked == true) (timeLimit!!.text.toString().trim().toIntOrNull()?.takeIf { it in 5..3600 } ?: throw IllegalArgumentException("Time limit for fitting: enter whole seconds, 5 to 3600")) else null,
-            distH2Pct = d(distH2, "H2 limit"), distH3Pct = d(distH3, "H3 limit"), distH45Pct = d(distH45, "H4/H5 limit"),
-        )
-    }
-
-    fun show(s: SessionSettings) {
-        mlp.setText(Fmt.plain(s.mlpWeight)); relabelWeighting()
-        combine.setSelection(if (s.combineMode == CombineMode.SEAT) 0 else 1)
-         maxFilters.setText(s.maxFilters.toString()); maxBoost.setText(Fmt.plain(s.maxBoostDb)); newFilters?.setText(s.refineMaxNewFilters.toString())
-        flatness.setText(Fmt.plain(s.flatnessDb)); alignLow.setText(Fmt.plain(s.alignLowHz)); alignHigh.setText(Fmt.plain(s.alignHighHz)); offset.setText(Fmt.plain(s.levelOffsetDb))
-        smooth.setSelection(smoothing.indexOfFirst { it.second == s.smoothingScale }.coerceAtLeast(0))
-        lowShelf?.isChecked = s.allowLowShelf; highShelf?.isChecked = s.allowHighShelf
-        shelfCut?.setText(Fmt.plain(s.shelfMaxCutDb)); shelfBoost?.setText(Fmt.plain(s.shelfMaxBoostDb))
-        narrowBass.isChecked = s.narrowBass; tolerance?.setText(Fmt.plain(s.rmsToleranceDb))
-        peakAllow?.setText(Fmt.plain(s.peakAllowDb)); peakAllowGoal?.setText(s.peakAllowGoalDb?.let { Fmt.plain(it) } ?: ""); peakAllowGoal?.hint = "follows the flatness goal (${Fmt.plain(s.flatnessDb)})"
-        timeLimitOn?.isChecked = s.fitTimeLimitSec != null; timeLimit?.setText((s.fitTimeLimitSec ?: 30).toString()); timeLimit?.isEnabled = s.fitTimeLimitSec != null; timeLimit?.alpha = if (s.fitTimeLimitSec != null) 1f else 0.4f
-        distH2.setText(Fmt.plain(s.distH2Pct)); distH3.setText(Fmt.plain(s.distH3Pct)); distH45.setText(Fmt.plain(s.distH45Pct))
-    }
-
-    /** The first weighting option names the current MLP multiplier (\"MLP counts ×2\"). */
-    private fun relabelWeighting() {
-        val w = mlp.text.toString().trim().toDoubleOrNull() ?: return
-        val sel = combine.selectedItemPosition.coerceAtLeast(0)
-        with(ui) { combine.setItems(FitText.weightingOptions(w), sel) }
-    }
-
-    /** Every text field of the form but the time limit (which follows its own checkbox): one list for the change watcher and for enabling, so a field cannot be left out of one. */
-    private val edits get() = listOfNotNull(mlp, maxFilters, maxBoost, newFilters, flatness, alignLow, alignHigh, offset, shelfCut, shelfBoost, tolerance, peakAllow, peakAllowGoal, distH2, distH3, distH45)
-
-    /** Runs [cb] whenever a field changes (typing, ticking, picking). A spinner also reports its first pick, so compare values, not events. */
-    fun onChange(cb: () -> Unit) {
-        changed = cb
-        val watcher = object : android.text.TextWatcher {
-            override fun afterTextChanged(s: android.text.Editable?) = cb()
-            override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
-            override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+        // ---- the five on top
+        if (isPass) stepRow("Max new filters", "Added on top of the ${Fmt.count(passFilters, "filter")} it has · 0${Fmt.NB}to${Fmt.NB}5", "set-new-filters",
+            { settings.refineMaxNewFilters.toString() }, { settings.refineMaxNewFilters > 0 }, { settings.refineMaxNewFilters < 5 },
+            { change(settings.copy(refineMaxNewFilters = settings.refineMaxNewFilters - 1)) }, { change(settings.copy(refineMaxNewFilters = settings.refineMaxNewFilters + 1)) })
+        else stepRow("Max filters", (if (stereo) "Per side on stereo" else "Per channel") + "; the fit may use fewer", "set-max-filters",
+            { settings.maxFilters.toString() }, { settings.maxFilters > FitLimits.MIN_FILTERS }, { settings.maxFilters < FitLimits.MAX_FILTERS },
+            { change(settings.copy(maxFilters = settings.maxFilters - 1)) }, { change(settings.copy(maxFilters = settings.maxFilters + 1)) })
+        stepRow("Flatness goal", "The teal band on the graph", "set-flatness", { "±${Fmt.plainDb(settings.flatnessDb)}${Fmt.NB}dB" },
+            { settings.flatnessDb - FitLimits.FLATNESS_STEP_DB >= FitLimits.MIN_FLATNESS_DB - 1e-9 }, { settings.flatnessDb + FitLimits.FLATNESS_STEP_DB <= FitLimits.MAX_FLATNESS_DB + 1e-9 },
+            { change(settings.copy(flatnessDb = settings.flatnessDb - FitLimits.FLATNESS_STEP_DB)) }, { change(settings.copy(flatnessDb = settings.flatnessDb + FitLimits.FLATNESS_STEP_DB)) })
+        stepRow("Max boost per filter", "Total EQ never goes above 0${Fmt.NB}dB", "set-max-boost", { "${Fmt.plain(settings.maxBoostDb)}${Fmt.NB}dB" },
+            { settings.maxBoostDb > FitLimits.MAX_BOOST_STEPPER_MIN_DB }, { settings.maxBoostDb < FitLimits.MAX_BOOST_STEPPER_MAX_DB },
+            {
+                val mb = settings.maxBoostDb - FitLimits.MAX_BOOST_STEP_DB
+                change(settings.copy(maxBoostDb = mb, shelfMaxBoostDb = minOf(settings.shelfMaxBoostDb, FitLimits.maxShelfBoostDb(mb))))
+            },
+            { change(settings.copy(maxBoostDb = settings.maxBoostDb + FitLimits.MAX_BOOST_STEP_DB)) })
+        spotsRow()
+        if (raw) {
+            val row = switchRow(ctx, "Allow shelves", shelvesValue(), settings.allowLowShelf || settings.allowHighShelf, inSheet = true) { on ->
+                change(settings.copy(allowLowShelf = on, allowHighShelf = on))
+            }
+            row.tag = "set-shelves"
+            sheet.row(row)
+            refreshers += { row.setValue(shelvesValue()); ((row.trailingView as? KitSwitch)?.checked = settings.allowLowShelf || settings.allowHighShelf) }
         }
-        (edits + listOfNotNull(timeLimit)).forEach { it.addTextChangedListener(watcher) }
-        listOfNotNull(lowShelf, highShelf, narrowBass).forEach { it.setOnCheckedChangeListener { _, _ -> cb() } }
-        val pick = object : android.widget.AdapterView.OnItemSelectedListener {
-            override fun onItemSelected(p: android.widget.AdapterView<*>?, v: View?, pos: Int, id: Long) = cb()
-            override fun onNothingSelected(p: android.widget.AdapterView<*>?) {}
+
+        // ---- Advanced, in the same sheet
+        advanced = sheet.advanced(expanded = false)
+        valueRow("Main spot weight", null, "set-mlp", { "×${Fmt.plain(settings.mlpWeight)}" }) {
+            numberEditor("Main spot weight", "How much more the main spot counts when the spots favor it: ${Fmt.plain(FitLimits.MIN_MLP_WEIGHT)} to ${Fmt.plain(FitLimits.MAX_MLP_WEIGHT)}.",
+                listOf(Field("Main spot weight (1 to 3)", Fmt.plain(settings.mlpWeight)))) { v -> settings.copy(mlpWeight = num(v[0], "Main spot weight")) }
         }
-        combine.onItemSelectedListener = pick; smooth.onItemSelectedListener = pick
+        valueRow("Level alignment from", "Where the target is matched to the room", "set-align-low", { Fmt.hzUWhole(settings.alignLowHz) }) {
+            numberEditor("Level alignment from", "The low end of the range where the target is matched to the room's level, at least 20${Fmt.NB}Hz.",
+                listOf(Field("Level alignment from (Hz)", Fmt.plain(settings.alignLowHz)))) { v -> settings.copy(alignLowHz = num(v[0], "Level alignment from")) }
+        }
+        valueRow("Level alignment to", "At least 1.5 × the start, up to 20${Fmt.NB}kHz", "set-align-high", { Fmt.hzUWhole(settings.alignHighHz) }) {
+            numberEditor("Level alignment to", "The high end of the range where the target is matched to the room's level, up to 20${Fmt.NB}kHz.",
+                listOf(Field("Level alignment to (Hz)", Fmt.plain(settings.alignHighHz)))) { v -> settings.copy(alignHighHz = num(v[0], "Level alignment to")) }
+        }
+        valueRow("Level offset", "+ raises the target", "set-offset", { Fmt.dbSignedU(settings.levelOffsetDb) }) {
+            numberEditor("Level offset", "The 0${Fmt.NB}dB line is the target moved to the room's average level over the alignment range, plus this offset (−12 to +12${Fmt.NB}dB).",
+                listOf(Field("Level offset (dB, + raises the target)", Fmt.plain(settings.levelOffsetDb), signed = true))) { v -> settings.copy(levelOffsetDb = num(v[0], "Level offset")) }
+        }
+        valueRow("Smoothing before the fit", null, "set-smoothing", { FitText.smoothingName(settings.smoothingScale) }) { smoothingPicker() }
+        switch("Narrow bass filters", "Q up to 10 below 200${Fmt.NB}Hz", "set-narrow-bass", { settings.narrowBass }) { on -> settings.copy(narrowBass = on) }
+        if (raw) {
+            valueRow("Shelf: deepest cut", null, "set-shelf-cut", { Fmt.withUnit(Fmt.plain(settings.shelfMaxCutDb), "dB") }) {
+                numberEditor("Shelf: deepest cut", "0 to 15${Fmt.NB}dB.", listOf(Field("Shelf: deepest cut (dB, 0 to 15)", Fmt.plain(settings.shelfMaxCutDb)))) { v ->
+                    settings.copy(shelfMaxCutDb = num(v[0], "Shelf deepest cut"))
+                }
+            }
+            valueRow("Shelf: largest boost", "Up to the max boost per filter", "set-shelf-boost", { Fmt.withUnit(Fmt.plain(settings.shelfMaxBoostDb), "dB") }) {
+                numberEditor("Shelf: largest boost", "0${Fmt.NB}dB to the max boost per filter.", listOf(Field("Shelf: largest boost (dB, 0 to the filter limit)", Fmt.plain(settings.shelfMaxBoostDb)))) { v ->
+                    settings.copy(shelfMaxBoostDb = num(v[0], "Shelf largest boost"))
+                }
+            }
+            valueRow("Peak limit, first choice", "For \"Fewest filters\"", "set-peak", { Fmt.withUnit(Fmt.plainDb(settings.peakAllowDb), "dB") }) {
+                numberEditor("Peak limit, first choice", PEAK_HELP, listOf(Field("Peak limit, first choice (dB, 0 to 6)", Fmt.plain(settings.peakAllowDb)))) { v ->
+                    settings.copy(peakAllowDb = num(v[0], "Peak limit, first choice"))
+                }
+            }
+            valueRow("Peak limit, second choice", "Empty follows the flatness goal", "set-peak-goal",
+                { settings.peakAllowGoalDb?.let { Fmt.withUnit(Fmt.plainDb(it), "dB") } ?: "follows the flatness goal (${Fmt.withUnit(Fmt.plainDb(settings.flatnessDb), "dB")})" }) {
+                numberEditor("Peak limit, second choice", PEAK_HELP, listOf(Field("Peak limit, second choice (dB, 0 to 6, or empty)", settings.peakAllowGoalDb?.let { Fmt.plain(it) } ?: "", hint = "follows the flatness goal (${Fmt.plain(settings.flatnessDb)})"))) { v ->
+                    settings.copy(peakAllowGoalDb = v[0].trim().let { t -> if (t.isEmpty()) null else (t.toDoubleOrNull() ?: throw IllegalArgumentException("Peak limit, second choice: enter a number or leave it empty")) })
+                }
+            }
+            valueRow("Bass-weighted error allowance", null, "set-tolerance", { Fmt.withUnit(Fmt.plainDb(settings.rmsToleranceDb), "dB") }) {
+                numberEditor("Bass-weighted error allowance", "How much higher than the most accurate fit's bass-weighted error (average error, with the bass counting most) the two fewest-filters fits may be: 0 to 1${Fmt.NB}dB.",
+                    listOf(Field("Bass-weighted-error allowance (dB, 0 to 1)", Fmt.plain(settings.rmsToleranceDb)))) { v -> settings.copy(rmsToleranceDb = num(v[0], "Bass-weighted-error allowance")) }
+            }
+            valueRow("Time limit for fitting", null, "set-time-limit", { settings.fitTimeLimitSec?.let { "$it${Fmt.NB}s" } ?: "Off" }) { timeLimitEditor() }
+        }
+        val showSides = if (mode == FitSheetMode.DEFAULTS) true else stereo && !isPass && sideLevel?.supported == true
+        if (showSides) switch("Match side levels", if (mode == FitSheetMode.DEFAULTS) "Stereo Individual only" else "${sideLevel!!.text()}. Lowers the louder side, never a boost.",
+            "set-match-sides", { settings.matchSideLevels }) { on -> settings.copy(matchSideLevels = on) }
+
+        error = sheet.add(Kit.text(ctx, "", Tokens.Type.BODY, s.danger).apply { visibility = View.GONE; tag = "fit-error" }, topDp = 8)
+
+        // ---- the bar: Reset (to the user's defaults), then the one filled button
+        sheet.bar.button("Reset", KitButton.Kind.TEXT) { change(if (mode == FitSheetMode.DEFAULTS) FitDefaults.BUILT_IN.applyTo(settings) else reset(settings)) }.tag = "fit-reset"
+        sheet.bar.spacer()
+        submit = sheet.bar.button(if (mode == FitSheetMode.DEFAULTS) "Save" else if (isPass) "Fit this refine pass" else "Fit this curve", KitButton.Kind.FILLED) {
+            try { onSubmit(settings) } catch (e: IllegalArgumentException) { showError(e.message) }
+        }.apply { tag = if (mode == FitSheetMode.DEFAULTS) "defaults-save" else "fit-again" }
+        refresh()
     }
 
-    fun setEnabled(on: Boolean) {
-        edits.forEach { it.isEnabled = on }
-        listOfNotNull(lowShelf, highShelf, narrowBass, timeLimitOn).forEach { it.isEnabled = on }
-        timeLimit?.isEnabled = on && timeLimitOn?.isChecked == true; timeLimit?.alpha = if (timeLimit?.isEnabled == true) 1f else 0.4f
-        combine.isEnabled = on; smooth.isEnabled = on
+    /** [s] with the defaults' fit settings (a refine pass keeps its own number of new filters). */
+    private fun reset(s: SessionSettings): SessionSettings = FitDefaults.of(defaults).applyTo(s)
+
+    private fun showError(m: String?) { error.text = m ?: "Not a valid setting"; error.visibility = View.VISIBLE }
+
+    private fun change(next: SessionSettings) {
+        settings = next; error.visibility = View.GONE
+        refresh(); onChange?.invoke(next)
+    }
+
+    private fun refresh() = refreshers.forEach { it() }
+
+    private fun shelvesValue() = when {
+        settings.allowLowShelf && settings.allowHighShelf -> "Low and high shelf"
+        settings.allowLowShelf -> "Low shelf only"
+        settings.allowHighShelf -> "High shelf only"
+        else -> "No shelves"
+    }
+
+    private fun stepRow(label: String, hint: String, tag: String, value: () -> String, canMinus: () -> Boolean, canPlus: () -> Boolean, minus: () -> Unit, plus: () -> Unit) {
+        val st = Stepper(ctx, value(), label, { if (canMinus()) minus() }, { if (canPlus()) plus() })
+        st.valueView.tag = "$tag-value"
+        val row = ValueRow(ctx, label, hint, trailing = Trailing.Control(st), inSheet = true).apply { this.tag = tag }
+        sheet.row(row)
+        refreshers += { st.setValue(value()); st.setLimits(canMinus(), canPlus()) }
+    }
+
+    /** "Spots": favor the main spot (×weight) or count the whole room equally. */
+    private fun spotsRow() {
+        val box = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL; setPadding(0, ctx.dp(10), 0, ctx.dp(6)); tag = "set-spots" }
+        box.addView(Kit.text(ctx, "Spots", Tokens.Type.ROW_LABEL, s.ink, medium = true))
+        var seg: SegmentedControl? = null
+        fun labels() = listOf("Favor main spot ×${Fmt.plain(settings.mlpWeight)}", "Whole room equal")
+        fun build() {
+            seg?.let { box.removeView(it) }
+            seg = SegmentedControl(ctx, labels(), if (settings.combineMode == CombineMode.SEAT) 0 else 1) { i ->
+                change(settings.copy(combineMode = if (i == 0) CombineMode.SEAT else CombineMode.ROOM))
+            }
+            box.addView(seg, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = ctx.dp(6) })
+        }
+        build()
+        sheet.row(box)
+        var shown = labels() to settings.combineMode
+        refreshers += { val now = labels() to settings.combineMode; if (now != shown) { shown = now; build() } }
+    }
+
+    private fun valueRow(label: String, hint: String?, tag: String, value: () -> String, onTap: () -> Unit) {
+        val row = ValueRow(ctx, label, hint, trailing = Trailing.Value(value()), inSheet = true) { onTap() }.apply { this.tag = tag }
+        advanced.row(row)
+        refreshers += { (row.trailingView as? TextView)?.text = value() }
+    }
+
+    private fun switch(label: String, hint: String, tag: String, on: () -> Boolean, set: (Boolean) -> SessionSettings) {
+        val row = switchRow(ctx, label, hint, on(), inSheet = true) { v -> change(set(v)) }.apply { this.tag = tag }
+        advanced.row(row)
+        refreshers += { (row.trailingView as? KitSwitch)?.checked = on() }
+    }
+
+    private class Field(val label: String, val text: String, val signed: Boolean = false, val hint: String = "")
+
+    /** A number, or the reason in the words the app always used ("Main spot weight: enter a number"). */
+    private fun num(t: String, what: String): Double = t.trim().toDoubleOrNull()?.takeIf { it.isFinite() } ?: throw IllegalArgumentException("$what: enter a number")
+
+    /**
+     * The small editor of one Advanced setting: [fields] as text boxes, Cancel and Done. Done builds the settings with [build] (which
+     * throws IllegalArgumentException with the reason when a value is not valid; SessionSettings checks every range) and closes.
+     */
+    private fun numberEditor(title: String, help: String, fields: List<Field>, extra: View? = null, build: (List<String>) -> SessionSettings) {
+        val ed = BottomSheetView(ctx, title, help).apply { tag = "sheet-edit" }
+        val boxes = fields.mapIndexed { i, f ->
+            ed.add(Kit.text(ctx, f.label, Tokens.Type.CAPTION, s.muted), topDp = if (i == 0) 4 else 12)
+            ed.add(EditText(ctx).apply {
+                setText(f.text); hint = f.hint; isSingleLine = true; textSize = Tokens.Type.LEAD; setTextColor(s.ink); setHintTextColor(s.muted)
+                inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL or (if (f.signed) InputType.TYPE_NUMBER_FLAG_SIGNED else 0)
+                minHeight = ctx.dp(Tokens.Size.TOUCH); tag = "field-$i"
+                background = Kit.shape(s.surface, ctx.dpF(12), s.border, ctx.dp(1)); setPadding(ctx.dp(12), 0, ctx.dp(12), 0)
+            }, topDp = 4)
+        }
+        extra?.let { ed.add(it, topDp = 8) }
+        val err = ed.add(Kit.text(ctx, "", Tokens.Type.BODY, s.danger).apply { visibility = View.GONE; tag = "field-error" }, topDp = 8)
+        ed.bar.button("Cancel", KitButton.Kind.TEXT) { ed.dismiss() }.tag = "field-cancel"
+        ed.bar.spacer()
+        ed.bar.button("Done", KitButton.Kind.FILLED) {
+            try {
+                val next = build(boxes.map { it.text.toString() })
+                ed.dismiss(); change(next)
+            } catch (e: IllegalArgumentException) { err.text = e.message ?: "Not a valid setting"; err.visibility = View.VISIBLE }
+        }.tag = "field-done"
+        lastEditor = ed
+        present(ed)
+    }
+
+    /** "Time limit for fitting": off (the fit takes as long as the search needs) or on with a number of seconds, 5 to 3600. */
+    private fun timeLimitEditor() {
+        var on = settings.fitTimeLimitSec != null
+        val sw = switchRow(ctx, "Time limit", "On: after this long the fit stops searching and uses the fit found so far", on, inSheet = true) { v -> on = v }.apply { tag = "time-limit-on" }
+        numberEditor("Time limit for fitting", "Off: the fit takes as long as the search needs.", listOf(Field("Time limit (seconds, 5 to 3600)", (settings.fitTimeLimitSec ?: FitLimits.DEFAULT_TIME_LIMIT_S).toString())), extra = sw) { v ->
+            settings.copy(fitTimeLimitSec = if (!on) null else (v[0].trim().toIntOrNull()?.takeIf { it in FitLimits.MIN_TIME_LIMIT_S..FitLimits.MAX_TIME_LIMIT_S }
+                ?: throw IllegalArgumentException("Time limit for fitting: enter whole seconds, 5 to 3600")))
+        }
+    }
+
+    /** "Smoothing before the fit": Standard, Smoother, Finer (an older file's other value is shown as its multiplier). */
+    private fun smoothingPicker() {
+        val ed = BottomSheetView(ctx, "Smoothing before the fit", "Standard smoothing is 1/48 octave in the bass, widening to 1/3 octave in the treble. Smoother and Finer scale that width.").apply { tag = "sheet-smoothing" }
+        val opts = FitText.SMOOTHING.map { it.second }.let { if (settings.smoothingScale in it) it else it + settings.smoothingScale }
+        opts.forEachIndexed { i, v ->
+            ed.add(OptionCard(ctx, FitText.smoothingName(v), null, v == settings.smoothingScale) { ed.dismiss(); change(settings.copy(smoothingScale = v)) }.apply { tag = "smoothing-$i" }, topDp = if (i == 0) 4 else 8)
+        }
+        ed.bar.button("Cancel", KitButton.Kind.TEXT) { ed.dismiss() }.tag = "field-cancel"
+        lastEditor = ed
+        present(ed)
+    }
+
+    companion object {
+        private const val PEAK_HELP = "How much higher than the most accurate fit's leftover peak a fewest-filters fit may leave: 0 to 6${Fmt.NB}dB. The second limit follows the flatness goal when it is empty."
+
+        /** The fit settings in one line, for the row that opens this sheet: "≤ 15 filters · ±1.5 dB · boost ≤ 5 dB · shelves · main ×2". */
+        fun summary(st: SessionSettings, stereo: Boolean, isPass: Boolean, passFilters: Int = 0): String {
+            val parts = ArrayList<String>()
+            parts += if (isPass) "≤${Fmt.NB}${passFilters + st.refineMaxNewFilters} filters (${st.refineMaxNewFilters} new)" else "≤${Fmt.NB}${st.maxFilters} filters" + if (stereo) " per side" else ""
+            parts += "±${Fmt.plainDb(st.flatnessDb)}${Fmt.NB}dB"
+            parts += "boost ≤${Fmt.NB}${Fmt.plain(st.maxBoostDb)}${Fmt.NB}dB"
+            if (!isPass) parts += when {
+                st.allowLowShelf && st.allowHighShelf -> "shelves"
+                st.allowLowShelf -> "low shelf"
+                st.allowHighShelf -> "high shelf"
+                else -> "no shelves"
+            }
+            parts += if (st.combineMode == CombineMode.SEAT) "main ×${Fmt.plain(st.mlpWeight)}" else "whole room"
+            return parts.joinToString(" · ")
+        }
+
     }
 }
-
 
 /** Wording shared by the fit screens (live fit and saved session): host-testable, no Android classes. */
 object FitText {
