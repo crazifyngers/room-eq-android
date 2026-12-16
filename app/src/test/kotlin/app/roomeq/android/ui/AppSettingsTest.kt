@@ -34,6 +34,7 @@ import app.roomeq.android.ui.kit.ValueRow
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -344,6 +345,31 @@ class AppSettingsTest {
         tap(s, s.screenView, "row-distortion-limits")
         assertNotNull("the distortion limits sheet", ShotKit.find(content) { it.tag == "sheet-distortion-defaults" })
         (ShotKit.tagged(content, "sheet-distortion-defaults") as BottomSheetView).dismiss(); settle()
+    }
+
+    @Test fun `the new-curve defaults rows show the saved values, and a save redraws them`() {
+        val s = settings()
+        val content = s.findViewById<FrameLayout>(android.R.id.content)
+        val root = s.screenView.root
+        assertEquals(DefaultsEntry.FIT_DEFAULTS_LINE, valueOf(root, "row-fit-defaults"))
+        assertEquals(DefaultsEntry.DISTORTION_LIMITS_LINE, valueOf(root, "row-distortion-limits"))
+        // a save from the sheet: the row's second line is no longer "The built-in values" without reopening Settings
+        tap(s, s.screenView, "row-distortion-limits")
+        (ShotKit.tagged(content, "dist-0") as EditText).setText("4")
+        ShotKit.tagged(content, "dist-save").performClick(); settle()
+        assertEquals(DefaultsEntry.distortionLimitsLine(s), valueOf(s.screenView.root, "row-distortion-limits"))
+        assertNotEquals(DefaultsEntry.DISTORTION_LIMITS_LINE, valueOf(s.screenView.root, "row-distortion-limits"))
+        assertTrue(valueOf(s.screenView.root, "row-distortion-limits"), valueOf(s.screenView.root, "row-distortion-limits").startsWith("H2 4"))
+        // a save of the fit defaults: the row shows the saved set in one line
+        tap(s, s.screenView, "row-fit-defaults")
+        ShotKit.find(content) { it.contentDescription?.toString() == "Increase Max filters" }!!.performClick()
+        ShotKit.tagged(content, "defaults-save").performClick(); settle()
+        assertEquals(DefaultsEntry.fitDefaultsLine(s), valueOf(s.screenView.root, "row-fit-defaults"))
+        assertNotEquals(DefaultsEntry.FIT_DEFAULTS_LINE, valueOf(s.screenView.root, "row-fit-defaults"))
+        // set from outside and re-rendered (the way Settings comes back from another screen)
+        DefaultsStore.of(s).clear(); s.render()
+        assertEquals(DefaultsEntry.FIT_DEFAULTS_LINE, valueOf(s.screenView.root, "row-fit-defaults"))
+        assertEquals(DefaultsEntry.DISTORTION_LIMITS_LINE, valueOf(s.screenView.root, "row-distortion-limits"))
     }
 
     // ------------------------------------------------------------------------------------------------ Music Assistant

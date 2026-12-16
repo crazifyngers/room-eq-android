@@ -145,8 +145,8 @@ class SettingsActivity : Activity() {
 
         screen.label("New curves start with")
         screen.add(ListGroup(this)
-            .add(row("Fit defaults", DefaultsEntry.FIT_DEFAULTS_LINE, "row-fit-defaults") { DefaultsEntry.openFitDefaults(this, ui) })
-            .add(row("Distortion limits", DefaultsEntry.DISTORTION_LIMITS_LINE, "row-distortion-limits") { DefaultsEntry.openDistortionLimits(this, ui) }))
+            .add(row("Fit defaults", DefaultsEntry.fitDefaultsLine(this), "row-fit-defaults") { DefaultsEntry.openFitDefaults(this, ui, onSaved = { render() }) })
+            .add(row("Distortion limits", DefaultsEntry.distortionLimitsLine(this), "row-distortion-limits") { DefaultsEntry.openDistortionLimits(this, ui, onSaved = { render() }) }))
 
         screen.label("Help")
         val crashed = AppState.crashes(this).last() != null
