@@ -80,8 +80,7 @@ object DefaultsEntry {
             val b = DistortionDefaults.BUILT_IN
             h2.setText(Fmt.plain(b.h2Pct)); h3.setText(Fmt.plain(b.h3Pct)); h45.setText(Fmt.plain(b.h45Pct)); err.visibility = View.GONE
         }.tag = "dist-reset"
-        sheet.bar.spacer()
-        sheet.bar.button("Save", KitButton.Kind.FILLED) {
+        sheet.bar.button("Save", KitButton.Kind.FILLED, fill = true) {
             try {
                 fun d(e: EditText, what: String) = e.text.toString().trim().toDoubleOrNull()?.takeIf { it.isFinite() } ?: throw IllegalArgumentException("$what: enter a number")
                 store.saveDistortion(DistortionDefaults(d(h2, "H2 limit"), d(h3, "H3 limit"), d(h45, "H4/H5 limit")))

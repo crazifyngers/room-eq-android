@@ -77,8 +77,7 @@ internal fun CurvesScreen.addCurveSheet(selected: String? = null): BottomSheetVi
         sheet.dismiss(); act.pickCurveFile()
     }.apply { tag = "opt-import" })
     sheet.bar.button("Cancel", KitButton.Kind.TEXT) { sheet.dismiss() }.tag = "cancel"
-    sheet.bar.spacer()
-    go = sheet.bar.button("Add curve", KitButton.Kind.FILLED) {
+    go = sheet.bar.button("Add curve", KitButton.Kind.FILLED, fill = true) {
         val p = pick ?: return@button
         sheet.dismiss(); act.addCurve(p, importedHere[p])
     }.apply { tag = "add-curve-confirm"; isEnabled = pick != null }
@@ -163,8 +162,7 @@ internal fun CurvesScreen.refineSheet(curveId: String): BottomSheetView {
         block.restores.forEach { r -> sheet.add(KitButton(a, r.label, KitButton.Kind.OUTLINE, small = true).apply { tag = "restore-${r.kind}"; setOnClickListener { act.restoreCondition(r.kind) } }, topDp = 6) }
     }
     sheet.bar.button("Cancel", KitButton.Kind.TEXT) { sheet.dismiss() }.tag = "cancel"
-    sheet.bar.spacer()
-    sheet.bar.button("Start refine", KitButton.Kind.FILLED) { sheet.dismiss(); act.refine(curveId, RefineChoice(n, mainOnly)) }.apply { tag = "start-refine"; isEnabled = block == null && !state.busy }
+    sheet.bar.button("Start refine", KitButton.Kind.FILLED, fill = true) { sheet.dismiss(); act.refine(curveId, RefineChoice(n, mainOnly)) }.apply { tag = "start-refine"; isEnabled = block == null && !state.busy }
     return sheet
 }
 
@@ -270,8 +268,7 @@ internal fun CurvesScreen.applySheet(nodeId: String): BottomSheetView {
     val curveName = session.curveOf(nodeId)?.let { session.displayName(it) } ?: ""
     sheet.add(OkLine(a, "Also saved as preset \"${DspEditor.presetName(state.speaker, curveName)}\"").apply { tag = "check-preset" })
     sheet.bar.button("Cancel", KitButton.Kind.TEXT) { sheet.dismiss() }.tag = "apply-cancel"
-    sheet.bar.spacer()
-    sheet.bar.button("Apply ${applyCount(nodeId, key)}", KitButton.Kind.FILLED) { sheet.dismiss(); act.apply(nodeId, key) }.apply { tag = "apply-confirm"; isEnabled = !state.busy }
+    sheet.bar.button("Apply ${applyCount(nodeId, key)}", KitButton.Kind.FILLED, fill = true) { sheet.dismiss(); act.apply(nodeId, key) }.apply { tag = "apply-confirm"; isEnabled = !state.busy }
     return sheet
 }
 
@@ -297,8 +294,7 @@ internal fun CurvesScreen.undoSheet(): BottomSheetView {
     val restores = state.undoRestores?.replaceFirstChar { it.uppercase() } ?: "The setup from before ${time ?: "the last apply"}"
     sheet.add(KitCard(a).lines("Restores", restores, "The rest of the speaker's sound processing goes back to how it was then too. Nothing plays.").apply { tag = "undo-restores" }, topDp = 4)
     sheet.bar.button("Cancel", KitButton.Kind.TEXT) { sheet.dismiss() }.tag = "undo-cancel"
-    sheet.bar.spacer()
-    sheet.bar.button("Undo", KitButton.Kind.FILLED, icon = Icon.UNDO) { sheet.dismiss(); act.undo() }.apply { tag = "undo-confirm"; isEnabled = !state.busy }
+    sheet.bar.button("Undo", KitButton.Kind.FILLED, icon = Icon.UNDO, fill = true) { sheet.dismiss(); act.undo() }.apply { tag = "undo-confirm"; isEnabled = !state.busy }
     return sheet
 }
 
@@ -384,8 +380,7 @@ internal fun CurvesScreen.renameSheet(curveId: String): BottomSheetView {
         background = Kit.shape(k.surface, a.dpF(12), k.border, a.dp(1)); setPadding(a.dp(12), 0, a.dp(12), 0)
     }, topDp = 4)
     sheet.bar.button("Cancel", KitButton.Kind.TEXT) { sheet.dismiss() }.tag = "cancel"
-    sheet.bar.spacer()
-    sheet.bar.button("Save", KitButton.Kind.FILLED) { sheet.dismiss(); act.renameCurve(curveId, field.text.toString().trim().ifEmpty { null }) }.tag = "rename-save"
+    sheet.bar.button("Save", KitButton.Kind.FILLED, fill = true) { sheet.dismiss(); act.renameCurve(curveId, field.text.toString().trim().ifEmpty { null }) }.tag = "rename-save"
     return sheet
 }
 

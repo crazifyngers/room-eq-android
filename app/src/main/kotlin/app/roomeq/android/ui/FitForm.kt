@@ -155,8 +155,7 @@ class FitSettingsForm(
 
         // ---- the bar: Reset (to the user's defaults), then the one filled button
         sheet.bar.button("Reset", KitButton.Kind.TEXT) { change(if (mode == FitSheetMode.DEFAULTS) FitDefaults.BUILT_IN.applyTo(settings) else reset(settings)) }.tag = "fit-reset"
-        sheet.bar.spacer()
-        submit = sheet.bar.button(if (mode == FitSheetMode.DEFAULTS) "Save" else if (isPass) "Fit this refine pass" else "Fit this curve", KitButton.Kind.FILLED) {
+        submit = sheet.bar.button(if (mode == FitSheetMode.DEFAULTS) "Save" else if (isPass) "Fit this refine pass" else "Fit this curve", KitButton.Kind.FILLED, fill = true) {
             try { onSubmit(settings) } catch (e: IllegalArgumentException) { showError(e.message) }
         }.apply { tag = if (mode == FitSheetMode.DEFAULTS) "defaults-save" else "fit-again" }
         refresh()
@@ -243,8 +242,7 @@ class FitSettingsForm(
         extra?.let { ed.add(it, topDp = 8) }
         val err = ed.add(Kit.text(ctx, "", Tokens.Type.BODY, s.danger).apply { visibility = View.GONE; tag = "field-error" }, topDp = 8)
         ed.bar.button("Cancel", KitButton.Kind.TEXT) { ed.dismiss() }.tag = "field-cancel"
-        ed.bar.spacer()
-        ed.bar.button("Done", KitButton.Kind.FILLED) {
+        ed.bar.button("Done", KitButton.Kind.FILLED, fill = true) {
             try {
                 val next = build(boxes.map { it.text.toString() })
                 ed.dismiss(); change(next)
