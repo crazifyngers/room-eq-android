@@ -725,7 +725,7 @@ class ResultsScreen(private val a: Activity, private val ui: Ui) {
             out += F(
                 Tone.WARN, if (down) "Turn the volume down" else if (up) "Turn the volume up" else "Volume",
                 (if (ix.size > 1) "${label(lead)}: " else "") + lines.joinToString(" ") + (aim?.let { " $it" } ?: "") + (if (rest.isNotEmpty()) "\n${who(rest)} need${if (rest.size == 1) "s" else ""} a change too." else ""),
-                if (down) "Volume too high" else if (up) "Volume low" else "Volume",
+                if (down) "Volume too high" else if (up) "Volume low" else "Volume advice",
                 advSpots, volume = true, dir = if (down) -1 else if (up) 1 else 0,
             )
         }
@@ -1123,7 +1123,8 @@ class ResultsScreen(private val a: Activity, private val ui: Ui) {
     /** Sentences joined with one full stop each, empty ones left out. */
     private fun sentences(vararg parts: String) = parts.filter { it.isNotEmpty() }.joinToString(" ") { it.trimEnd('.') + "." }
     private fun stepText(db: Double) = Fmt.withUnit(Fmt.plainDb(db).removeSuffix(".0"), "dB")
-    private fun rangeCell(r: SpotQuality.QualityRange) = DisplayFmt.hzSpan(r.loHz, r.hiHz)
+    /** A range of the quality table; one point reads as that frequency ("20.3 Hz", never "20.3 to 20.3 Hz"). */
+    private fun rangeCell(r: SpotQuality.QualityRange) = if (Fmt.hzU(r.loHz) == Fmt.hzU(r.hiHz)) Fmt.hzU(r.loHz) else DisplayFmt.hzSpan(r.loHz, r.hiHz)
     private fun short(name: String) = Fmt.spot(name).removePrefix("Spot ").replace(" (", "${Fmt.NB}(")
     /** "14 of 15": the sweeps used of the spots in [ix] out of the sweeps measured; a moving mic has none. */
     private fun sweepsUsedOf(ix: List<Int>): String {
