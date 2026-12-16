@@ -456,7 +456,7 @@ class AppCompareTest {
 
     // ------------------------------------------------------------------------------------------------ review round 1
 
-    @Test fun `B tapped on the hub, and the switch to B ended the run: the comparison stopped dialog says it plainly, the raw text under Details`() {
+    @Test fun `B tapped on the hub, and the switch to B ended the run, so the comparison stopped dialog says it plainly, the raw text under Details`() {
         val a = compare()
         val e = ComparisonInterruptedException("The speaker's DSP could not be put back after a failed step.", restored = false, cause = IllegalStateException("players/get timed out"))
         val r = CompareFixtures.FakeRunner(fx.view(ComparisonMode.SIGHTED, live = "A"), bFails = e, bEnds = true); a.runnerFactory = { r }
@@ -485,7 +485,7 @@ class AppCompareTest {
         assertFalse(text(root(a)), "A is playing" in text(root(a)))
     }
 
-    @Test fun `B tapped on the hub, and the switch failed while the run goes on: the note that A is playing stays on screen`() {
+    @Test fun `B tapped on the hub, and the switch failed while the run goes on, so the note that A is playing stays on screen`() {
         val a = compare()
         val r = CompareFixtures.FakeRunner(fx.view(ComparisonMode.SIGHTED, live = "A"), bFails = IllegalStateException("switch timed out")); a.runnerFactory = { r }
         a.previewHub(fx.matched(), fx.entries); settle()

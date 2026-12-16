@@ -373,13 +373,13 @@ class AppHomeSpeakerTest {
 
     @Test fun `the import error and the Delete confirm of the page keep their roles`() {
         val sp = speaker()
-        sp.showImportError("session-a.json", SessionFileException("This is not a session file (not valid JSON)."))
+        sp.showImportError("session-a.json", SessionFileException("This is not a session file (not valid JSON).")); settle()   // the roles are set by the show listener
         val err = ShadowDialog.getLatestDialog() as AlertDialog
         assertEquals("Close", err.getButton(AlertDialog.BUTTON_POSITIVE).text.toString()); assertEquals(DialogRole.EXPECTED, err.getButton(AlertDialog.BUTTON_POSITIVE).tag)
         val shown = AppShots.text(err.window!!.decorView)
         assertTrue(shown, shown.contains("session-a.json was not imported and nothing on this phone was changed."))
         err.dismiss()
-        val del = sp.askDelete(summaries()[1])!!
+        val del = sp.askDelete(summaries()[1])!!; settle()
         assertEquals(DialogRole.DESTRUCTIVE, del.getButton(AlertDialog.BUTTON_POSITIVE).tag); assertEquals(DialogRole.CANCEL, del.getButton(AlertDialog.BUTTON_NEGATIVE).tag)
         del.dismiss()
     }
