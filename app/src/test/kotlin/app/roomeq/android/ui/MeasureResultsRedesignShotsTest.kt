@@ -87,7 +87,12 @@ class MeasureResultsRedesignShotsTest {
         return n
     }
 
-    private fun outcomes(s: SavedSession): Map<String, FitOutcome> = s.fits.firstOrNull()?.let { mapOf(it.id to Retune.show(s, it)) } ?: emptyMap()
+    /** The fit of the fixture as the app shows it, worked out on the fixture as decoded (the same spots and fit as [example]'s copy). */
+    private fun outcomes(s: SavedSession): Map<String, FitOutcome> {
+        val f = File("../engine/src/test/resources/sessions/example-room-1.json")
+        val o = SessionFile.decode(f.readText())
+        return o.fits.firstOrNull()?.takeIf { fit -> s.fits.any { it.id == fit.id } }?.let { mapOf(it.id to Retune.show(o, it)) } ?: emptyMap()
+    }
 
     /** A left and right pair measured Individual, with a neutral speaker ([spots] spots, each a left and a right block). */
     private fun stereo(spots: Int = 3, check: SideCheck? = null): SavedSession {

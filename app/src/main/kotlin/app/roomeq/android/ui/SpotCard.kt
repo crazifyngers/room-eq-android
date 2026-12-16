@@ -58,7 +58,8 @@ class SpotCard(private val a: Activity, private val pal: Pal, private val onClos
     private val detail = Kit.text(a, "", Tokens.Type.BODY, s.muted).apply { tag = "spot-card-detail" }
     private val meter = LevelMeter(a).apply { tag = "spot-card-meter" }
     private val list = LinearLayout(a).apply { orientation = LinearLayout.VERTICAL; visibility = View.GONE; tag = "spot-card-log" }
-    private val close = KitButton(a, "Close", KitButton.Kind.TEXT, small = true).apply { tag = "close"; visibility = View.GONE; setOnClickListener { onClose() } }
+    /** The quiet Close of a failed spot's card: on the card only once the spot failed (a running spot has no Close). */
+    private val close = KitButton(a, "Close", KitButton.Kind.TEXT, small = true).apply { tag = "close"; setOnClickListener { onClose() } }
 
     /** Stop for the bottom bar: a red outline that asks first (the activity's stop question). */
     val stopButton: KitButton = KitButton(a, "Stop", KitButton.Kind.DESTRUCTIVE, small = true).apply { tag = "stop"; setOnClickListener { onStop() } }
@@ -81,7 +82,6 @@ class SpotCard(private val a: Activity, private val pal: Pal, private val onClos
         addView(detail, lp(2))
         addView(meter, lp(20))
         addView(list, lp(10))
-        addView(close, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = a.dp(6); gravity = Gravity.END })
     }
 
     private fun lp(top: Int) = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = a.dp(top) }
@@ -121,7 +121,7 @@ class SpotCard(private val a: Activity, private val pal: Pal, private val onClos
     fun endedFailed() {
         ticking = false; main.removeCallbacks(tick)
         failedShown = true
-        close.visibility = View.VISIBLE
+        if (close.parent == null) root.addView(close, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = a.dp(6); gravity = Gravity.END })
         meter.visibility = View.GONE
         setDetailsOpen(true)
     }

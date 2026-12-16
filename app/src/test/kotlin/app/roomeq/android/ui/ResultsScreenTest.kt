@@ -90,7 +90,7 @@ class ResultsScreenTest {
         val r = rig()
         r.show(state(Fake.positions, Fake.compOk()), 0, 0, "tap-start", "light")
         assertEquals(0, r.screen.tab); assertTrue("Response's chips are the series", has(r, "series-spots") && has(r, "series-average")); assertFalse(has(r, "chip-3"))
-        taps(r, "tab-2"); assertEquals(2, r.screen.tab); assertTrue(has(r, "chip-3")); assertFalse("Distortion shows one spot at a time", has(r, "chip-0"))
+        taps(r, "tab-2"); assertEquals(2, r.screen.tab); assertTrue(has(r, "chip-3")); assertTrue("All spots on Distortion too", has(r, "chip-0"))
         taps(r, "chip-2"); assertEquals(2, r.screen.spot); assertEquals(2, r.screen.tab)
         taps(r, "tab-3"); assertEquals(3, r.screen.tab); assertFalse("no chips on Compression", has(r, "chip-0"))
         taps(r, "tab-1"); assertTrue(has(r, "chip-0")); assertEquals(2, r.screen.spot)   // the spot is kept
