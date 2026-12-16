@@ -110,11 +110,11 @@ class MicCheckResultTest {
     // ---------------------------------------------------------------- the picker closes, the calibration state is green
     private fun shown() = ShadowDialog.getShownDialogs().filter { it.isShowing }
 
-    private fun openPicker(a: SessionActivity) { a.openSetupSheet("mic"); settle(); assertTrue("the picker is open", a.micSheetOpen()) }
+    private fun openPicker(a: SessionActivity) { a.measureTab.openRow("mic"); settle(); assertTrue("the picker is open", a.measureTab.micSheetOpen()) }
 
     private fun assertOnlyResult(a: SessionActivity, title: String) {
         settle()
-        assertFalse("the picker is closed", a.micSheetOpen())
+        assertFalse("the picker is closed", a.measureTab.micSheetOpen())
         val open = shown()
         assertEquals("only the result dialog is open: " + open.map { it.javaClass.simpleName }, 1, open.size)
         assertTrue(texts(open[0].window!!.decorView), title in texts(open[0].window!!.decorView).replace("\u00A0", " "))
@@ -136,7 +136,7 @@ class MicCheckResultTest {
         shadowOf(RuntimeEnvironment.getApplication()).grantPermissions(android.Manifest.permission.RECORD_AUDIO)
         openPicker(a)
         a.levelCheck(); settle()
-        assertFalse("the picker closed when the check started", a.micSheetOpen())
+        assertFalse("the picker closed when the check started", a.measureTab.micSheetOpen())
         val end = System.currentTimeMillis() + 15_000
         while (a.micResult == null && System.currentTimeMillis() < end) { Thread.sleep(50); settle() }
         assertNotNull("the check ended in a dialog (no mic in the test: it could not run)", a.micResult)
@@ -145,14 +145,13 @@ class MicCheckResultTest {
 
     private fun tagged(v: View, tag: String): View? = if (v.tag == tag) v else (v as? ViewGroup)?.let { g -> (0 until g.childCount).firstNotNullOfOrNull { tagged(g.getChildAt(it), tag) } }
 
-    @Test fun `a valid calibration file is green with a check mark in the Setup row, the picker and the result dialog`() {
+    @Test fun `a valid calibration file shows as Calibrated in the Before you measure row, green with a check mark in the picker and the result dialog`() {
         val a = session(); a.previewMic(true, MicCal.parse(Fake.CAL_TEXT), "mic.txt", good)
         val pal = Pal.of(a)
-        val row = tagged(a.shellView.root, "row-cal")!!
+        // the Microphone row of the Measure tab's checklist says "Calibrated" (the green check mark is in the picker and the result dialog)
+        val row = tagged(a.shellView.root, "row-mic")!!
         val rt = texts(row)
-        assertTrue(rt, "\u2713 Loaded" in rt)
-        val value = (row as ViewGroup).let { r -> (0 until r.childCount).map { r.getChildAt(it) }.filterIsInstance<TextView>().first { "Loaded" in it.text } }
-        assertEquals(pal.okFg, value.currentTextColor)
+        assertTrue(rt, "Calibrated" in rt && "No calibration file" !in rt)
         openPicker(a)
         val callout = tagged(shown()[0].window!!.decorView, "cal-status") as TextView
         assertTrue(callout.text.toString(), callout.text.startsWith("\u2713 Calibration file loaded"))
@@ -169,6 +168,8 @@ class MicCheckResultTest {
         val pal = Pal.of(a)
         val s = a.calStatus()
         assertEquals(Tone.WARN, s.tone); assertTrue(s.line, "No calibration file" in s.line && "relative to the mic" in s.line)
+        val rt = texts(tagged(a.shellView.root, "row-mic")!!)
+        assertTrue(rt, "No calibration file" in rt)   // the checklist row says it too
         openPicker(a)
         val callout = tagged(shown()[0].window!!.decorView, "cal-status") as TextView
         assertEquals(pal.warnFg, callout.currentTextColor)

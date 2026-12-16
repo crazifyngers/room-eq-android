@@ -138,8 +138,8 @@ class CurvesScreenTest {
         assertTrue(app.roomeq.android.ui.ApplyDiff.band(app.roomeq.android.core.fit.Band(app.roomeq.android.core.fit.BandType.PEAK, 63.0, 3.0, 2.0)).startsWith("Peak"))
     }
 
-    private fun bar(r: Rig) = r.shell.bar(listOf(BarItem("setup", "Setup", "⚙"), BarItem("measure", "Measure", "◉", "3"), BarItem("results", "Results", "▤", "1", Tone.WARN),
-        BarItem("curves", "Curves", "≋", r.screen.badge()?.first, r.screen.badge()?.second ?: Tone.OK)), "curves") {}
+    private fun bar(r: Rig) = r.shell.bar(listOf(BarItem("measure", "Measure", "◉", "✓"), BarItem("results", "Results", "▤", "1", Tone.WARN),
+        BarItem("eq", "EQ", "≋", r.screen.badge()?.first, r.screen.badge()?.second ?: Tone.OK)), "eq") {}
 
     private fun shot(r: Rig, name: String, tag: String) { bar(r); r.shell.show(); ShotKit.screen(r.a, r.shell, "curves-$name", tag); ShotKit.full(r.a, r.shell, "curves-$name", tag) }
     private fun sheetShot(r: Rig, sheet: Sheet, name: String, tag: String) { r.shell.show(); ShotKit.sheet(r.a, r.shell, sheet, "curves-sheet-$name", tag) }
@@ -285,6 +285,22 @@ class CurvesScreenTest {
         assertFalse("no On speaker pill in the tree", t.contains("On speaker")); assertTrue("the tree row still says what is on the speaker: $t", t.any { (it.contains("Applied ") || it.contains("Applied: ")) && it.contains(" filter") })
         assertTrue(t.contains("└ Refine pass 1")); assertTrue(t.any { it.startsWith("with this fit on · ") })
         assertTrue(t.contains("Compare curves")); assertTrue(t.contains("+ Add a curve"))
+        // the "On the speaker now" card comes first: the applied pass, with Undo (the speaker has an undo entry)
+        assertTrue(t.toString(), t.contains("On the speaker now")); assertTrue(t.toString(), t.indexOf("On the speaker now") < t.indexOf("Measurement"))
+        assertEquals(1, tags(r.shell.root) { it == "eq-on-speaker" }.size)
+        assertTrue(texts(ShotKit.tagged(r.shell.root, "eq-on-speaker")).toString(), texts(ShotKit.tagged(r.shell.root, "eq-on-speaker")).contains("Harman · refine pass 1"))
+        assertTrue(texts(ShotKit.tagged(r.shell.root, "eq-undo")).single().startsWith("Undo: back to before "))
+        click(r, "eq-undo"); assertEquals("undo", r.log.last())
+        // nothing applied from this session: no card and no Undo, with or without an undo entry (that entry is another session's: undone from the speaker page)
+        run {
+            val rn = rig(); rn.screen.bind(state(World(blank(), emptyMap()), canUndo = false), actions(rn.log)); rn.shell.show(); ShotKit.layout(rn.shell.root, rn.a.resources.displayMetrics.widthPixels, rn.a.resources.displayMetrics.heightPixels)
+            assertTrue(tags(rn.shell.root) { it == "eq-on-speaker" || it == "eq-undo" }.isEmpty()); assertFalse(texts(rn.shell.root).contains("On the speaker now"))
+            val ru = rig(); ru.screen.bind(state(World(blank(), emptyMap())), actions(ru.log)); ru.shell.show(); ShotKit.layout(ru.shell.root, ru.a.resources.displayMetrics.widthPixels, ru.a.resources.displayMetrics.heightPixels)
+            assertTrue(tags(ru.shell.root) { it == "eq-on-speaker" || it == "eq-undo" }.isEmpty()); assertFalse(texts(ru.shell.root).contains("On the speaker now"))
+            // this session's node is on the speaker but the last undo entry is not its apply: the card, no Undo
+            val ro = rig(); ro.screen.bind(state(w).let { st -> CurvesState(st.session, st.speaker, outcome = st.outcome, canUndo = true, undoBeforeMs = UNDO_AT, undoIsApplyOf = { false }) }, actions(ro.log)); ro.shell.show(); ShotKit.layout(ro.shell.root, ro.a.resources.displayMetrics.widthPixels, ro.a.resources.displayMetrics.heightPixels)
+            assertEquals(1, tags(ro.shell.root) { it == "eq-on-speaker" }.size); assertTrue(tags(ro.shell.root) { it == "eq-undo" }.isEmpty())
+        }
         // row -> node -> tree (the way back is the header's ‹, wired by the activity: SessionActivity tests)
         click(r, "node-curve-2"); assertEquals("curve-2", r.screen.openNodeId); assertEquals("node:curve-2", r.log.last())
         assertEquals("Harman", r.screen.nodeName("curve-2")); assertTrue("the name is in the header now", tags(r.shell.root) { it == "node-name" || it == "back" || it == "menu" }.isEmpty())

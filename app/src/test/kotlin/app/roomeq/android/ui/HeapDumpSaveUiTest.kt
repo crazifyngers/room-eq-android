@@ -11,6 +11,7 @@ import android.widget.TextView
 import app.roomeq.android.AppState
 import app.roomeq.android.HeapEvidence
 import app.roomeq.android.HomeActivity
+import app.roomeq.android.SettingsActivity
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -26,7 +27,7 @@ import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowDialog
 
 /**
- * The start screen's "Save heap dump" when the stored Music Assistant token cannot be read back: the dialog says the dump cannot be cleaned
+ * Settings, Diagnostics: "Save heap dump" when the stored Music Assistant token cannot be read back: the dialog says the dump cannot be cleaned
  * (not the generic "Something went wrong"), offers no Retry (it would fail the same way every time), writes nothing, and keeps the dump.
  */
 @RunWith(RobolectricTestRunner::class)
@@ -51,14 +52,18 @@ class HeapDumpSaveUiTest {
     @After fun tearDown() { runCatching { setUnreadableToken(false) }; HeapEvidence.dumpFile(ctx).delete() }
 
     @Test fun `Save with an unreadable stored token tells the user the dump cannot be cleaned, offers no Retry and keeps the dump`() {
-        val i = Intent(ctx, HomeActivity::class.java).putExtra(HomeActivity.EXTRA_PREVIEW, true)
-        val a = Robolectric.buildActivity(HomeActivity::class.java, i).setup().get()
+        val i = Intent(ctx, SettingsActivity::class.java).putExtra(HomeActivity.EXTRA_PREVIEW, true)
+        val a = Robolectric.buildActivity(SettingsActivity::class.java, i).setup().get()
         settle()
         setUnreadableToken(true)
         val dump = HeapEvidence.dumpFile(ctx)
         dump.writeBytes(ByteArray(256) { 0x41 })
 
-        val ask = HomeActivity::class.java.getDeclaredMethod("askSaveDump").apply { isAccessible = true }
+        // the Diagnostics sheet holds the heap dump card with its Save button (the dump exists, so the card is there)
+        val sheet = a.diagnosticsSheet(); settle()
+        val save = ShotKit.find(sheet.root) { it.tag == "heap-dump-save" }
+        assertNotNull("Diagnostics offers Save heap dump while a dump exists", save)
+        val ask = SettingsActivity::class.java.getDeclaredMethod("askSaveDump").apply { isAccessible = true }
         ask.invoke(a); settle()
         val dlg = a.heapDialog
         assertNotNull(dlg); assertTrue(dlg!!.isShowing)

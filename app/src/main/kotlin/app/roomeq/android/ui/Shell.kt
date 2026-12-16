@@ -30,8 +30,8 @@ import android.widget.TextView
  *   Finding   a status dot with a bold line and a grey line under it
  */
 
-/** One entry of the bottom bar: a short [badge] ("3", "!", "✓") in a tone says the status of that step. */
-class BarItem(val key: String, val label: String, val icon: String, val badge: String? = null, val badgeTone: Tone = Tone.OK)
+/** One entry of the bottom bar: a short [badge] ("3", "!", "✓") in a tone says the status of that step. [enabled] false greys it and takes no tap (Results and EQ before the first spot). */
+class BarItem(val key: String, val label: String, val icon: String, val badge: String? = null, val badgeTone: Tone = Tone.OK, val enabled: Boolean = true)
 
 /** The whole screen of a session: header, content, footer, bottom bar. [content] is the [Ui] column the screens build into. */
 class Shell(private val a: Activity, val ui: Ui) {
@@ -54,6 +54,12 @@ class Shell(private val a: Activity, val ui: Ui) {
         minWidth = a.dp(48); minHeight = a.dp(48); isClickable = true; visibility = View.GONE
         foreground = RippleDrawable(ColorStateList.valueOf(pal.ripple), null, ColorDrawable(Color.WHITE))
     }
+    /** The top-right gear of the speakers list: it opens Settings (hidden until [onSettings] is set). */
+    private val settingsButton = TextView(a).apply {
+        text = "\u2699"; tag = "header-settings"; contentDescription = "Settings"; textSize = 22f; setTextColor(pal.text2); gravity = Gravity.CENTER
+        minWidth = a.dp(48); minHeight = a.dp(48); isClickable = true; visibility = View.GONE
+        foreground = RippleDrawable(ColorStateList.valueOf(pal.ripple), null, ColorDrawable(Color.WHITE))
+    }
     private val header = LinearLayout(a).apply {
         orientation = LinearLayout.VERTICAL; setPadding(a.dp(16), a.dp(4), a.dp(8), a.dp(10)); setBackgroundColor(pal.bg)
         addView(LinearLayout(a).apply {
@@ -62,6 +68,7 @@ class Shell(private val a: Activity, val ui: Ui) {
             addView(title, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
             addView(pill)
             addView(menuButton)
+            addView(settingsButton)
         })
         addView(sub, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = a.dp(2); marginEnd = a.dp(8) })
     }
@@ -95,6 +102,9 @@ class Shell(private val a: Activity, val ui: Ui) {
     /** Shows the ⋯ menu button (null hides it). */
     fun onMenu(f: (() -> Unit)?) { menuButton.visibility = if (f == null) View.GONE else View.VISIBLE; menuButton.setOnClickListener { f?.invoke() } }
 
+    /** Shows the top-right gear that opens Settings (null hides it). */
+    fun onSettings(f: (() -> Unit)?) { settingsButton.visibility = if (f == null) View.GONE else View.VISIBLE; settingsButton.setOnClickListener { f?.invoke() } }
+
     fun header(speaker: String, pillText: String?, line: String?) {
         title.text = speaker
         pill.text = pillText ?: ""; pill.visibility = if (pillText.isNullOrEmpty()) View.GONE else View.VISIBLE
@@ -111,9 +121,11 @@ class Shell(private val a: Activity, val ui: Ui) {
         list.forEach { item ->
             val on = item.key == select
             val v = FrameLayout(a).apply {
-                isClickable = true; contentDescription = item.label; tag = "bar-${item.key}"
-                foreground = RippleDrawable(ColorStateList.valueOf(pal.ripple), null, ColorDrawable(Color.WHITE))
-                setOnClickListener { this@Shell.onSelect(item.key) }
+                isClickable = item.enabled; isEnabled = item.enabled; contentDescription = item.label + if (item.enabled) "" else " (after the first spot)"; tag = "bar-${item.key}"
+                if (item.enabled) {
+                    foreground = RippleDrawable(ColorStateList.valueOf(pal.ripple), null, ColorDrawable(Color.WHITE))
+                    setOnClickListener { this@Shell.onSelect(item.key) }
+                } else alpha = 0.45f
                 addView(View(a).apply { setBackgroundColor(if (on) pal.accent else Color.TRANSPARENT) },
                     FrameLayout.LayoutParams(a.dp(40), a.dp(3), Gravity.TOP or Gravity.CENTER_HORIZONTAL))
                 addView(LinearLayout(a).apply {

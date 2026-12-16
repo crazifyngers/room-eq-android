@@ -66,6 +66,15 @@ internal object FakeSession {
     /** Music Assistant's speakers with neutral names: the shared fixture's first and third speaker renamed. */
     fun players() = Fake.players().let { l -> listOf(l[1], l[0].copy(playerId = "up_speaker2", name = "Speaker 2"), l[2].copy(playerId = "up_speaker3", name = "Speaker 3")) }
 
+    /** A neutral speaker for the speaker page's tests and screenshots. */
+    const val NEUTRAL_ID = "up_speaker_a"
+    const val NEUTRAL_NAME = "Speaker A"
+
+    /** [summaries] of the first speaker as sessions of [playerId] ([name]): the speaker page lists only its own speaker's sessions. */
+    fun summariesOf(playerId: String = NEUTRAL_ID, name: String = NEUTRAL_NAME): List<SessionSummary> = summaries().filter { it.playerId == summaries()[0].playerId }.map { s ->
+        SessionSummary(s.id, s.createdAtMs, s.updatedAtMs, name, playerId, s.kind, s.status, s.positions, s.targetName, s.applied, s.fits, s.appVersion, s.appliedOption, s.appliedLabel, s.curves, s.appliedAtMs)
+    }
+
     /** The main screen's recent sessions: the newest one is on the speaker. */
     fun summaries(): List<SessionSummary> = listOf(
         SessionSummary("a", at(9, 4), at(9, 30), "Living Room", "up_living", MeasureKind.RAW, SessionStatus.ENDED, 3, "Harman", true, 2, "v0.3.1", curves = 2, appliedAtMs = at(9, 14)),

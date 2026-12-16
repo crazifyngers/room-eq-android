@@ -451,3 +451,15 @@ class ChoiceList(ctx: Context, private val pal: Pal) : LinearLayout(ctx) {
         }
     }
 }
+
+/**
+ * One quiet full-width button inside a row card, padded to the card's rows (the Undo beside "On the speaker now" on the speaker page and the
+ * EQ tab). [tag] identifies it for taps.
+ */
+fun buttonRow(ctx: Context, pal: Pal, text: String, tag: String, enabled: Boolean = true, onClick: () -> Unit): LinearLayout =
+    LinearLayout(ctx).apply {
+        orientation = LinearLayout.HORIZONTAL; setPadding(ctx.dp(14), 0, ctx.dp(14), ctx.dp(12))
+        addView(Button(ctx).apply {
+            this.text = text; this.tag = tag; isEnabled = enabled; Buttons.style(this, pal, false); setOnClickListener { onClick() }
+        }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+    }

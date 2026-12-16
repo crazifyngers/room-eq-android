@@ -56,7 +56,7 @@ class SplShotTest {
         val ui = Ui(a); val shell = Shell(a, ui); val screen = ResultsScreen(a, ui)
         screen.tab = tab; screen.spot = spot; screen.bind(state)
         shell.header("Living Room", null, "volume 85 % · high-pass 30 Hz 24 dB · other EQ off")
-        shell.bar(listOf(BarItem("setup", "Setup", "⚙"), BarItem("measure", "Measure", "◉", "3"), BarItem("results", "Results", "▤"), BarItem("curves", "Curves", "≋")), "results") {}
+        shell.bar(listOf(BarItem("measure", "Measure", "◉", "3"), BarItem("results", "Results", "▤"), BarItem("eq", "EQ", "≋")), "results") {}
         shell.show()
         val dm = a.resources.displayMetrics
         if (!sheet) {

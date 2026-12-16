@@ -3,7 +3,6 @@ package app.roomeq.android.ui
 import android.app.AlertDialog
 import android.content.ContentProvider
 import android.content.ContentValues
-import android.content.Intent
 import android.database.Cursor
 import android.database.MatrixCursor
 import android.net.Uri
@@ -16,13 +15,14 @@ import app.roomeq.android.AppState
 import app.roomeq.android.ExportSaver
 import app.roomeq.android.HomeActivity
 import app.roomeq.android.SessionActivity
-import app.roomeq.android.SessionsActivity
+import app.roomeq.android.SpeakerActivity
 import app.roomeq.android.engine.MeasureKind
 import app.roomeq.android.engine.SessionStatus
 import app.roomeq.android.engine.SessionSummary
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -37,7 +37,7 @@ import java.io.File
 
 /**
  * Where the export file goes (Downloads through MediaStore on Android 10+, the app's own Download folder before), and the
- * delete-session confirmations. A stand-in MediaStore provider records what the app asks Downloads to store. Nothing here reaches Music Assistant.
+ * speaker page's session menu (Export, Delete session) with its delete confirmation. A stand-in MediaStore provider records what the app asks Downloads to store. Nothing here reaches Music Assistant.
  */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -108,8 +108,14 @@ class ExportAndDeleteUiTest {
 
     private fun text(v: View): String = if (v is TextView) v.text.toString() else if (v is ViewGroup) (0 until v.childCount).joinToString(" ") { text(v.getChildAt(it)) } else ""
 
-    @Test fun `long-pressing a saved session asks first, in red, and deleting removes only that file`() {
-        val a = Robolectric.buildActivity(SessionsActivity::class.java, Intent(RuntimeEnvironment.getApplication(), SessionsActivity::class.java).putExtra(HomeActivity.EXTRA_PREVIEW, true)).setup().get()
+    private fun speakerPage(): SpeakerActivity =
+        Robolectric.buildActivity(SpeakerActivity::class.java, SpeakerActivity.intent(RuntimeEnvironment.getApplication(), "player-1", "Speaker 1").putExtra(HomeActivity.EXTRA_PREVIEW, true)).setup().get()
+
+    private fun row(a: SpeakerActivity, id: String) = find(a.window.decorView) { it.tag == "session-$id" }!!
+    private fun latestRoot() = ShadowDialog.getLatestDialog().window!!.decorView
+
+    @Test fun `on the speaker page a long press opens the session menu, Delete asks first, in red, and deleting removes only that file`() {
+        val a = speakerPage()
         val store = AppState.sessionStore
         // two sessions on the phone (counted by id: AppState's store is shared with other tests in this JVM)
         val ids = listOf("20261205-100000-p-0001", "20261205-110000-p-0002")
@@ -119,22 +125,48 @@ class ExportAndDeleteUiTest {
             store.save(s)
         }
         assertEquals(2, ours().size)
-        a.showList(listOf(summary("20261205-100000-p-0001", "Speaker 1"), summary("20261205-110000-p-0002", "Speaker 2"))); settle()
-        val card = find(a.window.decorView) { it.tag == "session-card-20261205-100000-p-0001" }!!
-        assertTrue(card.performLongClick()); settle()
+        a.previewSessions(listOf(summary(ids[0], "Speaker 1"), summary(ids[1], "Speaker 1"))); settle()
+        // press and hold: the session's menu (the same as its ⋯), with Export and a red Delete session
+        assertTrue(row(a, ids[0]).performLongClick()); settle()
+        val menu = latestRoot()
+        assertNotNull("the session menu is a sheet", find(menu) { it.tag == "sheet-session-menu" })
+        assertNotNull(find(menu) { it.tag == "menu-export" })
+        assertNotNull(find(menu) { it.tag == "menu-delete-session" })
+        assertEquals("opening the menu deletes nothing", 2, ours().size)
+        find(menu) { it.tag == "menu-delete-session" }!!.performClick(); settle()
         val d = ShadowDialog.getLatestDialog() as AlertDialog
-        assertTrue(text(d.window!!.decorView).contains("Delete this session?") && text(d.window!!.decorView).contains("This can't be undone") && text(d.window!!.decorView).contains("The speaker's EQ is not changed"))
-        assertEquals("said once", 1, Regex("be undone").findAll(text(d.window!!.decorView)).count())
+        val body = text(d.window!!.decorView)
+        assertTrue(body, body.contains("Delete this session?") && body.contains("This can't be undone") && body.contains("The speaker's EQ is not changed") && body.contains("Speaker 1"))
+        assertEquals("said once", 1, Regex("be undone").findAll(body).count())
         assertEquals("asking deletes nothing", 2, ours().size)
-        // Cancel keeps it
-        val cancel = find(d.window!!.decorView) { it is TextView && it.text.toString() == "Cancel" }!!; cancel.performClick(); settle()
+        // Keep keeps it
+        val keep = find(d.window!!.decorView) { it is TextView && it.text.toString() == "Keep" }!!; keep.performClick(); settle()
         assertEquals(2, ours().size)
-        card.performLongClick(); settle()
+        row(a, ids[0]).performLongClick(); settle()
+        find(latestRoot()) { it.tag == "menu-delete-session" }!!.performClick(); settle()
         val d2 = ShadowDialog.getLatestDialog() as AlertDialog
         val del = find(d2.window!!.decorView) { it is TextView && it.text.toString() == "Delete" }!!
         assertNotNull(del.background); del.performClick()
         repeat(100) { settle(); if (ours().size == 1) return@repeat; Thread.sleep(20) }; settle()
-        assertEquals("only the long-pressed session is gone", listOf("20261205-110000-p-0002"), ours())
+        assertEquals("only the long-pressed session is gone", listOf(ids[1]), ours())
+        assertNull("its row is gone from the page", find(a.window.decorView) { it.tag == "session-${ids[0]}" })
+        assertNotNull(find(a.window.decorView) { it.tag == "session-${ids[1]}" })
+    }
+
+    @Test fun `the row's more button holds Export, which opens the session and saves its export, and Delete session`() {
+        val a = speakerPage()
+        val id = "20261205-120000-p-0003"
+        a.previewSessions(listOf(summary(id, "Speaker 1"))); settle()
+        val more = find(a.window.decorView) { it.tag == "session-$id-more" }!!
+        more.performClick(); settle()
+        val menu = latestRoot()
+        assertNotNull(find(menu) { it.tag == "sheet-session-menu" })
+        assertTrue(text(find(menu) { it.tag == "menu-delete-session" }!!).contains("Delete session"))
+        find(menu) { it.tag == "menu-export" }!!.performClick(); settle()
+        val started = shadowOf(a).nextStartedActivity
+        assertEquals(SessionActivity::class.java.name, started.component!!.className)
+        assertEquals(id, started.getStringExtra("id"))
+        assertEquals(SessionActivity.THEN_EXPORT, started.getStringExtra(SessionActivity.EXTRA_THEN))
     }
 
     private fun find(root: View, pred: (View) -> Boolean): View? {

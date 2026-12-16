@@ -8,6 +8,8 @@ object CompareBack {
     /** Where Compare was opened from (an intent extra): the main screen or a session. */
     const val ORIGIN_HOME = "home"
     const val ORIGIN_SESSION = "session"
+    /** Opened from a speaker's page (Listen and compare). */
+    const val ORIGIN_SPEAKER = "speaker"
 
     enum class Action {
         /** Close Compare; Android returns to the screen that opened it. */
@@ -32,6 +34,6 @@ object CompareBack {
         "blind" -> Target(Action.ASK_STOP_BLIND, "Stop the test")
         "match" -> Target(Action.ASK_STOP_MATCH, "Stop the level match")
         "blindResult" -> Target(Action.TO_HUB, "Back to Compare")
-        else -> Target(Action.LEAVE, when (origin) { ORIGIN_HOME -> "Back to Home"; ORIGIN_SESSION -> "Back to the session"; else -> "Back" })
+        else -> Target(Action.LEAVE, when (origin) { ORIGIN_HOME -> "Back to Home"; ORIGIN_SESSION -> "Back to the session"; ORIGIN_SPEAKER -> "Back to the speaker"; else -> "Back" })
     }
 }

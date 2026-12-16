@@ -21,7 +21,8 @@ import app.roomeq.android.HomeActivity
 import app.roomeq.android.MeterCalActivity
 import app.roomeq.android.SafetyNotice
 import app.roomeq.android.SessionActivity
-import app.roomeq.android.SessionsActivity
+import app.roomeq.android.SettingsActivity
+import app.roomeq.android.SpeakerActivity
 import app.roomeq.android.core.DisplayFmt
 import app.roomeq.android.core.loudness.LevelMatch
 import app.roomeq.android.engine.ConditionCheck
@@ -94,10 +95,10 @@ import java.util.concurrent.Executor
  * How each dialog is reached ("app" = the app's own code builds the dialog; it is read back with ShadowDialog.getLatestDialog()):
  *  - app, internal / public entry point: Ui.showError, Ui.confirmFacts, Ui.runningDialog (the call site of "Checking the mic" is copied),
  *    Ui.run with a throwing job (the real failure path), SessionActivity.askStop / deleteSession / requestVolume / reenableDialog / onBackPressed /
- *    micResultFinished / micResultStopped / micResultFailed, SessionsActivity.askDelete, CompareDialogs.*, MeterCalActivity.askReading,
- *    HomeActivity.showSafetyNotice.
+ *    micResultFinished / micResultStopped / micResultFailed, MeasureTab.askRemoveLastSpot (a.measureTab), SpeakerActivity.askDelete,
+ *    SettingsActivity.askForgetToken, CompareDialogs.*, MeterCalActivity.askReading, HomeActivity.showSafetyNotice.
  *  - app, private method called by reflection on the real Activity: SessionActivity.askChain / askResampled / askCompression /
- *    askMeasureAnyway / restoreCondition / newSessionWithOtherConditions, HomeActivity.undo / askSaveDump,
+ *    askMeasureAnyway / restoreCondition / newSessionWithOtherConditions, SpeakerActivity.undo, SettingsActivity.askSaveDump,
  *    MeterCalActivity.askClear / save / showStopped / showFailed / showDiscarded / start (with a no-op executor).
  *  - REPLICA (the dialog is built inside a lambda that needs a live Music Assistant, so the same Ui helper is called with the same literals):
  *    Play test sounds (x2), Overwrite the preset?, Turn on Music Assistant's DSP?, Undo? (Undo anyway), Save preset?, The speaker's other EQ
@@ -141,7 +142,9 @@ class DialogRolesGalleryTest {
 
     private fun plain(): Activity = build(Activity::class.java, null)
     private fun session(): SessionActivity = build(SessionActivity::class.java, intentOf(SessionActivity::class.java).putExtra("player_id", "up_living").putExtra("name", "Living Room").putExtra("kind", "RAW"))
-    private fun sessions(): SessionsActivity = build(SessionsActivity::class.java, intentOf(SessionsActivity::class.java))
+    /** A speaker's page of a neutral speaker ([PAGE_ID], [PAGE_NAME]). */
+    private fun speakerPage(): SpeakerActivity = build(SpeakerActivity::class.java, intentOf(SpeakerActivity::class.java).putExtra(SpeakerActivity.EXTRA_PLAYER, PAGE_ID).putExtra(SpeakerActivity.EXTRA_NAME, PAGE_NAME)).also { it.nowMs = { FakeSession.NOW } }
+    private fun settings(): SettingsActivity = build(SettingsActivity::class.java, intentOf(SettingsActivity::class.java)).also { it.nowMs = { FakeSession.NOW } }
     private fun home(): HomeActivity = build(HomeActivity::class.java, intentOf(HomeActivity::class.java)).also { it.nowMs = { FakeSession.NOW } }
     private fun compare(): CompareActivity = build(CompareActivity::class.java, intentOf(CompareActivity::class.java).putExtra("player_id", "up_living").putExtra("name", "Living Room")).also {
         it.exec = Executor { r -> r.run() }
@@ -479,8 +482,8 @@ class DialogRolesGalleryTest {
             s.previewSession(Fake.liveSession()); settle()
             opened { s.deleteSession() }
         }
-        g.step("delete-session-from-list", Expect("Delete this session?", positive = "Delete" to DESTRUCTIVE, negative = "Cancel" to CANCEL), make = ::sessions, via = "app: SessionsActivity.askDelete") { a ->
-            (a as SessionsActivity).askDelete(FakeSession.summaries()[0])
+        g.step("delete-session-from-speaker", Expect("Delete this session?", positive = "Delete" to DESTRUCTIVE, negative = "Keep" to CANCEL), make = ::speakerPage, via = "app: SpeakerActivity.askDelete") { a ->
+            (a as SpeakerActivity).askDelete(FakeSession.summaries()[0])
         }
 
         fun whatText(): String {
@@ -515,20 +518,19 @@ class DialogRolesGalleryTest {
                 "Music Assistant's DSP is off for this speaker. Applying turns it on, which also turns on: parametric EQ with 5 bands; tone control (bass +2 dB, treble 0 dB).",
                 ok = "Apply and turn them on", cancel = "Cancel") {} }
         }
-        fun seedSnapshot() = AppState.snapshots.push(DspSnapshot("up_living", "apply Harman (raw)", FakeSession.at(9, 14), Fake.dsp()))
+        fun seedSnapshot() = AppState.snapshots.push(DspSnapshot(PAGE_ID, "apply Harman (raw)", FakeSession.at(9, 14), Fake.dsp()))
         // SessionActivity.undo has no plain 'Undo?' question any more: the Undo button says what it restores, only the changed-speaker question below remains
         g.step("undo-live-changed", Expect("Undo?", positive = "Keep current settings" to EXPECTED, negative = "Undo anyway" to ALTERNATIVE), make = ::session, via = "app: UndoFlow.handle (the one helper of the start screen and the session)") { a ->
             opened { UndoFlow.handle((a as SessionActivity).uiView, UndoResult.LiveChanged("settings changed: input_gain"), undoForced = {}, onNothing = {}, onRestored = {}) }
         }
-        g.step("undo-home", Expect("Undo the last change on $speaker?", positive = "Undo" to EXPECTED, negative = "Cancel" to CANCEL), replica = { a ->
-            opened { Ui(a).confirmFacts("Undo the last change on $speaker?", listOf("Restores the setup from before" to "apply Harman (raw)", "Saved" to FitText.dateTime(FakeSession.at(9, 14)), "Active EQ bands then" to "4"),
+        g.step("undo-home", Expect("Undo the last change on $PAGE_NAME?", positive = "Undo" to EXPECTED, negative = "Cancel" to CANCEL), replica = { a ->
+            opened { Ui(a).confirmFacts("Undo the last change on $PAGE_NAME?", listOf("Restores the setup from before" to "apply Harman (raw)", "Saved" to FitText.dateTime(FakeSession.at(9, 14)), "Active EQ bands then" to "4"),
                 "If music is playing, Music Assistant restarts playback.", "Undo") {} }
-        }, make = ::home, via = "app: HomeActivity.undo") { a ->
-            val h = a as HomeActivity
-            AppState.prefs.edit().putString("last_player", "up_living").commit()
+        }, make = ::speakerPage, via = "app: SpeakerActivity.undo") { a ->
+            val s = a as SpeakerActivity
             seedSnapshot()
-            h.showPlayers("2.10.15", "28", FakeSession.players()); settle()
-            opened { call(h, "undo") }
+            s.previewSessions(FakeSession.summaries()); settle()
+            opened { call(s, "undo") }
         }
         g.step("save-preset", Expect("Save preset?", positive = "Save" to EXPECTED, negative = "Cancel" to CANCEL), make = ::session, via = "REPLICA: Ui.confirm as in savePreset") { a ->
             opened { (a as SessionActivity).uiView.confirm("Save preset?", "Saves $speaker's whole current sound-processing chain (with this app's fit on) as the Music Assistant preset \"${DspEditor.presetName(speaker, "Harman")}\".", "Save") {} }
@@ -560,8 +562,9 @@ class DialogRolesGalleryTest {
             opened { (a as SessionActivity).uiView.confirm(confirmedJump.first, confirmedJump.second, "Set ${DisplayFmt.volume("60")}") {} }
         }
 
-        // ---- 4. HomeActivity
-        g.step("heap-dump-save", Expect("Save the heap dump", positive = "Save" to EXPECTED, negative = "Cancel" to CANCEL), make = ::home, via = "app: HomeActivity.askSaveDump") { a -> opened { call(a, "askSaveDump") } }
+        // ---- 4. Settings and HomeActivity
+        g.step("heap-dump-save", Expect("Save the heap dump", positive = "Save" to EXPECTED, negative = "Cancel" to CANCEL), make = ::settings, via = "app: SettingsActivity.askSaveDump") { a -> opened { call(a, "askSaveDump") } }
+        g.step("forget-token", Expect("Forget the token?", positive = "Forget token" to DESTRUCTIVE, negative = "Keep" to CANCEL), make = ::settings, via = "app: SettingsActivity.askForgetToken") { a -> (a as SettingsActivity).askForgetToken() }
         g.step("safety-notice", Expect(CompareText.SAFETY_TITLE, positive = "OK" to EXPECTED), make = ::home, via = "app: HomeActivity.showSafetyNotice") { a ->
             SafetyNotice.post(SafetyResult.LEFT_ON_MESSAGE); (a as HomeActivity).showSafetyNotice(); settle(); a.safetyDialog
         }
@@ -642,8 +645,8 @@ class DialogRolesGalleryTest {
         g.step("compression-found-volume-unknown", Expect("$speaker compresses at this volume", positive = "Drop this spot" to EXPECTED, negative = "Keep anyway" to ALTERNATIVE), make = ::session, via = "app: SessionActivity.askCompression (volume not read: two actions)") { a ->
             opened { call(a, "askCompression", Fake.settings, "Spot 1 (MLP)", true, Fake.compressionVariants[1], noop) }
         }
-        g.step("remove-last-spot", Expect("Remove Spot 3?", positive = "Remove" to DESTRUCTIVE, negative = "Keep" to CANCEL), make = ::session, via = "app: SessionActivity.askRemoveLastSpot (from the last spot's menu)") { a ->
-            (a as SessionActivity).previewSession(Fake.liveSession()); settle(); a.askRemoveLastSpot()
+        g.step("remove-last-spot", Expect("Remove Spot 3?", positive = "Remove" to DESTRUCTIVE, negative = "Keep" to CANCEL), make = ::session, via = "app: MeasureTab.askRemoveLastSpot (from the last spot's menu)") { a ->
+            (a as SessionActivity).previewSession(Fake.liveSession()); settle(); a.measureTab.askRemoveLastSpot()
         }
         g.step("cant-confirm-eq", Expect("Can't confirm $speaker's EQ", positive = "Stop" to EXPECTED, negative = "Measure anyway" to ALTERNATIVE), make = ::session, via = "app: SessionActivity.askMeasureAnyway (with Details)") { a ->
             val e = StreamUnconfirmedException(StreamCheck.unconfirmedMessage(speaker, 3, MeasureKind.RAW, null), StreamCheckResult.unread("test://sound", "no audio_processing reported"))
@@ -759,5 +762,11 @@ class DialogRolesGalleryTest {
             d.getButton(AlertDialog.BUTTON_NEGATIVE).performClick(); settle()
             assertEquals(1, retried)
         } finally { runCatching { ui?.shutdown() }; dismissAll(); destroyAll() }
+    }
+
+    private companion object {
+        /** The neutral speaker of the speaker-page steps. */
+        const val PAGE_ID = "up_speaker_a"
+        const val PAGE_NAME = "Speaker A"
     }
 }

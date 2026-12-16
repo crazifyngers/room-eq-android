@@ -40,7 +40,7 @@ import org.robolectric.annotation.GraphicsMode
 import org.robolectric.shadows.ShadowDialog
 
 /**
- * The Curve screen as a pushed screen of the session (header: curve name, "<speaker> · session <time>", ‹ back to the tree, one ⋯ with every item),
+ * The Curve screen as a pushed screen of the session (header: curve name, "<speaker> · session <time>", ‹ back to the tree, one ⋯ with every item; the bottom bar is hidden while it is open),
  * the footer (greyed "Applied · time" with Undo beside it), "From N spots" and the fewer-than-3-spots warning. Real SessionActivity in preview mode;
  * nothing reaches Music Assistant. Screenshots: build/screenshots-0.2.9/<light|dark>/cur-*.png.
  */
@@ -94,33 +94,36 @@ class CurveScreenPushedTest {
         }
     }
 
-    private fun openCurve(a: SessionActivity, id: String) { a.showScreen("curves"); a.curvesScreen.showTree(); tap(a, "node-$id") }
+    private fun openCurve(a: SessionActivity, id: String) { a.showScreen("eq"); a.curvesScreen.showTree(); tap(a, "node-$id") }
 
     // ------------------------------------------------------------------------------------------------------------ the pushed screen
 
-    @Test fun `the header shows the curve and its back goes to the tree, on the tree it goes home`() {
+    @Test fun `the header shows the curve and its back goes to the tree, on the tree it goes to the speaker`() {
         java.util.TimeZone.setDefault(java.util.TimeZone.getTimeZone("America/New_York"))
         val (s, out) = world(); val a = saved(s, out)
-        a.showScreen("curves"); lay(a.shellView.root)
+        a.showScreen("eq"); lay(a.shellView.root)
         val back = ShotKit.tagged(a.shellView.root, "header-back")
-        assertEquals("Back to the main screen", back.contentDescription)
+        assertEquals("Back to the speaker", back.contentDescription)
         assertTrue(plain(text(header(a))).contains("Living Room"))
+        assertEquals("the bar is there on the EQ tab", listOf("bar-measure", "bar-results", "bar-eq"), tagsOf(a.shellView.root) { it.startsWith("bar-") })
         tap(a, "node-curve-2")
         assertEquals("curve-2", a.curvesScreen.openNodeId)
+        assertTrue("the bar is hidden while a curve is open", tagsOf(a.shellView.root) { it.startsWith("bar-") }.isEmpty())
         val h = plain(text(header(a)))
         assertTrue(h, h.contains("Harman\n") && h.contains("Living Room · session 6:58 PM"))
         assertFalse("no Session pill on a curve", h.contains("Session 6:58"))
         assertEquals("Back to all curves", ShotKit.tagged(a.shellView.root, "header-back").contentDescription)
         assertFalse("the chip is gone", plain(text(a.shellView.root)).contains("All curves"))
         assertTrue("no chip, no second menu", tagsOf(a.shellView.root) { it == "back" || it == "menu" || it == "node-name" }.isEmpty())
-        // ‹ goes to the tree, not home
+        // ‹ goes to the tree, not to the speaker
         tap(a, "header-back")
         assertNull(a.curvesScreen.openNodeId); assertFalse(a.isFinishing)
-        assertEquals("Back to the main screen", ShotKit.tagged(a.shellView.root, "header-back").contentDescription)
+        assertEquals("Back to the speaker", ShotKit.tagged(a.shellView.root, "header-back").contentDescription)
         assertTrue(plain(text(header(a))).contains("Living Room"))
-        // on the tree it goes home
+        assertTrue("the bar is back on the tree", tagsOf(a.shellView.root) { it == "bar-eq" }.size == 1)
+        // on the tree it goes back to the speaker's page (the session closes)
         tap(a, "header-back")
-        assertTrue("home", a.isFinishing)
+        assertTrue("the speaker", a.isFinishing)
         done()
     }
 
@@ -132,12 +135,12 @@ class CurveScreenPushedTest {
         done()
     }
 
-    @Test fun `the header shows the curve on the Curves screen only and a refine pass by its full name`() {
+    @Test fun `the header shows the curve on the EQ tab only and a refine pass by its full name`() {
         val (s, out) = world(); val a = saved(s, out)
         openCurve(a, "curve-2")
         a.showScreen("results")
         assertTrue(plain(text(header(a))).contains("volume"))   // the session header again
-        a.showScreen("curves")
+        a.showScreen("eq")
         assertTrue(plain(text(header(a))).contains("Harman\n"))
         done()
     }
@@ -149,13 +152,15 @@ class CurveScreenPushedTest {
         assertEquals("exactly one ⋯ on the screen", 1, ShotKit.findAll(a.shellView.root, { it is TextView && it.text == "\u22EF" }).size)
         tap(a, "header-menu")
         val t = plain(text(dialogRoot()))
-        listOf("Compare curves", "Save as preset", "Rename curve", "Delete curve", "Export session", "Export to…", "Compare presets", "Delete session", "This curve", "Session").forEach {
+        listOf("Compare curves", "Save as preset", "Rename curve", "Delete curve", "Export session", "Export to…", "Session details", "Delete session", "This curve", "Session").forEach {
             assertTrue("$it in: $t", t.contains(it))
         }
         assertFalse(t, t.contains("Undo"))
+        assertFalse("Listen and compare lives on the speaker's page now: $t", t.contains("Compare presets"))
         val items = tagsOf(dialogRoot()) { it.startsWith("menu-") && !it.endsWith("-label") && it != "menu-group" }
         assertEquals(items.toString(), listOf("menu-delete-curve", "menu-delete-session"), items.takeLast(2))
         assertTrue("curve items come before session items", items.indexOf("menu-preset") < items.indexOf("menu-export"))
+        assertTrue(items.toString(), "menu-session-details" in items && "menu-compare-presets" !in items && items.indexOf("menu-session-details") < items.indexOf("menu-delete-curve"))
         val pal = Pal.of(a)
         assertEquals(pal.danger, (ShotKit.tagged(dialogRoot(), "menu-delete-curve-label") as TextView).currentTextColor)
         assertEquals(pal.danger, (ShotKit.tagged(dialogRoot(), "menu-delete-session-label") as TextView).currentTextColor)
@@ -167,7 +172,8 @@ class CurveScreenPushedTest {
         // the tree: the session menu as before
         a.curvesScreen.showTree(); tap(a, "header-menu")
         val tt = plain(text(dialogRoot()))
-        assertTrue(tt, tt.contains("Export session") && tt.contains("Delete session") && !tt.contains("Compare curves") && !tt.contains("Rename curve"))
+        assertTrue(tt, tt.contains("Export session") && tt.contains("Session details") && tt.contains("Delete session") && !tt.contains("Compare curves") && !tt.contains("Rename curve") && !tt.contains("Compare presets"))
+        assertEquals(listOf("menu-export", "menu-export-to", "menu-session-details", "menu-delete-session"), tagsOf(dialogRoot()) { it.startsWith("menu-") && !it.endsWith("-label") && it != "menu-group" })
         done()
     }
 
@@ -315,16 +321,48 @@ class CurveScreenPushedTest {
     @Test fun `the tree has no On speaker pill and keeps the Applied wording of its rows`() {
         java.util.TimeZone.setDefault(java.util.TimeZone.getTimeZone("America/New_York"))
         val (s, out) = world(); val a = saved(s, out, applied = true)
-        a.showScreen("curves"); a.curvesScreen.showTree(); lay(a.shellView.root)
+        a.showScreen("eq"); a.curvesScreen.showTree(); lay(a.shellView.root)
         val t = plain(text(a.shellView.root))
         assertFalse(t, t.contains("On speaker"))
         assertTrue(t, Regex("Applied \\d+:\\d\\d [AP]M · \\d+ filters?").containsMatchIn(t))
         done()
     }
 
+    @Test fun `the tree starts with the On the speaker now card, with Undo only when the speaker has an undo entry`() {
+        java.util.TimeZone.setDefault(java.util.TimeZone.getTimeZone("America/New_York"))
+        val (s, out) = world(); val a = saved(s, out, applied = true)   // the session applied curve-1; no undo entry
+        a.showScreen("eq"); a.curvesScreen.showTree(); lay(a.shellView.root)
+        val t = plain(text(a.shellView.root))
+        assertTrue(t, t.contains("On the speaker now") && t.indexOf("On the speaker now") < t.indexOf("Measurement"))
+        val card = plain(text(ShotKit.tagged(a.shellView.root, "eq-on-speaker")))
+        assertTrue(card, card.contains(plain(a.curvesScreen.nodeName("curve-1"))) && card.contains("Applied "))
+        assertTrue("nothing to undo: no Undo button", tagsOf(a.shellView.root) { it == "eq-undo" }.isEmpty())
+        done()
+        val b = saved(s, out, applied = true, undo = true)
+        b.showScreen("eq"); b.curvesScreen.showTree(); lay(b.shellView.root)
+        val un = ShotKit.tagged(b.shellView.root, "eq-undo") as TextView
+        assertEquals("Undo: back to before 9:10 AM", plain(un.text.toString())); assertTrue(un.isEnabled)
+        done()
+    }
+
+    @Test fun `the EQ tab offers no Undo for an undo entry this session did not write`() {
+        java.util.TimeZone.setDefault(java.util.TimeZone.getTimeZone("America/New_York"))
+        // this session applied curve-1, but the speaker's last undo entry is another session's apply: Undo is the speaker page's, not this tab's
+        val (s, out) = world(); val a = saved(s, out, applied = true, undo = true, undoLabel = "apply Another curve (saved session)")
+        a.showScreen("eq"); a.curvesScreen.showTree(); lay(a.shellView.root)
+        assertNotNull(ShotKit.find(a.shellView.root) { it.tag == "eq-on-speaker" })
+        assertTrue("no Undo beside this session's node", tagsOf(a.shellView.root) { it == "eq-undo" }.isEmpty())
+        // the same for a raw measurement's switch-off
+        done()
+        val b = saved(s, out, applied = true, undo = true, undoLabel = "disable ours (raw)")
+        b.showScreen("eq"); b.curvesScreen.showTree(); lay(b.shellView.root)
+        assertTrue(tagsOf(b.shellView.root) { it == "eq-undo" }.isEmpty())
+        done()
+    }
+
     @Test fun `an unfitted curve keeps its Not fitted yet pill`() {
         val (s, out) = world(); val a = saved(s, out)
-        a.showScreen("curves"); a.curvesScreen.showAddCurve(); settle(); tapIn("opt-B&K"); tapIn("add-curve-confirm")
+        a.showScreen("eq"); a.curvesScreen.showAddCurve(); settle(); tapIn("opt-B&K"); tapIn("add-curve-confirm")
         lay(a.shellView.root)
         assertEquals("Not fitted yet", (ShotKit.tagged(a.shellView.root, "node-pill") as TextView).text.toString())
         assertTrue(tagsOf(a.shellView.root) { it == "from-spots" }.isEmpty())

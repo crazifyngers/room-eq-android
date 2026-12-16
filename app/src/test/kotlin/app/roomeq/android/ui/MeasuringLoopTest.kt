@@ -36,7 +36,7 @@ import org.robolectric.annotation.GraphicsMode
 import org.robolectric.shadows.ShadowDialog
 
 /**
- * UI review stage 2A: the measuring loop on the Measure screen. The running spot is one card (the instruction, the step and time left,
+ * UI review stage 2A: the measuring loop on the Measure tab. The running spot is one card (the instruction, the step and time left,
  * Stop; the step log under a closed Details row) that goes away by itself; after a spot, "Done measuring" is the filled button and
  * Measure another spot the quiet one; the last spot is removed from its own menu after a question. Screenshots (light and dark) go to
  * build/screenshots-stage2a/<light|dark>/.
@@ -96,7 +96,7 @@ class MeasuringLoopTest {
         val sh = ShotKit.find(dialogRoot()) { (it.tag as? String)?.startsWith("sheet") == true }!!
         ShotKit.sheetView(a, a.shellView, sh, "04-spot-menu", tag)
         ShadowDialog.getLatestDialog().dismiss(); settle()
-        val d = a.askRemoveLastSpot()!!; settle()
+        val d = a.measureTab.askRemoveLastSpot()!!; settle()
         val dm = a.resources.displayMetrics
         ShotKit.layout(d.window!!.decorView, (dm.widthPixels * 0.9).toInt(), dm.heightPixels)
         d.dismiss(); settle()
@@ -175,6 +175,8 @@ class MeasuringLoopTest {
         val t = screenText(a)
         assertNull(tag(a, "done")); assertEquals("Measure the first spot", (tag(a, "measure") as Button).text.toString())
         assertTrue(t, "ear height" in t); assertFalse(t, "Hold the mic" in t)
+        assertNotNull("before the first spot the Measure tab starts with the checklist", tag(a, "row-mic"))
+        assertNull("no Measured with line yet", tag(a, "measured-with"))
     }
 
     @Test @Config(qualifiers = "w412dp-h915dp-notnight-420dpi") fun `between spots one line gives advice on where the mic goes next, with units`() {
@@ -185,6 +187,8 @@ class MeasuringLoopTest {
         assertFalse("advice, not a rule: no 'must'", line.contains("must", true))
         assertFalse(t, t.contains("Move the mic between spots and stop whenever you like"))
         assertFalse("no planned count: $t", t.contains("spot 4") || t.contains("of 3") || t.contains("of 4"))
+        assertNotNull("once a spot is kept the conditions are one read-only Measured with row", tag(a, "measured-with"))
+        assertNull("the checklist is gone", tag(a, "row-vol"))
     }
 
     @Test @Config(qualifiers = "w412dp-h915dp-notnight-420dpi") fun `only the last spot has a menu, Remove asks first and Keep removes nothing`() {
@@ -199,14 +203,14 @@ class MeasuringLoopTest {
         assertEquals(DialogRole.DESTRUCTIVE, d.getButton(AlertDialog.BUTTON_POSITIVE).tag); assertEquals(DialogRole.CANCEL, d.getButton(AlertDialog.BUTTON_NEGATIVE).tag)
         d.getButton(AlertDialog.BUTTON_NEGATIVE).performClick(); settle()
         assertEquals(3, a.sessionRecord!!.positions.size)
-        val d2 = a.askRemoveLastSpot()!!; settle()
+        val d2 = a.measureTab.askRemoveLastSpot()!!; settle()
         d2.getButton(AlertDialog.BUTTON_POSITIVE).performClick(); settle()
         assertEquals("the last spot is gone, the others stay", listOf("Spot 1 (MLP)", "Spot 2"), a.sessionRecord!!.positions.map { it.name })
     }
 
     @Test @Config(qualifiers = "w412dp-h915dp-notnight-420dpi") fun `removing the first spot makes the next one the main spot again`() {
         val a = live(); a.previewSession(Fake.liveSession(Fake.positions.take(1))); a.showScreen("measure"); settle()
-        a.askRemoveLastSpot()!!.getButton(AlertDialog.BUTTON_POSITIVE).performClick(); settle()
+        a.measureTab.askRemoveLastSpot()!!.getButton(AlertDialog.BUTTON_POSITIVE).performClick(); settle()
         assertTrue(a.sessionRecord?.positions.isNullOrEmpty())
         assertTrue(a.nextSpotIsMainSpot)
     }
@@ -218,11 +222,11 @@ class MeasuringLoopTest {
         return ShadowDialog.getLatestDialog() as AlertDialog
     }
 
-    @Test @Config(qualifiers = "w412dp-h915dp-notnight-420dpi") fun `without a known volume the dialog offers no turn-down and says to do it in Setup`() {
+    @Test @Config(qualifiers = "w412dp-h915dp-notnight-420dpi") fun `without a known volume the dialog offers no turn-down and says to do it in Before you measure, Volume`() {
         val a = live()
         val d = reflectCompression(a)
         assertTrue(buttons(d.window!!.decorView).none { it.text.toString().startsWith("Turn down") })
-        assertTrue(text(d.window!!.decorView), "Setup, Volume" in text(d.window!!.decorView))
+        assertTrue(text(d.window!!.decorView), "Before you measure, Volume" in text(d.window!!.decorView))
     }
 
     // ---- code review round 1 (R4, R5)

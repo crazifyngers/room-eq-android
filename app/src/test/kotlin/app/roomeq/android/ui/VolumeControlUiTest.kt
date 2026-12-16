@@ -22,7 +22,7 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 
 /**
- * The volume editor of the Setup screen (a bottom sheet opened from the Volume row): what is locked
+ * The volume editor of the Measure tab (a bottom sheet opened from the Volume row of "Before you measure"): what is locked
  * when, and what asks before it writes (nothing here reaches Music Assistant).
  */
 @RunWith(RobolectricTestRunner::class)
@@ -38,7 +38,7 @@ class VolumeControlUiTest {
         ((v as? ViewGroup)?.let { g -> (0 until g.childCount).flatMap { all(g.getChildAt(it), f) } } ?: emptyList())
     private fun root(a: SessionActivity) = a.findViewById<ViewGroup>(android.R.id.content)
     /** The sheet of the Volume row, open. */
-    private fun sheet(a: SessionActivity): View { a.openSetupSheet("vol"); settle(); return org.robolectric.shadows.ShadowDialog.getLatestDialog().window!!.decorView }
+    private fun sheet(a: SessionActivity): View { a.measureTab.openRow("vol"); settle(); return org.robolectric.shadows.ShadowDialog.getLatestDialog().window!!.decorView }
     private fun byDesc(v: View, d: String) = all(v) { it.contentDescription?.toString() == d }.single()
     private fun text(v: View): String = (if (v is android.widget.TextView) v.text.toString() + "\n" else "") + ((v as? ViewGroup)?.let { g -> (0 until g.childCount).joinToString("") { text(g.getChildAt(it)) } } ?: "")
 
@@ -50,7 +50,7 @@ class VolumeControlUiTest {
         assertTrue(text(s), "32\u00A0%" in text(s))
     }
 
-    @Test fun `the Setup row shows the volume now`() {
+    @Test fun `the Volume row of Before you measure shows the volume now`() {
         val a = session(); a.previewVolume(85.0); settle()
         assertTrue(text(root(a)), "85\u00A0%" in text(root(a)))
     }
@@ -77,7 +77,7 @@ class VolumeControlUiTest {
         val a = session(); a.previewVolume(32.0)
         a.previewSession(Fake.liveSession(Fake.positions.take(1))); settle()
         val t = text(root(a))
-        assertTrue(t, "Measured with" in t && "Volume" in t)
+        assertTrue(t, "Measured with" in t && "volume" in t.substringAfter("Measured with"))   // the line reads "volume 32 % · high-pass ..."
         assertTrue("no Volume row to tap", all(root(a)) { it.tag == "row-vol" }.isEmpty())
         assertTrue(t, "New session with other conditions" in t)
     }
