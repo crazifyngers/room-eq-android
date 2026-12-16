@@ -356,8 +356,12 @@ class KitGalleryTest {
         val dist = main.distortion!!
         val h2 = dist.judgedRelativeDb(2).map { DistortionResult.percent(it) }.toDoubleArray()
         val h3 = dist.judgedRelativeDb(3).map { DistortionResult.percent(it) }.toDoubleArray()
-        val judged = dist.freqHz.indices.filter { h2[it].isFinite() }
-        val worst = (h2.filter { it.isFinite() } + h3.filter { it.isFinite() }).maxOrNull() ?: 0.0
+        // the judged range as the Results screen takes it: the speaker's usable range inside the calibrated range
+        val u = SessionMath.judgedRange(fx.s.positions, null, fx.s.settings)?.first
+        val cal = SessionMath.rangeHz(fx.s.micCal)
+        val lo = maxOf(cal.first, u?.lfHz ?: cal.first); val hi = minOf(cal.second, u?.hfHz ?: cal.second)
+        val inRange = dist.freqHz.indices.filter { dist.freqHz[it] in lo..hi }
+        val worst = inRange.flatMap { listOf(h2[it], h3[it]) }.filter { it.isFinite() }.maxOrNull() ?: 0.0
         val yr = if (worst <= 8.0) ChartRange.Range(0.0, 8.0, 2.0) else ChartRange.Range(0.0, Math.ceil(minOf(worst, 20.0) / 5) * 5, 5.0)   // the mockup's 0-8 % when it fits
         val st = fx.s.settings
         val dv = CurveView(a).apply {
@@ -367,12 +371,12 @@ class KitGalleryTest {
                 ChartKit.harmonic(s, 3, "H3", dist.freqHz, h3), ChartKit.harmonic(s, 2, "H2", dist.freqHz, h2),
                 ChartKit.limit(s, 2, "H2 limit ${Fmt.pctU(st.distH2Pct)}", st.distH2Pct), ChartKit.limit(s, 3, "H3 limit ${Fmt.pctU(st.distH3Pct)}", st.distH3Pct),
             )
-            if (judged.isNotEmpty()) { fitRange = dist.freqHz[judged.first()] to dist.freqHz[judged.last()]; rangeLabels = "Judged" to "Not judged" }
+            if (hi > lo) { fitRange = lo to hi; rangeLabels = "Judged" to "Not judged" }
             crosshairHz = 90.0
         }
         r.col.put(SegmentedControl(a, listOf("Response", "Noise", "Distortion", "Compr."), 2), 0)
         r.col.put(dv, 4)
-        if (judged.isNotEmpty()) r.col.put(Kit.text(a, "Below ${Fmt.hzU(dist.freqHz[judged.first()])} the speaker is rolling off, so distortion there is not judged.", Tokens.Type.VALUE, s.muted), 8)
+        if (hi > lo) r.col.put(Kit.text(a, "Below ${Fmt.hzU(lo)} the speaker is rolling off, so distortion there is not judged.", Tokens.Type.VALUE, s.muted), 8)
         checkLayout(a, r, tag, "09-chart-distortion")
         assertTrue(dv.readoutText(90.0).contains("${NB}%"))
     }
@@ -384,6 +388,13 @@ class KitGalleryTest {
             ui.resultDialog(Ui.Outcome.PASSED, "Peak −38${NB}dBFS, room noise −82${NB}dBFS. Good for measuring.", emptyList(), "", again = {}),
             ui.confirmDestructive("Delete this session?", "3 spots and 2 curves are lost. The speaker's EQ is not changed.", ok = "Delete", cancel = "Keep") {},
         ).map { it!! }
+        org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()   // let each dialog's show listener style its buttons
+        val pal = app.roomeq.android.ui.Pal.of(a)
+        for (d in made) {
+            assertEquals("the quiet button is teal text", pal.accent, d.getButton(android.app.AlertDialog.BUTTON_NEGATIVE).currentTextColor)
+            val right = d.getButton(android.app.AlertDialog.BUTTON_POSITIVE)
+            assertTrue("the right button is a filled teal or a red outline pill", right.currentTextColor == pal.onAccent || right.currentTextColor == pal.danger)
+        }
         val dm = a.resources.displayMetrics
         val bmp = Bitmap.createBitmap(dm.widthPixels, dm.heightPixels, Bitmap.Config.ARGB_8888)
         val c = Canvas(bmp); c.drawColor(Tokens.of(a).surface2)

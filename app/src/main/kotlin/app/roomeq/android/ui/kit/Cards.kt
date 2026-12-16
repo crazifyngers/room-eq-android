@@ -126,10 +126,16 @@ class FactGrid(ctx: Context, facts: List<Pair<String, CharSequence>>) : LinearLa
         background = Kit.shape(s.border, ctx.dpF(Tokens.Radius.INNER))
         clipToOutline = true
         setPadding(ctx.dp(1), ctx.dp(1), ctx.dp(1), ctx.dp(1))
-        facts.chunked(2).forEachIndexed { i, pair ->
+        val rows = facts.chunked(2)
+        val r = ctx.dpF(Tokens.Radius.INNER - 1)   // the corner cells round off too: a software-drawn view does not clip to its outline
+        rows.forEachIndexed { i, pair ->
             val row = LinearLayout(ctx).apply { orientation = HORIZONTAL }
             for (k in 0 until 2) {
-                val cell = LinearLayout(ctx).apply { orientation = VERTICAL; setBackgroundColor(s.surface); setPadding(ctx.dp(12), ctx.dp(10), ctx.dp(12), ctx.dp(10)) }
+                val top = i == 0; val bottom = i == rows.size - 1
+                val cell = LinearLayout(ctx).apply {
+                    orientation = VERTICAL; setPadding(ctx.dp(12), ctx.dp(10), ctx.dp(12), ctx.dp(10))
+                    background = Kit.shape(s.surface, if (top && k == 0) r else 0f, if (top && k == 1) r else 0f, if (bottom && k == 1) r else 0f, if (bottom && k == 0) r else 0f)
+                }
                 pair.getOrNull(k)?.let { (name, value) ->
                     cell.addView(Kit.text(ctx, name, Tokens.Type.CAPTION, s.muted))
                     cell.addView(Kit.text(ctx, value, Tokens.Type.BODY, s.ink, medium = true))
@@ -151,7 +157,7 @@ class MeasuredWithStrip(ctx: Context, facts: List<String>, lead: String = "Measu
         val b = SpannableStringBuilder(lead)
         facts.forEachIndexed { i, f ->
             b.append(if (i == 0) "  " else " · ")
-            val at = b.length; b.append(f)
+            val at = b.length; b.append(f.replace(' ', '\u00A0'))   // a fact never breaks inside itself; the line wraps between facts
             b.setSpan(ForegroundColorSpan(s.ink), at, b.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
             b.setSpan(TypefaceSpan("sans-serif-medium"), at, b.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
         }
@@ -174,10 +180,11 @@ class OptionCard(ctx: Context, title: CharSequence, sub: CharSequence?, selected
         if (selected) setPadding(ctx.dp(13), ctx.dp(11), ctx.dp(13), ctx.dp(11)) else setPadding(ctx.dp(14), ctx.dp(12), ctx.dp(14), ctx.dp(12))
         addView(Radio(ctx, selected), LayoutParams(ctx.dp(20), ctx.dp(20)).apply { topMargin = ctx.dp(2); marginEnd = ctx.dp(12) })
         val texts = LinearLayout(ctx).apply { orientation = VERTICAL }
-        val head = LinearLayout(ctx).apply { orientation = HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
-        head.addView(Kit.text(ctx, title, Tokens.Type.ROW_LABEL, s.ink, medium = true), LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        badge?.let { head.addView(it, LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginStart = ctx.dp(6) }) }
-        texts.addView(head)
+        // the badge follows the title on its line, or goes under it when the title is long
+        val head = FlowLayout(ctx, gapPx = ctx.dp(6), lineGapPx = ctx.dp(2))
+        head.addView(Kit.text(ctx, title, Tokens.Type.ROW_LABEL, s.ink, medium = true))
+        badge?.let { head.addView(it) }
+        texts.addView(head, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         if (!sub.isNullOrEmpty()) texts.addView(Kit.text(ctx, sub, Tokens.Type.VALUE, s.muted))
         addView(texts, LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         isClickable = true; isFocusable = true; isSelected = selected

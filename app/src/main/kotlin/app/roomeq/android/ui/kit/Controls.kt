@@ -65,6 +65,7 @@ class FilterChip(ctx: Context, label: CharSequence, on: Boolean, swatch: Int? = 
         val v8 = context.dp((Tokens.Size.TOUCH - Tokens.Size.CHIP) / 2)
         val shape = if (v) Kit.shape(s.accentContainer, r) else Kit.shape(android.graphics.Color.TRANSPARENT, r, s.border, context.dp(1))
         background = Kit.ripple(Kit.inset(shape, 0, v8), Kit.inset(Kit.shape(android.graphics.Color.WHITE, r), 0, v8))
+        setPadding(context.dp(12), 0, context.dp(12), 0)   // after the background, whose insets would replace it
         setTextColor(if (v) s.onAccentContainer else s.ink)
     }
 

@@ -52,10 +52,10 @@ object Kit {
 
     /** The press highlight of anything tappable: a mid grey that reads in both themes, clipped to [mask] (null: the view's bounds). */
     fun ripple(content: Drawable?, mask: Drawable? = null): RippleDrawable =
-        RippleDrawable(ColorStateList.valueOf(Color.argb(56, 128, 128, 128)), content, mask ?: (if (content == null) GradientDrawable().apply { setColor(Color.WHITE) } else null))
+        RippleDrawable(ColorStateList.valueOf(Tokens.light.ripple), content, mask ?: (if (content == null) GradientDrawable().apply { setColor(Color.WHITE) } else null))   // the ripple grey is the same in both themes
 
     /** [color] with its alpha set to [a] (0 to 1). */
-    fun alpha(color: Int, a: Float): Int = Color.argb((a * 255).roundToInt().coerceIn(0, 255), Color.red(color), Color.green(color), Color.blue(color))
+    fun alpha(color: Int, a: Float): Int = (color shl 8 ushr 8) or ((a * 255).roundToInt().coerceIn(0, 255) shl 24)
 
     /**
      * A text in the type scale: [sizeSp] from [Tokens.Type] (never below [Tokens.Type.CAPTION]), [medium] for weight 500, tabular figures

@@ -76,6 +76,8 @@ object Tokens {
         val hatchLine: Int,
         /** Behind a bottom sheet (translucent black). */
         val scrim: Int,
+        /** The press highlight (a translucent mid grey that reads in both themes). */
+        val ripple: Int,
     )
 
     val light = Scheme(
@@ -88,7 +90,7 @@ object Tokens {
         seriesMeasured = c(0xFF1A1C1A), seriesSpot = c(0xFF898D86), seriesTarget = c(0xFF6B706A), seriesPredicted = c(0xFF0A6B66),
         seriesNoise = c(0xFF73776F), seriesH2 = c(0xFFC2560C), seriesH3 = c(0xFF2F64B5),
         goalBand = c(0x210A6B66), hatchFill = c(0xFFD0D1CA), hatchLine = c(0xFFEFEFEA),
-        scrim = c(0x6B000000),
+        scrim = c(0x6B000000), ripple = c(0x38808080),
     )
 
     val dark = Scheme(
@@ -101,7 +103,7 @@ object Tokens {
         seriesMeasured = c(0xFFE4E7E3), seriesSpot = c(0xFF6A716C), seriesTarget = c(0xFF9AA19C), seriesPredicted = c(0xFF62CFC4),
         seriesNoise = c(0xFF7F8781), seriesH2 = c(0xFFF29A5A), seriesH3 = c(0xFF8DB4F2),
         goalBand = c(0x2462CFC4), hatchFill = c(0xFF383F3D), hatchLine = c(0xFF222625),
-        scrim = c(0x6B000000),
+        scrim = c(0x6B000000), ripple = c(0x38808080),
     )
 
     private fun c(argb: Long): Int = argb.toInt()

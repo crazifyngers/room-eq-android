@@ -283,7 +283,7 @@ class CurveView(ctx: Context) : View(ctx) {
     // ---------------------------------------------------------------- the kit look (compact) and the tap readout
 
     private val kit get() = Tokens.of(pal.dark)
-    private val kitHeadH get() = px(20f)    // the axis titles above the plot
+    private val kitHeadH get() = px(26f)    // the axis titles above the plot
     private val kitPlotH get() = px(180f)
     private val kitBelowH get() = px(22f)   // the frequency labels
     private val kitTickP = Paint().apply { isAntiAlias = true; textSize = ctx.spF(12); fontFeatureSettings = "tnum" }
@@ -306,8 +306,8 @@ class CurveView(ctx: Context) : View(ctx) {
         fun y(v: Double) = top + (h * (hi - v) / (hi - lo)).toFloat()
 
         // units at the top corners
-        c.drawText(yLabel, 0f, top - px(6f), kitTickP)
-        val xl = "Frequency (Hz)"; c.drawText(xl, left + w - kitTickP.measureText(xl), top - px(6f), kitTickP)
+        c.drawText(yLabel, 0f, top - px(12f), kitTickP)
+        val xl = "Frequency (Hz)"; c.drawText(xl, left + w - kitTickP.measureText(xl), top - px(12f), kitTickP)
         // outside the fit range: hatched
         fitRange?.let { (a, b) ->
             if (a.isFinite() && b.isFinite() && b > a) {
@@ -395,8 +395,8 @@ class CurveView(ctx: Context) : View(ctx) {
 
     private class Reading(val name: String, val color: Int, val value: Double)
 
-    /** Each named line's value at [hz] (at most 5 lines), skipping lines that have no value there. */
-    private fun readings(hz: Double): List<Reading> = series.filter { it.name.isNotEmpty() }.mapNotNull { s ->
+    /** Each named line's value at [hz] (at most 5 lines), skipping lines that have no value there and flat limit lines (their value is in their name). */
+    private fun readings(hz: Double): List<Reading> = series.filter { it.name.isNotEmpty() && !(it.f.size == 2 && it.db.size == 2 && it.db[0] == it.db[1]) }.mapNotNull { s ->
         ChartReadout.valueAt(s.f, s.db, hz)?.let { Reading(s.name, s.color, it) }
     }.take(5)
 
@@ -425,11 +425,13 @@ class CurveView(ctx: Context) : View(ctx) {
         }
         val unit = unit()
         val head = Fmt.hzU(hz)
-        val lines = rows.map { "${it.name}  ${ChartReadout.format(it.value, unit)}" }
-        val pad = px(8f); val lineH = px(17f); val key = px(10f)
+        val values = rows.map { ChartReadout.format(it.value, unit) }
+        val pad = px(8f); val lineH = px(17f); val key = px(10f); val gap = px(12f)
         boxTextP.color = k.ink; boxHeadP.color = k.ink
-        val bw = pad * 2 + max(boxHeadP.measureText(head), (lines.maxOfOrNull { boxTextP.measureText(it) } ?: 0f) + key + px(6f))
-        val bh = pad * 2 + lineH * (1 + lines.size) - px(4f)
+        val nameW = rows.maxOfOrNull { boxTextP.measureText(it.name) } ?: 0f
+        val valueW = values.maxOfOrNull { boxHeadP.measureText(it) } ?: 0f
+        val bw = pad * 2 + max(boxHeadP.measureText(head), key + px(6f) + nameW + gap + valueW)
+        val bh = pad * 2 + lineH * (1 + rows.size) - px(4f)
         var bx = if (xx + px(8f) + bw <= plot.right) xx + px(8f) else xx - px(8f) - bw
         bx = bx.coerceIn(plot.left, max(plot.left, plot.right - bw))
         val by = plot.top + px(4f)
@@ -438,11 +440,12 @@ class CurveView(ctx: Context) : View(ctx) {
         crossP.style = Paint.Style.STROKE; crossP.color = k.border; c.drawRoundRect(box, px(8f), px(8f), crossP)
         var ty = by + pad + boxHeadP.textSize * 0.8f
         c.drawText(head, bx + pad, ty, boxHeadP)
-        for ((i, l) in lines.withIndex()) {
+        for ((i, r) in rows.withIndex()) {   // swatch, name, and the value right-aligned in its own column
             ty += lineH
-            crossP.style = Paint.Style.FILL; crossP.color = rows[i].color
+            crossP.style = Paint.Style.FILL; crossP.color = r.color
             c.drawRect(bx + pad, ty - boxTextP.textSize * 0.35f - px(1.5f), bx + pad + key, ty - boxTextP.textSize * 0.35f + px(1.5f), crossP)
-            c.drawText(l, bx + pad + key + px(6f), ty, boxTextP)
+            c.drawText(r.name, bx + pad + key + px(6f), ty, boxTextP)
+            c.drawText(values[i], bx + bw - pad - boxHeadP.measureText(values[i]), ty, boxHeadP)
         }
     }
 

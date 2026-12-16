@@ -58,12 +58,12 @@ class KitButton(ctx: Context, text: CharSequence, kind: Kind = Kind.FILLED, val 
             Kind.DESTRUCTIVE -> Triple(Color.TRANSPARENT, s.danger, s.danger)
         }
         val h = ctx.dp(if (kind == Kind.TEXT) 12 else if (small) 14 else 22)
-        setPadding(h, 0, h, 0)
         val states = StateListDrawable().apply {
             addState(intArrayOf(-android.R.attr.state_enabled), Kit.inset(Kit.shape(s.surface3, r, s.faint, ctx.dp(1)), 0, v))
             addState(intArrayOf(), Kit.inset(Kit.shape(fill, r, stroke, if (stroke != null) ctx.dp(1) else 0), 0, v))
         }
         background = Kit.ripple(states, Kit.inset(Kit.shape(Color.WHITE, r), 0, v))
+        setPadding(h, 0, h, 0)   // after the background: an inset background would otherwise replace the padding with its insets
         val colors = ColorStateList(arrayOf(intArrayOf(-android.R.attr.state_enabled), intArrayOf()), intArrayOf(s.muted, fg))
         setTextColor(colors)
         if (icon != null) {

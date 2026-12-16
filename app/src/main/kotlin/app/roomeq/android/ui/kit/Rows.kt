@@ -191,8 +191,8 @@ class KitSwitch(ctx: Context, checked: Boolean = false) : View(ctx) {
  */
 class Stepper(ctx: Context, value: CharSequence, what: String, onMinus: () -> Unit, onPlus: () -> Unit) : LinearLayout(ctx) {
     private val s = Tokens.of(ctx)
-    val minus: Button = round(Icon.MINUS, "Decrease $what", onMinus)
-    val plus: Button = round(Icon.PLUS, "Increase $what", onPlus)
+    val minus: View = round(Icon.MINUS, "Decrease $what", onMinus)
+    val plus: View = round(Icon.PLUS, "Increase $what", onPlus)
     val valueView: TextView = Kit.text(ctx, value, Tokens.Type.ROW_LABEL, s.ink, medium = true).apply { gravity = Gravity.CENTER; minWidth = ctx.dp(56) }
 
     init {
@@ -207,19 +207,24 @@ class Stepper(ctx: Context, value: CharSequence, what: String, onMinus: () -> Un
     /** Greys out − at the lowest value and + at the highest. */
     fun setLimits(canDecrease: Boolean, canIncrease: Boolean) { minus.isEnabled = canDecrease; plus.isEnabled = canIncrease; refresh(minus); refresh(plus) }
 
-    private fun round(icon: Icon, description: String, onClick: () -> Unit): Button = Button(context).apply {
-        contentDescription = description; text = ""; minWidth = 0; minimumWidth = 0; minHeight = 0; minimumHeight = 0
-        stateListAnimator = null; setPadding(0, 0, 0, 0)
+    /** A round 36 dp button (outline ring) with the icon in the middle, in a 48 dp touch area; spoken as a button named [description]. */
+    private fun round(icon: Icon, description: String, onClick: () -> Unit): View = android.widget.FrameLayout(context).apply {
+        contentDescription = description; isClickable = true; isFocusable = true
         tag = icon
+        addView(android.widget.ImageView(context).apply { importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO },
+            android.widget.FrameLayout.LayoutParams(context.dp(Tokens.Size.ICON_SMALL), context.dp(Tokens.Size.ICON_SMALL), Gravity.CENTER))
+        accessibilityDelegate = object : AccessibilityDelegate() {
+            override fun onInitializeAccessibilityNodeInfo(host: View, info: AccessibilityNodeInfo) { super.onInitializeAccessibilityNodeInfo(host, info); info.className = Button::class.java.name }
+        }
         setOnClickListener { onClick() }
         refresh(this)
     }
 
-    private fun refresh(b: Button) {
+    private fun refresh(b: View) {
         val icon = b.tag as Icon
         val col = if (b.isEnabled) s.ink else Kit.alpha(s.muted, 0.6f)
+        ((b as android.widget.FrameLayout).getChildAt(0) as android.widget.ImageView).setImageDrawable(Kit.drawable(context, icon, col, Tokens.Size.ICON_SMALL))
         val ring = Kit.inset(Kit.oval(Color.TRANSPARENT, if (b.isEnabled) s.border else Kit.alpha(s.border, 0.6f), context.dp(1)), context.dp(6), context.dp(6))
-        val glyph = Kit.inset(Kit.drawable(context, icon, col, Tokens.Size.ICON_SMALL), context.dp(15), context.dp(15))
-        b.background = Kit.ripple(android.graphics.drawable.LayerDrawable(arrayOf(ring, glyph)), Kit.inset(Kit.oval(Color.WHITE), context.dp(6), context.dp(6)))
+        b.background = Kit.ripple(ring, Kit.inset(Kit.oval(Color.WHITE), context.dp(6), context.dp(6)))
     }
 }
