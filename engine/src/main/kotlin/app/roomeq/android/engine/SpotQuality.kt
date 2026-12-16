@@ -173,6 +173,9 @@ object SpotQuality {
 
     private class Advice(val sentences: List<String>, val fine: Boolean, val screen: List<String> = sentences)
 
+    /** After "goes over its limit" when the harmonic has no warning: why the tables next to the advice show none. */
+    const val NARROW_TEXT = "in a band narrower than 1/3 octave (too narrow for a warning)"
+
     /** Aim of the hint: the SNR at which the combine fully trusts a position. */
     private const val AIM_DB = SnrCheck.GOOD_DB
     /** Distortion margin kept when raising the volume. */
@@ -209,7 +212,7 @@ object SpotQuality {
         // Two sweeps at one level with the mic held still differed by more than 1 dB, so the check says nothing either way
         val shaky = p.compression?.takeIf { it.status == CompressionStatus.NOT_RELIABLE }
         if (shaky != null) lines += "${CompressionResult.NOT_RELIABLE_TEXT}."
-        val adv = advice(p, f, snr, lo, hi, head, comp != null)
+        val adv = advice(p, f, snr, lo, hi, head, comp != null, head?.let { h -> dw.any { it.k == h.second } } ?: false)
         val summary = ArrayList<String>()
         if (runs.isNotEmpty()) summary += "Room noise is close to the signal at ${area(runs.map { it.fromHz to it.toHz })} (see the SNR table)."
         for ((where, ws) in dw.groupBy { area(listOf(it.fromHz to it.toHz)) }) {
@@ -251,9 +254,15 @@ object SpotQuality {
 
     private fun lc(name: String) = name.replaceFirstChar { it.lowercase() }
 
-    /** The volume advice as separate sentences (no colon run-ons); every number carries its unit, dB with one decimal like the tables. */
+    /**
+     * The volume advice as separate sentences (no colon run-ons); every number carries its unit, dB with one decimal like the tables.
+     * [headWarned]: the harmonic of [head] also has a distortion warning (a run of at least 1/3 octave). The headroom looks at every
+     * point, so a harmonic can be over its limit over a narrower span with no warning; the advice then says so, because the harmonic
+     * table and the warnings next to it say none is over its limit.
+     */
     private fun advice(
         p: PositionResult, f: DoubleArray, snr: DoubleArray?, lo: Double, hi: Double, head: Pair<Double, Int>?, compressed: Boolean,
+        headWarned: Boolean,
     ): Advice? {
         snr ?: return null
         val all = SnrCheck.lowest(f, snr, lo, hi) ?: return null
@@ -265,7 +274,11 @@ object SpotQuality {
         val measuredDist = p.distortion != null
         if (compressed || (head != null && head.first < 0)) {
             val down = if (head != null && head.first < 0) maxOf(3.0, ceil(-head.first)) else 6.0
-            val why = if (compressed) "the speaker compresses at this volume" else "the ${lc(harmonicName(head!!.second))} is over its limit"
+            val why = when {
+                compressed -> "the speaker compresses at this volume"
+                headWarned -> "the ${lc(harmonicName(head!!.second))} is over its limit"
+                else -> "the ${lc(harmonicName(head!!.second))} goes over its limit $NARROW_TEXT"
+            }
             return Advice(listOf("Make the volume ${quieter(down)}, because $why.") + snrSentences +
                 (if (all.first < SnrCheck.WARN_DB) listOf("Quiet the room as well to raise the SNR.") else emptyList()), false,
                 listOf("Make the volume ${quieter(down)}, because $why.") + (if (all.first < SnrCheck.WARN_DB) listOf("Quiet the room as well to raise the SNR.") else emptyList()))

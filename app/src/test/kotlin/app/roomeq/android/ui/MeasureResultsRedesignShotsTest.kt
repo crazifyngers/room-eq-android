@@ -9,6 +9,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.Button
 import app.roomeq.android.AppState
+import app.roomeq.android.core.analysis.CompressionResult
 import app.roomeq.android.core.analysis.DistortionResult
 import app.roomeq.android.core.analysis.FrequencyResponse
 import app.roomeq.android.core.analysis.SpotResult
@@ -303,7 +304,8 @@ class MeasureResultsRedesignShotsTest {
             val ui = Ui(a); val shell = Shell(a, ui); val screen = ResultsScreen(a, ui)
             shell.header("Speaker A", "Session 9:04 AM", null)
             // the Compression tab with a curve that crosses its limit (the red mark), and one that stays inside it
-            for ((name, comp) in listOf("14-compression-crosses" to Fake.compFlagged(), "15-compression-ok" to Fake.compOk())) {
+            // 14: under the limit where judging starts (no crossing inside the range); 16: crosses it inside the range
+            for ((name, comp) in listOf("14-compression-crosses" to Fake.compFlagged(), "15-compression-ok" to Fake.compOk(), "16-compression-crosses-inside" to Fake.compCrossesInside())) {
                 val one = ResultsState(Fake.positions.take(1), null, SessionMath.rangeHz(Fake.cal), "Speaker A", null, null, CompressionCheck(comp, null, null), null, emptyList())
                 screen.tab = 3; screen.spot = 0; screen.bind(one, ResultsActions())
                 shell.show()
@@ -421,6 +423,51 @@ class MeasureResultsRedesignShotsTest {
         assertTrue(rows[0], rows[0].startsWith("Main spot"))
     }
 
+    @Test fun `a spot row with a low-SNR finding gives that finding's lowest, not the judged range's, and keeps the other findings`() {
+        val a = live(); a.previewSession(example(5)); a.showScreen("measure"); settle()
+        val r = a.resultsScreen
+        // precondition: the fixture has spots whose finding is a low SNR below the judged range (before the fix: "Lowest SNR 34.0 dB … SNR low 20 Hz")
+        val flagged = (0..4).filter { i -> r.verdict(i).second.split(" \u00B7 ").any { it.startsWith("SNR low") } }
+        assertTrue("example(5) has a spot with an SNR finding", flagged.isNotEmpty())
+        val num = Regex("Lowest SNR (\\d+\\.\\d)${NB}dB")
+        for (i in flagged) {
+            val row = ShotKit.text(ShotKit.tagged(a.shellView.root, "spot-$i"))
+            val db = num.find(row)?.groupValues?.get(1)?.toDouble()
+            assertNotNull(row, db)
+            assertTrue("the row's lowest is the finding's (under the 20 dB limit, to one decimal): $row", db!! <= 20.0)
+            assertFalse("the number shows the SNR problem, so it is not named twice: $row", row.contains("SNR low"))
+            // what the numbers do not show (the volume) is still named
+            for (short in r.verdict(i).second.split(" \u00B7 ").filter { !it.startsWith("SNR low") && !it.startsWith("+") })
+                assertTrue("'$short' in: $row", row.contains(short))
+        }
+    }
+
+    @Test fun `the compression mark says under the limit when the line is already under it where judging starts`() {
+        val a = Robolectric.buildActivity(Activity::class.java).setup().get()
+        val ui = Ui(a); val shell = Shell(a, ui); val screen = ResultsScreen(a, ui)
+        shell.header("Speaker A", "Session 9:04 AM", null)
+        val start = screen.crossingOf(Fake.compFlagged())!!
+        assertTrue("under the limit at the first judged point", start.fromStart)
+        assertEquals("Under the limit", start.label)
+        assertTrue("the range start (29.97 Hz): ${start.hz}", start.hz in 29.97..32.0)
+        val inside = screen.crossingOf(Fake.compCrossesInside())!!
+        assertFalse(inside.fromStart); assertEquals("Crosses the limit", inside.label)
+        assertTrue("crosses at 60 Hz: ${inside.hz}", inside.hz in 60.0..63.0)
+        assertNull("never under the limit", screen.crossingOf(Fake.compOk()))
+        val cases = listOf(
+            listOf(Fake.compFlagged(), "Under the limit\nfrom ", "Crosses the limit", "The red mark is where judging starts: the line is already under the limit there."),
+            listOf(Fake.compCrossesInside(), "Crosses the limit\nat ", "Under the limit", "The red mark is where the line first crosses the limit."),
+        )
+        for ((comp, want, not, caption) in cases) {
+            val one = ResultsState(Fake.positions.take(1), null, SessionMath.rangeHz(Fake.cal), "Speaker A", null, null, CompressionCheck(comp as CompressionResult, null, null), null, emptyList())
+            screen.tab = 3; screen.spot = 0; screen.bind(one, ResultsActions()); shell.show()
+            val card = ShotKit.text(ShotKit.tagged(ui.root, "comp-numbers"))
+            assertTrue(card, card.contains(want as String)); assertFalse(card, card.contains(not as String))
+            val all = ShotKit.text(ui.root)
+            assertTrue(all, all.contains(caption as String))
+        }
+    }
+
     @Test fun `Results lists each finding as one sentence with what it means for the fit`() {
         val a = live(); val s = example(3); a.previewSession(s, outcomes(s)); a.showScreen("results"); settle()
         val r = a.resultsScreen
@@ -467,6 +514,9 @@ class MeasureResultsRedesignShotsTest {
         val b = live(); b.previewSession(stereo(3)); b.showScreen("results"); settle()
         val bl = b.resultsScreen.attentionLines()
         assertTrue("the stereo fixture's volume advice names a harmonic over its limit: $bl", bl.any { it.second.contains("harmonic") && it.second.contains("over its limit") })
+        // its H3 is over the limit over less than 1/3 octave (no warning, "H3 over its limit: none" on the Distortion tab): the advice says so
+        assertTrue("the advice says the span is too narrow for a warning: $bl", bl.any { it.second.contains("goes over its limit ${app.roomeq.android.engine.SpotQuality.NARROW_TEXT}") })
+        assertFalse("no distortion warning in the stereo fixture: $bl", bl.any { it.first.endsWith("Distortion over its limit") })
         // and the example room's advice says its harmonic is BELOW the limit: there the green line keeps it
         assertTrue(ok, ok.contains("distortion within limits"))
         val okB = ShotKit.find(b.shellView.root) { it.tag == "ok-line" }?.let { ShotKit.text(it) } ?: ""
