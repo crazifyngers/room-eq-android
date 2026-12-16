@@ -269,8 +269,13 @@ class CurvesScreen(internal val a: Activity, internal val ui: Ui, internal val s
 
     /** One title for the choices [keys] that give the same filters: "Most accurate and fewest filters, peaks within 1.0 dB". */
     internal fun choicesTitle(keys: List<String>, r: FitOutcome, n: Int): String {
-        val names = keys.map { choiceName(it, r, n) }.distinct()
-        return names.mapIndexed { i, t -> if (i == 0) t else t.replaceFirstChar { it.lowercase() } }.joinToString(" and ")
+        val k = keys.map { SessionMath.normaliseOption(it) }.distinct()
+        val fewest = listOfNotNull(r.peakAllowDb.takeIf { SessionMath.OPTION_TIGHT in k }, r.peakAllowGoalDb.takeIf { SessionMath.OPTION_GOAL in k })
+            .map { Fmt.plainDb(it) }.distinct()
+        if (fewest.isEmpty()) return keys.map { choiceName(it, r, n) }.distinct().joinToString(" and ")
+        // the two fewest-filters choices merge into one name: "Fewest filters, peaks within 1.0 or 1.5 dB"
+        val f = "fewest filters, peaks within ${fewest.joinToString(" or ")}${Fmt.NB}dB"
+        return if (SessionMath.OPTION_ACCURATE in k) "Most accurate and $f" else f.replaceFirstChar { it.uppercase() }
     }
 
     /** "RMS error 1.06 dB · largest peak 1.98 dB" (the leftover peak above the target after the fit). */

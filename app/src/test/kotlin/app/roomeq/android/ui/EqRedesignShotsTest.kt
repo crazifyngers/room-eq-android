@@ -1,5 +1,6 @@
 package app.roomeq.android.ui
 
+import app.roomeq.android.engine.node
 import android.app.Activity
 import android.app.AlertDialog
 import android.content.Intent
@@ -281,7 +282,13 @@ class EqRedesignShotsTest {
         when (speaker) {
             Speaker.UNREAD -> {}
             Speaker.NOT_APPLIED -> a.previewApplied = { _, _, want -> FakeSession.notApplied(AppEq(FakeSession.older(want.bands)), want) }
-            Speaker.APPLIED -> a.previewApplied = { _, _, want -> FakeSession.applied(want, applyAt) }
+            Speaker.APPLIED -> a.previewApplied = { id, key, want ->
+                // only the node's own chosen choice is on the speaker; any other choice of it is not (one Applied badge)
+                val ses = a.sessionRecord
+                val on = ses?.let { s -> app.roomeq.android.engine.SessionMath.normaliseOption(s.chosenOptionOf(id) ?: key) }
+                if (on == null || app.roomeq.android.engine.SessionMath.normaliseOption(key) == on) FakeSession.applied(want, applyAt)
+                else FakeSession.notApplied(AppEq(FakeSession.older(want.bands)), want)
+            }
         }
         a.previewSaved(w.s, w.out); settle()
         a.showScreen("eq"); settle()
@@ -384,7 +391,7 @@ class EqRedesignShotsTest {
                 val cols = FitChoices.columns(w.out["fit-1"]!!)
                 val segs = ShotKit.findAll(host(a), { (it.tag as? String)?.startsWith("seg-") == true }).map { it.tag as String }
                 expect(cols.size >= 2 && segs.size >= 2) { "08: the choices do not differ: ${cols.size} column(s), cards $segs" }
-                expect(has(a, "chart") && has(a, "legend") && has(a, "error-bars") && has(a, "filters") && has(a, "total-boost") && has(a, "from-spots")) { "08: a part of the curve screen is missing" }
+                expect(has(a, "chart") && has(a, "error-bars") && has(a, "filters") && has(a, "total-boost") && has(a, "from-spots")) { "08: a part of the curve screen is missing" }
                 expect((find(a, "apply") as? KitButton)?.let { it.kind == KitButton.Kind.FILLED && it.isEnabled && plain(it.text).startsWith("Apply ") && plain(it.text).endsWith(" filters to Speaker A") } == true) { "08: the footer is not an enabled filled 'Apply N filters to Speaker A': ${(find(a, "apply") as? TextView)?.text}" }
                 expect(!has(a, "few-spots-warning") && !has(a, "undo")) { "08: a warning or Undo on a 3-spot, not applied curve" }
             }
@@ -488,7 +495,7 @@ class EqRedesignShotsTest {
             expect(texts(find(a, "chip-0")!!).first().startsWith("Left") && texts(find(a, "chip-1")!!).first().startsWith("Right")) { "11: chips say ${texts(find(a, "chip-0")!!)} / ${texts(find(a, "chip-1")!!)}" }
             val left = (find(a, "chart") as? CurveView)?.yRange
             screenShot(a, a.shellView, "11-curve-stereo")
-            expect(find(a, "legend")?.let { texts(it).isNotEmpty() } == true && (find(a, "chart") as? CurveView)?.series?.all { it.name.startsWith("Left: ") } == true) { "11: Left chart series: ${(find(a, "chart") as? CurveView)?.series?.map { it.name }}" }
+            expect((find(a, "chart") as? CurveView)?.series?.all { it.name.startsWith("Left: ") } == true) { "11: Left chart series: ${(find(a, "chart") as? CurveView)?.series?.map { it.name }}" }
             tap(a, "chip-1")
             val right = (find(a, "chart") as? CurveView)?.yRange
             screenShot(a, a.shellView, "11-curve-stereo-right")
@@ -581,3 +588,6 @@ class EqRedesignShotsTest {
         const val A = "up_speaker_a"
     }
 }
+
+/** The choice a node of this session has chosen (its node's, else its fit's), for the Applied fixture. */
+private fun app.roomeq.android.engine.SavedSession.chosenOptionOf(id: String): String? = node(id)?.chosenOption ?: chosenFit(id)?.option

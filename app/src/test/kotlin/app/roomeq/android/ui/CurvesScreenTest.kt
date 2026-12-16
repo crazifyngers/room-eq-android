@@ -296,8 +296,10 @@ class CurvesScreenTest {
         assertTrue(tags(r.shell.root) { it == "stale-warning" }.isEmpty())
         // the chart and its legend: fixed meanings, no colour words
         assertNotNull(ShotKit.tagged(r.shell.root, "chart") as CurveView)
-        val legend = plainTexts(ShotKit.tagged(r.shell.root, "legend"))
-        assertTrue(legend.toString(), legend.containsAll(listOf("Measured", "Target", "Predicted with EQ and the 30 Hz high-pass")) && legend.any { Regex("±[\\d.]+ dB goal").matches(it) })
+        // the chart draws its own legend from the series names and the goal label
+        val chart = ShotKit.tagged(r.shell.root, "chart") as CurveView
+        val legend = chart.series.map { it.name } + listOfNotNull(chart.goal?.label?.replace('\u00A0', ' '))
+        assertTrue(legend.toString(), legend.containsAll(listOf("Measured", "Target", "Predicted with EQ")) && legend.any { Regex("±[\\d.]+ dB goal").matches(it) })
         assertTrue(legend.toString(), legend.none { l -> listOf("gray", "grey", "green", "blue", "orange").any { l.lowercase().contains(it) } })
         // the error by filter count, the filters low to high, the total boost
         assertTrue(tags(r.shell.root) { it == "error-bars" || it == "bars" || it == "counts-table-open" || it == "filters" || it == "total-boost" }.toSet().size == 5)

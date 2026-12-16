@@ -1,6 +1,5 @@
 package app.roomeq.android.ui
 
-import android.graphics.drawable.Drawable
 import android.text.TextUtils
 import android.view.Gravity
 import android.view.View
@@ -25,7 +24,6 @@ import app.roomeq.android.ui.kit.Badge
 import app.roomeq.android.ui.kit.ChartKit
 import app.roomeq.android.ui.kit.ChipRow
 import app.roomeq.android.ui.kit.FilterChip
-import app.roomeq.android.ui.kit.FlowLayout
 import app.roomeq.android.ui.kit.Icon
 import app.roomeq.android.ui.kit.Kit
 import app.roomeq.android.ui.kit.KitButton
@@ -35,7 +33,6 @@ import app.roomeq.android.ui.kit.MiniBars
 import app.roomeq.android.ui.kit.OptionCard
 import app.roomeq.android.ui.kit.RowList
 import app.roomeq.android.ui.kit.SectionLabel
-import app.roomeq.android.ui.kit.SeriesSwatch
 import app.roomeq.android.ui.kit.Tokens
 import app.roomeq.android.ui.kit.Trailing
 import app.roomeq.android.ui.kit.ValueRow
@@ -78,7 +75,7 @@ class CurveScreen(private val c: CurvesScreen) {
         val oc = outcomeOf(id, if (pair) side else Side.L)
         if (oc == null) { ui.add(Kit2.caption(a, "Loading the fit…").apply { tag = "loading" }, top = 12); applyFooter(id); return }
         val (r, o) = oc
-        // 4. the chart and its legend
+        // 4. the chart (it draws its own legend)
         chart(o, if (pair) side else null, if (pair) sharedRange(id) else null)
         // 5. the choices, with their rule in one sentence
         choices(id, r, o, pair)
@@ -174,24 +171,7 @@ class CurveScreen(private val c: CurvesScreen) {
         g.fitRange = fitSpan
         g.goal = fitSpan?.let { (lo, hi) -> ChartKit.goal(o.freqHz, o.targetDb, o.flatnessDb, lo, hi, goalLabel) } ?: CurveView.Goal(o.freqHz, o.targetDb, o.flatnessDb, goalLabel)
         g.excluded = o.excludedSpans().filter { (x, y) -> y >= o.fitLowHz && x <= o.fitHighHz }
-        val hp = state.highPassNote?.let { FitText.nbUnits(it).replace("/", "\u2060/\u2060") }
-        ui.add(legend(listOf(
-            Triple(k.seriesMeasured, false, "Measured"),
-            Triple(k.seriesTarget, true, "Target"),
-            Triple(k.seriesPredicted, false, "Predicted with EQ" + (hp?.let { " and the $it" } ?: "")),
-        ), goalLabel), top = 6)
-    }
-
-    /** The chart's legend: a line swatch per series (dashed for the target) and the goal band's swatch. */
-    private fun CurvesScreen.legend(lines: List<Triple<Int, Boolean, String>>, goal: String?): View {
-        val k = Tokens.of(a)
-        val flow = FlowLayout(a, gapPx = a.dp(14), lineGapPx = a.dp(4)).apply { tag = "legend" }
-        fun item(d: Drawable, text: String) = Kit.text(a, text, Tokens.Type.CAPTION, k.muted).apply {
-            d.setBounds(0, 0, d.intrinsicWidth, d.intrinsicHeight); setCompoundDrawablesRelative(d, null, null, null); compoundDrawablePadding = a.dp(6); gravity = Gravity.CENTER_VERTICAL
-        }
-        lines.forEach { (color, dashed, text) -> flow.addView(item(SeriesSwatch(color, dashed, a.dp(14), a.dp(3)), text)) }
-        goal?.let { flow.addView(item(Kit.shape(k.goalBand, a.dpF(2)).apply { setSize(a.dp(14), a.dp(8)) }, it)) }
-        return flow
+        // the chart draws its own legend (one line per series, the goal band and the hatched part outside the fit range)
     }
 
     // ------------------------------------------------------------------------------------------------------------ the choices
