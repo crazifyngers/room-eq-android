@@ -16,6 +16,8 @@ import java.io.File
  * `showError` is not listed: every error dialog is the same shape (Close filled, optional quiet Retry, Details), and the gallery opens
  * that shape through each of its paths. Bottom sheets have their own roles and are checked where they are built (Fit settings in
  * CurvesScreenTest; the delete sheets in StopConfirmTest and ExportAndDeleteUiTest).
+ * The delete confirms of the EQ tab (CurveSheets.kt) are such call sites: the curve's title is a constant and the passes' title has a count in it, so
+ * both are listed in [NON_LITERAL] with their gallery steps; "Delete this refine pass?" is a literal and has its Expect.
  * Run from the app module dir, like the gallery.
  */
 class DialogSitesTest {
@@ -32,6 +34,8 @@ class DialogSitesTest {
         "SessionActivity.kt: t.REENABLE_TITLE" to "switch-other-eq-back-on",
         "CompareScreens.kt: CompareText.SAFETY_TITLE" to "safety-notice",
         "CompareScreens.kt: title" to "compare-problem-gains-not-saved",
+        "CurveSheets.kt: DELETE_CURVE_TITLE" to "delete-curve-not-applied",
+        "CurveSheets.kt: \"Delete its refine \${if (n == 1) \"pass\" else \"passes\"} too?\"" to "delete-curve-and-passes",
     )
 
     private val callNames = listOf("roleDialog", "confirm", "confirmFacts", "confirmOverwrite", "confirmDestructive", "confirmChain", "runningDialog", "resultDialog", "pickMany")

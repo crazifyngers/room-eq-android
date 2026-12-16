@@ -861,8 +861,9 @@ class SessionActivity : Activity() {
     // ---------------------------------------------------------------- settings
 
     /** The conditions and the mode as typed now; the target and the fit settings are per curve (a placeholder target here, never fitted). */
-    private fun readSettings(): SessionSettings? = try {
-        val base = session?.settings ?: SessionSettings(playerId, speaker, BuiltInTargets.FLAT, eqRateHz = engine?.streamRateHz ?: LegacyRate.HZ)
+    internal fun readSettings(): SessionSettings? = try {
+        // a new session starts with the user's default distortion limits (Settings); a session already measured keeps its own
+        val base = session?.settings ?: app.roomeq.android.ui.DefaultsStore.of(this).distortion().applyTo(SessionSettings(playerId, speaker, BuiltInTargets.FLAT, eqRateHz = engine?.streamRateHz ?: LegacyRate.HZ))
         base.copy(
             mode = if (modeMoving) MeasureMode.MOVING_MIC else MeasureMode.SWEEP_SPOTS, sweepsPerSpot = sweeps, movingMicSeconds = mmSeconds,
             highPass = highPassView.value(), otherEq = otherEqView.mode, adoptUserHighPass = otherEqView.adopt,
@@ -1251,8 +1252,8 @@ class SessionActivity : Activity() {
         if (ui.busy) { ui.toast("Still working on the previous step."); return }
         val s = rec.session
         val target = try { TargetResolver.resolve(targetName, importText, session?.settings?.eqRateHz ?: engine?.streamRateHz ?: LegacyRate.HZ) } catch (e: Exception) { log.error("Target curve", e); PlainError.say(e).let { ui.showError("Could not read the curve", it.plain, details = it.details) }; return }
-        val last = s.curves.lastOrNull()?.settings ?: s.settings
-        val st = last.copy(target = target, targetImportText = importText)
+        // a new curve branches from the measurement: its fit settings start from the user's fit defaults (Settings; the built-in values until saved)
+        val st = app.roomeq.android.ui.DefaultsStore.of(this).fit().applyTo(s.settings).copy(target = target, targetImportText = importText)
         val c = try { rec.session.addCurve(st, System.currentTimeMillis()) } catch (e: Exception) { PlainError.say(e).let { ui.showError("Add a curve", it.plain, details = it.details) }; return }
         rec.save()
         log.add("curve added: ${rec.session.displayName(c)}")
@@ -1394,6 +1395,7 @@ class SessionActivity : Activity() {
             rb.preset?.let { p -> recorder?.event(SavedSession.EVENT_PRESET, f.id, "preset \"${p.name}\" (id ${p.presetId})") }
             ui.status("Read back from $speaker: ${Fmt.count(rb.stored.size, "band")} in filter ${rb.filterIndex + 1} of the chain, highest combined boost ${Fmt.dbSignedU(rb.maxSummedDb)}.$extra", if (rb.presetError != null) Tone.WARN else Tone.OK)
             render(); readLiveDsp(force = true)
+            curves.appliedSnack()
         }
     }
 

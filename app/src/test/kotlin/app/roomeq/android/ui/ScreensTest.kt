@@ -1,6 +1,7 @@
 package app.roomeq.android.ui
 
 import android.app.Activity
+import android.app.AlertDialog
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
@@ -10,6 +11,7 @@ import android.graphics.Paint
 import android.graphics.Rect
 import android.os.Looper
 import android.view.View
+import android.widget.FrameLayout
 import app.roomeq.android.AppState
 import app.roomeq.android.HomeActivity
 import app.roomeq.android.SessionActivity
@@ -36,6 +38,8 @@ import app.roomeq.android.engine.curve
 import app.roomeq.android.engine.eqOf
 import app.roomeq.android.engine.syncTree
 import app.roomeq.android.ma.HighPass
+import app.roomeq.android.ui.kit.BottomSheetView
+import app.roomeq.android.ui.kit.TreeNode
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
@@ -64,13 +68,25 @@ class ScreensTest {
     private fun settle() = shadowOf(Looper.getMainLooper()).idle()
     private fun done() { controllers.forEach { runCatching { it.pause().stop().destroy() } }; controllers.clear() }
     private fun lay(root: View) { val dm = RuntimeEnvironment.getApplication().resources.displayMetrics; ShotKit.layout(root, dm.widthPixels, dm.heightPixels) }
-    private fun tap(root: View, tag: String) { lay(root); ShotKit.tagged(root, tag).performClick(); settle() }
+    /** Taps the view tagged [tag]; a tree node of the EQ tab is tagged on the TreeNode, its tap listener is on the card inside it. */
+    private fun tap(root: View, tag: String) { lay(root); val v = ShotKit.tagged(root, tag); (if (v is TreeNode) v.card else v).performClick(); settle() }
     private fun latestSheet(): View { settle(); return ShotKit.find(ShadowDialog.getLatestDialog().window!!.decorView) { (it.tag as? String)?.startsWith("sheet") == true }!! }
     private fun closeDialog() { ShadowDialog.getLatestDialog()?.dismiss(); settle() }
+    private fun latestAlert(): AlertDialog { settle(); return ShadowDialog.getLatestDialog() as AlertDialog }
     private lateinit var tag: String
 
     private fun screen(a: Activity, shell: Shell, name: String, full: Boolean = false) { shell.show(); ShotKit.screen(a, shell, "v031-$name", tag); if (full) ShotKit.full(a, shell, "v031-$name", tag) }
+    /** A sheet that is still a dialog (the ⋯ menus, the speaker and Settings sheets). */
     private fun sheet(a: Activity, shell: Shell, name: String) { ShotKit.sheetView(a, shell, latestSheet(), "v031-$name", tag); closeDialog() }
+    /** The kit bottom sheet shown now over the activity's content frame (a view, not a dialog; the topmost one when an editor is open over another): drawn over the dimmed screen, then closed. */
+    private fun kitSheet(a: Activity, shell: Shell, name: String) {
+        settle()
+        val host = a.findViewById<FrameLayout>(android.R.id.content)
+        val sh = ShotKit.findAll(host, { it is BottomSheetView }).last() as BottomSheetView
+        ShotKit.sheetView(a, shell, sh, "v031-$name", tag); sh.dismiss(); settle()
+    }
+    /** A confirmation dialog (an AlertDialog, not a sheet) drawn over the dimmed screen at the bottom, like a sheet. */
+    private fun dialogShot(a: Activity, shell: Shell, d: AlertDialog?, name: String) { settle(); ShotKit.sheetView(a, shell, d!!.window!!.decorView, "v031-$name", tag); closeDialog() }
     private fun live(name: String = "Living Room"): SessionActivity {
         val i = Intent(RuntimeEnvironment.getApplication(), SessionActivity::class.java).putExtra(HomeActivity.EXTRA_PREVIEW, true).putExtra("player_id", "up_living").putExtra("name", name)
         val c = Robolectric.buildActivity(SessionActivity::class.java, i); controllers += c
@@ -125,18 +141,21 @@ class ScreensTest {
         tap(a.shellView.root, "header-menu"); sheet(a, a.shellView, "11-session-menu")
         tap(a.shellView.root, "node-curve-2"); screen(a, a.shellView, "12-curve-applied", full = true)
         mode = "changed"; a.showScreen("eq"); screen(a, a.shellView, "13-curve-not-applied")
-        tap(a.shellView.root, "apply"); sheet(a, a.shellView, "14-apply-sheet")
-        tap(a.shellView.root, "refine"); sheet(a, a.shellView, "15-refine-sheet")
+        tap(a.shellView.root, "apply"); kitSheet(a, a.shellView, "14-apply-sheet")
+        a.curvesScreen.showRefine("curve-2"); kitSheet(a, a.shellView, "15-refine-sheet")   // Refine is the ⋯ menu's item now
         tap(a.shellView.root, "header-menu"); sheet(a, a.shellView, "16-curve-menu")
-        a.curvesScreen.lastSheet = a.curvesScreen.renameSheet("curve-2").show(); sheet(a, a.shellView, "17-rename")
-        a.curvesScreen.lastSheet = a.curvesScreen.deleteCurveSheet("curve-2").show(); sheet(a, a.shellView, "18-delete-curve-on-speaker")
-        a.curvesScreen.lastSheet = a.curvesScreen.deletePassesSheet("curve-2").show(); sheet(a, a.shellView, "19-delete-curve-and-passes")
-        a.curvesScreen.lastSheet = a.curvesScreen.deleteCurveSheet("curve-1").show(); sheet(a, a.shellView, "20-delete-curve")
+        a.curvesScreen.present(a.curvesScreen.renameSheet("curve-2")); kitSheet(a, a.shellView, "17-rename")
+        a.curvesScreen.confirmDeleteCurve("curve-2"); dialogShot(a, a.shellView, latestAlert(), "18-delete-curve-on-speaker")
+        a.curvesScreen.confirmDeletePasses("curve-2"); dialogShot(a, a.shellView, latestAlert(), "19-delete-curve-and-passes")
+        a.curvesScreen.confirmDeleteCurve("curve-1"); dialogShot(a, a.shellView, latestAlert(), "20-delete-curve")
         a.curvesScreen.showTree(); tap(a.shellView.root, "node-curve-2-pass-1"); tap(a.shellView.root, "header-menu"); sheet(a, a.shellView, "21-pass-menu")
-        a.curvesScreen.lastSheet = a.curvesScreen.deletePassSheet("curve-2-pass-1").show(); sheet(a, a.shellView, "22-delete-pass")
+        a.curvesScreen.confirmDeletePass("curve-2-pass-1"); dialogShot(a, a.shellView, latestAlert(), "22-delete-pass")
         screen(a, a.shellView, "23-pass-unfitted", full = true)
         a.curvesScreen.showTree(); tap(a.shellView.root, "node-curve-4"); screen(a, a.shellView, "24-curve-unfitted-settings", full = true)
-        a.curvesScreen.showTree(); a.curvesScreen.showAddCurve(); sheet(a, a.shellView, "25-add-curve")
+        tap(a.shellView.root, "fit-settings"); kitSheet(a, a.shellView, "24b-fit-settings-sheet")   // the settings of an unfitted curve live in this sheet
+        a.curvesScreen.showTree(); a.curvesScreen.showAddCurve(); kitSheet(a, a.shellView, "25-add-curve")
+        a.curvesScreen.showTree(); tap(a.shellView.root, "compare"); kitSheet(a, a.shellView, "27-compare")
+        a.curvesScreen.showUndo(); kitSheet(a, a.shellView, "28-undo-sheet")
         done()
         // fitting with progress and time left (the screen's own state)
         val (s2, out2) = monoWorld()
@@ -209,7 +228,7 @@ class ScreensTest {
             a.showScreen("eq"); screen(a, a.shellView, "46-curves-tree-individual")
             tap(a.shellView.root, "node-curve-1"); screen(a, a.shellView, "47-curve-left-fit", full = true)
             a.curvesScreen.side = app.roomeq.android.engine.Side.R; a.showScreen("eq"); screen(a, a.shellView, "48-curve-right-fit")
-            tap(a.shellView.root, "apply"); sheet(a, a.shellView, "49-apply-sheet-per-side")
+            tap(a.shellView.root, "apply"); kitSheet(a, a.shellView, "49-apply-sheet-per-side")   // the Apply sheet is a kit sheet now, not a dialog
             applied = true; a.showScreen("eq"); screen(a, a.shellView, "50-curve-individual-applied")
             a.curvesScreen.showTree(); tap(a.shellView.root, "node-curve-2"); screen(a, a.shellView, "51-curve-unfitted-individual", full = true)
             check(want.stereo)

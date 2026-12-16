@@ -59,7 +59,10 @@ class SideRangeScreenTest {
     private fun settle() = shadowOf(Looper.getMainLooper()).idle()
     private fun tap(a: SessionActivity, tag: String) {
         val dm = RuntimeEnvironment.getApplication().resources.displayMetrics
-        ShotKit.layout(a.shellView.root, dm.widthPixels, dm.heightPixels); ShotKit.tagged(a.shellView.root, tag).performClick(); settle()
+        ShotKit.layout(a.shellView.root, dm.widthPixels, dm.heightPixels)
+        // a tree node of the EQ tab is tagged on the TreeNode; its tap listener is on the card inside it
+        val v = ShotKit.tagged(a.shellView.root, tag)
+        (if (v is app.roomeq.android.ui.kit.TreeNode) v.card else v).performClick(); settle()
     }
     private fun charts(a: SessionActivity): List<CurveView> = ShotKit.findAll(a.shellView.root, { it is CurveView }).map { it as CurveView }
 

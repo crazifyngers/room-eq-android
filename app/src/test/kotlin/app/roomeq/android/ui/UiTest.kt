@@ -4,6 +4,7 @@ import android.content.Intent
 import android.os.Looper
 import android.view.View
 import android.view.ViewGroup
+import android.widget.FrameLayout
 import android.widget.TextView
 import app.roomeq.android.AppState
 import app.roomeq.android.HomeActivity
@@ -43,7 +44,7 @@ import org.robolectric.shadows.ShadowDialog
 /**
  * UI tests: delete flows (session from the speaker page, curve with and without passes, newest pass only, on-speaker wording, Undo
  * after a delete), export to Downloads from the session menu, the Applied state, no auto-fit, stereo gating in the Before you measure
- * checklist and the 20-filter setting.
+ * checklist and the 20-filter setting (a stepper in the fit settings sheet). The EQ tab's sheets are kit sheets over the content frame.
  * Nothing here reaches Music Assistant (preview mode).
  */
 @RunWith(RobolectricTestRunner::class)
@@ -61,8 +62,18 @@ class UiTest {
     private fun text(v: View): String = (if (v is TextView) v.text.toString() + "\n" else "") + ((v as? ViewGroup)?.let { g -> (0 until g.childCount).joinToString("") { text(g.getChildAt(it)) } } ?: "")
     private fun dialogRoot(): View = ShadowDialog.getLatestDialog().window!!.decorView
     private fun lay(root: View) { val dm = RuntimeEnvironment.getApplication().resources.displayMetrics; ShotKit.layout(root, dm.widthPixels, dm.heightPixels) }
-    private fun tap(root: View, tag: String) { lay(root); ShotKit.tagged(root, tag).performClick(); settle() }
+    /** A tree node of the EQ tab is tagged on the TreeNode, but its tap listener is on the card inside it. */
+    private fun tap(root: View, tag: String) { lay(root); ShotKit.tagged(root, tag).let { (if (it is app.roomeq.android.ui.kit.TreeNode) it.card else it).performClick() }; settle() }
     private fun tapIn(tag: String) { ShotKit.tagged(dialogRoot(), tag).performClick(); settle() }
+    /** The activity's content frame: the kit sheets of the EQ tab and the curve screen are views over it, not dialogs. */
+    private fun content(a: SessionActivity): FrameLayout = a.findViewById(android.R.id.content)
+    private fun tapSheet(a: SessionActivity, tag: String) { ShotKit.tagged(content(a), tag).performClick(); settle() }
+    /** Presses the button called [label] of the latest role dialog (a role dialog's buttons are the platform's, with no tags). */
+    private fun press(label: String) {
+        val d = ShadowDialog.getLatestDialog() as android.app.AlertDialog
+        listOf(android.app.AlertDialog.BUTTON_POSITIVE, android.app.AlertDialog.BUTTON_NEGATIVE, android.app.AlertDialog.BUTTON_NEUTRAL).mapNotNull { d.getButton(it) }
+            .first { it.text.toString() == label }.performClick(); settle()
+    }
 
     private fun live(): SessionActivity {
         val i = Intent(RuntimeEnvironment.getApplication(), SessionActivity::class.java).putExtra(HomeActivity.EXTRA_PREVIEW, true).putExtra("player_id", "up_test").putExtra("name", "Living Room")
@@ -154,11 +165,15 @@ class UiTest {
         assertFalse("nothing says new", text(a.shellView.root).contains(Regex("\\bnew\\b")))
         appliedNow = false; a.showScreen("eq")
         val b2 = ShotKit.tagged(a.shellView.root, "apply") as TextView
-        assertTrue(b2.isEnabled); assertEquals("Apply to Living Room", b2.text.toString())
+        assertTrue(b2.isEnabled); assertTrue(b2.text.toString(), Regex("Apply \\d+ filters? to Living Room").matches(b2.text.toString().replace('\u00A0', ' ')))
         b2.performClick(); settle()
-        val sheet = text(dialogRoot()).replace('\u00A0', ' ')
-        assertTrue(sheet, sheet.contains("What changes on the speaker") && sheet.contains("+ added ") && sheet.contains("~ ") && sheet.contains("Stays as it is"))
-        assertTrue(sheet, sheet.contains("Apply changes"))
+        // the Apply sheet lists what changes: the filters now against after, the speaker chain, the checks, and the button that writes
+        val sh = ShotKit.find(content(a)) { it.tag == "sheet-apply" }; assertNotNull("Apply opens the Apply sheet", sh)
+        val sheet = text(sh!!).replace('\u00A0', ' ')
+        // the section labels are set in capitals (SectionLabel), the sheet's title is not
+        assertTrue(sheet, sheet.contains("Apply to Living Room?") && sheet.contains("Filters: on the speaker now", ignoreCase = true) && sheet.contains("Speaker chain while playing", ignoreCase = true) && sheet.contains("Checks", ignoreCase = true))
+        assertNotNull(ShotKit.tagged(sh, "apply-bands")); assertNotNull(ShotKit.tagged(sh, "apply-chain"))
+        assertTrue(sheet, Regex("Apply \\d+ filters?").containsMatchIn((ShotKit.tagged(sh, "apply-confirm") as TextView).text.toString().replace('\u00A0', ' ')))
         done()
     }
 
@@ -169,7 +184,7 @@ class UiTest {
         val fits = s.fits.size
         val a = saved(s, out)
         a.showScreen("eq"); a.curvesScreen.showAddCurve(); settle()
-        tapIn("opt-B&K"); tapIn("add-curve-confirm"); settle()
+        tapSheet(a, "opt-B&K"); tapSheet(a, "add-curve-confirm"); settle()
         assertEquals("no fit was added", fits, a.sessionRecord!!.fits.size)
         val id = a.curvesScreen.openNodeId!!
         assertNull(a.sessionRecord!!.chosenFit(id))
@@ -184,23 +199,37 @@ class UiTest {
 
     // ------------------------------------------------------------------ 20 filters per channel
 
-    @Test fun `max filters goes from 1 to 20 and stops there, and the form refuses 21`() {
+    @Test fun `max filters goes from 1 to 20 and stops there, and the rule refuses 21`() {
         val (s, out) = Fake.savedSession()
         val a = saved(s, out)
-        a.showScreen("eq"); a.curvesScreen.showAddCurve(); settle(); tapIn("opt-B&K"); tapIn("add-curve-confirm")
-        repeat(15) { tap(a.shellView.root, "set-max-filters-plus") }
-        assertEquals("20", (ShotKit.tagged(a.shellView.root, "set-max-filters-value") as TextView).text.toString())
-        assertFalse("+ stops at 20", ShotKit.tagged(a.shellView.root, "set-max-filters-plus").isEnabled)
-        assertTrue(text(a.shellView.root), text(a.shellView.root).replace('\u00A0', ' ').contains("Up to 20 filters · boost up to 3 dB per filter · combined never above 0 dB"))
+        a.showScreen("eq"); a.curvesScreen.showAddCurve(); settle(); tapSheet(a, "opt-B&K"); tapSheet(a, "add-curve-confirm")
         val id = a.curvesScreen.openNodeId!!
+        // the setting is a stepper in the fit settings sheet now (the unfitted screen has no steppers of its own)
+        fun stepper(what: String) = ShotKit.find(a.curvesScreen.sheet!!) { it.contentDescription?.toString() == "$what Max filters" }!!
+        tap(a.shellView.root, "fit-settings")
+        assertNotNull("the fit settings sheet is open", ShotKit.find(content(a)) { it.tag == "sheet-fit-settings" })
+        repeat(25) { stepper("Increase").performClick(); settle() }
+        assertEquals("20", (ShotKit.tagged(a.curvesScreen.sheet!!, "set-max-filters-value") as TextView).text.toString())
+        assertFalse("+ stops at 20", stepper("Increase").isEnabled)
+        assertTrue("the sheet names the setting", text(a.curvesScreen.sheet!!).contains("Max filters"))
         assertEquals("kept with the curve", 20, a.sessionRecord!!.curve(id)!!.settings.maxFilters)
-        repeat(25) { lay(a.shellView.root); ShotKit.tagged(a.shellView.root, "set-max-filters-minus").takeIf { it.isEnabled }?.performClick(); settle() }
-        assertEquals("1", (ShotKit.tagged(a.shellView.root, "set-max-filters-value") as TextView).text.toString())
-        // the form of More fit settings: 21 is refused with a plain message
-        tap(a.shellView.root, "set-more")
-        val field = ShotKit.find(dialogRoot()) { it is android.widget.EditText && (it as android.widget.EditText).text.toString() == "1" } as android.widget.EditText
-        field.setText("21"); tapIn("fit-again")
-        assertTrue(text(dialogRoot()), text(dialogRoot()).contains("Maximum filters: 1 to 20"))
+        // closing the sheet redraws the screen: the settings line says it
+        a.curvesScreen.sheet!!.dismiss(); settle(); lay(a.shellView.root)
+        assertTrue(text(ShotKit.tagged(a.shellView.root, "fit-settings")), text(ShotKit.tagged(a.shellView.root, "fit-settings")).replace('\u00A0', ' ').contains("≤ 20 filters"))
+        // and the sheet opens again at 20, then down to 1 and stops
+        tap(a.shellView.root, "fit-settings")
+        assertEquals("20", (ShotKit.tagged(a.curvesScreen.sheet!!, "set-max-filters-value") as TextView).text.toString())
+        repeat(25) { stepper("Decrease").takeIf { it.isEnabled }?.performClick(); settle() }
+        assertEquals("1", (ShotKit.tagged(a.curvesScreen.sheet!!, "set-max-filters-value") as TextView).text.toString())
+        assertFalse("- stops at 1", stepper("Decrease").isEnabled)
+        assertEquals("kept with the curve", 1, a.sessionRecord!!.curve(id)!!.settings.maxFilters)
+        // a stepper cannot type 21, so the rule is the settings' own: 0 and 21 are refused with a plain message
+        assertEquals(1, FitLimits.MIN_FILTERS); assertEquals(20, FitLimits.MAX_FILTERS)
+        val base = a.sessionRecord!!.curve(id)!!.settings
+        for (bad in listOf(0, 21)) {
+            val e = runCatching { base.copy(maxFilters = bad) }.exceptionOrNull()
+            assertTrue("$bad is refused: $e", e is IllegalArgumentException && e.message!!.contains("Maximum filters") && e.message!!.contains("1 to 20"))
+        }
         done()
     }
 
@@ -272,19 +301,19 @@ class UiTest {
         tapIn("menu-delete-curve")
         val first = text(dialogRoot())
         assertTrue(first, first.contains("Delete this curve?") && first.contains("This curve is applied; deleting it does not change the speaker."))
-        tapIn("keep"); assertNotNull(a.sessionRecord!!.curve("curve-1"))
-        tap(a.shellView.root, "header-menu"); tapIn("menu-delete-curve"); tapIn("delete")
+        press("Keep"); assertNotNull(a.sessionRecord!!.curve("curve-1"))
+        tap(a.shellView.root, "header-menu"); tapIn("menu-delete-curve"); press("Delete")
         assertNull("one confirm for a curve without passes", a.sessionRecord!!.curve("curve-1"))
         assertNull("no On-speaker node until the next Apply", a.sessionRecord!!.appliedNodeId)
         assertFalse(text(a.shellView.root).contains("On speaker"))
         // with passes: the first confirm, then the second naming them
         tap(a.shellView.root, "node-curve-2"); tap(a.shellView.root, "header-menu"); tapIn("menu-delete-curve")
         assertTrue(text(dialogRoot()).contains("This can't be undone. The speaker's EQ is not changed."))
-        tapIn("delete")
+        press("Delete")
         val second = text(dialogRoot()).replace('\u00A0', ' ')
-        assertTrue(second, second.contains("has 2 refine passes (measured 10:05 AM, 10:30 AM)") && second.contains("Delete curve and 2 refine passes"))
+        assertTrue(second, second.contains("Delete its refine passes too?") && second.contains("has 2 refine passes (measured 10:05 AM, 10:30 AM)") && second.contains("Delete curve and 2 refine passes"))
         assertNotNull("not deleted before the second confirm", a.sessionRecord!!.curve("curve-2"))
-        tapIn("delete-all")
+        press("Delete curve and 2 refine passes")
         assertNull(a.sessionRecord!!.curve("curve-2")); assertTrue(a.sessionRecord!!.passes.isEmpty())
         done()
     }
@@ -298,7 +327,7 @@ class UiTest {
         assertTrue(text(dialogRoot()).contains("Only the newest refine pass can be deleted"))
         ShadowDialog.getLatestDialog().dismiss(); settle()
         a.curvesScreen.showTree(); tap(a.shellView.root, "node-${passes[1].id}"); tap(a.shellView.root, "header-menu"); tapIn("menu-delete-pass")
-        assertTrue(text(dialogRoot()).contains("Delete this refine pass?")); tapIn("delete")
+        assertTrue(text(dialogRoot()).contains("Delete this refine pass?")); press("Delete refine pass")
         assertEquals(listOf(passes[0].id), a.sessionRecord!!.passesOf("curve-2").map { it.id })
         assertEquals("the curve opens after its pass is gone", "curve-2", a.curvesScreen.openNodeId)
         // Undo history is on the phone by speaker, not by curve: the footer's Undo is still offered after a delete (it is not in the menu)

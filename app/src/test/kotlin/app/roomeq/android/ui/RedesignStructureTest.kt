@@ -8,6 +8,7 @@ import android.graphics.Color
 import android.os.Looper
 import android.view.View
 import android.view.View.MeasureSpec
+import android.widget.FrameLayout
 import app.roomeq.android.AppState
 import app.roomeq.android.HomeActivity
 import app.roomeq.android.SessionActivity
@@ -29,6 +30,7 @@ import app.roomeq.android.engine.syncTree
 import app.roomeq.android.ma.DspSnapshot
 import app.roomeq.android.ma.MaPlayer
 import app.roomeq.android.ma.OurFingerprint
+import app.roomeq.android.ui.kit.BottomSheetView
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -238,13 +240,24 @@ class RedesignStructureTest {
         done()
     }
 
-    @Test fun `the new-curve defaults rows say they are not available yet`() {
+    @Test fun `the new-curve defaults rows open their sheets`() {
         val s = settings()
+        val content = s.findViewById<FrameLayout>(android.R.id.content)
+        // Fit defaults: the fit settings sheet in its defaults mode, titled "Fit defaults", saved with its own button
         tap(s.screenView.root, "row-fit-defaults")
-        assertEquals(DefaultsEntry.NOT_AVAILABLE, org.robolectric.shadows.ShadowToast.getTextOfLatestToast())
-        org.robolectric.shadows.ShadowToast.reset()
+        val fit = ShotKit.tagged(content, "sheet-fit-settings")
+        assertNotNull("a title text 'Fit defaults'", ShotKit.find(fit) { it is android.widget.TextView && it.text.toString() == "Fit defaults" })
+        assertEquals("the title is the first text of the sheet", "Fit defaults", text(fit).lineSequence().first())
+        assertEquals("Save", (ShotKit.tagged(fit, "defaults-save") as android.widget.TextView).text.toString())
+        assertNull("not the curve's button", ShotKit.find(fit) { it.tag == "fit-again" })
+        (fit as BottomSheetView).dismiss(); settle()
+        assertNull("closed", ShotKit.find(content) { it.tag == "sheet-fit-settings" })
+        // Distortion limits: the small editor of H2, H3 and H4-H5
         tap(s.screenView.root, "row-distortion-limits")
-        assertEquals("Not available yet", org.robolectric.shadows.ShadowToast.getTextOfLatestToast())
+        val dist = ShotKit.tagged(content, "sheet-distortion-defaults")
+        assertEquals("Distortion limits", text(dist).lineSequence().first())
+        listOf("dist-0", "dist-1", "dist-2", "dist-save", "dist-reset").forEach { assertNotNull(it, ShotKit.find(dist) { v -> v.tag == it }) }
+        (dist as BottomSheetView).dismiss(); settle()
         done()
     }
 

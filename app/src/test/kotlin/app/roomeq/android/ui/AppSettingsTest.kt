@@ -17,6 +17,7 @@ import android.view.View.MeasureSpec
 import android.view.ViewGroup
 import android.widget.CheckBox
 import android.widget.EditText
+import android.widget.FrameLayout
 import android.widget.TextView
 import app.roomeq.android.AppState
 import app.roomeq.android.HeapEvidence
@@ -333,14 +334,16 @@ class AppSettingsTest {
         assertTrue(has(root, "row-ma"))
     }
 
-    @Test fun `the new-curve defaults rows still call DefaultsEntry`() {
+    @Test fun `the new-curve defaults rows open their sheets`() {
         val s = settings()
-        ShadowToast.reset()
+        val content = s.findViewById<FrameLayout>(android.R.id.content)
         tap(s, s.screenView, "row-fit-defaults")
-        assertEquals(DefaultsEntry.NOT_AVAILABLE, ShadowToast.getTextOfLatestToast())
-        ShadowToast.reset()
+        assertNotNull("the fit defaults sheet", ShotKit.find(content) { it.tag == "sheet-fit-settings" })
+        assertNotNull("saved with its own button", ShotKit.find(content) { it.tag == "defaults-save" })
+        (ShotKit.tagged(content, "sheet-fit-settings") as BottomSheetView).dismiss(); settle()
         tap(s, s.screenView, "row-distortion-limits")
-        assertEquals("Not available yet", ShadowToast.getTextOfLatestToast())
+        assertNotNull("the distortion limits sheet", ShotKit.find(content) { it.tag == "sheet-distortion-defaults" })
+        (ShotKit.tagged(content, "sheet-distortion-defaults") as BottomSheetView).dismiss(); settle()
     }
 
     // ------------------------------------------------------------------------------------------------ Music Assistant

@@ -299,7 +299,8 @@ class ResultsAttentionTest {
         b.performClick(); settle()
         assertEquals("eq", a.screenKey)
         assertNull(a.curvesScreen.openNodeId)
-        val sheet = ShadowDialog.getLatestDialog().window!!.decorView
+        // the Add a curve sheet is a kit sheet over the activity's content (a view overlay, not a dialog)
+        val sheet = ShotKit.tagged(a.findViewById<ViewGroup>(android.R.id.content), "sheet-add-curve")
         assertTrue(texts(sheet).joinToString("|"), texts(sheet).any { it.contains("Add a curve", true) })
         assertTrue(ShotKit.find(sheet) { it.tag == "add-curve-confirm" } != null)
     }
