@@ -283,7 +283,7 @@ class SpeakerActivity : Activity() {
         val snap = AppState.snapshots.last(playerId) ?: run { ui.toast("Nothing to undo for $speaker."); return null }
         val bands = enabledChainBands(snap.config).size
         val sh = BottomSheetView(this, "Undo the last change?",
-            "Puts $speaker back as it was before ${FitText.timeShort(snap.takenAtMillis)}. This writes the speaker's DSP; if music is playing, Music Assistant restarts playback.")
+            "Puts $speaker back as it was at ${HomeText.whenInline(snap.takenAtMillis, nowMs())}, before this app's last change. This writes the speaker's DSP; if music is playing, Music Assistant restarts playback.")
         sh.tag = "sheet-undo"
         val facts = ChainList(this)
         facts.line("Undoes", HomeText.appliedCurve(snap.label)?.let { "Applying $it" } ?: snap.label, tag = "undo-restores")

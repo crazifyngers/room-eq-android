@@ -85,7 +85,7 @@ class AppScreen(private val a: Activity, big: Boolean = false) {
     /** Empties the column for a fresh render (the bar and the app bar stay). */
     fun clear() { content.removeAllViews() }
 
-    /** Adds [v] to the column, [topDp] under what is there. */
+    /** Adds [v] to the column, [topDp] under what is there; the first child sits right under the app bar (its [topDp] is not used). */
     fun <T : View> add(v: T, topDp: Int = 0): T {
         content.addView(v, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { if (content.childCount > 0) topMargin = a.dp(topDp) })
         return v

@@ -358,7 +358,7 @@ class SettingsActivity : Activity() {
         val info = AppState.connection.serverInfo
         sh.add(FactGrid(this, listOf(
             "Server" to AppState.maUrl.removePrefix("https://").ifEmpty { "Not set" },
-            "Music Assistant version" to (info?.serverVersion?.toString() ?: "Not connected"),
+            "Music Assistant version" to (if (connected()) version() ?: "-" else "Not connected"),   // the same reading as the Music Assistant row
             "API schema" to (info?.schemaVersion?.toString() ?: "-"),
         )).apply { tag = "diag-facts" }, 4)
 

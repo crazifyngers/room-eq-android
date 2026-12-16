@@ -168,7 +168,7 @@ object CompareScreens {
 
         rowA = ValueRow(ctx, "A", valueOf(pa), trailing = Trailing.Picker, onClick = if (canPick) ({ openPick(false); Unit }) else null).apply { tag = "hub-pick-a" }
         rowB = ValueRow(ctx, "B", valueOf(pb), trailing = Trailing.Picker, onClick = if (canPick) ({ openPick(true); Unit }) else null).apply { tag = "hub-pick-b" }
-        screen.add(ListGroup(ctx).add(rowA).add(rowB).apply { tag = "hub-presets" })
+        screen.add(ListGroup(ctx).add(rowA).add(rowB).apply { tag = "hub-presets" }, 12)   // 12 dp under the not-saved card when there is one
 
         // ---- 1 · Level match: the result stays visible
         screen.label("1 \u00b7 Level match")
