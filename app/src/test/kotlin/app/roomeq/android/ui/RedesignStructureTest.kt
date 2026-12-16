@@ -252,7 +252,7 @@ class RedesignStructureTest {
         AppState.init(RuntimeEnvironment.getApplication())
         // a save whose answer was lost: its record waits for the next fresh read; the page's config is older and does not have it
         val pending = OurFingerprint(A, 0, "a-save-not-in-this-config")
-        AppState.fingerprints.putPending(pending)
+        AppState.fingerprints.remove(A); AppState.fingerprints.putPending(pending)
         val sp = speaker()
         sp.previewDsp(Fake.dsp()); settle()
         sp.render(); sp.dspSheet(); settle()
