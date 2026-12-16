@@ -1,0 +1,335 @@
+package app.roomeq.android.ui
+
+import android.app.Activity
+import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.os.Looper
+import android.view.View
+import android.view.ViewGroup
+import android.widget.Button
+import app.roomeq.android.AppState
+import app.roomeq.android.HomeActivity
+import app.roomeq.android.SessionActivity
+import app.roomeq.android.engine.ChannelMode
+import app.roomeq.android.engine.CompressionCheck
+import app.roomeq.android.engine.FitOutcome
+import app.roomeq.android.engine.MeasureKind
+import app.roomeq.android.engine.MeasureMode
+import app.roomeq.android.engine.Retune
+import app.roomeq.android.engine.SavedCal
+import app.roomeq.android.engine.SavedSession
+import app.roomeq.android.engine.SessionFile
+import app.roomeq.android.engine.SessionMath
+import app.roomeq.android.engine.SessionStatus
+import app.roomeq.android.engine.Side
+import app.roomeq.android.engine.SideCheck
+import app.roomeq.android.engine.SpeakerLayout
+import app.roomeq.android.engine.StepChecklist
+import app.roomeq.android.engine.StepPlan
+import app.roomeq.android.engine.positionsOf
+import app.roomeq.android.ma.HighPass
+import app.roomeq.android.ui.kit.KitButton
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.Robolectric
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.android.controller.ActivityController
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+import java.io.File
+import java.util.TimeZone
+
+/**
+ * The Measure and Results tabs of the redesign (mockup screens 4 to 8), light and dark at 412 x 915 dp: before the first spot (checklist and
+ * its sheets), during a spot (sweeps, moving mic, Individual), between spots (1, 3 and 5 spots, the spot menu, the side check), and every
+ * Results tab with and without findings, the stereo Left / Right / Both state and the sheets. The curves are the example-room fixtures with
+ * neutral names. Files: build/screenshots-redesign/measure/<light|dark>/ and .../results/<light|dark>/.
+ */
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = [35], qualifiers = "w412dp-h915dp-notnight-420dpi")
+class MeasureResultsRedesignShotsTest {
+    private val controllers = ArrayList<ActivityController<*>>()
+    private fun settle() = shadowOf(Looper.getMainLooper()).idle()
+    @After fun done() { controllers.forEach { runCatching { it.pause().stop().destroy() } }; controllers.clear() }
+    private val NB = "\u00A0"
+    private val zone = TimeZone.getTimeZone("America/New_York")
+
+    // ------------------------------------------------------------------------------------------------ fixtures (neutral names)
+
+    private fun live(): SessionActivity {
+        val i = Intent(RuntimeEnvironment.getApplication(), SessionActivity::class.java).putExtra(HomeActivity.EXTRA_PREVIEW, true).putExtra("player_id", A).putExtra("name", "Speaker A")
+        val c = Robolectric.buildActivity(SessionActivity::class.java, i); controllers += c
+        return c.setup().get().also { settle(); it.previewMic(true, Fake.cal, "calibration.txt", Fake.level); it.previewVolume(32.0); settle() }
+    }
+
+    /** The example-room session (3 spots and a fit), with a neutral speaker; [spots] spots (more than 3: copies of spots 2 and 3 under new names). */
+    private fun example(spots: Int = 3): SavedSession {
+        val f = File("../engine/src/test/resources/sessions/example-room-1.json")
+        assertTrue("fixture not found at ${f.absoluteFile.normalize()} (run from the app module dir)", f.isFile)
+        val s = SessionFile.decode(f.readText())
+        val n = SavedSession(s.id, s.createdAtMs, s.updatedAtMs, s.appVersion, s.appVersionCode, A, "Speaker A", s.volumeText, s.kind, s.status, s.settings, cal = s.cal, levelCheck = s.levelCheck)
+        val ps = s.positions.toMutableList()
+        var k = ps.size
+        while (ps.size < spots) { val src = s.positions[1 + (ps.size % 2)]; k++; ps += src.copy(name = "Spot $k", isMlp = false, compression = null) }
+        n.positions += ps.take(spots)
+        n.compressionCheck = s.compressionCheck
+        if (spots == s.positions.size) n.fits += s.fits
+        return n
+    }
+
+    private fun outcomes(s: SavedSession): Map<String, FitOutcome> = s.fits.firstOrNull()?.let { mapOf(it.id to Retune.show(s, it)) } ?: emptyMap()
+
+    /** A left and right pair measured Individual, with a neutral speaker ([spots] spots, each a left and a right block). */
+    private fun stereo(spots: Int = 3, check: SideCheck? = null): SavedSession {
+        val s = SavedSession("sta", FakeSession.at(9, 4), FakeSession.at(9, 30), "v0.3.1", 22, A, "Speaker A", "40", MeasureKind.RAW, SessionStatus.IN_PROGRESS,
+            Fake.settings.copy(highPass = HighPass(24, 30.0)), cal = SavedCal.of(Fake.cal, "calibration.txt"), levelCheck = Fake.level)
+        s.channelMode = ChannelMode.INDIVIDUAL; s.outputChannels = "stereo"; s.speakerLayout = SpeakerLayout.TWO_SIDES
+        s.positions += FakeSession.stereoPositions.take(spots * 2)
+        for (sd in Side.entries) s.positionsOf(sd).firstNotNullOfOrNull { p -> p.compression?.let { CompressionCheck(it, p.quietSweep, p.repeatSweep) } }?.let { s.compressionBySide[sd] = it }
+        s.sideCheck = check
+        return s
+    }
+
+    /** The checklist of a spot a few steps in. */
+    private fun steps(plan: StepPlan, vararg msgs: String): Pair<StepChecklist, String?> {
+        val m = StepChecklist(plan)
+        m.speakerChecked("32$NB%")
+        val ins = MeasureInstruction(); var instr: String? = null; var now = System.currentTimeMillis() - 20_000
+        for (msg in msgs) { now += 700; m.onProgress(msg, now); ins.from(msg.replace(NB, " "))?.let { instr = it } }
+        return m to instr
+    }
+
+    private fun capture(name: String) = arrayOf(
+        "Mic started (48${NB}kHz); recording 3${NB}s of room noise before the sound",
+        "Starting the test sound: https://phone.example.invalid/sweep.flac",
+        "Music Assistant reports Speaker A playing after 0.9${NB}s",
+        "Sound detected 1.4${NB}s after the play command (-30.0${NB}dBFS; room noise -72.0${NB}dBFS)",
+        "Timing reference found 1203${NB}ms after the play command (52${NB}dB above the room noise)",
+    )
+
+    private fun sweepPlan(name: String, title: String = name) = StepPlan(name, MeasureMode.SWEEP_SPOTS, MeasureKind.RAW, 3, firstSpot = false, prepares = false, title = title)
+
+    /** Puts a spot card up with a live mic reading (the meter between the room noise and clipping). */
+    private fun card(a: SessionActivity, plan: StepPlan, vararg msgs: String): SpotCard {
+        val (m, instr) = steps(plan, *msgs)
+        val c = a.previewSpotCard(m, instr); settle()
+        c.levelSource = { SpotCard.LevelReading(-38.1, -82.0) }
+        a.render(); settle()
+        return c
+    }
+
+    // ------------------------------------------------------------------------------------------------ drawing
+
+    private fun out(area: String, tag: String) = File("build/screenshots-redesign/$area/$tag").apply { mkdirs() }
+
+    /** The whole window content (the shell and any kit sheet over it), as the phone shows it. */
+    private fun shot(a: Activity, area: String, name: String, tag: String) {
+        settle()
+        val dm = a.resources.displayMetrics
+        val root = a.findViewById<ViewGroup>(android.R.id.content)
+        ShotKit.layout(root, dm.widthPixels, dm.heightPixels)
+        val bmp = Bitmap.createBitmap(dm.widthPixels, dm.heightPixels, Bitmap.Config.ARGB_8888)
+        Canvas(bmp).also { it.drawColor(Pal.of(a).bg); root.draw(it) }
+        save(bmp, area, name, tag)
+    }
+
+    /** The scrolling content of the shell, full length. */
+    private fun full(a: SessionActivity, area: String, name: String, tag: String) {
+        settle()
+        val dm = a.resources.displayMetrics
+        ShotKit.layout(a.shellView.root, dm.widthPixels, dm.heightPixels)
+        val col = (ShotKit.find(a.shellView.root) { it is android.widget.ScrollView } as android.widget.ScrollView).getChildAt(0)
+        col.measure(View.MeasureSpec.makeMeasureSpec(col.width, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED)); col.layout(0, 0, col.measuredWidth, col.measuredHeight)
+        val bmp = Bitmap.createBitmap(col.width, col.measuredHeight.coerceAtLeast(10), Bitmap.Config.ARGB_8888)
+        Canvas(bmp).also { it.drawColor(Pal.of(a).bg); col.draw(it) }
+        save(bmp, area, "$name-full", tag)
+    }
+
+    private fun save(bmp: Bitmap, area: String, name: String, tag: String) {
+        val f = File(out(area, tag), "$name.png")
+        f.outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        bmp.recycle()
+        assertTrue(f.length() > 1000)
+    }
+
+    private fun closeSheet(a: SessionActivity) { a.measureTab.openSheet?.dismiss(); settle() }
+
+    // ------------------------------------------------------------------------------------------------ shots
+
+    @Test fun light() = shots("light")
+    @Test @Config(qualifiers = "w412dp-h915dp-night-420dpi") fun dark() = shots("dark")
+
+    private fun shots(tag: String) {
+        TimeZone.setDefault(zone)
+        out("measure", tag).listFiles()?.forEach { it.delete() }; out("results", tag).listFiles()?.forEach { it.delete() }
+        measureShots(tag)
+        resultsShots(tag)
+    }
+
+    private fun measureShots(tag: String) {
+        // before the first spot: the checklist, the first-spot card, \"Measure main spot\"; then each row's sheet
+        run {
+            val a = live()
+            a.previewOtherEq(Fake.otherEqLive, listOf("input gain +3${NB}dB"), 1 to HighPass(24, 30.0))
+            shot(a, "measure", "01-before-first-spot", tag)
+            for ((row, name) in listOf("mic" to "02-sheet-microphone", "vol" to "03-sheet-volume", "hp" to "04-sheet-high-pass", "oeq" to "05-sheet-other-eq", "mode" to "06-sheet-method")) {
+                a.measureTab.openRow(row); shot(a, "measure", name, tag); closeSheet(a)
+            }
+            // Method with the moving mic chosen: the time stepper stops at 10 and 60 s
+            a.modeMoving = true; a.mmSeconds = 60.0; a.render()
+            a.measureTab.modeSheet(); shot(a, "measure", "07-sheet-method-moving-mic", tag); closeSheet(a)
+            a.modeMoving = false; a.mmSeconds = 45.0; a.render()
+        }
+        // a stereo pair: the Speakers row, its sheet, the sample rate to confirm
+        run {
+            AppState.speakerLayouts.put(A, SpeakerLayout.TWO_SIDES)
+            val a = live(); a.previewChannels("stereo", ChannelMode.INDIVIDUAL)
+            a.previewRatePick = app.roomeq.android.ma.RatePick(44_100, true, "Music Assistant lists 44.1 kHz and 48 kHz and does not say which one the speaker uses", 44_100, listOf(44_100, 48_000), emptyList(),
+                app.roomeq.android.ma.PlayerRates(listOf(app.roomeq.android.ma.RateBits(44_100, 16), app.roomeq.android.ma.RateBits(48_000, 16)), app.roomeq.android.ma.RatesSource.SAMPLE_RATES_SETTING))
+            a.render(); shot(a, "measure", "08-before-first-spot-stereo", tag)
+            a.measureTab.sweepsSheet(); shot(a, "measure", "09-sheet-speakers", tag); closeSheet(a)
+            a.measureTab.rateSheet(); shot(a, "measure", "09b-sheet-sample-rate", tag); closeSheet(a)
+            AppState.speakerLayouts.put(A, SpeakerLayout.ONE)
+        }
+        // during a spot: sweep 2 of 3, the step log open, the moving mic, an Individual pair (the right side playing)
+        run {
+            val a = live(); a.previewSession(example(2)); a.showScreen("measure")
+            card(a, sweepPlan("Spot 3"), "Spot 3: sweep 1 of 3", *capture("Spot 3"), "Capture done: 13.0${NB}s recorded", "Spot 3: nudge the mic a few inches now (next sweep in 4${NB}s)", "Spot 3: sweep 2 of 3", *capture("Spot 3"))
+            shot(a, "measure", "10-during-spot-sweep", tag)
+            val c = card(a, sweepPlan("Spot 3"), "Spot 3: sweep 1 of 3", *capture("Spot 3"), "Spot 3: nudge the mic a few inches now (next sweep in 4${NB}s)")
+            shot(a, "measure", "11-during-spot-nudge", tag)
+            c.setDetailsOpen(true); a.render(); shot(a, "measure", "12-during-spot-details", tag); full(a, "measure", "12-during-spot-details", tag)
+            a.previewSpotEnds(); settle()
+            val mv = StepPlan("Moving mic 3", MeasureMode.MOVING_MIC, MeasureKind.RAW, movingSeconds = 45.0, title = "Moving mic 3")
+            card(a, mv, "Mic started (48${NB}kHz); recording 3${NB}s of room noise before the sound", "Starting the test sound: https://phone.example.invalid/pink.flac",
+                "Music Assistant reports Speaker A playing after 0.9${NB}s", "Sound detected 1.4${NB}s after the play command (-30.0${NB}dBFS; room noise -72.0${NB}dBFS)",
+                "Moving mic 3: test sound heard - move the mic slowly around the listening area", "Moving mic 3: 12 of 45 s integrated")
+            shot(a, "measure", "13-during-moving-mic", tag)
+            a.previewSpotEnds(); settle()
+        }
+        run {
+            val a = live(); a.previewSession(stereo(1)); a.showScreen("measure")
+            val c = card(a, sweepPlan("Spot 2 \u00B7 Right"), "Spot 2 \u00B7 Right: sweep 1 of 3", *capture("Spot 2"), "Spot 2 \u00B7 Right: nudge the mic a few inches now (next sweep in 4${NB}s)", "Spot 2 \u00B7 Right: sweep 2 of 3", *capture("Spot 2"))
+            assertTrue(c.progressLine, c.progressLine.startsWith("Right speaker playing"))
+            shot(a, "measure", "14-during-spot-individual", tag)
+            a.previewSpotEnds(); settle()
+        }
+        // between spots: 1, 3 and 5 spots (the bar follows the data), the spot menu, the side check
+        run {
+            val a = live()
+            for ((n, name) in listOf(1 to "20-between-1-spot", 3 to "21-between-3-spots", 5 to "22-between-5-spots")) {
+                a.previewSession(example(n)); a.showScreen("measure"); shot(a, "measure", name, tag); full(a, "measure", name, tag)
+            }
+            ShotKit.tagged(a.shellView.root, "spot-4-more").performClick(); settle()
+            shot(a, "measure", "23-spot-menu", tag); closeSheet(a)
+            val b = live(); b.previewSession(stereo(1, SideCheck(SideCheck.Kind.SAME, null, -0.3, 0.6, 1.0, 200.0, 5_000.0))); b.showScreen("measure")
+            shot(b, "measure", "24-between-side-check", tag)
+            val c = live(); c.previewSession(stereo(3)); c.showScreen("measure")
+            shot(c, "measure", "25-between-individual", tag)
+        }
+    }
+
+    private fun resultsShots(tag: String) {
+        // the example room (findings: bass distortion): every tab, the target, a spot, the sheets
+        run {
+            val a = live(); val s = example(3); a.previewSession(s, outcomes(s)); a.showScreen("results")
+            val r = a.resultsScreen
+            val tabs = listOf("response", "noise", "distortion", "compression")
+            for (t in 0..3) { r.tab = t; r.spot = 0; a.render(); shot(a, "results", "0${t + 1}-${tabs[t]}", tag); full(a, "results", "0${t + 1}-${tabs[t]}", tag) }
+            r.tab = 0; r.showTarget = true; a.render(); shot(a, "results", "05-response-target", tag); r.showTarget = false
+            r.tab = 1; r.spot = 2; a.render(); shot(a, "results", "06-noise-spot-2", tag)
+            r.tab = 2; r.spot = 1; a.render(); shot(a, "results", "07-distortion-main-spot", tag)
+            r.spot = 0; a.render()
+            ShotKit.tagged(a.shellView.root, "dist-limits").performClick(); settle(); shot(a, "results", "08-sheet-distortion-limits", tag); r.sheet?.dismiss(); settle()
+            r.tab = 0; a.render()
+            ShotKit.tagged(a.shellView.root, "quality-table").performClick(); settle(); shot(a, "results", "09-sheet-quality-table", tag); r.sheet?.dismiss(); settle()
+        }
+        // no findings: the green line only, on every tab
+        run {
+            val a = Robolectric.buildActivity(Activity::class.java).setup().get()
+            val ui = Ui(a); val shell = Shell(a, ui); val screen = ResultsScreen(a, ui)
+            val clean = ResultsState(Fake.positions.take(1), null, SessionMath.rangeHz(Fake.cal), "Speaker A", null, null, CompressionCheck(Fake.compOk(), null, null), null, emptyList())
+            for (t in 0..3) {
+                screen.tab = t; screen.spot = 0; screen.bind(clean, ResultsActions())
+                shell.header("Speaker A", "Session 9:04 AM", null)
+                shell.bar(listOf(BarItem("measure", "Measure", "\u25C9", "\u2713"), BarItem("results", "Results", "\u25A4", "\u2713"), BarItem("eq", "EQ", "\u224B")), "results") {}
+                shell.show()
+                assertNull("no things to look at", ShotKit.find(ui.root) { it.tag == "attention-box-0" })
+                assertNotNull("the green line", ShotKit.find(ui.root) { it.tag == "ok-line" })
+                shot(a, "results", "1${t}-no-findings-tab-${t + 1}", tag)
+            }
+        }
+        // Individual: Left, Right and Both on one level axis
+        run {
+            val a = live(); a.previewSession(stereo(3)); a.showScreen("results")
+            for ((i, name) in listOf("left", "right", "both").withIndex()) { a.resultsSide = i; a.render(); shot(a, "results", "2$i-stereo-$name", tag) }
+            a.resultsSide = 0; a.resultsScreen.tab = 2; a.render(); shot(a, "results", "23-stereo-left-distortion", tag)
+        }
+    }
+
+    // ------------------------------------------------------------------------------------------------ behaviour of the new screens
+
+    @Test fun `the moving-mic time stays inside the engine's 10 to 60 s`() {
+        val a = live()
+        a.modeMoving = true; a.mmSeconds = 45.0
+        val sh = a.measureTab.modeSheet(); settle()
+        val plus = ShotKit.find(sh) { it.contentDescription == "Increase Moving-mic time" }!!
+        repeat(20) { plus.performClick(); settle() }
+        assertFalse("+ stops at 60 s", ShotKit.find(a.measureTab.openSheet!!) { it.contentDescription == "Increase Moving-mic time" }!!.isEnabled)
+        ShotKit.tagged(a.measureTab.openSheet!!, "done").performClick(); settle()
+        assertEquals(60.0, a.mmSeconds, 0.0)
+        a.measureTab.modeSheet(); settle()
+        repeat(30) { ShotKit.find(a.measureTab.openSheet!!) { it.contentDescription == "Decrease Moving-mic time" }!!.performClick(); settle() }
+        ShotKit.tagged(a.measureTab.openSheet!!, "done").performClick(); settle()
+        assertEquals(10.0, a.mmSeconds, 0.0)
+        // a value from before the fix (outside the range) is brought inside it when the sheet opens
+        a.mmSeconds = 300.0
+        a.measureTab.modeSheet(); settle(); ShotKit.tagged(a.measureTab.openSheet!!, "done").performClick(); settle()
+        assertEquals(60.0, a.mmSeconds, 0.0)
+    }
+
+    @Test fun `the bar follows the data and never blocks`() {
+        val a = live()
+        fun kind(t: String) = (ShotKit.tagged(a.shellView.root, t) as KitButton).kind
+        a.previewSession(example(1)); a.showScreen("measure"); settle()
+        assertEquals("under 3 spots: Measure next spot is filled", KitButton.Kind.FILLED, kind("measure"))
+        assertEquals(KitButton.Kind.OUTLINE, kind("done")); assertTrue((ShotKit.tagged(a.shellView.root, "done") as Button).isEnabled)
+        assertEquals("Measure next spot", (ShotKit.tagged(a.shellView.root, "measure") as Button).text.toString())
+        a.previewSession(example(3)); a.showScreen("measure"); settle()
+        assertEquals("from 3 spots: Done \u2192 Results is filled", KitButton.Kind.FILLED, kind("done"))
+        assertEquals(KitButton.Kind.OUTLINE, kind("measure")); assertEquals("Measure spot 4", (ShotKit.tagged(a.shellView.root, "measure") as Button).text.toString())
+        a.previewSession(example(5)); a.showScreen("measure"); settle()
+        assertEquals("Measure spot 6", (ShotKit.tagged(a.shellView.root, "measure") as Button).text.toString())
+    }
+
+    @Test fun `each spot row names its numbers with units and the compression once`() {
+        val a = live(); a.previewSession(example(3)); a.showScreen("measure"); settle()
+        val rows = (0..2).map { ShotKit.text(ShotKit.tagged(a.shellView.root, "spot-$it")) }
+        rows.forEach { assertTrue(it, it.contains("Lowest SNR") && it.contains("${NB}dB")) }
+        assertEquals("compression shows once, on the spot it was measured with: $rows", 1, rows.count { it.contains("Compression:") })
+        assertTrue(rows[0], rows[0].startsWith("Main spot"))
+    }
+
+    @Test fun `Results lists each finding as one sentence with what it means for the fit`() {
+        val a = live(); val s = example(3); a.previewSession(s, outcomes(s)); a.showScreen("results"); settle()
+        val items = ShotKit.findAll(a.shellView.root, { (it.tag as? String)?.startsWith("attention-item-") == true })
+        if (items.isNotEmpty()) {
+            val title = ShotKit.text(ShotKit.tagged(a.shellView.root, "attention-title")).trim()
+            assertEquals(if (items.size == 1) "1 thing to look at" else "${items.size} things to look at", title)
+        }
+        assertNotNull("Fit a curve is the forward button", ShotKit.find(a.shellView.footer) { it.tag == "fit-a-curve" })
+        assertEquals(KitButton.Kind.FILLED, (ShotKit.tagged(a.shellView.footer, "fit-a-curve") as KitButton).kind)
+    }
+
+    companion object { const val A = "player_a" }
+}

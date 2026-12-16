@@ -143,7 +143,7 @@ class SessionScreensTest {
             a.previewOtherEq(Fake.otherEqLive, listOf("input gain +3 dB"), 1 to HighPass(24, 30.0))
             ShotKit.screen(a, a.shellView, "s-01-measure-checklist", tag)
             for ((row, name) in listOf("vol" to "s-02-checklist-volume", "hp" to "s-03-checklist-highpass", "oeq" to "s-04-checklist-other-eq", "mic" to "s-05-checklist-mic", "mode" to "s-06-checklist-method")) {
-                a.measureTab.openRow(row); sheetShot(a, name, tag); ShadowDialog.getLatestDialog().dismiss(); settle()
+                a.measureTab.openRow(row); settle(); val sh = a.measureTab.openSheet!!; ShotKit.sheet(a, a.shellView, sh, name, tag); sh.dismiss(); settle()
             }
             // not checked yet
             val b = live(); b.previewVolume(85.0); ShotKit.screen(b, b.shellView, "s-07-checklist-mic-not-checked", tag)
@@ -223,13 +223,14 @@ class SessionScreensTest {
 
     @Test @Config(qualifiers = "w412dp-h915dp-notnight-420dpi") fun `each Before you measure row opens its sheet and Done closes it`() {
         val a = live(); a.previewMic(true, Fake.cal, "x.txt", Fake.level); a.previewVolume(40.0)
-        assertTrue(screenText(a), "Before you measure" in screenText(a))
+        assertTrue(screenText(a), screenText(a).contains("Before you measure", ignoreCase = true))
         for (row in listOf("vol", "hp", "oeq", "mic", "mode")) {
             tap(a, "row-$row")
-            val d = ShadowDialog.getLatestDialog()
-            assertTrue(row, d.isShowing)
-            assertNotNull(row, ShotKit.find(d.window!!.decorView) { (it.tag as? String)?.startsWith("sheet") == true })
-            d.dismiss(); settle()
+            val sh = a.measureTab.openSheet
+            assertNotNull(row, sh)
+            assertTrue(row, sh!!.isShowing && (sh.tag as? String)?.startsWith("sheet") == true)
+            ShotKit.tagged(sh, "done").performClick(); settle()
+            assertNull("$row: Done closes it", a.measureTab.openSheet)
         }
         assertNull("the target is not asked in the checklist", ShotKit.find(a.shellView.root) { it.tag == "row-target" })
         assertFalse(screenText(a), "Target" in screenText(a))
@@ -242,7 +243,7 @@ class SessionScreensTest {
         val t = screenText(a)
         assertTrue(t, "Measured with" in t && "New session with other conditions" in t)
         assertNotNull("the Measured with row", ShotKit.find(a.shellView.root) { it.tag == "measured-with" })
-        assertFalse("a saved session has no checklist: $t", "Before you measure" in t)
+        assertFalse("a saved session has no checklist: $t", t.contains("Before you measure", ignoreCase = true))
         assertTrue("saved conditions are not editable", ShotKit.find(a.shellView.root) { it.tag == "row-vol" || it.tag == "row-hp" || it.tag == "row-oeq" } == null)
         tapBar(a, "results")
         assertNotNull(ShotKit.find(a.shellView.root) { it.tag == "tab-0" })
@@ -255,7 +256,8 @@ class SessionScreensTest {
 
     @Test @Config(qualifiers = "w412dp-h915dp-notnight-420dpi") fun `no screen shows a spot count`() {
         val a = live(); a.previewMic(true, Fake.cal, "x.txt", Fake.level); a.previewSession(Fake.liveSession(Fake.positions))
-        val spots = Regex("\\b\\d+ spots?\\b|\\bspot[s]? of \\d+|\\b\\d+ of \\d+ spots", RegexOption.IGNORE_CASE)
+        // a planned count ("spot 2 of 4", "3 of 5 spots") is never shown; the measured count and the advice ("3 spots is enough to fit") are
+        val spots = Regex("\\bspot[s]? \\d+ of \\d+|\\bspot[s]? of \\d+|\\b\\d+ of \\d+ spots", RegexOption.IGNORE_CASE)
         for (k in listOf("measure", "results", "eq")) { tapBar(a, k); assertNull("$k: ${spots.find(screenText(a))?.value}", spots.find(screenText(a))) }
         done()
     }

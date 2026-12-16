@@ -37,8 +37,8 @@ class VolumeControlUiTest {
     private fun all(v: View, f: (View) -> Boolean): List<View> = (if (f(v)) listOf(v) else emptyList()) +
         ((v as? ViewGroup)?.let { g -> (0 until g.childCount).flatMap { all(g.getChildAt(it), f) } } ?: emptyList())
     private fun root(a: SessionActivity) = a.findViewById<ViewGroup>(android.R.id.content)
-    /** The sheet of the Volume row, open. */
-    private fun sheet(a: SessionActivity): View { a.measureTab.openRow("vol"); settle(); return org.robolectric.shadows.ShadowDialog.getLatestDialog().window!!.decorView }
+    /** The sheet of the Volume row (a tap on the row; the row's own − and + step by one), open. */
+    private fun sheet(a: SessionActivity): View { a.measureTab.openRow("vol"); settle(); return a.measureTab.openSheet!! }
     private fun byDesc(v: View, d: String) = all(v) { it.contentDescription?.toString() == d }.single()
     private fun text(v: View): String = (if (v is android.widget.TextView) v.text.toString() + "\n" else "") + ((v as? ViewGroup)?.let { g -> (0 until g.childCount).joinToString("") { text(g.getChildAt(it)) } } ?: "")
 
@@ -53,6 +53,19 @@ class VolumeControlUiTest {
     @Test fun `the Volume row of Before you measure shows the volume now`() {
         val a = session(); a.previewVolume(85.0); settle()
         assertTrue(text(root(a)), "85\u00A0%" in text(root(a)))
+    }
+
+    @Test fun `the Volume row has the inline stepper, off at the ends of the range and while nothing is known`() {
+        val a = session(); a.previewVolume(85.0); settle()
+        val row = all(root(a)) { it.tag == "row-vol" }.single()
+        assertTrue(text(row), "85\u00A0%" in text(row))
+        assertTrue(byDesc(row, "Decrease Volume").isEnabled); assertTrue(byDesc(row, "Increase Volume").isEnabled)
+        a.previewVolume(100.0); settle()
+        val top = all(root(a)) { it.tag == "row-vol" }.single()
+        assertTrue(byDesc(top, "Decrease Volume").isEnabled); assertFalse(byDesc(top, "Increase Volume").isEnabled)
+        a.previewVolume(null); settle()
+        val unknown = all(root(a)) { it.tag == "row-vol" }.single()
+        assertFalse(byDesc(unknown, "Decrease Volume").isEnabled); assertFalse(byDesc(unknown, "Increase Volume").isEnabled)
     }
 
     @Test fun `the ends of the range turn the matching step button off`() {

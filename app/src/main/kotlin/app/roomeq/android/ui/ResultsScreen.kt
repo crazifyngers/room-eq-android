@@ -109,7 +109,7 @@ class ResultsActions(val onVolume: (() -> Unit)? = null, val onSide: ((Int) -> U
 /**
  * The Results screen, built into [ui] by [bind]. [tab] (0 Response, 1 Noise, 2 Distortion, 3 Compression) and [spot] (0 = all spots,
  * 1..n = that spot) are public and may be set before [bind] (e.g. restored); [openSpot] jumps to a spot and tab. Tags: "tab-0..3" (the
- * segments), "chip-0..n" (spot chips; Distortion has no "All spots" chip), "series-average" / "series-spots" / "series-target" (the
+ * segments), "chip-0..n" (spot chips on Noise and Distortion; chip-0 is "All spots"), "series-average" / "series-spots" / "series-target" (the
  * Response chips), "side-0..2", "find-N" (findings), "quality-table" (the sheet row), "dist-limits" (the Limits row), "go-volume", and
  * the things to look at above the segments: "attention-box-0", "attention-title", "attention-item-N" (tap: its tab or spot),
  * "attention-volume-N" (the volume button), "ok-line".
@@ -746,36 +746,32 @@ class ResultsScreen(private val a: Activity, private val ui: Ui) {
     private fun distortion() {
         val s = st!!; val set = s.settings
         val n = s.positions.size
-        // one spot at a time (the mockup's chips: the main spot first selected); \"all\" shows the main spot
-        val main = s.positions.indexOfFirst { it.isMlp }.takeIf { it >= 0 } ?: 0
-        val cur = if (spot in 1..n) spot - 1 else main
-        spotChips(withAll = false, selected = cur + 1)
-        val ix = listOf(cur)
-        val p = s.positions[cur]
-        val d = p.distortion
+        spotChips(withAll = n > 1, selected = if (n > 1) spot else 1)
+        val ix = sel()
+        val withD = ix.filter { s.positions[it].distortion != null }
         val jr = judged(ix)
-        if (set != null && d != null) {
+        if (set != null && withD.isNotEmpty()) {
             val g = chart("Distortion (%)")
-            val series = distortionSeries(ix, set)
-            g.series = series; g.emptyText = "No distortion data for this spot."
+            val series = distortionSeries(withD, set)
+            g.series = series; g.emptyText = "No distortion data for this selection."
             g.yRange = percentRange(series, jr, set)
             jr?.let { (lo, hi) -> g.fitRange = lo to hi; g.rangeLabels = "Judged range" to "Not judged (below the speaker's roll-off)" }
         }
         val items = ArrayList<F>()
+        val noData = ix.filter { s.positions[it].distortion == null }
         if (set == null) items += F(Tone.INFO, "No settings", "The distortion limits come with the session's settings", "")
-        else if (d != null) {
-            val r = reports.getOrNull(cur)
-            val ws = r?.distortionWarnings ?: emptyList()
+        else if (withD.isNotEmpty()) {
+            // the numbers card: each harmonic's worst run over its limit (the worst of the spots selected), where judging starts, and the limits
+            val ws = withD.flatMap { i -> reports.getOrNull(i)?.distortionWarnings?.map { i to it } ?: emptyList() }
             val card = KitCard(a).apply { tag = "dist-numbers" }
-            fun over(name: String, ks: List<Int>): String {
-                val w = ws.filter { it.k in ks }.maxByOrNull { it.maxPct } ?: return "none"
-                return "${DisplayFmt.hzSpan(w.fromHz, w.toHz)} \u00B7 up to ${Fmt.pctU(w.maxPct)} at ${Fmt.hzU(w.atHz)}"
+            fun over(ks: List<Int>): String {
+                val (i, w) = ws.filter { it.second.k in ks }.maxByOrNull { it.second.maxPct } ?: return "none"
+                return "${DisplayFmt.hzSpan(w.fromHz, w.toHz)} \u00B7 up to ${Fmt.pctU(w.maxPct)} at ${Fmt.hzU(w.atHz)}" + if (ix.size > 1) " (${label(i)})" else ""
             }
-            numLine(card, "H2 over its limit", over("H2", listOf(2)))
-            numLine(card, "H3 over its limit", over("H3", listOf(3)))
-            if (d.maxHarmonic >= 4) numLine(card, "H4\u2013H5 over their limit", over("H4-H5", listOf(4, 5)))
-            val lf = r?.usable?.lfMinus6Hz
-            jr?.let { (lo, _) -> numLine(card, "Judged from", Fmt.hzU(lo) + if (lf != null && lf.isFinite() && lo > s.rangeHz.first * 1.0001) " (speaker roll-off)" else "") }
+            numLine(card, "H2 over its limit", over(listOf(2)))
+            numLine(card, "H3 over its limit", over(listOf(3)))
+            if (withD.any { s.positions[it].distortion!!.maxHarmonic >= 4 }) numLine(card, "H4\u2013H5 over their limit", over(listOf(4, 5)))
+            jr?.let { (lo, _) -> numLine(card, "Judged from", Fmt.hzU(lo) + if (lo > s.rangeHz.first * 1.0001) " (speaker roll-off)" else "") }
             numLine(card, "Limits", "H2 ${Fmt.pctU(set.distH2Pct)} \u00B7 H3 ${Fmt.pctU(set.distH3Pct)} \u00B7 H4\u2013H5 ${Fmt.pctU(set.distH45Pct)}", tag = "dist-limits") { showSheet(limitsSheet()) }
             ui.add(card, top = 12)
             jr?.let { (lo, hi) ->
@@ -785,33 +781,48 @@ class ResultsScreen(private val a: Activity, private val ui: Ui) {
                 )
                 if (parts.isNotEmpty()) caption(parts.joinToString(" "))
             }
-            // rule 2: bass H2 over its limit but not a warning: an information line, never a warning and never a volume command
-            r?.distortionNotes?.maxByOrNull { it.maxPct }?.let { worstN ->
-                items += F(Tone.INFO, "Second harmonic (H2) note", SpotQuality.noteText(worstN) + sweepPeakLine(ix), "H2 note", ix)
+            // warnings, grouped by harmonic
+            val byK = LinkedHashMap<Int, MutableList<Pair<Int, app.roomeq.android.core.analysis.DistortionWarning>>>()
+            for ((i, w) in ws) byK.getOrPut(w.k) { ArrayList() } += i to w
+            for ((kk, list) in byK.toSortedMap()) {
+                val worst = list.maxByOrNull { it.second.maxPct }!!.second
+                val sp = list.map { it.first }.distinct()
+                items += F(
+                    Tone.WARN, "${SpotQuality.harmonicName(kk)} over its limit",
+                    (if (ix.size > 1) "${who(sp)} \u00B7 " else "") + "up to ${Fmt.pctU(worst.maxPct)} at ${Fmt.hzU(worst.atHz)} (limit ${Fmt.pctU(worst.limitPct)}) \u00B7 ${DisplayFmt.hzSpan(worst.fromHz, worst.toHz)}" + sweepPeakLine(sp),
+                    "H$kk over limit", sp,
+                )
             }
-            if (ws.isEmpty()) {
+            // rule 2: bass H2 over its limit but not a warning: an information line, never a warning and never a volume command
+            val noteSpots = withD.filter { reports.getOrNull(it)?.distortionNotes?.isNotEmpty() == true }
+            if (noteSpots.isNotEmpty()) {
+                val worstN = noteSpots.flatMap { reports[it]!!.distortionNotes }.maxByOrNull { it.maxPct }!!
+                items += F(Tone.INFO, "Second harmonic (H2) note", (if (ix.size > 1) "${who(noteSpots)} \u00B7 " else "") + SpotQuality.noteText(worstN) + sweepPeakLine(noteSpots), "H2 note", noteSpots)
+            }
+            if (byK.isEmpty()) {
                 var best: Triple<String, Pair<Double, Double>, Double>? = null   // label, (pct, hz), limit
                 var bestRatio = -1.0
-                val lo = r?.judgedLoHz?.takeIf { it.isFinite() } ?: s.rangeHz.first; val hi = r?.judgedHiHz?.takeIf { it.isFinite() } ?: s.rangeHz.second
-                for ((name, ks, lim) in listOf(Triple(H2_NAME, listOf(2), set.distH2Pct), Triple("3rd harmonic", listOf(3), set.distH3Pct), Triple("4th/5th harmonic", listOf(4, 5), set.distH45Pct))) {
-                    val m = worst(d, ks, lo, hi) ?: continue
-                    if (m.first / lim > bestRatio) { bestRatio = m.first / lim; best = Triple(name, m, lim) }
+                for (i in withD) {
+                    val d = s.positions[i].distortion!!; val r = reports.getOrNull(i)
+                    val lo = r?.judgedLoHz?.takeIf { it.isFinite() } ?: s.rangeHz.first; val hi = r?.judgedHiHz?.takeIf { it.isFinite() } ?: s.rangeHz.second
+                    for ((name, ks, lim) in listOf(Triple(H2_NAME, listOf(2), set.distH2Pct), Triple("3rd harmonic", listOf(3), set.distH3Pct), Triple("4th/5th harmonic", listOf(4, 5), set.distH45Pct))) {
+                        val m = worst(d, ks, lo, hi) ?: continue
+                        if (m.first / lim > bestRatio) { bestRatio = m.first / lim; best = Triple(name, m, lim) }
+                    }
                 }
                 // the figure is the raw worst against the plain limit; bass H2 over it is exempt (rule 2), so the row says so itself
-                val exempt = best?.let { it.first == H2_NAME && it.second.first > it.third } == true && r?.distortionNotes?.isNotEmpty() == true
+                val exempt = best?.let { it.first == H2_NAME && it.second.first > it.third } == true && noteSpots.isNotEmpty()
                 val why = if (exempt) "Below ${Fmt.hzUWhole(Distortion.H2_NOTE_BELOW_HZ)} the 2nd harmonic may pass its limit: it warns only above ${Fmt.withUnit(Distortion.H2_BASS_WARN_PCT.toInt().toString(), "%")} or when it rises sharply with level." else null
                 items += F(Tone.OK, "No distortion warning",
                     listOfNotNull(best?.let { (nm, m, lim) -> "${nm.replaceFirstChar { it.uppercase() }} max ${Fmt.pctU(m.first)} at ${Fmt.hzU(m.second)} (limit ${Fmt.pctU(lim)})." }, why).joinToString(" ").ifEmpty { null }, "OK")
-            } else {
-                for (w in ws.sortedBy { it.k }) items += F(Tone.WARN, "${SpotQuality.harmonicName(w.k)} over its limit",
-                    "up to ${Fmt.pctU(w.maxPct)} at ${Fmt.hzU(w.atHz)} (limit ${Fmt.pctU(w.limitPct)}) \u00B7 ${DisplayFmt.hzSpan(w.fromHz, w.toHz)}" + sweepPeakLine(ix), "H${w.k} over limit", ix)
             }
-        } else {
-            val moving = p.mode == MeasureMode.MOVING_MIC
-            items += F(Tone.INFO, "Distortion was not measured", if (moving) "Not measured with pink noise." else "Saved by an older version of the app.", "")
+        }
+        if (noData.isNotEmpty()) {
+            val moving = noData.any { s.positions[it].mode == MeasureMode.MOVING_MIC }
+            items += F(Tone.INFO, "Distortion was not measured", (if (ix.size > 1) "${who(noData)} \u00B7 " else "") + if (moving) "Not measured with pink noise." else "Saved by an older version of the app.", "")
         }
         findingList(items)
-        if (set != null && d != null) caption("H2 at 2f, H3 at 3f, shown at the fundamental f, as a percent of it. Each limit is dashed in its harmonic's color.")
+        if (set != null && withD.isNotEmpty()) caption((if (withD.size > 1) "The worst of the spots at each frequency. " else "") + "H2 at 2f, H3 at 3f, shown at the fundamental f, as a percent of it. Each limit is dashed in its harmonic's color.")
     }
 
     /** One \"name ... value\" line of a numbers card; with [onClick] it is a 48 dp row with the value in the accent and a chevron. */
@@ -957,7 +968,7 @@ class ResultsScreen(private val a: Activity, private val ui: Ui) {
         ui.within(sh.body) {
             if (set != null) for (i in ix) {
                 val p = s.positions[i]
-                ui.add(SectionLabel(a, label(i) + (if (i in s.excluded) " \u00B7 left out" else "")), top = 0)
+                ui.add(head(label(i) + (if (i in s.excluded) " \u00B7 left out" else "")), top = 0)
                 val rs = ranges.getOrNull(i) ?: emptyList()
                 ui.table().set(
                     listOf("Range", "Problem", "Worst", "Limit"),
@@ -969,7 +980,7 @@ class ResultsScreen(private val a: Activity, private val ui: Ui) {
             }
             val cr = s.compression?.result
             if (cr != null && cr.compared > 0 && cr.status != CompressionStatus.NOT_JUDGED && cr.status != CompressionStatus.SKIPPED) {
-                ui.add(SectionLabel(a, "Compression (whole session)"), top = 0)
+                ui.add(head("Compression (whole session)"), top = 0)
                 ui.table().set(
                     listOf("Range", "Problem", "Worst", "Limit"),
                     listOf(listOf(if (cr.judgedLoHz.isFinite()) DisplayFmt.hzSpan(cr.judgedLoHz, cr.judgedHiHz) else "all", "Compression", Fmt.dbU(cr.maxAbsDb), Fmt.dbU(cr.limitDb))),
@@ -977,7 +988,7 @@ class ResultsScreen(private val a: Activity, private val ui: Ui) {
                     rowBg = if (cr.status == CompressionStatus.OK) emptyMap() else mapOf(0 to pal.warnBg),
                 )
             }
-            ui.add(SectionLabel(a, "Levels"), top = 0)
+            ui.add(head("Levels"), top = 0)
             ui.table().set(
                 listOf("Spot", "Sweeps", "Signal (dBFS)", "Noise (dBFS)", "Peak (dBFS)", "Clips"),
                 ix.map { i -> val p = s.positions[i]; listOf(short(p.name) + (if (i in s.excluded) "${Fmt.NB}(left out)" else ""), sweepsUsed(p), Fmt.db(p.signalRmsDbfs), Fmt.db(p.noiseRmsDbfs), Fmt.db(p.peakDbfs), if (p.clippedSamples == 0) "None" else "${p.clippedSamples}") },
@@ -985,7 +996,7 @@ class ResultsScreen(private val a: Activity, private val ui: Ui) {
             )
             ui.add(Kit.text(a, "dBFS is the RMS of the samples (0 dBFS = full-scale square wave; a full-scale sine reads -3 dBFS). Clips counts clipped samples.", Tokens.Type.CAPTION, k.muted), top = 6)
             s.spl?.let { sc ->
-                ui.add(SectionLabel(a, "Levels (${sc.unitTag()})"), top = 0)
+                ui.add(head("Levels (${sc.unitTag()})"), top = 0)
                 ui.table().set(
                     listOf("Spot", "Signal (dB SPL)", "Noise (dB SPL)", "Peak (dB SPL)"),
                     ix.map { i -> val p = s.positions[i]; listOf(short(p.name) + (if (i in s.excluded) "${Fmt.NB}(left out)" else ""), sc.number(p.signalRmsDbfs), sc.number(p.noiseRmsDbfs), sc.number(p.peakDbfs)) },
@@ -995,11 +1006,11 @@ class ResultsScreen(private val a: Activity, private val ui: Ui) {
             }
             val timed = ix.filter { s.positions[it].timing.isNotEmpty() }
             if (timed.isNotEmpty()) {
-                ui.add(SectionLabel(a, "Timing reference"), top = 0)
+                ui.add(head("Timing reference"), top = 0)
                 ui.table().set(listOf("Spot", "Sweep", "Timing reference"), timed.flatMap { i -> s.positions[i].timing.map { t -> listOf(short(s.positions[i].name), t.sweep, t.text()) } })
             }
             if (s.notes.isNotEmpty()) {
-                ui.add(SectionLabel(a, "Notes"), top = 0)
+                ui.add(head("Notes"), top = 0)
                 s.notes.forEach { (t, text) ->
                     ui.add(Kit.text(a, text, Tokens.Type.BODY, if (t == Tone.WARN || t == Tone.ERROR) k.warn else k.ink).apply { setTextIsSelectable(true) }, top = 6)
                 }
@@ -1009,6 +1020,9 @@ class ResultsScreen(private val a: Activity, private val ui: Ui) {
         sheet = sh
         return sh
     }
+
+    /** A heading inside the quality table sheet (sentence case: it names a table, as the export does). */
+    private fun head(t: String): TextView = Kit.text(a, t, Tokens.Type.BODY, k.ink, medium = true).apply { setPadding(0, a.dp(14), 0, a.dp(6)) }
 
     /** "22-26 Hz" for the verdict line: whole numbers, one unit. */
     private fun compactSpan(lo: Double, hi: Double): String =

@@ -297,7 +297,7 @@ class MeasureTab(private val s: SessionActivity) {
             ui.add(g, top = 0)
         } else if (st.measuredWith.isNotEmpty()) {
             ui.add(MeasuredWithStrip(a, st.measuredWith).apply { tag = "measured-with" }, top = 4)
-            if (!st.busy && !s.fromSaved) ui.add(KitButton(a, "New session with other conditions", KitButton.Kind.TEXT, small = true).apply {
+            if (!st.busy) ui.add(KitButton(a, "New session with other conditions", KitButton.Kind.TEXT, small = true).apply {
                 tag = "new-session"; setOnClickListener { act.onNewSession() }
             }, top = 2).also { (it.layoutParams as LinearLayout.LayoutParams).width = ViewGroup.LayoutParams.WRAP_CONTENT }
         }
@@ -305,7 +305,7 @@ class MeasureTab(private val s: SessionActivity) {
         val card = st.card
         if (card != null) {
             (card.root.parent as? ViewGroup)?.removeView(card.root)
-            card.levelSource = { liveLevel() }
+            if (card.levelSource == null) card.levelSource = { liveLevel() }
             ui.add(card.root, top = 12)
             card.refreshLevel()
         }

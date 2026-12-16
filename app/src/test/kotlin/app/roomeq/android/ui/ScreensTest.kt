@@ -236,12 +236,12 @@ class ScreensTest {
             screen(a, a.shellView, "30-measure-stereo-choose")
             a.measureTab.layoutSheet(); sheet(a, a.shellView, "31-sheet-speaker-type")
             AppState.speakerLayouts.put("up_living", SpeakerLayout.TWO_SIDES); a.previewChannels("stereo")
-            a.measureTab.sweepsSheet(); sheet(a, a.shellView, "32-sheet-sweeps")
+            a.measureTab.sweepsSheet().let { ShotKit.sheet(a, a.shellView, it, "v031-32-sheet-sweeps", tag); it.dismiss(); settle() }
             a.previewChannels("stereo", ChannelMode.INDIVIDUAL)
             a.previewRatePick = app.roomeq.android.ma.RatePick(44_100, true, "Music Assistant lists 44.1 kHz and 48 kHz and does not say which one the speaker uses", 44_100, listOf(44_100, 48_000), emptyList(),
                 app.roomeq.android.ma.PlayerRates(listOf(app.roomeq.android.ma.RateBits(44_100, 16), app.roomeq.android.ma.RateBits(48_000, 16)), app.roomeq.android.ma.RatesSource.SAMPLE_RATES_SETTING))
             a.render(); screen(a, a.shellView, "33-measure-individual-rate-confirm", full = true)
-            a.measureTab.rateSheet(); sheet(a, a.shellView, "34-sheet-rate-confirm")
+            a.measureTab.rateSheet()!!.let { ShotKit.sheet(a, a.shellView, it, "v031-34-sheet-rate-confirm", tag); it.dismiss(); settle() }
             a.showScreen("measure"); screen(a, a.shellView, "35-measure-waits-for-rate")
             done()
             val m = live(); m.previewMic(true, Fake.cal, "calibration.txt", Fake.level); m.previewChannels("mono"); screen(m, m.shellView, "36-measure-mono-checklist")

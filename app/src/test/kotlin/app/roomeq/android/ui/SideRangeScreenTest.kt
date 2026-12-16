@@ -128,7 +128,7 @@ class SideRangeScreenTest {
     @Test fun `without a side range, and on the Distortion chart, each chart keeps its own range`() {
         val r = rig()
         r.bind(sideState(0, null, emptyList(), Fake.positions), 0); assertNull(r.chart().yRange)
-        r.bind(sideState(0, ChartRange.Range(-90.0, 30.0, 10.0), emptyList(), Fake.positions), 2); assertNull("Distortion keeps its own range", r.chart().yRange)
+        r.bind(sideState(0, ChartRange.Range(-90.0, 30.0, 10.0), emptyList(), Fake.positions), 2); assertEquals("Distortion keeps its own (percent) range", 0.0, r.chart().yRange!!.lo, 0.0)
         // a mono session (no side chips) has no given range
         val mono = ResultsState(Fake.positions, Fake.settings, rangeHz, "Speaker", SessionMath.combine(Fake.positions, Fake.settings, Fake.cal), null, null, null, emptyList())
         r.bind(mono, 0); assertNull(r.chart().yRange)

@@ -306,16 +306,16 @@ class RedesignStructureTest {
         val n = newSession()
         n.previewRatePick = pick(open = false)
         val fixed = n.measureTab.modeSheet(); settle()
-        assertNull("a settled rate is not offered for change", ShotKit.find(fixed.root) { it.tag == "mode-rate" })
-        assertTrue(plain((ShotKit.tagged(fixed.root, "mode-rate-value") as android.widget.TextView).text.toString()).startsWith("Test-sound sample rate: "))
+        assertNull("a settled rate is not offered for change", ShotKit.find(fixed) { it.tag == "mode-rate" })
+        assertTrue(plain((ShotKit.tagged(fixed, "mode-rate-value") as android.widget.TextView).text.toString()).startsWith("Test-sound sample rate: "))
         fixed.dismiss(); settle()
         n.previewRatePick = pick(open = true)
         val open = n.measureTab.modeSheet(); settle()
-        assertNotNull("an open rate is confirmed here or on the checklist", ShotKit.find(open.root) { it.tag == "mode-rate" })
+        assertNotNull("an open rate is confirmed here or on the checklist", ShotKit.find(open) { it.tag == "mode-rate" })
         n.previewRatePick = pick(open = true).confirmed()
         open.dismiss(); settle()
         val confirmed = n.measureTab.modeSheet(); settle()
-        assertNull("once confirmed it is read only", ShotKit.find(confirmed.root) { it.tag == "mode-rate" })
+        assertNull("once confirmed it is read only", ShotKit.find(confirmed) { it.tag == "mode-rate" })
         confirmed.dismiss(); settle()
         done()
     }
@@ -370,6 +370,20 @@ class RedesignStructureTest {
         v.measure(MeasureSpec.makeMeasureSpec(dm.widthPixels, MeasureSpec.EXACTLY), MeasureSpec.makeMeasureSpec((dm.heightPixels * 0.78).toInt(), MeasureSpec.AT_MOST))
         v.layout(0, 0, v.measuredWidth, v.measuredHeight)
         c.save(); c.translate(0f, (dm.heightPixels - v.measuredHeight).toFloat()); v.draw(c); c.restore()
+        save(bmp, name, tag)
+        sh.dismiss(); settle()
+    }
+
+    /** A kit bottom sheet over the screen (the Measure tab's sheets). */
+    private fun sheet(a: android.app.Activity, shell: Shell, sh: app.roomeq.android.ui.kit.BottomSheetView, name: String, tag: String) {
+        settle()
+        val dm = a.resources.displayMetrics
+        ShotKit.layout(shell.root, dm.widthPixels, dm.heightPixels)
+        val bmp = Bitmap.createBitmap(dm.widthPixels, dm.heightPixels, Bitmap.Config.ARGB_8888)
+        val c = Canvas(bmp); c.drawColor(shell.pal.bg); shell.root.draw(c); c.drawColor(Color.argb(115, 0, 0, 0))
+        sh.measure(MeasureSpec.makeMeasureSpec(dm.widthPixels, MeasureSpec.EXACTLY), MeasureSpec.makeMeasureSpec((dm.heightPixels * 0.78).toInt(), MeasureSpec.AT_MOST))
+        sh.layout(0, 0, sh.measuredWidth, sh.measuredHeight)
+        c.save(); c.translate(0f, (dm.heightPixels - sh.measuredHeight).toFloat()); sh.draw(c); c.restore()
         save(bmp, name, tag)
         sh.dismiss(); settle()
     }

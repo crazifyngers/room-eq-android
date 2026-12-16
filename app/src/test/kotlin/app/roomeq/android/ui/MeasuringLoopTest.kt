@@ -19,6 +19,7 @@ import app.roomeq.android.engine.SideCheck
 import app.roomeq.android.engine.SpeakerLayout
 import app.roomeq.android.engine.StepChecklist
 import app.roomeq.android.engine.StepPlan
+import app.roomeq.android.ui.kit.KitButton
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -93,9 +94,9 @@ class MeasuringLoopTest {
         ShotKit.screen(a, a.shellView, "03-between-spots-done-measuring", tag)
         // the last spot's menu, then the question
         tag(a, "spot-2-more")!!.performClick(); settle()
-        val sh = ShotKit.find(dialogRoot()) { (it.tag as? String)?.startsWith("sheet") == true }!!
+        val sh = a.measureTab.openSheet!!
         ShotKit.sheetView(a, a.shellView, sh, "04-spot-menu", tag)
-        ShadowDialog.getLatestDialog().dismiss(); settle()
+        sh.dismiss(); settle()
         val d = a.measureTab.askRemoveLastSpot()!!; settle()
         val dm = a.resources.displayMetrics
         ShotKit.layout(d.window!!.decorView, (dm.widthPixels * 0.9).toInt(), dm.heightPixels)
@@ -125,10 +126,10 @@ class MeasuringLoopTest {
         val t = screenText(a)
         assertEquals("Nudge the mic a few inches", card.instructionText)
         assertEquals("the nudge instruction is said once on the screen: $t", 1, Regex("nudge", RegexOption.IGNORE_CASE).findAll(t).count())
-        assertTrue(t, "Spot 3" in t && "Details (" in t)
+        assertTrue(t, "Spot 3" in t && "Details" in t)
         assertFalse("the step log is closed", card.detailsShown); assertEquals(0, card.rowCount)
-        assertEquals("one Stop: the card's", 1, ShotKit.findAll(a.shellView.root, { it.tag == "stop" }).size)
-        assertNull("no footer Stop button", ShotKit.find(a.shellView.footer) { it.tag == "stop" })
+        assertEquals("one Stop: the card's, in the bar", 1, ShotKit.findAll(a.shellView.root, { it.tag == "stop" }).size)
+        assertNotNull("the card's Stop sits in the bar", ShotKit.find(a.shellView.footer) { it.tag == "stop" })
         assertNull("no Close button anywhere", ShotKit.find(a.shellView.root) { it is Button && it.text.toString() == "Close" })
         // Details opens the step log
         tag(a, "spot-card-details")!!.performClick(); settle()
@@ -158,12 +159,13 @@ class MeasuringLoopTest {
         assertNotNull(tag(a, "done"))
     }
 
-    @Test @Config(qualifiers = "w412dp-h915dp-notnight-420dpi") fun `after a kept spot Done measuring is the filled button and opens Results, Measure another spot is quiet`() {
+    @Test @Config(qualifiers = "w412dp-h915dp-notnight-420dpi") fun `from 3 spots Done is the filled button and opens Results, Measure spot 4 is the outline one`() {
         val a = live(); a.previewSession(Fake.liveSession(Fake.positions)); a.showScreen("measure"); settle()
         val done = tag(a, "done") as Button; val more = tag(a, "measure") as Button
-        assertEquals("Done measuring \u2192 Results", done.text.toString()); assertEquals("Measure another spot", more.text.toString())
+        assertEquals("Done \u2192 Results", done.text.toString()); assertEquals("Measure spot 4", more.text.toString())
+        assertEquals(KitButton.Kind.FILLED, (done as KitButton).kind); assertEquals(KitButton.Kind.OUTLINE, (more as KitButton).kind)
         val footer = ShotKit.findAll(a.shellView.footer, { it is Button }).map { it as Button }
-        assertEquals("the filled one first", listOf("Done measuring \u2192 Results", "Measure another spot"), footer.map { it.text.toString() })
+        assertEquals("the filled one at the end of the bar", listOf("Measure spot 4", "Done \u2192 Results"), footer.map { it.text.toString() })
         assertNull("no Remove button in the footer", footer.firstOrNull { it.text.toString().startsWith("Remove") })
         assertTrue(done.isEnabled)
         done.performClick(); settle()
@@ -173,20 +175,20 @@ class MeasuringLoopTest {
     @Test @Config(qualifiers = "w412dp-h915dp-notnight-420dpi") fun `the first spot has no Done button and says where to put the mic`() {
         val a = live(); a.previewSession(Fake.liveSession(emptyList())); a.showScreen("measure"); settle()
         val t = screenText(a)
-        assertNull(tag(a, "done")); assertEquals("Measure the first spot", (tag(a, "measure") as Button).text.toString())
+        assertNull(tag(a, "done")); assertEquals("Measure main spot", (tag(a, "measure") as Button).text.toString())
         assertTrue(t, "ear height" in t); assertFalse(t, "Hold the mic" in t)
         assertNotNull("before the first spot the Measure tab starts with the checklist", tag(a, "row-mic"))
         assertNull("no Measured with line yet", tag(a, "measured-with"))
     }
 
-    @Test @Config(qualifiers = "w412dp-h915dp-notnight-420dpi") fun `between spots one line gives advice on where the mic goes next, with units`() {
+    @Test @Config(qualifiers = "w412dp-h915dp-notnight-420dpi") fun `between spots the advice card says where the mic goes next, with units`() {
         val a = live(); a.previewSession(Fake.liveSession(Fake.positions)); a.showScreen("measure"); settle()
         val t = screenText(a)
-        val line = t.lines().first { it.startsWith("Next spot:") }
-        assertTrue(line, line.contains("2${NB}ft") && line.contains("60${NB}cm") && line.contains("ear height") && line.contains("main spot") && line.contains("back wall"))
-        assertFalse("advice, not a rule: no 'must'", line.contains("must", true))
+        val card = text(tag(a, "advice")!!)
+        assertTrue(card, card.contains("3 spots is enough to fit.") && card.contains("30\u201360${NB}cm") && card.contains("ear height") && card.contains("back wall"))
+        assertFalse("advice, not a rule: no 'must'", card.contains("must", true))
         assertFalse(t, t.contains("Move the mic between spots and stop whenever you like"))
-        assertFalse("no planned count: $t", t.contains("spot 4") || t.contains("of 3") || t.contains("of 4"))
+        assertFalse("no planned count: $t", Regex("\\bof [0-9]+ spots|spot [0-9]+ of [0-9]+").containsMatchIn(t) || t.contains("of 3") || t.contains("of 4"))
         assertNotNull("once a spot is kept the conditions are one read-only Measured with row", tag(a, "measured-with"))
         assertNull("the checklist is gone", tag(a, "row-vol"))
     }
@@ -195,8 +197,10 @@ class MeasuringLoopTest {
         val a = live(); a.previewSession(Fake.liveSession(Fake.positions)); a.showScreen("measure"); settle()
         assertNull(tag(a, "spot-0-more")); assertNull(tag(a, "spot-1-more")); assertNotNull(tag(a, "spot-2-more"))
         tag(a, "spot-2-more")!!.performClick(); settle()
-        val sheet = text(dialogRoot()); assertTrue(sheet, "Remove this spot" in sheet)
-        buttons(dialogRoot()).first { it.text.toString() == "Remove this spot" }.performClick(); settle()
+        val menu = a.measureTab.openSheet!!
+        val sheet = text(menu); assertTrue(sheet, "Remove this spot" in sheet)
+        assertEquals(KitButton.Kind.DESTRUCTIVE, (ShotKit.tagged(menu, "spot-remove") as KitButton).kind)
+        buttons(menu).first { it.text.toString() == "Remove this spot" }.performClick(); settle()
         val d = ShadowDialog.getLatestDialog() as AlertDialog
         assertTrue(d.isShowing); assertEquals("nothing is deleted before the answer", 3, a.sessionRecord!!.positions.size)
         val body = text(d.window!!.decorView); assertTrue(body, "Remove Spot 3?" in body)
@@ -289,8 +293,8 @@ class MeasuringLoopTest {
         return first to out
     }
 
-    @Test @Config(qualifiers = "w412dp-h915dp-notnight-420dpi") fun `Done measuring is the only filled button, and it is quiet while the side check asks something`() {
-        fun filled(b: Button) = b.typeface.isBold
+    @Test @Config(qualifiers = "w412dp-h915dp-notnight-420dpi") fun `one filled button, and the bar is quiet while the side check asks something`() {
+        fun filled(b: Button) = (b as? KitButton)?.kind == KitButton.Kind.FILLED
         val (first, out) = sideCheckSession()
         val a = live(); a.previewSession(first, out); a.showScreen("measure"); settle()
         val actions = ShotKit.findAll(a.shellView.root, { (it.tag as? String)?.startsWith("side-action-") == true }).map { it as Button }
@@ -299,8 +303,9 @@ class MeasuringLoopTest {
         val done = tag(a, "done") as Button
         assertFalse("Done measuring is quiet while a side-check button is the expected next step", filled(done))
         assertEquals("one filled button on the screen", 1, (actions + done + (tag(a, "measure") as Button)).count { filled(it) })
-        // once the side check is answered (nothing to ask), Done measuring is the filled one again
+        // once the side check is answered (nothing to ask), the bar follows the data: under 3 spots "Measure next spot" is the filled one
         first.sideCheck = null; a.render(); settle()
-        assertTrue(filled(tag(a, "done") as Button)); assertFalse(filled(tag(a, "measure") as Button))
+        assertFalse(filled(tag(a, "done") as Button)); assertTrue(filled(tag(a, "measure") as Button))
+        assertEquals("Measure next spot", (tag(a, "measure") as Button).text.toString())
     }
 }
