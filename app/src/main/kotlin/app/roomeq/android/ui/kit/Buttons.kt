@@ -5,8 +5,6 @@ import android.content.res.ColorStateList
 import android.graphics.Color
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.StateListDrawable
-import android.os.Handler
-import android.os.Looper
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
@@ -20,11 +18,12 @@ import app.roomeq.android.ui.dpF
 /**
  * The kit's button: a 48 dp pill (24 dp corners), or a 36 dp pill inside a 48 dp touch area when [small].
  *  - [Kind.FILLED]: the one expected next step of a screen (teal). At most one per screen, always at the bottom.
- *  - [Kind.TONAL]: a secondary action that starts something (\"Add a curve\", \"Start\").
- *  - [Kind.OUTLINE]: another way forward (\"Measure spot 4\", \"Undo\").
- *  - [Kind.TEXT]: quiet (\"Cancel\", \"Reset\", \"Keep\").
- *  - [Kind.DESTRUCTIVE]: red text and a red outline, never filled (\"Stop\", \"Delete\").
- * Disabled, every kind looks the same: a flat grey fill with a faint outline and grey text (\"Applied · 7:02 PM\", see [applied]).
+ *  - [Kind.TONAL]: a secondary action that starts something ("Add a curve", "Start").
+ *  - [Kind.OUTLINE]: another way forward ("Measure spot 4", "Undo").
+ *  - [Kind.TEXT]: quiet ("Cancel", "Reset", "Keep").
+ *  - [Kind.DESTRUCTIVE]: red text and a red outline, never filled ("Stop", "Delete").
+ * Disabled, every kind looks the same, as every disabled button of the app ([Kit.disabledShape]): a flat grey fill, a 1.5 dp grey outline
+ * and grey text ("Applied · 7:02 PM", see [applied]).
  * [onColor] recolours an outline or text button for a coloured card (the Undo on a state card).
  */
 class KitButton(ctx: Context, text: CharSequence, kind: Kind = Kind.FILLED, val small: Boolean = false, private val icon: Icon? = null, private val onColor: Int? = null) : Button(ctx) {
@@ -59,7 +58,7 @@ class KitButton(ctx: Context, text: CharSequence, kind: Kind = Kind.FILLED, val 
         }
         val h = ctx.dp(if (kind == Kind.TEXT) 12 else if (small) 14 else 22)
         val states = StateListDrawable().apply {
-            addState(intArrayOf(-android.R.attr.state_enabled), Kit.inset(Kit.shape(s.surface3, r, s.faint, ctx.dp(1)), 0, v))
+            addState(intArrayOf(-android.R.attr.state_enabled), Kit.inset(Kit.disabledShape(ctx, r), 0, v))
             addState(intArrayOf(), Kit.inset(Kit.shape(fill, r, stroke, if (stroke != null) ctx.dp(1) else 0), 0, v))
         }
         background = Kit.ripple(states, Kit.inset(Kit.shape(Color.WHITE, r), 0, v))
@@ -168,10 +167,13 @@ class NavigationBar(ctx: Context, items: List<Pair<String, Icon>>, selected: Int
 }
 
 /**
- * A short confirmation at the bottom of the screen (\"Applied to the speaker and read back\"): inverse colours (ink fill, page-coloured
- * text), 12 dp corners, a leading icon and an optional action.
+ * A short confirmation at the bottom of the screen ("Applied to the speaker and read back"): inverse colours (ink fill, page-coloured
+ * text), 12 dp corners, a leading icon and an optional action. The action closes the bar, then runs [onAction] (once: the bar is gone).
+ * [show] puts it on a screen for a while; [dismiss] takes it away early.
  */
 class Snackbar(ctx: Context, text: CharSequence, icon: Icon? = Icon.CHECK, action: String? = null, onAction: () -> Unit = {}) : LinearLayout(ctx) {
+    private val hide = Runnable { dismiss() }
+
     init {
         val s = Tokens.of(ctx)
         val inverse = Tokens.of(!s.dark)
@@ -181,19 +183,32 @@ class Snackbar(ctx: Context, text: CharSequence, icon: Icon? = Icon.CHECK, actio
         minimumHeight = ctx.dp(Tokens.Size.TOUCH)
         if (icon != null) addView(Kit.icon(ctx, icon, s.bg, Tokens.Size.ICON_SMALL), LayoutParams(ctx.dp(18), ctx.dp(18)).apply { marginEnd = ctx.dp(10) })
         addView(Kit.text(ctx, text, Tokens.Type.BODY, s.bg), LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        if (action != null) addView(KitButton(ctx, action, KitButton.Kind.TEXT, onColor = inverse.accent).apply { setOnClickListener { onAction() } })
+        if (action != null) addView(KitButton(ctx, action, KitButton.Kind.TEXT, onColor = inverse.accent).apply { tag = "snackbar-action"; setOnClickListener { dismiss(); onAction() } })
         isFocusable = true
         accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
     }
 
+    /** Takes the bar off the screen now (and drops its timer). */
+    fun dismiss() {
+        removeCallbacks(hide)
+        (parent as? ViewGroup)?.removeView(this)
+    }
+
+    override fun onDetachedFromWindow() { removeCallbacks(hide); super.onDetachedFromWindow() }
+
     companion object {
-        /** Shows [bar] over the bottom of [host] ([bottomPx] above its bottom edge, 12 dp from the sides) for [ms], then removes it. */
+        /**
+         * Shows [bar] over the bottom of [host] ([bottomPx] above its bottom edge, 12 dp from the sides) for [ms], then removes it. A bar
+         * already on [host] is taken away first: bars never stack.
+         */
         fun show(host: FrameLayout, bar: Snackbar, bottomPx: Int, ms: Long = 4000L) {
+            for (i in host.childCount - 1 downTo 0) (host.getChildAt(i) as? Snackbar)?.dismiss()
+            bar.dismiss()
             val c = host.context
             host.addView(bar, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM).apply {
                 leftMargin = c.dp(12); rightMargin = c.dp(12); bottomMargin = bottomPx
             })
-            Handler(Looper.getMainLooper()).postDelayed({ host.removeView(bar) }, ms)
+            bar.postDelayed(bar.hide, ms)
         }
     }
 }

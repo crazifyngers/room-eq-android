@@ -23,8 +23,7 @@ import app.roomeq.android.ui.kit.Tokens
 
 /**
  * Colours of the light and dark theme (the theme follows the system's dark mode), by the names the screens use. Every value comes from
- * the design tokens ([Tokens], ui/kit/Tokens.kt); only the per-kind chart palettes (spots, sides, curve slots) and a few tints are set
- * here, and they are chosen to pass the same contrast and distinctness tests.
+ * the design tokens ([Tokens], ui/kit/Tokens.kt); Pal writes no colour of its own.
  */
 class Pal(val dark: Boolean) {
     private val t = Tokens.of(dark)
@@ -61,9 +60,9 @@ class Pal(val dark: Boolean) {
     /** Inside the fitted range is not tinted; outside it is the hatch fill: over [plotBg] the two differ by at least 1.5:1 in both themes (see WidgetsTest). */
     val rangeFill = Color.TRANSPARENT
     val outsideFill = t.hatchFill
-    val excludedFill = if (dark) Color.argb(90, 150, 150, 150) else Color.argb(70, 110, 110, 110)
+    val excludedFill = t.excludedFill
     /** Hatch lines of the low-SNR zones (opaque, so they show on both fills). */
-    val hatch = if (dark) Color.rgb(0xC9, 0xCE, 0xC9) else t.muted
+    val hatch = t.excludedHatch
     /**
      * Disabled button: fill, outline and label. The outline ([disabledFg], 1.5 dp) is at least 3:1 against [card] (the edge of a control, WCAG 1.4.11),
      * the label ([text2]) at least 4.5:1 on [disabledBg] (WCAG 1.4.3); grey outline and grey label, no accent, so it still reads as not active
@@ -71,9 +70,9 @@ class Pal(val dark: Boolean) {
      */
     val disabledBg = t.surface3
     val disabledFg = t.muted
-    /** Ripple highlight of a tappable row or button: a mid grey that reads on both themes (the lighter one for rows and bars, the stronger for buttons). */
-    val ripple = Color.argb(50, 128, 128, 128)
-    val rippleStrong = Color.argb(60, 128, 128, 128)
+    /** Ripple highlight of a tappable row or button: the one press grey of the tokens (two names, so the screens' code is unchanged). */
+    val ripple = t.ripple
+    val rippleStrong = t.ripple
     /** The stripes of the zone outside the fit range (over its fill). */
     val hatchOutside = t.hatchLine
     /** Destructive button (delete): its outline and text, and the text on a red fill. */
@@ -85,14 +84,7 @@ class Pal(val dark: Boolean) {
      * Kinds that share a chart never share a colour (ChartColorsTest): Response = spots + [text2] (noise floor) + [ink] (combined),
      * Distortion = harmonics, Left/Right/Both = sides, Compression = [accent] + [limitLine], curve detail = [measured] + [target] + one curve colour.
      */
-    private val spotColors = intArrayOf(
-        if (dark) Color.rgb(90, 160, 230) else Color.rgb(31, 119, 180),    // blue
-        if (dark) Color.rgb(255, 140, 40) else Color.rgb(200, 95, 0),      // orange
-        if (dark) Color.rgb(80, 200, 80) else Color.rgb(44, 140, 44),      // green
-        if (dark) Color.rgb(208, 178, 248) else Color.rgb(140, 95, 185),   // purple
-        if (dark) Color.rgb(200, 140, 120) else Color.rgb(140, 86, 75),    // brown
-        if (dark) Color.rgb(240, 130, 200) else Color.rgb(205, 60, 150),   // pink
-    )
+    private val spotColors = t.spotPalette   // blue, orange, green, purple, brown, pink
     /** The colour of the spot at zero-based position [index] (Spot 1 is 0). Past the sixth spot the colours repeat in the same order. */
     fun spot(index: Int): Int = spotColors[Math.floorMod(index, spotColors.size)]
     val spotCount get() = spotColors.size
@@ -100,24 +92,16 @@ class Pal(val dark: Boolean) {
     /** Harmonic lines of the distortion chart; the dashed limit of a harmonic uses the same colour. */
     val h2 = t.seriesH2                                                                // orange
     val h3 = t.seriesH3                                                                // blue
-    val h45 = if (dark) Color.rgb(208, 178, 248) else Color.rgb(140, 95, 185)       // purple
+    val h45 = t.seriesH45                                                              // purple
     /** The harmonic colour for H[order]: 2, 3, and 4 or more (H4 and H5 share one line). */
     fun harmonic(order: Int): Int = when { order <= 2 -> h2; order == 3 -> h3; else -> h45 }
 
     /** The two sides on a chart that shows both at once (Results Left/Right/Both). */
-    val left = if (dark) Color.rgb(60, 200, 190) else Color.rgb(0, 122, 122)        // teal
-    val right = if (dark) Color.rgb(240, 110, 150) else Color.rgb(190, 40, 100)     // raspberry
+    val left = t.sideLeft                                                              // teal
+    val right = t.sideRight                                                            // raspberry
     fun side(side: Side): Int = if (side == Side.L) left else right
 
-    private val curveColors = intArrayOf(
-        if (dark) Color.rgb(90, 160, 230) else Color.rgb(31, 119, 180),    // blue
-        if (dark) Color.rgb(255, 140, 40) else Color.rgb(200, 95, 0),      // orange
-        if (dark) Color.rgb(208, 178, 248) else Color.rgb(140, 95, 185),   // purple
-        if (dark) Color.rgb(240, 110, 150) else Color.rgb(190, 40, 100),   // raspberry
-        if (dark) Color.rgb(80, 200, 80) else Color.rgb(44, 140, 44),      // green (teal is the predicted line and the goal band)
-        if (dark) Color.rgb(200, 140, 120) else Color.rgb(140, 86, 75),    // brown
-        if (dark) Color.rgb(235, 190, 60) else Color.rgb(150, 105, 0),     // gold
-    )
+    private val curveColors = t.curvePalette   // blue, orange, purple, raspberry, green (teal is the predicted line and the goal band), brown, gold
     /** The colour of a curve by its stable slot (see [CurveSlots]); never teal (the goal band) or grey and ink (the target and the measured trace). */
     fun curve(slot: Int): Int = curveColors[Math.floorMod(slot, curveColors.size)]
     val curveSlotCount get() = curveColors.size
@@ -426,11 +410,11 @@ object Buttons {
     private fun lum(c: Int): Double = 0.2126 * lin(Color.red(c)) + 0.7152 * lin(Color.green(c)) + 0.0722 * lin(Color.blue(c))
     fun contrast(a: Int, b: Int): Double { val x = lum(a); val y = lum(b); return (maxOf(x, y) + 0.05) / (minOf(x, y) + 0.05) }
 
-    /** Enabled look = [content] and [fg]; disabled look = flat [Pal.disabledBg], a 1.5 dp [Pal.disabledFg] outline and [Pal.text2] text (no transparency tricks). */
+    /** Enabled look = [content] and [fg]; disabled look = the kit's one disabled look ([app.roomeq.android.ui.kit.Kit.disabledShape]: [Pal.disabledBg] fill, a 1.5 dp [Pal.disabledFg] outline) and [Pal.text2] text. */
     private fun stateful(b: Button, pal: Pal, content: android.graphics.drawable.Drawable, fg: Int) {
         val ctx = b.context
         val states = android.graphics.drawable.StateListDrawable().apply {
-            addState(intArrayOf(-android.R.attr.state_enabled), rounded(pal.disabledBg, ctx.dpF(10), pal.disabledFg, ctx.dp(1.5)))
+            addState(intArrayOf(-android.R.attr.state_enabled), app.roomeq.android.ui.kit.Kit.disabledShape(ctx, ctx.dpF(10)))
             addState(intArrayOf(), content)
         }
         b.background = RippleDrawable(ColorStateList.valueOf(pal.rippleStrong), states, null)

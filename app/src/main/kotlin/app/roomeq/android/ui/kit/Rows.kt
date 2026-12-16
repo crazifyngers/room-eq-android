@@ -99,31 +99,62 @@ class ValueRow(
     }
 }
 
-/** A row with a switch at the end; tapping anywhere on the row flips it. [onChange] gets the new state. */
+/**
+ * A row with a switch at the end; tapping anywhere on the row flips it. [onChange] gets the new state. TalkBack reads the row as one
+ * switch (its label, value and state); the switch itself is not a second stop.
+ */
 fun switchRow(ctx: Context, label: CharSequence, value: CharSequence? = null, checked: Boolean, inSheet: Boolean = false, onChange: (Boolean) -> Unit): ValueRow {
-    val sw = KitSwitch(ctx, checked).apply { contentDescription = label }
+    val sw = KitSwitch(ctx, checked).apply { importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO }
     val row = ValueRow(ctx, label, value, trailing = Trailing.Control(sw), inSheet = inSheet) { sw.checked = !sw.checked; onChange(sw.checked) }
     sw.onChange = onChange
+    row.accessibilityDelegate = object : View.AccessibilityDelegate() {
+        override fun onInitializeAccessibilityNodeInfo(host: View, info: AccessibilityNodeInfo) {
+            super.onInitializeAccessibilityNodeInfo(host, info)
+            info.className = android.widget.Switch::class.java.name; info.isCheckable = true; info.isChecked = sw.checked
+        }
+    }
     return row
 }
 
-/** A grouped list: a card (18 dp corners, 1 dp outline) with a 1 dp divider between its rows. */
-class ListGroup(ctx: Context) : LinearLayout(ctx) {
-    private val s = Tokens.of(ctx)
+/**
+ * A column of rows with a 1 dp line between two rows (never above the first or after the last), the one divider list of the kit: a
+ * [ListGroup] card and a sheet's body are both one. [row] adds a row; [put] adds any other view (a label, a note, the advanced
+ * group) with no line, and the next row after it starts without one too. [rowCount] counts the rows only.
+ */
+open class RowList(ctx: Context) : LinearLayout(ctx) {
+    protected val s = Tokens.of(ctx)
+    /** How many rows [row] has added. */
+    var rowCount = 0; private set
+    private var lastIsRow = false
 
+    init { orientation = VERTICAL }
+
+    /** Adds [v] under the last row, with a line between them. */
+    fun row(v: View): View {
+        if (lastIsRow) addView(View(context).apply { setBackgroundColor(s.border) }, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, context.dp(1)))
+        addView(v, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        rowCount++; lastIsRow = true
+        return v
+    }
+
+    /** Adds [v] (not a row) [topDp] below what is there, with no line. */
+    fun <T : View> put(v: T, topDp: Int = 0): T {
+        addView(v, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = context.dp(topDp) })
+        lastIsRow = false
+        return v
+    }
+}
+
+/** A grouped list: a card (18 dp corners, 1 dp outline) with a 1 dp divider between its rows. */
+class ListGroup(ctx: Context) : RowList(ctx) {
     init {
-        orientation = VERTICAL
         background = Kit.shape(s.surface, ctx.dpF(Tokens.Radius.CARD), s.border, ctx.dp(1))
         clipToOutline = true
         setPadding(ctx.dp(1), ctx.dp(1), ctx.dp(1), ctx.dp(1))
     }
 
-    /** Adds [row] under the last one, with a divider between them. */
-    fun add(row: View): ListGroup {
-        if (childCount > 0) addView(View(context).apply { setBackgroundColor(s.border) }, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, context.dp(1)))
-        addView(row, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-        return this
-    }
+    /** Adds [row] under the last one, with a divider between them; returns the group so rows can be chained. */
+    fun add(v: View): ListGroup { row(v); return this }
 }
 
 /** The small uppercase label above a group ("Sessions", "Before you measure"). */
@@ -147,8 +178,9 @@ class SectionLabel(ctx: Context, text: String) : TextView(ctx) {
 class KitSwitch(ctx: Context, checked: Boolean = false) : View(ctx) {
     private val s = Tokens.of(ctx)
     var onChange: ((Boolean) -> Unit)? = null
+    /** The state; setting it only redraws (a user tap is announced by the click itself, the state comes from the node info). */
     var checked: Boolean = checked
-        set(v) { field = v; invalidate(); sendAccessibilityEvent(android.view.accessibility.AccessibilityEvent.TYPE_VIEW_CLICKED) }
+        set(v) { field = v; invalidate() }
     private val p = Paint(Paint.ANTI_ALIAS_FLAG)
     private val r = RectF()
 

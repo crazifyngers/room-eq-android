@@ -169,16 +169,16 @@ class MeasuredWithStrip(ctx: Context, facts: List<String>, lead: String = "Measu
 
 /**
  * One choice of a set (a fit option): a radio, the [title] (15 sp, medium) with an optional [badge], and a [sub] line (13 sp, muted).
- * The selected card has a 2 dp teal outline and a filled radio. Tapping calls [onPick].
+ * The selected card has a 2 dp teal outline and a filled radio. Tapping calls [onPick]; the owner of the set moves the selection with
+ * [setPicked] (the card does not select itself, so a set never has two).
  */
 class OptionCard(ctx: Context, title: CharSequence, sub: CharSequence?, selected: Boolean, badge: Badge? = null, onPick: () -> Unit = {}) : LinearLayout(ctx) {
+    private val s = Tokens.of(ctx)
+    private val radio = Radio(ctx)
+
     init {
-        val s = Tokens.of(ctx)
         orientation = HORIZONTAL; gravity = Gravity.TOP; minimumHeight = ctx.dp(Tokens.Size.TOUCH)
-        val r = ctx.dpF(16)
-        background = Kit.ripple(Kit.shape(s.surface, r, if (selected) s.accent else s.border, ctx.dp(if (selected) 2 else 1)), Kit.shape(Color.WHITE, r))
-        if (selected) setPadding(ctx.dp(13), ctx.dp(11), ctx.dp(13), ctx.dp(11)) else setPadding(ctx.dp(14), ctx.dp(12), ctx.dp(14), ctx.dp(12))
-        addView(Radio(ctx, selected), LayoutParams(ctx.dp(20), ctx.dp(20)).apply { topMargin = ctx.dp(2); marginEnd = ctx.dp(12) })
+        addView(radio, LayoutParams(ctx.dp(20), ctx.dp(20)).apply { topMargin = ctx.dp(2); marginEnd = ctx.dp(12) })
         val texts = LinearLayout(ctx).apply { orientation = VERTICAL }
         // the badge follows the title on its line, or goes under it when the title is long
         val head = FlowLayout(ctx, gapPx = ctx.dp(6), lineGapPx = ctx.dp(2))
@@ -187,8 +187,17 @@ class OptionCard(ctx: Context, title: CharSequence, sub: CharSequence?, selected
         texts.addView(head, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         if (!sub.isNullOrEmpty()) texts.addView(Kit.text(ctx, sub, Tokens.Type.VALUE, s.muted))
         addView(texts, LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        isClickable = true; isFocusable = true; isSelected = selected
+        isClickable = true; isFocusable = true
         setOnClickListener { onPick() }
+        setPicked(selected)
+    }
+
+    /** Draws the card as the chosen one of its set ([on]) or not, and says so to TalkBack. */
+    fun setPicked(on: Boolean) {
+        val ctx = context; val r = ctx.dpF(16)
+        background = Kit.ripple(Kit.shape(s.surface, r, if (on) s.accent else s.border, ctx.dp(if (on) 2 else 1)), Kit.shape(Color.WHITE, r))
+        if (on) setPadding(ctx.dp(13), ctx.dp(11), ctx.dp(13), ctx.dp(11)) else setPadding(ctx.dp(14), ctx.dp(12), ctx.dp(14), ctx.dp(12))   // the 2 dp outline does not move the content
+        isSelected = on; radio.on = on; radio.invalidate()
     }
 
     override fun onInitializeAccessibilityNodeInfo(info: android.view.accessibility.AccessibilityNodeInfo) {
@@ -197,7 +206,8 @@ class OptionCard(ctx: Context, title: CharSequence, sub: CharSequence?, selected
     }
 
     /** The 20 dp radio: a faint ring, or a teal ring with a teal dot when selected. */
-    private class Radio(ctx: Context, private val on: Boolean) : View(ctx) {
+    private class Radio(ctx: Context) : View(ctx) {
+        var on = false
         private val s = Tokens.of(ctx)
         private val p = Paint(Paint.ANTI_ALIAS_FLAG)
         override fun onDraw(c: Canvas) {
@@ -227,6 +237,7 @@ class TreeNode(
 ) : FrameLayout(ctx) {
     private val s = Tokens.of(ctx)
     private val line = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; color = s.border; strokeWidth = ctx.dpF(1.5f) }
+    private val connector = Path()
     private val indent = ctx.dp(22) * level.coerceIn(0, 2)
     private val gap = if (level == 0) 0 else ctx.dp(8)
     val card: LinearLayout
@@ -265,11 +276,10 @@ class TreeNode(
             val x = indent - 13 * d
             val yEnd = gap + minOf(22 * d, card.height / 2f)
             val r = 8 * d
-            val p = Path().apply {
-                moveTo(x, 0f); lineTo(x, yEnd - r)
-                quadTo(x, yEnd, x + r, yEnd); lineTo(indent.toFloat(), yEnd)
-            }
-            c.drawPath(p, line)
+            connector.rewind()
+            connector.moveTo(x, 0f); connector.lineTo(x, yEnd - r)
+            connector.quadTo(x, yEnd, x + r, yEnd); connector.lineTo(indent.toFloat(), yEnd)
+            c.drawPath(connector, line)
         }
         super.dispatchDraw(c)
     }

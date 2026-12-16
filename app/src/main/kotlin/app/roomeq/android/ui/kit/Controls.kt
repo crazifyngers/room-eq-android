@@ -16,16 +16,14 @@ import app.roomeq.android.ui.dp
 import app.roomeq.android.ui.dpF
 
 /** The line swatch of a chip or a legend: 14 x 3 dp in the series colour, dashed for a dashed series (the target). */
-class SeriesSwatch(private val color: Int, private val dashed: Boolean, private val wPx: Int, private val hPx: Int) : Drawable() {
-    private val p = Paint(Paint.ANTI_ALIAS_FLAG).apply { this.color = this@SeriesSwatch.color; strokeCap = Paint.Cap.ROUND }
-
-    /** The colour it draws, for tests. */
-    val swatchColor: Int get() = color
+class SeriesSwatch(lineColor: Int, dashed: Boolean, private val wPx: Int, private val hPx: Int) : Drawable() {
+    private val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = lineColor; strokeCap = Paint.Cap.ROUND; strokeWidth = hPx.toFloat()
+        pathEffect = if (dashed) DashPathEffect(floatArrayOf(hPx * 1.5f, hPx * 1.2f), 0f) else null
+    }
 
     override fun draw(c: Canvas) {
         val b = bounds; val cy = b.exactCenterY()
-        p.strokeWidth = hPx.toFloat()
-        p.pathEffect = if (dashed) DashPathEffect(floatArrayOf(hPx * 1.5f, hPx * 1.2f), 0f) else null
         c.drawLine(b.left + hPx / 2f, cy, b.right - hPx / 2f, cy, p)
     }
 

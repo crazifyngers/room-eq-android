@@ -4,6 +4,7 @@ import android.app.Activity
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
+import android.view.KeyEvent
 import android.view.View
 import android.view.View.MeasureSpec
 import android.view.ViewGroup
@@ -141,17 +142,22 @@ class KitGalleryTest {
         val stepper = Stepper(a, "90${NB}%", "Volume", {}, {})
         p.col.put(ListGroup(a)
             .add(ValueRow(a, "Microphone", "Measurement mic (USB) · calibrated · 48${NB}kHz", Icon.CHECK, LeadState.OK, Trailing.Chevron) {})
-            .add(ValueRow(a, "Mic level", "Checked 6:14 PM · room noise −82${NB}dBFS", Icon.CHECK, LeadState.OK, Trailing.Chevron) {})
+            .add(ValueRow(a, "Mic level", "Checked 6:14 PM · room noise ${Fmt.dbfsU(-82.0)}", Icon.CHECK, LeadState.OK, Trailing.Chevron) {})
             .add(ValueRow(a, "Volume", "Music Assistant volume", Icon.SPEAKER, LeadState.NEUTRAL, Trailing.Control(stepper)))
             .add(ValueRow(a, "Main spot", "H2 over limit at 80–102${NB}Hz", Icon.WARN, LeadState.WARN, Trailing.Menu) {})
             .add(switchRow(a, "Allow shelves", "Low and high shelf", checked = true) {}), 0)
         p.col.put(MeasuredWithStrip(a, listOf("90${NB}%", "HP 30${NB}Hz 24${NB}dB/oct", "USB mic", "other EQ off")))
         p.col.addView(SectionLabel(a, "Settings row values"))
         p.col.put(ListGroup(a)
-            .add(ValueRow(a, "Level offset", "+ raises the target", trailing = Trailing.Value("−3.0${NB}dB")) {})
+            .add(ValueRow(a, "Level offset", "+ raises the target", trailing = Trailing.Value(Fmt.dbSignedU(-3.0))) {})
             .add(switchRow(a, "Match side levels", "Stereo Individual only", checked = false) {}), 0)
         checkLayout(a, p, tag, "01-rows-and-state")
         assertNotNull(ShotKit2.tagged(p.root, "state-undo"))
+        // a switch row is one TalkBack stop: the row says switch, on or off; the switch itself is not a second stop
+        val shelves = ShotKit2.find(p.root) { it is ValueRow && it.labelView.text == "Allow shelves" } as ValueRow
+        assertTrue(shelves.createAccessibilityNodeInfo().isCheckable); assertTrue(shelves.createAccessibilityNodeInfo().isChecked)
+        assertEquals(View.IMPORTANT_FOR_ACCESSIBILITY_NO, shelves.trailingView!!.importantForAccessibility)
+        shelves.performClick(); assertFalse((shelves.trailingView as KitSwitch).checked); assertFalse(shelves.createAccessibilityNodeInfo().isChecked)
         assertEquals(s.accentContainer, (ShotKit2.tagged(p.root, "lead-ok").background as android.graphics.drawable.GradientDrawable).color?.defaultColor)
     }
 
@@ -183,8 +189,9 @@ class KitGalleryTest {
         fun rowOf(n: Int) = o.searchTable.firstOrNull { it.n == n }
         val fewest = o.bands.size
         val sel = accurate?.bands?.size ?: fewest
-        p.col.put(OptionCard(a, "Most accurate · $sel filters", rowOf(sel)?.let { "RMS error ${Fmt.dbU(it.rmsDb)} · largest peak ${Fmt.dbU(it.maxDb)}" }, selected = true, badge = Badge(a, "Applied", Badge.Kind.ACCENT)), 0)
-        p.col.put(OptionCard(a, "Fewest filters, peaks within 1.0${NB}dB · $fewest filters", rowOf(fewest)?.let { "RMS error ${Fmt.dbU(it.rmsDb)} · largest peak ${Fmt.dbU(it.maxDb)}" }, selected = false), 8)
+        val first = OptionCard(a, "Most accurate · $sel filters", rowOf(sel)?.let { "RMS error ${Fmt.dbU(it.rmsDb)} · largest peak ${Fmt.dbU(it.maxDb)}" }, selected = true, badge = Badge(a, "Applied", Badge.Kind.ACCENT))
+        val second = OptionCard(a, "Fewest filters, peaks within 1.0${NB}dB · $fewest filters", rowOf(fewest)?.let { "RMS error ${Fmt.dbU(it.rmsDb)} · largest peak ${Fmt.dbU(it.maxDb)}" }, selected = false)
+        p.col.put(first, 0); p.col.put(second, 8)
         p.col.addView(SectionLabel(a, "Curves from this measurement"))
         val tree = LinearLayout(a).apply { orientation = LinearLayout.VERTICAL }
         tree.put(TreeNode(a, 0, "Measurement", "${fx.s.positions.size} spots · no EQ", icon = Icon.BARS), 0)
@@ -193,6 +200,10 @@ class KitGalleryTest {
         tree.put(TreeNode(a, 1, "Flat", "Not fitted yet", chevron = true) {}, 0)
         p.col.put(tree, 0)
         checkLayout(a, p, tag, "03-choices-and-tree")
+        // the owner moves the selection; the drawing and the announcement follow
+        assertTrue(first.createAccessibilityNodeInfo().isChecked); assertFalse(second.createAccessibilityNodeInfo().isChecked)
+        second.setPicked(true); first.setPicked(false)
+        assertTrue(second.isSelected); assertTrue(second.createAccessibilityNodeInfo().isChecked); assertFalse(first.createAccessibilityNodeInfo().isChecked)
     }
 
     private fun controls(a: Activity, tag: String) {
@@ -245,9 +256,10 @@ class KitGalleryTest {
         val p = page(a, "Kit · progress, meters, A/B, bars")
         p.col.put(StepProgress(a, 5, 2, 0.55f, listOf("Noise", "Sweep 1", "Sweep 2", "Sweep 3", "Check")), 4)
         p.col.put(Kit.text(a, "Hold the mic still", Tokens.Type.INSTRUCTION, Tokens.of(a).ink, medium = true), 16)
-        val meter = LevelMeter(a).apply { set(0.58f, 0.88f, "peak −38.1${NB}dBFS") }
+        val meter = LevelMeter(a).apply { set(0.58f, 0.88f, "peak ${Fmt.dbfsU(-38.1)}") }
         p.col.put(meter, 12)
-        p.col.put(LevelMeter(a, label = "Mic level (clipping)").apply { set(0.93f, 0.88f, "peak −0.4${NB}dBFS") }, 12)
+        val clipping = LevelMeter(a, label = "Mic level (clipping)").apply { set(0.93f, 0.88f, "peak ${Fmt.dbfsU(-0.4)}") }
+        p.col.put(clipping, 12)
         p.col.put(StepProgress(a, 16, 4, 0.5f), 16)
         var ab = -1
         val big = BigAbButtons(a, "Harman · 10", "Harman · 7", 0) { ab = it }
@@ -265,13 +277,27 @@ class KitGalleryTest {
             Snackbar.show(host, Snackbar(a, "Applied to the speaker and read back"), a.dp(16), ms = 60_000)
         }
         ShotKit2.tagged(big, "ab-1").performClick(); assertEquals(1, ab)
-        assertTrue(bars.contentDescription.toString().contains("filters"))
+        assertEquals("TalkBack reads the meter by its own label", "Mic level (clipping), peak ${Fmt.dbfsU(-0.4)}", clipping.contentDescription.toString())
+        // a snackbar's action closes it and runs once; a second bar replaces the first instead of stacking
+        var undone = 0
+        val undo = Snackbar(a, "Curve deleted", Icon.UNDO, action = "Undo") { undone++ }
+        Snackbar.show(host, undo, a.dp(16))
+        assertEquals("bars never stack", 1, (0 until host.childCount).count { host.getChildAt(it) is Snackbar })
+        ShotKit2.tagged(undo, "snackbar-action").performClick()
+        assertEquals(1, undone); assertNull("the action closed the bar", undo.parent)
+        assertEquals(0, (0 until host.childCount).count { host.getChildAt(it) is Snackbar })
         assertEquals(sel, bars.selected)
         val barView = bars.getChildAt(0)
+        assertTrue(barView.contentDescription.toString().contains("filters"))
         val slot = barView.width / rows.size
         val ev = { act: Int -> android.view.MotionEvent.obtain(0, 0, act, slot * 0.5f, barView.height / 2f, 0) }
         barView.dispatchTouchEvent(ev(android.view.MotionEvent.ACTION_DOWN)); barView.dispatchTouchEvent(ev(android.view.MotionEvent.ACTION_UP))
         assertEquals("tapping the first bar picks its count", rows.first().n, pickedN)
+        // without touch: each count is an accessibility action of the chart
+        val k = rows.size / 2
+        val action = barView.createAccessibilityNodeInfo().actionList.first { it.label == "Pick ${rows[k].n} filters, ${Fmt.dbU(rows[k].rmsDb)}" }
+        assertTrue(barView.performAccessibilityAction(action.id, null))
+        assertEquals("the action picks its count", rows[k].n, pickedN); assertEquals(rows[k].n, bars.selected)
     }
 
     private fun sheet(a: Activity, tag: String) {
@@ -289,7 +315,7 @@ class KitGalleryTest {
         val adv = sh.advanced(expanded = true)
         adv.row(ValueRow(a, "Main spot weight", trailing = Trailing.Value("×2.0"), inSheet = true) {})
         adv.row(ValueRow(a, "Level alignment", "Where the target is matched to the room", trailing = Trailing.Value("300${NB}Hz – 3${NB}kHz"), inSheet = true) {})
-        adv.row(ValueRow(a, "Level offset", "+ raises the target", trailing = Trailing.Value("−3.0${NB}dB"), inSheet = true) {})
+        adv.row(ValueRow(a, "Level offset", "+ raises the target", trailing = Trailing.Value(Fmt.dbSignedU(-3.0)), inSheet = true) {})
         adv.row(switchRow(a, "Narrow bass filters", "Q up to 10 below 200${NB}Hz", checked = true, inSheet = true) {})
         sh.bar.button("Reset", KitButton.Kind.TEXT) {}
         sh.bar.primary("Fit this curve") {}
@@ -300,6 +326,28 @@ class KitGalleryTest {
         // the sheet stays inside 92 % of the screen and its action bar stays on screen
         assertTrue(sh.height <= (a.resources.displayMetrics.heightPixels * 0.92f + 1))
         assertTrue("the sheet's bar is on screen", sh.bar.bottom <= sh.height)
+
+        // one divider list: a view that is not a row gets no line and is not counted
+        val rl = RowList(a); rl.row(View(a)); rl.put(View(a)); rl.row(View(a)); rl.row(View(a))
+        assertEquals(3, rl.rowCount); assertEquals("a line only between the last two rows", 5, rl.childCount)
+
+        // closing: Back (through the activity, so it does not leave the screen), the scrim, dismiss(); onDismiss runs once each time, and
+        // the same sheet can be shown again
+        a.setContentView(p.host)
+        var closed = 0
+        sh.showIn(p.host) { closed++ }   // shown again while it is open: replaced, not "already has a parent"
+        org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(200))
+        layout(a, a.window.decorView)   // key events only go to laid-out views
+        assertTrue("the open sheet holds the focus, so Back goes to it", ShotKit2.tagged(p.host, "sheet-overlay").hasFocus())
+        assertTrue(sh.isShowing)
+        a.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_BACK)); a.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_BACK))
+        assertFalse("Back closes the sheet", sh.isShowing); assertEquals(1, closed); assertFalse("Back stayed on the screen", a.isFinishing)
+        assertNull(ShotKit2.find(p.host) { it.tag == "sheet-overlay" })
+        sh.showIn(p.host) { closed++ }
+        assertTrue(BottomSheetView.handleBack(p.host)); assertEquals(2, closed); assertFalse(BottomSheetView.handleBack(p.host))
+        sh.showIn(p.host) { closed++ }
+        ShotKit2.tagged(p.host, "sheet-overlay").performClick(); assertEquals(3, closed); assertFalse(sh.isShowing)
+        sh.dismiss(); assertEquals("dismiss on a closed sheet does nothing", 3, closed)
     }
 
     private fun charts(a: Activity, tag: String, fx: Fixture) {
@@ -368,8 +416,8 @@ class KitGalleryTest {
             ChartKit.style(this, "Level re fundamental (%)")
             yRange = yr
             series = listOf(
-                ChartKit.harmonic(s, 3, "H3", dist.freqHz, h3), ChartKit.harmonic(s, 2, "H2", dist.freqHz, h2),
-                ChartKit.limit(s, 2, "H2 limit ${Fmt.pctU(st.distH2Pct)}", st.distH2Pct), ChartKit.limit(s, 3, "H3 limit ${Fmt.pctU(st.distH3Pct)}", st.distH3Pct),
+                ChartKit.harmonic(s, 2, "H2", dist.freqHz, h2), ChartKit.limit(s, 2, "H2 limit ${Fmt.pctU(st.distH2Pct)}", st.distH2Pct),
+                ChartKit.harmonic(s, 3, "H3", dist.freqHz, h3), ChartKit.limit(s, 3, "H3 limit ${Fmt.pctU(st.distH3Pct)}", st.distH3Pct),
             )
             if (hi > lo) { fitRange = lo to hi; rangeLabels = "Judged" to "Not judged" }
             crosshairHz = 90.0
@@ -385,7 +433,7 @@ class KitGalleryTest {
         val ui = Ui(a)
         val made = listOf(
             ui.confirmDestructive("Stop measuring?", "The sweeps of this spot are discarded. The spots before it are kept.", ok = "Stop", cancel = "Keep measuring") {},
-            ui.resultDialog(Ui.Outcome.PASSED, "Peak −38${NB}dBFS, room noise −82${NB}dBFS. Good for measuring.", emptyList(), "", again = {}),
+            ui.resultDialog(Ui.Outcome.PASSED, "Peak ${Fmt.dbfsU(-38.0)}, room noise ${Fmt.dbfsU(-82.0)}. Good for measuring.", emptyList(), "", again = {}),
             ui.confirmDestructive("Delete this session?", "3 spots and 2 curves are lost. The speaker's EQ is not changed.", ok = "Delete", cancel = "Keep") {},
         ).map { it!! }
         org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()   // let each dialog's show listener style its buttons

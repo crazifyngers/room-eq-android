@@ -14,7 +14,6 @@ import android.widget.ImageView
 import android.widget.TextView
 import app.roomeq.android.R
 import app.roomeq.android.ui.dp
-import app.roomeq.android.ui.dpF
 import kotlin.math.max
 import kotlin.math.roundToInt
 
@@ -52,7 +51,7 @@ object Kit {
 
     /** The press highlight of anything tappable: a mid grey that reads in both themes, clipped to [mask] (null: the view's bounds). */
     fun ripple(content: Drawable?, mask: Drawable? = null): RippleDrawable =
-        RippleDrawable(ColorStateList.valueOf(Tokens.light.ripple), content, mask ?: (if (content == null) GradientDrawable().apply { setColor(Color.WHITE) } else null))   // the ripple grey is the same in both themes
+        RippleDrawable(ColorStateList.valueOf(Tokens.light.ripple), content, mask ?: (if (content == null) GradientDrawable().apply { setColor(Color.WHITE) } else null))   // the one ripple token; the same grey in both themes
 
     /** [color] with its alpha set to [a] (0 to 1). */
     fun alpha(color: Int, a: Float): Int = (color shl 8 ushr 8) or ((a * 255).roundToInt().coerceIn(0, 255) shl 24)
@@ -87,7 +86,14 @@ object Kit {
         if (description != null) contentDescription = description else importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
     }
 
-    fun px(ctx: Context, dp: Number): Float = ctx.dpF(dp)
+    /**
+     * The one disabled look of every button in the app (kit and older screens): a flat [Tokens.Scheme.surface3] fill and a 1.5 dp
+     * [Tokens.Scheme.muted] outline (at least 3:1 against the card, see WidgetsTest), [radiusPx] corners. The label goes muted too.
+     */
+    fun disabledShape(ctx: Context, radiusPx: Float): GradientDrawable {
+        val s = Tokens.of(ctx)
+        return shape(s.surface3, radiusPx, s.muted, ctx.dp(1.5))
+    }
 }
 
 /**

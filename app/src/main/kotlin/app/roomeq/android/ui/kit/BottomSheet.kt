@@ -2,6 +2,7 @@ package app.roomeq.android.ui.kit
 
 import android.content.Context
 import android.view.Gravity
+import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup
 import android.widget.FrameLayout
@@ -11,22 +12,6 @@ import android.widget.ScrollView
 import android.widget.TextView
 import app.roomeq.android.ui.dp
 import app.roomeq.android.ui.dpF
-
-/**
- * A list of sheet rows with a 1 dp line between rows (not after the last one), as the mockup's sheet body.
- */
-open class RowList(ctx: Context) : LinearLayout(ctx) {
-    protected val s = Tokens.of(ctx)
-
-    init { orientation = VERTICAL }
-
-    /** Adds [v] under the last row, with a line between them. */
-    open fun row(v: View): View {
-        if (childCount > 0) addView(View(context).apply { setBackgroundColor(s.border) }, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, context.dp(1)))
-        addView(v, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-        return v
-    }
-}
 
 /**
  * "Advanced · N more": the rarely used settings of a sheet, closed at the start. The header is a 48 dp accent line with a chevron
@@ -57,7 +42,7 @@ class AdvancedExpander(ctx: Context, expanded: Boolean = false, private val labe
         this.expanded = expanded
     }
 
-    private fun count() = (rows.childCount + 1) / 2
+    private fun count() = rows.rowCount
 
     /** Adds a row under the header and updates "N more". */
     fun row(v: View): View { rows.row(v); refresh(); return v }
@@ -69,17 +54,24 @@ class AdvancedExpander(ctx: Context, expanded: Boolean = false, private val labe
  * A bottom sheet (Material modal sheet), built as a view: a drag handle, the [title] (19 sp) and [subtitle], a scrolling body ([body],
  * [row], [advanced]) and a sticky action bar ([bar]) that stays at the bottom however long the body is. 26 dp top corners. Its height
  * is capped at [maxHeightFraction] of the screen it is shown on ([showIn]); the body scrolls inside it.
+ *
+ * It closes on a tap on the scrim, on Back, or with [dismiss]; each calls the onDismiss of [showIn] once. A closed sheet can be shown
+ * again.
  */
 class BottomSheetView(ctx: Context, title: String, subtitle: String? = null, private val maxHeightFraction: Float = 0.92f) : LinearLayout(ctx) {
     private val s = Tokens.of(ctx)
     val body = RowList(ctx)
     val scroll = ScrollView(ctx).apply { isVerticalScrollBarEnabled = false; addView(body, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)) }
     val bar = BottomActionBar(ctx, background = Tokens.of(ctx).surface)
-    /** The cap in pixels; 0 = the [maxHeightFraction] of the parent's height. */
-    var maxHeightPx: Int = 0
+    private var overlay: Overlay? = null
+    private var onDismiss: (() -> Unit)? = null
+
+    /** True while the sheet is shown. */
+    val isShowing: Boolean get() = overlay?.parent != null
 
     init {
         orientation = VERTICAL; tag = "sheet"; isClickable = true
+        if (android.os.Build.VERSION.SDK_INT >= 28) accessibilityPaneTitle = title
         val r = ctx.dpF(Tokens.Radius.SHEET)
         background = Kit.shape(s.surface, r, r, 0f, 0f)
         addView(View(ctx).apply { background = Kit.shape(Kit.alpha(s.faint, 0.6f), ctx.dpF(2)) }, LayoutParams(ctx.dp(36), ctx.dp(4)).apply { gravity = Gravity.CENTER_HORIZONTAL; topMargin = ctx.dp(10); bottomMargin = ctx.dp(4) })
@@ -96,32 +88,72 @@ class BottomSheetView(ctx: Context, title: String, subtitle: String? = null, pri
     fun row(v: View): View = body.row(v)
 
     /** Adds any view to the body with no line above it (a label, a table, a note). */
-    fun <T : View> add(v: T, topDp: Int = 0): T {
-        body.addView(v, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = context.dp(topDp) })
-        return v
-    }
+    fun <T : View> add(v: T, topDp: Int = 0): T = body.put(v, topDp)
 
     /** Adds the "Advanced · N more" group at the end of the body; add its rows with [AdvancedExpander.row]. */
     fun advanced(expanded: Boolean = false): AdvancedExpander = add(AdvancedExpander(context, expanded))
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         val avail = MeasureSpec.getSize(heightMeasureSpec)
-        val cap = if (maxHeightPx > 0) maxHeightPx else if (MeasureSpec.getMode(heightMeasureSpec) != MeasureSpec.UNSPECIFIED) (avail * maxHeightFraction).toInt() else 0
-        val spec = if (cap > 0) MeasureSpec.makeMeasureSpec(if (MeasureSpec.getMode(heightMeasureSpec) == MeasureSpec.UNSPECIFIED) cap else minOf(cap, avail), MeasureSpec.AT_MOST) else heightMeasureSpec
+        val spec = if (MeasureSpec.getMode(heightMeasureSpec) != MeasureSpec.UNSPECIFIED) MeasureSpec.makeMeasureSpec((avail * maxHeightFraction).toInt(), MeasureSpec.AT_MOST) else heightMeasureSpec
         super.onMeasure(widthMeasureSpec, spec)
     }
 
     /**
-     * Shows the sheet over [host] (the screen's root FrameLayout, not a dialog window): a scrim behind it, the sheet at the bottom.
-     * A tap on the scrim closes it and calls [onDismiss]. Returns the overlay; remove it from [host] to close the sheet in code.
+     * Shows the sheet over [host] (the screen's root FrameLayout, not a dialog window): a scrim behind it, the sheet at the bottom. It
+     * takes the focus, so Back closes it before it reaches the activity. A sheet already shown is first closed (without its old
+     * onDismiss). Returns the overlay.
      */
     fun showIn(host: FrameLayout, onDismiss: () -> Unit = {}): FrameLayout {
-        val overlay = FrameLayout(context).apply {
-            setBackgroundColor(s.scrim); isClickable = true; tag = "sheet-overlay"
-            setOnClickListener { host.removeView(this); onDismiss() }
+        detach()
+        val o = Overlay(context).apply { setBackgroundColor(s.scrim) }
+        o.addView(this, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM))
+        host.addView(o, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        overlay = o; this.onDismiss = onDismiss
+        o.requestFocus()
+        return o
+    }
+
+    /** Closes the sheet and calls the onDismiss of [showIn] once. Does nothing when it is not shown. */
+    fun dismiss() {
+        if (overlay == null) return
+        val cb = onDismiss
+        detach()
+        cb?.invoke()
+    }
+
+    /** Removes the sheet and its overlay without calling onDismiss. */
+    private fun detach() {
+        overlay?.let { o -> o.removeView(this); (o.parent as? ViewGroup)?.removeView(o) }
+        (parent as? ViewGroup)?.removeView(this)
+        overlay = null; onDismiss = null
+    }
+
+    /** The scrim: a tap on it, or Back while the sheet is open, closes the sheet. */
+    private inner class Overlay(ctx: Context) : FrameLayout(ctx) {
+        init {
+            isClickable = true; isFocusable = true; isFocusableInTouchMode = true; tag = "sheet-overlay"
+            importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
+            setOnClickListener { dismiss() }
         }
-        overlay.addView(this, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM))
-        host.addView(overlay, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
-        return overlay
+
+        override fun dispatchKeyEvent(e: KeyEvent): Boolean {
+            if (e.keyCode == KeyEvent.KEYCODE_BACK) {
+                if (e.action == KeyEvent.ACTION_UP && !e.isCanceled) dismiss()
+                return true
+            }
+            return super.dispatchKeyEvent(e)
+        }
+    }
+
+    companion object {
+        /** Closes the sheet shown over [host], if any, as Back would; true when one was closed (an activity's back handler can ask first). */
+        fun handleBack(host: ViewGroup): Boolean {
+            for (i in host.childCount - 1 downTo 0) {
+                val o = host.getChildAt(i)
+                if (o.tag == "sheet-overlay" && o is ViewGroup) (o.getChildAt(0) as? BottomSheetView)?.let { it.dismiss(); return true }
+            }
+            return false
+        }
     }
 }

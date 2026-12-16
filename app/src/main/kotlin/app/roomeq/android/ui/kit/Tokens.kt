@@ -8,8 +8,10 @@ import android.graphics.Typeface
  * The design tokens of the 2026-12 redesign: every colour, type size, radius and touch size of the app, defined here and nowhere else.
  *
  * Colours come from the approved mockup (`:root` is [light], `[data-theme=dark]` is [dark]); [of] follows the phone's dark mode. Screens
- * read the [Scheme] of their context; the older screens read the same colours through [app.roomeq.android.ui.Pal], which maps its names
- * onto this object.
+ * read the [Scheme] of their context; the older screens read the same colours through [app.roomeq.android.ui.Pal], which only maps its
+ * names onto this object and writes no colour of its own. The per-item chart palettes the mockup does not have (one colour per spot,
+ * per curve slot and per side, and H4-H5) are here too, unchanged from the app before the redesign; TokensTest checks the mockup's
+ * colours against a copy of its CSS variables (src/test/resources/redesign/mockup-tokens.css).
  *
  * Deviations from the mockup, each forced by a contrast rule the app already tests (ChartColorsTest, WidgetsTest):
  *  - [Scheme.seriesSpot] (light) and [Scheme.seriesNoise] (both themes) are darker or lighter than the mockup's greys, so every chart
@@ -76,8 +78,21 @@ object Tokens {
         val hatchLine: Int,
         /** Behind a bottom sheet (translucent black). */
         val scrim: Int,
-        /** The press highlight (a translucent mid grey that reads in both themes). */
+        /** The press highlight of everything tappable (a translucent mid grey that reads in both themes). */
         val ripple: Int,
+        // ---- per-item chart palettes (not in the mockup; kept from the app before the redesign, see ChartColorsTest)
+        /** One colour per spot (Spot 1 first); past the last they repeat. */
+        val spotPalette: IntArray,
+        /** One colour per curve slot; never teal (the predicted line and the goal band), grey or ink. */
+        val curvePalette: IntArray,
+        /** The two sides on a chart that shows both at once. */
+        val sideLeft: Int,
+        val sideRight: Int,
+        /** H4 and H5 (one line) on the older distortion chart. */
+        val seriesH45: Int,
+        /** A low-SNR zone the fit leaves out (translucent grey) and its hatch lines (opaque, so they show on both fills). */
+        val excludedFill: Int,
+        val excludedHatch: Int,
     )
 
     val light = Scheme(
@@ -91,6 +106,10 @@ object Tokens {
         seriesNoise = c(0xFF73776F), seriesH2 = c(0xFFC2560C), seriesH3 = c(0xFF2F64B5),
         goalBand = c(0x210A6B66), hatchFill = c(0xFFD0D1CA), hatchLine = c(0xFFEFEFEA),
         scrim = c(0x6B000000), ripple = c(0x38808080),
+        spotPalette = intArrayOf(c(0xFF1F77B4), c(0xFFC85F00), c(0xFF2C8C2C), c(0xFF8C5FB9), c(0xFF8C564B), c(0xFFCD3C96)),
+        curvePalette = intArrayOf(c(0xFF1F77B4), c(0xFFC85F00), c(0xFF8C5FB9), c(0xFFBE2864), c(0xFF2C8C2C), c(0xFF8C564B), c(0xFF966900)),
+        sideLeft = c(0xFF007A7A), sideRight = c(0xFFBE2864), seriesH45 = c(0xFF8C5FB9),
+        excludedFill = c(0x466E6E6E), excludedHatch = c(0xFF5B5F5A),
     )
 
     val dark = Scheme(
@@ -104,6 +123,10 @@ object Tokens {
         seriesNoise = c(0xFF7F8781), seriesH2 = c(0xFFF29A5A), seriesH3 = c(0xFF8DB4F2),
         goalBand = c(0x2462CFC4), hatchFill = c(0xFF383F3D), hatchLine = c(0xFF222625),
         scrim = c(0x6B000000), ripple = c(0x38808080),
+        spotPalette = intArrayOf(c(0xFF5AA0E6), c(0xFFFF8C28), c(0xFF50C850), c(0xFFD0B2F8), c(0xFFC88C78), c(0xFFF082C8)),
+        curvePalette = intArrayOf(c(0xFF5AA0E6), c(0xFFFF8C28), c(0xFFD0B2F8), c(0xFFF06E96), c(0xFF50C850), c(0xFFC88C78), c(0xFFEBBE3C)),
+        sideLeft = c(0xFF3CC8BE), sideRight = c(0xFFF06E96), seriesH45 = c(0xFFD0B2F8),
+        excludedFill = c(0x5A969696), excludedHatch = c(0xFFC9CEC9),
     )
 
     private fun c(argb: Long): Int = argb.toInt()

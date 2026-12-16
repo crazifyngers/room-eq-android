@@ -8,6 +8,7 @@ import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
+import android.view.accessibility.AccessibilityNodeInfo
 import android.widget.LinearLayout
 import android.widget.TextView
 import app.roomeq.android.ui.Fmt
@@ -67,7 +68,7 @@ class StepProgress(ctx: Context, steps: Int, done: Int, currentFraction: Float =
  * The live mic level: a 10 dp track, the level in teal, and a 2 dp ink marker where clipping starts. The level turns red at or past the
  * marker. A caption row above ([label], [value]) and below (\"room noise\" ... \"clip\") names both ends.
  */
-class LevelMeter(ctx: Context, label: String = "Mic level", low: String = "room noise", high: String = "clip") : LinearLayout(ctx) {
+class LevelMeter(ctx: Context, private val label: String = "Mic level", low: String = "room noise", high: String = "clip") : LinearLayout(ctx) {
     private val s = Tokens.of(ctx)
     private val valueView: TextView = Kit.text(ctx, "", Tokens.Type.CAPTION, s.muted)
     private val track = Track(ctx)
@@ -82,7 +83,7 @@ class LevelMeter(ctx: Context, label: String = "Mic level", low: String = "room 
     /** [level] and [clipAt] are fractions of the track (0 to 1); [value] is the reading in words (\"peak −38.1 dBFS\"). */
     fun set(level: Float, clipAt: Float, value: String) {
         track.level = level.coerceIn(0f, 1f); track.clip = clipAt.coerceIn(0f, 1f); track.invalidate()
-        valueView.text = value; contentDescription = "Mic level, $value"
+        valueView.text = value; contentDescription = "$label, $value"
     }
 
     private fun row(a: TextView, b: TextView) = LinearLayout(context).apply {
@@ -108,6 +109,7 @@ class LevelMeter(ctx: Context, label: String = "Mic level", low: String = "room 
 /**
  * Error by filter count: one bar per count (bar height = the error), the selected count in teal, the alternative named choice in the
  * target grey, the rest light grey; the counts under the bars. Tapping a bar calls [onPick] with its count (to pick that exact fit).
+ * Without touch (TalkBack, switch access) each count is an accessibility action of the chart, named "Pick 8 filters, 1.9 dB".
  * [counts] and [errorsDb] are parallel; [legend] adds the key under it.
  */
 class MiniBars(
@@ -147,31 +149,38 @@ class MiniBars(
     fun select(n: Int?) { selected = n; bars.invalidate(); describe() }
 
     private fun describe() {
-        contentDescription = counts.indices.joinToString("; ", prefix = "RMS error by filter count: ") { i -> "${counts[i]} filters ${Fmt.dbU(errorsDb[i])}" + if (counts[i] == selected) " (selected)" else "" }
+        bars.contentDescription = counts.indices.joinToString("; ", prefix = "RMS error by filter count: ") { i -> "${counts[i]} filters ${Fmt.dbU(errorsDb[i])}" + if (counts[i] == selected) " (selected)" else "" }
     }
+
+    /** Picks [count] as a tap on its bar does: marks it and calls onPick. */
+    private fun pick(count: Int) { select(count); onPick(count) }
 
     private inner class Bars(ctx: Context) : View(ctx) {
         private val p = Paint(Paint.ANTI_ALIAS_FLAG)
         private val tp = Paint(Paint.ANTI_ALIAS_FLAG).apply { textSize = ctx.spF(Tokens.Type.CAPTION); color = s.faint; textAlign = Paint.Align.CENTER; fontFeatureSettings = Tokens.Type.TABULAR }
         private val r = RectF()
         private var downX = 0f
+        /** Worked out once, not per frame: the tallest error (the full bar height) and the count labels. */
+        private val maxErr = errorsDb.filter { it.isFinite() }.maxOrNull()?.takeIf { it > 0 } ?: 1.0
+        private val labels = counts.map { it.toString() }
+        /** One accessibility action per count, with ids outside the framework's and the app's resource ranges. */
+        private val actions = counts.indices.map { i -> AccessibilityNodeInfo.AccessibilityAction(ACTION_BASE + i, "Pick ${counts[i]} filters, ${Fmt.dbU(errorsDb[i])}") }
 
-        init { isClickable = true }
+        init { isClickable = true; isFocusable = true; importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_YES }
 
         private fun slot(): Float = if (counts.isEmpty()) 0f else width.toFloat() / counts.size
 
         override fun onDraw(c: Canvas) {
             if (counts.isEmpty()) return
             val d = context.dpF(1); val barH = 70 * d; val gap = 3 * d; val w = slot()
-            val top = errorsDb.filter { it.isFinite() }.maxOrNull()?.takeIf { it > 0 } ?: 1.0
             for (i in counts.indices) {
                 val e = errorsDb[i]; val x = i * w
-                val h = if (e.isFinite()) (barH * (e / top)).toFloat().coerceAtLeast(2 * d) else 0f
+                val h = if (e.isFinite()) (barH * (e / maxErr)).toFloat().coerceAtLeast(2 * d) else 0f
                 r.set(x + gap / 2, barH - h, x + w - gap / 2, barH)
                 p.color = when (counts[i]) { selected -> s.accent; alternative -> s.seriesTarget; else -> s.surface3 }
                 c.drawRoundRect(r, 3 * d, 3 * d, p)
                 c.drawRect(r.left, barH - minOf(h, 3 * d), r.right, barH, p)   // square bottom corners
-                c.drawText(counts[i].toString(), x + w / 2, barH + 15 * d, tp)
+                c.drawText(labels[i], x + w / 2, barH + 15 * d, tp)
             }
         }
 
@@ -181,7 +190,7 @@ class MiniBars(
                 MotionEvent.ACTION_UP -> {
                     val w = slot(); if (w <= 0f) return true
                     val i = (e.x / w).toInt().coerceIn(0, counts.size - 1)
-                    if (kotlin.math.abs(e.x - downX) < context.dpF(16)) { select(counts[i]); performClick(); onPick(counts[i]) }
+                    if (kotlin.math.abs(e.x - downX) < context.dpF(16)) { performClick(); pick(counts[i]) }
                     return true
                 }
             }
@@ -189,5 +198,21 @@ class MiniBars(
         }
 
         override fun performClick(): Boolean { super.performClick(); return true }
+
+        override fun onInitializeAccessibilityNodeInfo(info: AccessibilityNodeInfo) {
+            super.onInitializeAccessibilityNodeInfo(info)
+            for (a in actions) info.addAction(a)
+        }
+
+        override fun performAccessibilityAction(action: Int, arguments: android.os.Bundle?): Boolean {
+            val i = action - ACTION_BASE
+            if (i in counts.indices) { pick(counts[i]); return true }
+            return super.performAccessibilityAction(action, arguments)
+        }
+    }
+
+    companion object {
+        /** The first id of the pick actions (above the framework's 0x01xxxxxx and below the app's 0x7fxxxxxx resource ids). */
+        private const val ACTION_BASE = 1 shl 28
     }
 }

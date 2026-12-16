@@ -14,13 +14,51 @@ class TokensTest {
     private fun ratio(a: Int, b: Int): Double { val x = lum(a); val y = lum(b); return (maxOf(x, y) + 0.05) / (minOf(x, y) + 0.05) }
     private val themes = listOf(Tokens.light, Tokens.dark)
 
+    /** The mockup's CSS variables (a verbatim copy of its `:root` and `[data-theme=dark]` blocks), by theme: name to ARGB. */
+    private fun mockup(): Map<Boolean, Map<String, Int>> {
+        val css = javaClass.getResource("/redesign/mockup-tokens.css")!!.readText()
+        fun block(head: String): Map<String, Int> {
+            val body = css.substringAfter(head).substringBefore("}")
+            return Regex("""--([a-z0-9-]+):\s*([^;]+);""").findAll(body).associate { m ->
+                val v = m.groupValues[2].trim()
+                m.groupValues[1] to when {
+                    v.startsWith("#") && v.length == 7 -> (0xFF000000 or v.substring(1).toLong(16)).toInt()
+                    v.startsWith("rgba(") -> v.removePrefix("rgba(").removeSuffix(")").split(",").map { it.trim() }.let { (r, g, b, a) ->
+                        (Math.round(a.toDouble() * 255).toInt() shl 24) or (r.toInt() shl 16) or (g.toInt() shl 8) or b.toInt()
+                    }
+                    else -> 0   // the page and frame colours of the mockup document, not app colours
+                }
+            }
+        }
+        return mapOf(false to block(":root{"), true to block("[data-theme=dark]{"))
+    }
+
+    /** Every app colour the mockup defines, by its CSS variable. */
+    private fun byVariable(t: Tokens.Scheme): Map<String, Int> = mapOf(
+        "bg" to t.bg, "surface" to t.surface, "surface2" to t.surface2, "surface3" to t.surface3,
+        "ink" to t.ink, "muted" to t.muted, "faint" to t.faint, "border" to t.border,
+        "accent" to t.accent, "on-accent" to t.onAccent, "accent-c" to t.accentContainer, "on-accent-c" to t.onAccentContainer,
+        "warn" to t.warn, "warn-c" to t.warnContainer, "danger" to t.danger, "danger-c" to t.dangerContainer, "ok" to t.ok,
+        "s-meas" to t.seriesMeasured, "s-spot" to t.seriesSpot, "s-target" to t.seriesTarget, "s-pred" to t.seriesPredicted, "s-noise" to t.seriesNoise,
+        "s-h2" to t.seriesH2, "s-h3" to t.seriesH3, "band" to t.goalBand,
+    )
+
+    /** The documented deviations (Tokens.kt header): a darker or lighter grey so the line keeps 3:1 against the page and the card. */
+    private val deviations = setOf(false to "s-spot", false to "s-noise", true to "s-noise")
+
     @Test fun `the mockup's colours are the tokens`() {
-        assertEquals(0xFF0A6B66.toInt(), Tokens.light.accent); assertEquals(0xFF62CFC4.toInt(), Tokens.dark.accent)
-        assertEquals(0xFFF6F6F3.toInt(), Tokens.light.bg); assertEquals(0xFF111312.toInt(), Tokens.dark.bg)
-        assertEquals(0xFFCBE9E4.toInt(), Tokens.light.accentContainer); assertEquals(0xFF124541.toInt(), Tokens.dark.accentContainer)
-        assertEquals(0xFFFBE8CC.toInt(), Tokens.light.warnContainer); assertEquals(0xFFB3261E.toInt(), Tokens.light.danger)
-        assertEquals(0xFFC2560C.toInt(), Tokens.light.seriesH2); assertEquals(0xFF8DB4F2.toInt(), Tokens.dark.seriesH3)
-        assertEquals(Tokens.light.accent, Tokens.light.seriesPredicted); assertEquals(Tokens.light.ink, Tokens.light.seriesMeasured)
+        val m = mockup()
+        for (t in themes) {
+            val css = m.getValue(t.dark)
+            val mine = byVariable(t)
+            assertEquals(css.keys - setOf("page", "frame"), mine.keys, "dark=${t.dark}: every app variable of the mockup has a token")
+            for ((name, v) in mine) {
+                if ((t.dark to name) in deviations) { assertTrue(v != css[name], "dark=${t.dark} $name: listed as a deviation but equal"); continue }
+                assertEquals(css[name], v, "dark=${t.dark} --$name: mockup %08X, token %08X".format(css[name], v))
+            }
+            // the hatch is the mockup's pattern: stripes in surface2 over a fill that stands out from the plot (see the hatch test)
+            assertEquals(t.surface2, t.hatchLine)
+        }
         assertTrue(Tokens.of(true).dark); assertTrue(!Tokens.of(false).dark)
     }
 

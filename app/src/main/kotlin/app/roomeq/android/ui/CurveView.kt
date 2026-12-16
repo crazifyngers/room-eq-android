@@ -289,6 +289,8 @@ class CurveView(ctx: Context) : View(ctx) {
     private val kitTickP = Paint().apply { isAntiAlias = true; textSize = ctx.spF(12); fontFeatureSettings = "tnum" }
     private val kitGridP = Paint().apply { style = Paint.Style.STROKE }
     private val kitHatchP = Paint().apply { isAntiAlias = true; style = Paint.Style.STROKE; strokeWidth = px(3f) }
+    private val kitDash = DashPathEffect(floatArrayOf(px(5f), px(4f)), 0f)
+    private val kitPath = Path()
 
     /** The chart as the mockup draws it: hatch outside the fit range, light gridlines (0 a little heavier), faint labels, units on top. */
     private fun drawKit(c: Canvas) {
@@ -356,8 +358,8 @@ class CurveView(ctx: Context) : View(ctx) {
         c.save(); c.clipRect(left, top - px(2f), left + w, top + h + px(2f))
         for (s in series) {
             line.color = s.color; line.strokeWidth = px(s.width * LINE_SCALE)
-            line.pathEffect = if (s.dashed) DashPathEffect(floatArrayOf(px(5f), px(4f)), 0f) else null
-            val p = Path(); var started = false
+            line.pathEffect = if (s.dashed) kitDash else null
+            val p = kitPath.apply { rewind() }; var started = false
             for (i in s.f.indices) {
                 if (s.f[i] !in fMin..fMax || s.db[i] < -150 || !s.db[i].isFinite()) { started = false; continue }
                 val xx = x(s.f[i]); val yy = y(s.db[i].coerceIn(lo, hi))
@@ -393,49 +395,62 @@ class CurveView(ctx: Context) : View(ctx) {
     private fun xAt(f: Double) = plot.left + (plot.width() * ln(f / fMin) / ln(fMax / fMin)).toFloat()
     private fun yAt(v: Double) = plot.top + (plot.height() * (plotHi - v) / (plotHi - plotLo)).toFloat()
 
-    private class Reading(val name: String, val color: Int, val value: Double)
+    private class Reading(val name: String, val color: Int, val value: Double, val text: String)
+
+    /** The readings at the crosshair, worked out when the crosshair or the lines change, not per frame. */
+    private var cacheHz = Double.NaN; private var cacheSeries: List<Series>? = null; private var cacheLabel: String? = null; private var cacheUnit: String? = null
+    private var cacheRows: List<Reading> = emptyList()
+    private fun readingsAt(hz: Double): List<Reading> {
+        if (hz != cacheHz || series !== cacheSeries || yLabel !== cacheLabel || yUnit !== cacheUnit) {
+            cacheRows = readings(hz); cacheHz = hz; cacheSeries = series; cacheLabel = yLabel; cacheUnit = yUnit
+        }
+        return cacheRows
+    }
 
     /** Each named line's value at [hz] (at most 5 lines), skipping lines that have no value there and flat limit lines (their value is in their name). */
     private fun readings(hz: Double): List<Reading> = series.filter { it.name.isNotEmpty() && !(it.f.size == 2 && it.db.size == 2 && it.db[0] == it.db[1]) }.mapNotNull { s ->
-        ChartReadout.valueAt(s.f, s.db, hz)?.let { Reading(s.name, s.color, it) }
+        ChartReadout.valueAt(s.f, s.db, hz)?.let { Reading(s.name, s.color, it, ChartReadout.format(it, unit())) }
     }.take(5)
 
     private fun unit() = yUnit ?: ChartReadout.unitOf(yLabel)
 
     /** The readout in words (the crosshair's content description): "1.02 kHz: Average 3.4 dB, Target 1.0 dB". */
     fun readoutText(hz: Double): String =
-        Fmt.hzU(hz) + ": " + readings(hz).joinToString(", ") { "${it.name} ${ChartReadout.format(it.value, unit())}" }.ifEmpty { "no line here" }
+        Fmt.hzU(hz) + ": " + readings(hz).joinToString(", ") { "${it.name} ${it.text}" }.ifEmpty { "no line here" }
 
     private val crossP = Paint().apply { isAntiAlias = true; strokeWidth = px(1f); style = Paint.Style.STROKE }
     private val boxTextP = Paint().apply { isAntiAlias = true; textSize = ctx.spF(12); fontFeatureSettings = "tnum" }
     private val boxHeadP = Paint().apply { isAntiAlias = true; textSize = ctx.spF(12); fontFeatureSettings = "tnum"; typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL) }
+    private val box = RectF()
 
-    /** The crosshair: a vertical line, a dot on each named line, and a box with the frequency and each value. */
+    /**
+     * The crosshair: a vertical line, a dot on each named line, and a box with the frequency and each value. The box sits beside the
+     * line, in the top or the bottom of the plot, whichever is further from the values it reads (so it does not cover them).
+     */
     private fun drawCrosshair(c: Canvas) {
         val hz = crosshairHz ?: return
         if (hz !in fMin..fMax || plot.width() <= 0f) return
         val k = kit
         val xx = xAt(hz)
         crossP.color = k.ink; crossP.style = Paint.Style.STROKE; c.drawLine(xx, plot.top, xx, plot.bottom, crossP)
-        val rows = readings(hz)
+        val rows = readingsAt(hz)
         for (r in rows) {
             val yy = yAt(r.value.coerceIn(plotLo, plotHi))
             crossP.style = Paint.Style.FILL; crossP.color = k.surface; c.drawCircle(xx, yy, px(4.5f), crossP)
             crossP.color = r.color; c.drawCircle(xx, yy, px(3f), crossP)
         }
-        val unit = unit()
         val head = Fmt.hzU(hz)
-        val values = rows.map { ChartReadout.format(it.value, unit) }
         val pad = px(8f); val lineH = px(17f); val key = px(10f); val gap = px(12f)
         boxTextP.color = k.ink; boxHeadP.color = k.ink
         val nameW = rows.maxOfOrNull { boxTextP.measureText(it.name) } ?: 0f
-        val valueW = values.maxOfOrNull { boxHeadP.measureText(it) } ?: 0f
+        val valueW = rows.maxOfOrNull { boxHeadP.measureText(it.text) } ?: 0f
         val bw = pad * 2 + max(boxHeadP.measureText(head), key + px(6f) + nameW + gap + valueW)
         val bh = pad * 2 + lineH * (1 + rows.size) - px(4f)
         var bx = if (xx + px(8f) + bw <= plot.right) xx + px(8f) else xx - px(8f) - bw
         bx = bx.coerceIn(plot.left, max(plot.left, plot.right - bw))
-        val by = plot.top + px(4f)
-        val box = RectF(bx, by, bx + bw, by + bh)
+        val dataHigh = rows.isEmpty() || rows.sumOf { yAt(it.value.coerceIn(plotLo, plotHi)).toDouble() } / rows.size < plot.centerY()
+        val by = if (dataHigh) plot.bottom - px(4f) - bh else plot.top + px(4f)
+        box.set(bx, by, bx + bw, by + bh)
         crossP.style = Paint.Style.FILL; crossP.color = k.surface; c.drawRoundRect(box, px(8f), px(8f), crossP)
         crossP.style = Paint.Style.STROKE; crossP.color = k.border; c.drawRoundRect(box, px(8f), px(8f), crossP)
         var ty = by + pad + boxHeadP.textSize * 0.8f
@@ -445,7 +460,7 @@ class CurveView(ctx: Context) : View(ctx) {
             crossP.style = Paint.Style.FILL; crossP.color = r.color
             c.drawRect(bx + pad, ty - boxTextP.textSize * 0.35f - px(1.5f), bx + pad + key, ty - boxTextP.textSize * 0.35f + px(1.5f), crossP)
             c.drawText(r.name, bx + pad + key + px(6f), ty, boxTextP)
-            c.drawText(values[i], bx + bw - pad - boxHeadP.measureText(values[i]), ty, boxHeadP)
+            c.drawText(r.text, bx + bw - pad - boxHeadP.measureText(r.text), ty, boxHeadP)
         }
     }
 
