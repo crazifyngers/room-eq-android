@@ -273,6 +273,14 @@ class MeasureResultsRedesignShotsTest {
                 assertNotNull("the green line", ShotKit.find(ui.root) { it.tag == "ok-line" })
                 shot(a, "results", "1${t}-no-findings-tab-${t + 1}", tag)
             }
+            // the Compression tab with a curve that crosses its limit (the red mark), and one that stays inside it
+            for ((name, comp) in listOf("14-compression-crosses" to Fake.compFlagged(), "15-compression-ok" to Fake.compOk())) {
+                val one = ResultsState(Fake.positions.take(1), null, SessionMath.rangeHz(Fake.cal), "Speaker A", null, null, CompressionCheck(comp, null, null), null, emptyList())
+                screen.tab = 3; screen.spot = 0; screen.bind(one, ResultsActions())
+                shell.show()
+                assertNotNull("$name: a chart", ShotKit.find(ui.root) { it is CurveView })
+                shot(a, "results", name, tag)
+            }
         }
         // Individual: Left, Right and Both on one level axis
         run {
@@ -301,6 +309,37 @@ class MeasureResultsRedesignShotsTest {
         a.mmSeconds = 300.0
         a.measureTab.modeSheet(); settle(); ShotKit.tagged(a.measureTab.openSheet!!, "done").performClick(); settle()
         assertEquals(60.0, a.mmSeconds, 0.0)
+    }
+
+    @Test fun `while a spot runs the card fills the screen and the bar is one row of Stop and Details`() {
+        val a = live(); a.previewSession(example(2)); a.showScreen("measure")
+        val c = card(a, sweepPlan("Spot 3"), "Spot 3: sweep 1 of 3", *capture("Spot 3"))
+        val dm = a.resources.displayMetrics
+        ShotKit.layout(a.findViewById<ViewGroup>(android.R.id.content), dm.widthPixels, dm.heightPixels)
+        val footer = a.shellView.footer
+        assertTrue("the bar is one row of buttons, not the screen: ${footer.height}", footer.height in 1 until a.dp(120))
+        assertTrue("the card is drawn: ${c.root.height}", c.root.height > a.dp(200) && c.root.isShown)
+        val stop = ShotKit.tagged(footer, "stop"); val details = ShotKit.tagged(footer, "spot-card-details")
+        assertTrue("Stop at the start, Details at the end", stop.right < details.left)
+        a.previewSpotEnds(); settle()
+    }
+
+    @Test fun `the main spot's weight badge sits after its name on one line`() {
+        val a = live()
+        val s = example(3)
+        val w = s.settings.copy(combineMode = app.roomeq.android.core.analysis.CombineMode.SEAT, mlpWeight = 2.0)
+        val t = SavedSession(s.id, s.createdAtMs, s.updatedAtMs, s.appVersion, s.appVersionCode, A, "Speaker A", s.volumeText, s.kind, s.status, w, cal = s.cal, levelCheck = s.levelCheck)
+        t.positions += s.positions
+        a.previewSession(t); a.showScreen("measure")
+        val dm = a.resources.displayMetrics
+        ShotKit.layout(a.findViewById<ViewGroup>(android.R.id.content), dm.widthPixels, dm.heightPixels)
+        val row = ShotKit.tagged(a.shellView.root, "spot-0")
+        val badge = ShotKit.find(row) { it is app.roomeq.android.ui.kit.Badge }
+        if (badge != null) {
+            assertTrue("one line high: ${badge.height}", badge.height < a.dp(30))
+            assertTrue("wide enough for its text: ${badge.width}", badge.width > a.dp(30))
+            assertTrue("the row stays a row: ${row.height}", row.height < a.dp(110))
+        }
     }
 
     @Test fun `the bar follows the data and never blocks`() {

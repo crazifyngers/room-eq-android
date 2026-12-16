@@ -382,7 +382,9 @@ class ResultsScreen(private val a: Activity, private val ui: Ui) {
         var volumeButton = false   // the same fix for the volume advice and for compression: one button, on the first of them
         items.forEachIndexed { i, f ->
             val go = f.go
-            val sentence = listOfNotNull(f.detail?.replace("\n", "; ")?.trimEnd('.')?.ifEmpty { null }?.let { "$it." }, meaning(f).ifEmpty { null }).joinToString(" ")
+            // the detail's lines as sentences (each closed with its own stop), then what it means for the fit
+            val detail = f.detail?.lines()?.map { it.trim() }?.filter { it.isNotEmpty() }?.joinToString(" ") { l -> if (l.last() in ".!?") l else "$l." }
+            val sentence = listOfNotNull(detail?.ifEmpty { null }, meaning(f).ifEmpty { null }).joinToString(" ")
             val body = AttentionCard.boldLead(f.title, sentence)
             val row = LinearLayout(a).apply {
                 orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; minimumHeight = a.dp(Tokens.Size.TOUCH); tag = "attention-item-$i"
@@ -893,12 +895,12 @@ class ResultsScreen(private val a: Activity, private val ui: Ui) {
         val s = st!!
         val chk = s.compression
         val items = ArrayList<F>()
+        var crossHz: Double? = null
         if (chk == null) {
             items += F(Tone.INFO, "Compression was not checked", "A new measurement checks it once, with the first spot.", "")
         } else {
             val r = chk.result
             val judgedStatus = r.status == CompressionStatus.OK || r.status == CompressionStatus.COMPRESSES || r.status == CompressionStatus.NOT_RELIABLE
-            var crossHz: Double? = null
             if (judgedStatus && r.compared > 0) {
                 val lim = -r.limitDb
                 val jlo = r.judgedLoHz.takeIf { it.isFinite() } ?: 0.0; val jhi = r.judgedHiHz.takeIf { it.isFinite() } ?: Double.MAX_VALUE
@@ -940,7 +942,10 @@ class ResultsScreen(private val a: Activity, private val ui: Ui) {
         }
         findingList(items)
         volumeButton(items)
-        if (chk != null && chk.result.compared > 0) caption("Below ${Fmt.withUnit("0", "dB")} the speaker gave less at the full level than at the quiet one. The red mark is where the line first crosses the limit.")
+        // the caption explains the chart, so only under a chart (a check that was not judged has none)
+        val r = chk?.result
+        if (r != null && r.compared > 0 && (r.status == CompressionStatus.OK || r.status == CompressionStatus.COMPRESSES || r.status == CompressionStatus.NOT_RELIABLE))
+            caption("Below ${Fmt.withUnit("0", "dB")} the speaker gave less at the full level than at the quiet one." + if (crossHz != null) " The red mark is where the line first crosses the limit." else "")
     }
 
     // ------------------------------------------------------------------------------------------------------------------ sheets
@@ -1026,7 +1031,7 @@ class ResultsScreen(private val a: Activity, private val ui: Ui) {
 
     /** "22-26 Hz" for the verdict line: whole numbers, one unit. */
     private fun compactSpan(lo: Double, hi: Double): String =
-        if (hi < 999.5) "${Math.round(lo)}-${Math.round(hi)}${Fmt.NB}Hz" else DisplayFmt.hzSpan(lo, hi)
+        if (hi < 999.5) (if (Math.round(lo) == Math.round(hi)) "${Math.round(lo)}${Fmt.NB}Hz" else "${Math.round(lo)}-${Math.round(hi)}${Fmt.NB}Hz") else DisplayFmt.hzSpan(lo, hi)
     /** Sentences joined with one full stop each, empty ones left out. */
     private fun sentences(vararg parts: String) = parts.filter { it.isNotEmpty() }.joinToString(" ") { it.trimEnd('.') + "." }
     private fun stepText(db: Double) = Fmt.withUnit(Fmt.plainDb(db).removeSuffix(".0"), "dB")

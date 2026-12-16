@@ -341,7 +341,10 @@ class MeasureTab(private val s: SessionActivity) {
                 // the spot card's own Stop and Details (they live as long as the card)
                 (card.stopButton.parent as? ViewGroup)?.removeView(card.stopButton)
                 (card.detailsButton.parent as? ViewGroup)?.removeView(card.detailsButton)
-                add(card.stopButton, false); add(View(a), true); add(card.detailsButton, false)
+                // the gap between them is a zero-height spacer: a bare View with wrap_content would take the whole height of the screen
+                add(card.stopButton, false)
+                row.addView(View(a), LinearLayout.LayoutParams(0, 0, 1f))
+                add(card.detailsButton, false)
             } else {
                 // a job without a card (a refine pass, the screenshot harness): one Stop
                 add(KitButton(a, "Stop measuring", KitButton.Kind.DESTRUCTIVE).apply { tag = "stop"; setOnClickListener { act.onStop() } }, true)
@@ -412,8 +415,9 @@ class MeasureTab(private val s: SessionActivity) {
             texts.removeView(row.labelView)
             texts.addView(LinearLayout(a).apply {
                 orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
-                addView(row.labelView)
-                addView(Badge(a, b), LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginStart = a.dp(6) })
+                // wrap_content: the label's own match_parent from the column would leave the badge no width (and a tall, one-letter-wide badge)
+                addView(row.labelView, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+                addView(Badge(a, b).apply { maxLines = 1 }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginStart = a.dp(6) })
             }, at)
         }
         return row
@@ -619,7 +623,8 @@ class MeasureTab(private val s: SessionActivity) {
         val name = spotName(positions.last().name)
         val sh = BottomSheetView(this, name, "Its sweeps and results are part of this session.")
         sh.bar.button("Cancel", KitButton.Kind.TEXT) { sh.dismiss() }.tag = "cancel"
-        sh.bar.spacer()
+        // a zero-height spacer (the kit's spacer() is wrap_content, which a bare View turns into the whole height of the sheet)
+        sh.bar.row.addView(View(this), LinearLayout.LayoutParams(0, 0, 1f))
         sh.bar.button("Remove this spot", KitButton.Kind.DESTRUCTIVE) { sh.dismiss(); askRemoveLastSpot() }.tag = "spot-remove"
         show(sh, "sheet-spot-menu")
     }
