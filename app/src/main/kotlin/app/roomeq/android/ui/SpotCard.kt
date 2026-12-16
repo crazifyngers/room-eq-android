@@ -152,8 +152,9 @@ class SpotCard(private val a: Activity, private val pal: Pal, private val onClos
         sideWord = side
         instruction.text = instructionFor(topLine(), instr)
         refreshBar()
-        refreshDetail(nowMs)
-        refreshProgress(nowMs)
+        val left = secondsLeft(nowMs)
+        refreshDetail(left)
+        refreshProgress(left)
         refreshLevel()
         if (detailsOpen) rebuild(nowMs)
     }
@@ -188,7 +189,7 @@ class SpotCard(private val a: Activity, private val pal: Pal, private val onClos
     }
 
     /** The sweep number of a capture line (\"Sweep 2 of 3\", \"Sweep 1b: ...\", \"Redo sweep 2 of 3\" give 2, 1, 2), or null. */
-    private fun sweepNo(l: StepLine): Int? = Regex("""(?i)sweep (\d+)""").find(l.title)?.groupValues?.get(1)?.toIntOrNull()
+    private fun sweepNo(l: StepLine): Int? = SWEEP_NO.find(l.title)?.groupValues?.get(1)?.toIntOrNull()
 
     /**
      * The segmented bar: Setup, one segment per sweep of the spot (sweeps per spot is a setting, so the count is known; the compression
@@ -229,12 +230,23 @@ class SpotCard(private val a: Activity, private val pal: Pal, private val onClos
         return (subs.count { it.state == StepState.DONE || it.state == StepState.WARN || it.state == StepState.SKIPPED } + 0.5f) / subs.size
     }
 
+    /** The longest countdown of the running steps (s), once per tick for the status line and the first line; null when none counts down. */
+    private fun secondsLeft(nowMs: Long): Int? {
+        var best: Int? = null
+        for (i in lines.indices) {
+            val l = lines[i]
+            if (l.state != StepState.RUNNING) continue
+            val c = l.countdownSec(nowMs) ?: continue
+            if (best == null || c > best) best = c
+        }
+        return best
+    }
+
     /** \"Left playing · Sweep 2 of 3\" / \"38 s left\": the right end of the card's first line. Never a planned number of spots. */
-    private fun refreshProgress(nowMs: Long) {
+    private fun refreshProgress(left: Int?) {
         val p = plan ?: return
         val top = lines.firstOrNull { it.depth == 0 && it.state == StepState.RUNNING }
         val what = if (movingMic) {
-            val left = lines.filter { it.state == StepState.RUNNING }.mapNotNull { it.countdownSec(nowMs) }.maxOrNull()
             when {
                 ended -> null
                 top?.kind == StepKind.CAPTURE && left != null && left > 0 -> "${Fmt.withUnit(left.toString(), "s")} left"
@@ -252,9 +264,8 @@ class SpotCard(private val a: Activity, private val pal: Pal, private val onClos
      * The status line under the instruction: what the running step does now and the time left (\"Record the sweep · about 8 s left\").
      * Never a copy of the large line, and the sweep's number is not repeated (it is in the card's first line).
      */
-    private fun refreshDetail(nowMs: Long) {
+    private fun refreshDetail(left: Int?) {
         val top = topLine()
-        val left = lines.filter { it.state == StepState.RUNNING }.mapNotNull { it.countdownSec(nowMs) }.maxOrNull()
         val name = when {
             top?.kind == StepKind.ANALYSE -> if (movingMic) "Recording done" else "Sweeps done, you can move the mic"
             top != null && top.kind == StepKind.CAPTURE && top.state == StepState.RUNNING -> runningSub(top)?.takeIf { !movingMic || !it.contains("weep", true) } ?: top.shortTitle ?: top.title
@@ -291,8 +302,9 @@ class SpotCard(private val a: Activity, private val pal: Pal, private val onClos
 
     /** no iterator or pair per tick, and a text is set only when it changes (no relayout four times a second). */
     private fun refreshCountdowns(nowMs: Long) {
-        refreshDetail(nowMs)
-        refreshProgress(nowMs)
+        val left = secondsLeft(nowMs)
+        refreshDetail(left)
+        refreshProgress(left)
         for (i in 0 until countdowns.size) {
             val (tv, l) = countdowns[i]
             val t = countdownText(l, nowMs)
@@ -334,6 +346,9 @@ class SpotCard(private val a: Activity, private val pal: Pal, private val onClos
     }
 
     companion object {
+        /** The sweep number in a capture line's title (made once, not on every tick). */
+        private val SWEEP_NO = Regex("""(?i)sweep (\d+)""")
+
         /** Where clipping sits on the meter's track (the rest of the track is the headroom above it). */
         const val CLIP_MARK = 0.88f
 

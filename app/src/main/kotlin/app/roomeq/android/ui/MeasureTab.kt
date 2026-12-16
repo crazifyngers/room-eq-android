@@ -147,7 +147,7 @@ class MeasureTab(private val s: SessionActivity) {
         val label = when {
             !canAdd -> ""
             first -> if (nextIsMlp) (if (modeMoving) "Measure main spot (moving mic)" else "Measure main spot") else (if (modeMoving) "Measure moving mic" else "Measure the first spot")
-            n < ENOUGH -> "Measure next $word"
+            n < FEW_SPOTS -> "Measure next $word"
             else -> "Measure $word ${n + 1}"
         }
         val advice = if (!canAdd || first || measuring) null else adviceFor(n)
@@ -158,7 +158,7 @@ class MeasureTab(private val s: SessionActivity) {
             card = card, advice = advice, checklist = list, measuredWith = mw,
             firstSpot = if (first && canAdd && !measuring) firstSpotText() else null,
             volumeHint = vh?.let { "$it Volume is fixed for this session, so start a new session to change it." },
-            enough = n >= ENOUGH)
+            enough = n >= FEW_SPOTS)
     }
 
     /** The first-spot card: where the mic goes, and whether this spot becomes the main spot. */
@@ -172,8 +172,8 @@ class MeasureTab(private val s: SessionActivity) {
     /** The advice card between spots: under 3 spots why more are needed, from 3 on that it is enough; both say where the next one goes. */
     private fun adviceFor(n: Int): Pair<String, String> {
         val where = "For the next one, move ${Fmt.withUnit("30\u201360", "cm")} from the last spot, at ear height and away from the back wall."
-        return if (n < ENOUGH) "Measure at least $ENOUGH spots for a fit." to "One spot only measures the bass at one chair. The fit warns under $ENOUGH spots but does not stop you. $where"
-        else "$ENOUGH spots is enough to fit." to "More spots spread across the listening area make the bass correction fit the room rather than one chair. $where"
+        return if (n < FEW_SPOTS) "Measure at least $FEW_SPOTS spots for a fit." to "One spot only measures the bass at one chair. The fit warns under $FEW_SPOTS spots but does not stop you. $where"
+        else "$FEW_SPOTS spots is enough to fit." to "More spots spread across the listening area make the bass correction fit the room rather than one chair. $where"
     }
 
     private fun actions() = MeasureActions(
@@ -217,7 +217,7 @@ class MeasureTab(private val s: SessionActivity) {
             else "Not checked \u00B7 listens for ${Fmt.withUnit("3", "s")}, no sound is played", Icon.EAR, if (micReady()) LeadState.OK else LeadState.WARN)
         rows += ChecklistRow("vol", "Volume", "Music Assistant volume", Icon.SPEAKER)
         val hpNow = runCatching { highPassView.value() }
-        val hpText = hpNow.getOrNull()?.let { OtherEqText.hp(it) + if (otherEqView.adopt) " \u00B7 the speaker's own" else "" } ?: if (hpNow.isFailure) "Cutoff missing" else "Off"
+        val hpText = hpNow.getOrNull()?.let { "${Fmt.withUnit(it.slopeDb.toString(), "dB/oct")} Butterworth at ${it.frequencyText()}" + if (otherEqView.adopt) " \u00B7 the speaker's own" else "" } ?: if (hpNow.isFailure) "Cutoff missing" else "Off"
         rows += ChecklistRow("hp", "High-pass", hpText, Icon.TUNE, if (hpNow.isFailure) LeadState.WARN else LeadState.NEUTRAL)
         val oeqOff = otherEqView.mode == OtherEqMode.OFF
         val offCount = liveOtherEq?.count { it.enabled }?.let { n -> (n - if (otherEqView.adopt) 1 else 0).coerceAtLeast(0) }
@@ -381,12 +381,15 @@ class MeasureTab(private val s: SessionActivity) {
         return ValueRow(a, r.title, r.value, icon = icon, lead = r.lead, trailing = trailing, onClick = tap).apply { tag = "row-${r.tag}" }
     }
 
+    /** What a − or + tap of the Volume row does: one step through [SessionActivity.requestVolume] (tap = true: a single step never asks). Tests watch it. */
+    internal var volumeStep: (Int) -> Unit = { d -> s.requestVolume(d, tap = true) }
+
     /** − 90 % +: one volume step per tap (a tap never asks); the typed value is in the Volume sheet (the row's tap), where a jump of more than 10 steps asks first. */
     private fun volumeStepper(): Stepper = with(s) {
         val v = volumeNow?.let { Math.round(it).toInt() }
         val lock = app.roomeq.android.engine.VolumeRules.fixedNote(positions.size, ui.busy || previewBusy)
         val usable = lock == null && !settingVolume && v != null
-        Stepper(this, if (v == null) "?" else DisplayFmt.volume(v.toString()), "Volume", onMinus = { requestVolume(-1, tap = true) }, onPlus = { requestVolume(+1, tap = true) }).apply {
+        Stepper(this, if (v == null) "?" else DisplayFmt.volume(v.toString()), "Volume", onMinus = { volumeStep(-1) }, onPlus = { volumeStep(+1) }).apply {
             // (the − and + views keep their own tags: the Stepper stores its icons there)
             tag = "vol-stepper"; valueView.tag = "vol-value"
             setLimits(usable && v!! > 0, usable && v!! < 100)
@@ -636,8 +639,6 @@ class MeasureTab(private val s: SessionActivity) {
     }
 
     companion object {
-        /** From this many spots the fit has enough to go on: \"Done → Results\" becomes the filled button (the app warns under it, never blocks). */
-        const val ENOUGH = 3
         /** The moving-mic time the engine takes (SessionSettings: 10 to 60 s; the hosted pink-noise file is 70 s long), and the stepper's step. */
         const val MM_MIN_S = 10.0
         const val MM_MAX_S = 60.0

@@ -5,7 +5,9 @@ import android.content.Intent
 import android.os.Looper
 import app.roomeq.android.HomeActivity
 import app.roomeq.android.SessionActivity
+import app.roomeq.android.core.analysis.DistortionResult
 import app.roomeq.android.core.analysis.FrequencyResponse
+import app.roomeq.android.engine.CompressionCheck
 import app.roomeq.android.core.target.BuiltInTargets
 import app.roomeq.android.engine.FitOutcome
 import app.roomeq.android.engine.FitParams
@@ -30,7 +32,7 @@ import org.robolectric.android.controller.ActivityController
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
-/** Results on an Individual stereo session: Left, Right and Both draw the Response chart on one level range; other charts and mono sessions keep their own. */
+/** Results on an Individual stereo session: Left, Right and Both draw each chart (Response, Noise, Distortion, Compression) on one range; mono sessions keep their own. */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [35], qualifiers = "w412dp-h915dp-notnight-420dpi")
@@ -122,6 +124,48 @@ class SideRangeScreenTest {
         // and the charts draw every level of both outcomes that the axis rule counts (20 Hz to 20 kHz, above -150 dB)
         for (o in listOf(l, r)) for (series in listOf(o.smoothedDb, o.predictedDb, o.targetDb)) series.forEachIndexed { i, v ->
             if (o.freqHz[i] in ChartRange.F_MIN..ChartRange.F_MAX && v.isFinite() && v > -150) assertTrue("$v at ${o.freqHz[i]} Hz in $left", left.contains(v))
+        }
+    }
+
+    /** The stereo fixture with the Right side 15 dB noisier, its harmonics 8 dB higher and its compression check flagged: each side's own axes differ. */
+    private fun unequal(): SavedSession {
+        val (s, _) = FakeSession.stereoSession(withFit = false)
+        val ps = s.positions.map { p ->
+            if (p.side != Side.R) p else {
+                val d = p.distortion!!
+                p.copy(
+                    response = p.response.copy(snrDb = p.response.snrDb?.let { v -> DoubleArray(v.size) { v[it] - 15.0 } }),
+                    distortion = DistortionResult(d.freqHz, d.fundamentalDb, d.harmonicDb.map { h -> DoubleArray(h.size) { h[it] + 8.0 } }, d.noiseDb),
+                )
+            }
+        }
+        s.positions.clear(); s.positions += ps
+        s.compressionBySide[Side.R] = CompressionCheck(Fake.compFlagged(), null, null)
+        return s
+    }
+
+    @Test fun `Noise, Distortion and Compression draw Left and Right on one axis that holds both sides`() {
+        val s = unequal()
+        val a = live(); a.previewSession(s); settle()
+        a.showScreen("results"); settle()
+        val r = a.resultsScreen
+        for (tab in 1..3) {
+            val seen = (0..1).map { side -> a.resultsSide = side; r.tab = tab; r.spot = 0; a.render(); settle(); charts(a).first().yRange }
+            assertNotNull("tab $tab: Left has an axis", seen[0])
+            assertEquals("tab $tab: Left and Right", seen[0], seen[1])
+            if (tab != 3) {
+                // one spot of either side (a spot chip) keeps the same axis
+                for (side in 0..1) { a.resultsSide = side; r.tab = tab; r.spot = 2; a.render(); settle(); assertEquals("tab $tab, side $side, spot 2", seen[0], charts(a).first().yRange) }
+            }
+            if (tab == 1) {
+                // the Left chart holds the Right side's (lower) SNR too
+                var n = 0
+                for (side in Side.entries) for (p in s.positionsOf(side)) p.response.snrDb!!.forEachIndexed { i, v ->
+                    val f = p.response.freqHz[i]
+                    if (f in ChartRange.F_MIN..ChartRange.F_MAX && v.isFinite() && v > -150) { n++; assertTrue("$side SNR $v at $f Hz in ${seen[0]}", seen[0]!!.contains(v)) }
+                }
+                assertTrue("both sides checked ($n points)", n > 100)
+            }
         }
     }
 

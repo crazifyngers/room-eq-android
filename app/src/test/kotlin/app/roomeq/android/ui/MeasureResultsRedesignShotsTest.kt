@@ -9,6 +9,10 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.Button
 import app.roomeq.android.AppState
+import app.roomeq.android.core.analysis.DistortionResult
+import app.roomeq.android.core.analysis.FrequencyResponse
+import app.roomeq.android.core.analysis.SpotResult
+import app.roomeq.android.core.analysis.SweepFlag
 import app.roomeq.android.HomeActivity
 import app.roomeq.android.SessionActivity
 import app.roomeq.android.engine.ChannelMode
@@ -16,6 +20,7 @@ import app.roomeq.android.engine.CompressionCheck
 import app.roomeq.android.engine.FitOutcome
 import app.roomeq.android.engine.MeasureKind
 import app.roomeq.android.engine.MeasureMode
+import app.roomeq.android.engine.PositionResult
 import app.roomeq.android.engine.Retune
 import app.roomeq.android.engine.SavedCal
 import app.roomeq.android.engine.SavedSession
@@ -102,6 +107,27 @@ class MeasureResultsRedesignShotsTest {
         s.positions += FakeSession.stereoPositions.take(spots * 2)
         for (sd in Side.entries) s.positionsOf(sd).firstNotNullOfOrNull { p -> p.compression?.let { CompressionCheck(it, p.quietSweep, p.repeatSweep) } }?.let { s.compressionBySide[sd] = it }
         s.sideCheck = check
+        return s
+    }
+
+    /**
+     * The fixture's 3 spots with every quality check clean: a flat 60 dB SNR (no low-SNR range, no volume advice), harmonics 70 dB under the
+     * fundamental (no distortion warning, note or headroom advice), no sweep flags; the first spot keeps its compression check (OK).
+     */
+    private fun cleanPositions(): List<PositionResult> = Fake.positions.map { p ->
+        fun FrequencyResponse.flat() = copy(snrDb = DoubleArray(freqHz.size) { 60.0 })
+        val d = p.distortion!!
+        val dist = DistortionResult(d.freqHz, d.fundamentalDb, d.harmonicDb.map { h -> DoubleArray(h.size) { i -> if (h[i].isFinite()) d.fundamentalDb[i] - 70.0 else Double.NaN } }, d.noiseDb.map { it.copyOf() })
+        val sp = p.spot?.let { SpotResult(it.response.flat(), it.usedIndices, it.flags.map { emptySet<SweepFlag>() }, true, emptyList()) }
+        p.copy(response = p.response.flat(), sweeps = p.sweeps.map { it.flat() }, spot = sp, warnings = emptyList(), clippedSamples = 0, distortion = dist)
+    }
+
+    /** A session of [cleanPositions] with settings (the checks run), measured with a 30 Hz high-pass, a neutral speaker. */
+    private fun clean(): SavedSession {
+        val s = SavedSession("cln", FakeSession.at(9, 4), FakeSession.at(9, 30), "v0.3.1", 22, A, "Speaker A", "40", MeasureKind.RAW, SessionStatus.IN_PROGRESS,
+            Fake.settings.copy(highPass = HighPass(24, 30.0)), cal = SavedCal.of(Fake.cal, "calibration.txt"), levelCheck = Fake.level)
+        s.positions += cleanPositions()
+        s.compressionCheck = s.positions.firstNotNullOfOrNull { p -> p.compression?.let { CompressionCheck(it, p.quietSweep, p.repeatSweep) } }
         return s
     }
 
@@ -204,6 +230,11 @@ class MeasureResultsRedesignShotsTest {
             a.render(); shot(a, "measure", "08-before-first-spot-stereo", tag)
             a.measureTab.sweepsSheet(); shot(a, "measure", "09-sheet-speakers", tag); closeSheet(a)
             a.measureTab.rateSheet(); shot(a, "measure", "09b-sheet-sample-rate", tag); closeSheet(a)
+            // the Method sheet with its Advanced group open: the test-sound sample rate to confirm
+            val ms = a.measureTab.modeSheet(); settle()
+            ShotKit.tagged(ms, "advanced").performClick(); settle()
+            assertNotNull("the sample rate is in Advanced", ShotKit.find(ms) { it.tag == "mode-rate" || it.tag == "mode-rate-value" })
+            shot(a, "measure", "09c-sheet-method-advanced", tag); closeSheet(a)
             AppState.speakerLayouts.put(A, SpeakerLayout.ONE)
         }
         // during a spot: sweep 2 of 3, the step log open, the moving mic, an Individual pair (the right side playing)
@@ -259,20 +290,18 @@ class MeasureResultsRedesignShotsTest {
             r.tab = 0; a.render()
             ShotKit.tagged(a.shellView.root, "quality-table").performClick(); settle(); shot(a, "results", "09-sheet-quality-table", tag); r.sheet?.dismiss(); settle()
         }
-        // no findings: the green line only, on every tab
+        // no findings: a session with settings and clean spots, through the activity like 01-07 (the green line only, on every tab)
+        run {
+            val a = live(); a.previewSession(clean()); a.showScreen("results")
+            val r = a.resultsScreen
+            val tabs = listOf("response", "noise", "distortion", "compression")
+            for (t in 0..3) { r.tab = t; r.spot = 0; a.render(); shot(a, "results", "1${t}-no-findings-${tabs[t]}", tag); full(a, "results", "1${t}-no-findings-${tabs[t]}", tag) }
+            r.tab = 0; a.render()
+        }
         run {
             val a = Robolectric.buildActivity(Activity::class.java).setup().get()
             val ui = Ui(a); val shell = Shell(a, ui); val screen = ResultsScreen(a, ui)
-            val clean = ResultsState(Fake.positions.take(1), null, SessionMath.rangeHz(Fake.cal), "Speaker A", null, null, CompressionCheck(Fake.compOk(), null, null), null, emptyList())
-            for (t in 0..3) {
-                screen.tab = t; screen.spot = 0; screen.bind(clean, ResultsActions())
-                shell.header("Speaker A", "Session 9:04 AM", null)
-                shell.bar(listOf(BarItem("measure", "Measure", "\u25C9", "\u2713"), BarItem("results", "Results", "\u25A4", "\u2713"), BarItem("eq", "EQ", "\u224B")), "results") {}
-                shell.show()
-                assertNull("no things to look at", ShotKit.find(ui.root) { it.tag == "attention-box-0" })
-                assertNotNull("the green line", ShotKit.find(ui.root) { it.tag == "ok-line" })
-                shot(a, "results", "1${t}-no-findings-tab-${t + 1}", tag)
-            }
+            shell.header("Speaker A", "Session 9:04 AM", null)
             // the Compression tab with a curve that crosses its limit (the red mark), and one that stays inside it
             for ((name, comp) in listOf("14-compression-crosses" to Fake.compFlagged(), "15-compression-ok" to Fake.compOk())) {
                 val one = ResultsState(Fake.positions.take(1), null, SessionMath.rangeHz(Fake.cal), "Speaker A", null, null, CompressionCheck(comp, null, null), null, emptyList())
@@ -285,8 +314,13 @@ class MeasureResultsRedesignShotsTest {
         // Individual: Left, Right and Both on one level axis
         run {
             val a = live(); a.previewSession(stereo(3)); a.showScreen("results")
-            for ((i, name) in listOf("left", "right", "both").withIndex()) { a.resultsSide = i; a.render(); shot(a, "results", "2$i-stereo-$name", tag) }
-            a.resultsSide = 0; a.resultsScreen.tab = 2; a.render(); shot(a, "results", "23-stereo-left-distortion", tag)
+            for ((i, name) in listOf("left", "right", "both").withIndex()) { a.resultsSide = i; a.render(); shot(a, "results", "2$i-stereo-$name", tag); full(a, "results", "2$i-stereo-$name", tag) }
+            // Left and Right of the other tabs, full length: each pair on one axis
+            for ((t, tn) in listOf(1 to "noise", 2 to "distortion", 3 to "compression")) for ((i, side) in listOf("left", "right").withIndex()) {
+                a.resultsSide = i; a.resultsScreen.tab = t; a.resultsScreen.spot = 0; a.render()
+                full(a, "results", "2${2 + t}-stereo-$side-$tn", tag)
+            }
+            a.resultsSide = 0; a.resultsScreen.tab = 0; a.render()
         }
     }
 
@@ -305,7 +339,7 @@ class MeasureResultsRedesignShotsTest {
         repeat(30) { ShotKit.find(a.measureTab.openSheet!!) { it.contentDescription == "Decrease Moving-mic time" }!!.performClick(); settle() }
         ShotKit.tagged(a.measureTab.openSheet!!, "done").performClick(); settle()
         assertEquals(10.0, a.mmSeconds, 0.0)
-        // a value from before the fix (outside the range) is brought inside it when the sheet opens
+        // a value from before the fix (outside the range) is shown inside it and written back inside it on Done
         a.mmSeconds = 300.0
         a.measureTab.modeSheet(); settle(); ShotKit.tagged(a.measureTab.openSheet!!, "done").performClick(); settle()
         assertEquals(60.0, a.mmSeconds, 0.0)
@@ -335,11 +369,33 @@ class MeasureResultsRedesignShotsTest {
         ShotKit.layout(a.findViewById<ViewGroup>(android.R.id.content), dm.widthPixels, dm.heightPixels)
         val row = ShotKit.tagged(a.shellView.root, "spot-0")
         val badge = ShotKit.find(row) { it is app.roomeq.android.ui.kit.Badge }
-        if (badge != null) {
-            assertTrue("one line high: ${badge.height}", badge.height < a.dp(30))
-            assertTrue("wide enough for its text: ${badge.width}", badge.width > a.dp(30))
-            assertTrue("the row stays a row: ${row.height}", row.height < a.dp(110))
-        }
+        assertNotNull("the main spot of a seat-weighted session carries its weight badge", badge)
+        assertTrue("one line high: ${badge!!.height}", badge.height in 1 until a.dp(30))
+        assertTrue("wide enough for its text: ${badge.width}", badge.width > a.dp(30))
+        assertTrue("the row stays a row: ${row.height}", row.height < a.dp(110))
+    }
+
+    @Test fun `the spot menu is a sheet with its buttons in one row, not a sheet-high gap`() {
+        val a = live(); a.previewSession(example(3)); a.showScreen("measure"); settle()
+        ShotKit.tagged(a.shellView.root, "spot-2-more").performClick(); settle()
+        val sh = a.measureTab.openSheet!!
+        val dm = a.resources.displayMetrics
+        ShotKit.layout(a.findViewById<ViewGroup>(android.R.id.content), dm.widthPixels, dm.heightPixels)
+        assertTrue("the bar is one row of buttons: ${sh.bar.height}", sh.bar.height in 1 until a.dp(120))
+        assertTrue("the sheet is not the whole screen: ${sh.height} of ${dm.heightPixels}", sh.height < dm.heightPixels / 2)
+        val cancel = ShotKit.tagged(sh, "cancel"); val remove = ShotKit.tagged(sh, "spot-remove")
+        assertTrue("both buttons are drawn", cancel.isShown && remove.isShown && remove.height > 0)
+        assertTrue("Cancel at the start, Remove at the end", cancel.right < remove.left)
+        assertEquals("Remove is the red outline", KitButton.Kind.DESTRUCTIVE, (remove as KitButton).kind)
+    }
+
+    @Test fun `the High-pass row keeps its non-breaking spaces`() {
+        val a = live()
+        a.highPassView.set(HighPass(24, 30.0)); a.render(); settle()
+        val row = ShotKit.text(ShotKit.tagged(a.shellView.root, "row-hp"))
+        assertTrue(row, row.contains("24${NB}dB/oct Butterworth"))
+        assertTrue(row, row.contains("30${NB}Hz"))
+        assertFalse("no plain space between a number and its unit: $row", Regex("\\d (dB|Hz)").containsMatchIn(row))
     }
 
     @Test fun `the bar follows the data and never blocks`() {
@@ -366,13 +422,82 @@ class MeasureResultsRedesignShotsTest {
 
     @Test fun `Results lists each finding as one sentence with what it means for the fit`() {
         val a = live(); val s = example(3); a.previewSession(s, outcomes(s)); a.showScreen("results"); settle()
+        val r = a.resultsScreen
+        val lines = r.attentionLines()
+        assertTrue("the example room has things to look at", lines.size >= 2)
         val items = ShotKit.findAll(a.shellView.root, { (it.tag as? String)?.startsWith("attention-item-") == true })
-        if (items.isNotEmpty()) {
-            val title = ShotKit.text(ShotKit.tagged(a.shellView.root, "attention-title")).trim()
-            assertEquals(if (items.size == 1) "1 thing to look at" else "${items.size} things to look at", title)
+        assertEquals("one row per finding", lines.size, items.size)
+        assertEquals("${lines.size} things to look at", ShotKit.text(ShotKit.tagged(a.shellView.root, "attention-title")).trim())
+        lines.forEachIndexed { i, (title, sentence) ->
+            val shown = ShotKit.text(ShotKit.tagged(a.shellView.root, "attention-text-$i")).trim()
+            assertEquals("row $i is its title and its sentence", "$title: $sentence", shown)
+            assertFalse("row $i: no '.;' run-on: $shown", shown.contains(".;"))
+            assertTrue("row $i ends a sentence: $shown", shown.last() in ".!?")
+            val meaning = r.meaningOf(title.substringAfter(": "))
+            if (meaning.isNotEmpty()) assertTrue("row $i ends with what it means for the fit ($meaning): $shown", shown.endsWith(meaning))
+            // a range of one point reads "20 Hz", never "20-20 Hz"
+            assertFalse("row $i: $title", Regex("(\\d+)-\\1\u00A0Hz").containsMatchIn(title))
         }
+        assertTrue("every finding of the fixture says what it means for the fit: $lines", lines.all { r.meaningOf(it.first.substringAfter(": ")).isNotEmpty() })
         assertNotNull("Fit a curve is the forward button", ShotKit.find(a.shellView.footer) { it.tag == "fit-a-curve" })
         assertEquals(KitButton.Kind.FILLED, (ShotKit.tagged(a.shellView.footer, "fit-a-curve") as KitButton).kind)
+    }
+
+    @Test fun `a clean session has no things to look at and the green line names every passed check`() {
+        val a = live(); a.previewSession(clean()); a.showScreen("results"); settle()
+        val r = a.resultsScreen
+        for (t in 0..3) {
+            r.tab = t; r.spot = 0; a.render(); settle()
+            assertTrue("tab $t: nothing to look at: ${r.attentionLines()}", r.attentionLines().isEmpty())
+            assertNull("tab $t: no card", ShotKit.find(a.shellView.root) { it.tag == "attention-box-0" })
+            val ok = ShotKit.text(ShotKit.tagged(a.shellView.root, "ok-line"))
+            for (part in listOf("No compression", "lowest SNR", "no clipping", "distortion within limits")) assertTrue("tab $t: '$part' in $ok", ok.contains(part))
+        }
+        assertNotNull("Fit a curve is still the forward button", ShotKit.find(a.shellView.footer) { it.tag == "fit-a-curve" })
+    }
+
+    @Test fun `the green line leaves out the SNR and the distortion when a finding above says otherwise`() {
+        val a = live(); val s = example(3); a.previewSession(s, outcomes(s)); a.showScreen("results"); settle()
+        val titles = a.resultsScreen.attentionLines().map { it.first }
+        assertTrue("the fixture has a low-SNR finding: $titles", titles.any { it.startsWith("Low SNR") || it.startsWith("Very low SNR") })
+        val ok = ShotKit.find(a.shellView.root) { it.tag == "ok-line" }?.let { ShotKit.text(it) } ?: ""
+        assertFalse("no SNR figure next to a low-SNR finding: $ok", ok.contains("SNR"))
+        // the stereo fixture's volume advice names the third harmonic over its limit: no "distortion within limits" beside it
+        val b = live(); b.previewSession(stereo(3)); b.showScreen("results"); settle()
+        val bl = b.resultsScreen.attentionLines()
+        assertTrue("the stereo fixture's volume advice names a harmonic over its limit: $bl", bl.any { it.second.contains("harmonic") && it.second.contains("over its limit") })
+        // and the example room's advice says its harmonic is BELOW the limit: there the green line keeps it
+        assertTrue(ok, ok.contains("distortion within limits"))
+        val okB = ShotKit.find(b.shellView.root) { it.tag == "ok-line" }?.let { ShotKit.text(it) } ?: ""
+        assertFalse(okB, okB.contains("distortion within limits"))
+    }
+
+    @Test fun `spots that did not combine are all drawn on Response, with no Average`() {
+        val a = Robolectric.buildActivity(Activity::class.java).setup().get()
+        val ui = Ui(a); val shell = Shell(a, ui); val screen = ResultsScreen(a, ui)
+        val st = ResultsState(Fake.positions, Fake.settings, SessionMath.rangeHz(Fake.cal), "Speaker A", null, "The spots could not be combined.", null, null, emptyList())
+        screen.tab = 0; screen.bind(st, ResultsActions()); shell.header("Speaker A", null, ""); shell.show()
+        val chart = ShotKit.findAll(ui.root, { it is CurveView }).map { it as CurveView }.single()
+        assertEquals("one line per spot: ${chart.series.map { it.name }}", Fake.positions.size, chart.series.size)
+        assertNull("no Average without a combined response", ShotKit.find(ui.root) { it.tag == "series-average" })
+        assertNotNull("the Spots chip", ShotKit.find(ui.root) { it.tag == "series-spots" })
+        assertTrue(screen.attentionLines().any { it.first == "Combining the spots failed" })
+    }
+
+    @Test fun `once a spot is kept the volume button names the session the finding asks for`() {
+        val a = live(); val s = example(3); a.previewSession(s, outcomes(s)); a.showScreen("results"); settle()
+        assertEquals(ResultsActions.VOLUME_NEW_SESSION, a.resultsTab.actions().volumeText)
+        val lines = a.resultsScreen.attentionLines()
+        assertTrue("the example room asks for a louder sweep: $lines", lines.any { it.first.endsWith("Turn the volume up") })
+        assertFalse(lines.toString(), lines.any { it.first.endsWith("Turn the volume down") || it.first.endsWith("Compression found") })
+        val btn = ShotKit.findAll(a.shellView.root, { (it.tag as? String)?.startsWith("attention-volume-") == true })
+        assertEquals(1, btn.size)
+        assertEquals(ResultsActions.VOLUME_NEW_SESSION_UP, (btn[0] as android.widget.TextView).text.toString())
+        // the stereo fixture asks for a quieter one
+        val b = live(); b.previewSession(stereo(3)); b.showScreen("results"); settle()
+        assertTrue(b.resultsScreen.attentionLines().any { it.first.endsWith("Turn the volume down") })
+        val bb = ShotKit.findAll(b.shellView.root, { (it.tag as? String)?.startsWith("attention-volume-") == true })
+        assertEquals(ResultsActions.VOLUME_NEW_SESSION, (bb[0] as android.widget.TextView).text.toString())
     }
 
     companion object { const val A = "player_a" }

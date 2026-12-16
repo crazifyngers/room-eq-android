@@ -9,6 +9,10 @@ import app.roomeq.android.engine.SessionMath
 import app.roomeq.android.engine.Side
 import app.roomeq.android.engine.StreamVerdict
 import app.roomeq.android.engine.positionsOf
+import app.roomeq.android.ui.kit.ChartKitMore
+import app.roomeq.android.ui.kit.Kit
+import app.roomeq.android.ui.kit.KitButton
+import app.roomeq.android.ui.kit.Tokens
 
 /*
  * The Results tab of a session (redesign 2026-12, mockup screens 7-8): it builds the [ResultsState] of the session (the spots combined once per
@@ -28,15 +32,13 @@ class ResultsTab(private val s: SessionActivity) {
     /** Draws the tab: the results of [rs] (from [state]) with the "Fit a curve" footer, or a line when nothing is measured yet. */
     fun bind(rs: ResultsState?) {
         val ui = s.ui; val shell = s.shellView
-        if (rs == null) { ui.reset(); ui.add(app.roomeq.android.ui.kit.Kit.text(s, "Nothing measured yet. Measure the first spot on the Measure tab.", app.roomeq.android.ui.kit.Tokens.Type.BODY, app.roomeq.android.ui.kit.Tokens.of(s).muted), top = 8); shell.footer(); return }
+        if (rs == null) { ui.reset(); ui.add(Kit.text(s, "Nothing measured yet. Measure the first spot on the Measure tab.", Tokens.Type.BODY, Tokens.of(s).muted), top = 8); shell.footer(); return }
         val acts = actions()
         s.results.bind(rs, acts)
-        // the forward action of Results: the EQ tab's Add a curve sheet (SessionActivity.fitACurve; EqTab has no entry point of its own)
-        val row = android.widget.LinearLayout(s).apply { orientation = android.widget.LinearLayout.HORIZONTAL }
-        row.addView(app.roomeq.android.ui.kit.KitButton(s, "Fit a curve", app.roomeq.android.ui.kit.KitButton.Kind.FILLED).apply {
+        // the forward action of Results: the EQ tab's Add a curve sheet (SessionActivity.fitACurve; EqTab has no entry point of its own); the footer makes it full width
+        shell.footer(KitButton(s, "Fit a curve", KitButton.Kind.FILLED).apply {
             tag = "fit-a-curve"; isEnabled = !(ui.busy || s.previewBusy); setOnClickListener { acts.onFitCurve?.invoke() }
-        }, android.widget.LinearLayout.LayoutParams(0, android.view.ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        shell.footer(row)
+        })
     }
 
     /** The volume button of Results: the volume control while the conditions can still be set; once a spot is kept the volume is fixed for the session, so it starts a new session instead. */
@@ -120,7 +122,7 @@ class ResultsTab(private val s: SessionActivity) {
         val both = if (resultsSide != 2) emptyList() else Side.entries.mapNotNull { sd ->
             val c = combinedOf(sd); val one = ses.positionsOf(sd).singleOrNull()
             val (f, db) = when { c != null -> c.freqHz to c.levelDb; one != null -> one.response.freqHz to one.response.levelDb; else -> return@mapNotNull null }
-            app.roomeq.android.ui.kit.ChartKitMore.side(app.roomeq.android.ui.kit.Tokens.of(s), sd == Side.L, sd.word, f, SessionMath.smoother.smooth(f, db))
+            ChartKitMore.side(Tokens.of(s), sd == Side.L, sd.word, f, SessionMath.smoother.smooth(f, db))
         }
         ResultsState(ps, st, SessionMath.rangeHz(cal), speaker, combinedOf(side), null, comp, choice, streamNotes() + splNotes(), sideChips = true, sideSel = resultsSide, topNotes = top + driftTop(), both = both,
             sideRange = sideRange(ses, ::combinedOf), sideName = side.word, spl = splScale(), sideStates = sideStates, fitRangeHz = fitRangeOf(ses.positions))

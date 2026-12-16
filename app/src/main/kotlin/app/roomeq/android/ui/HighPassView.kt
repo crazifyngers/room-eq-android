@@ -68,7 +68,7 @@ class HighPassView(private val ui: Ui, private val onChange: () -> Unit) {
 
     /** Puts [hp] on the controls (a refine starts from what the speaker has). */
     fun set(hp: HighPass?) {
-        picked = if (hp == null) 0 else 1 + HighPassRules.SLOPES.indexOf(hp.slopeDb).coerceAtLeast(0)
+        picked = if (hp == null) 0 else 1 + HighPassRules.SLOPES.indexOf(hp.slopeDb)
         freq.setText(hp?.let { if (it.frequencyHz == Math.rint(it.frequencyHz)) it.frequencyHz.toInt().toString() else it.frequencyHz.toString() } ?: "")
         redraw()
     }

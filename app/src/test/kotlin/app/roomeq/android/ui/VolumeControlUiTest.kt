@@ -12,6 +12,7 @@ import app.roomeq.android.SessionActivity
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -66,6 +67,26 @@ class VolumeControlUiTest {
         a.previewVolume(null); settle()
         val unknown = all(root(a)) { it.tag == "row-vol" }.single()
         assertFalse(byDesc(unknown, "Decrease Volume").isEnabled); assertFalse(byDesc(unknown, "Increase Volume").isEnabled)
+    }
+
+    @Test fun `a tap on the row's minus or plus is one single step and never asks`() {
+        val a = session(); a.previewVolume(85.0); settle()
+        val steps = ArrayList<Int>()
+        a.measureTab.volumeStep = { steps += it }
+        all(root(a)) { it.tag == "row-vol" }.single().let { byDesc(it, "Increase Volume").performClick() }; settle()
+        all(root(a)) { it.tag == "row-vol" }.single().let { byDesc(it, "Decrease Volume").performClick() }; settle()
+        assertEquals("one step up, then one step down", listOf(+1, -1), steps)
+        assertNull("no question", org.robolectric.shadows.ShadowDialog.getLatestDialog())
+        assertNull("no sheet either", a.measureTab.openSheet)
+    }
+
+    @Test fun `the row's plus goes straight to the volume write, with no question`() {
+        val a = session(); a.previewVolume(85.0); settle()
+        all(root(a)) { it.tag == "row-vol" }.single().let { byDesc(it, "Increase Volume").performClick() }
+        // the real path: requestVolume(+1, tap = true) is a step of one (85 to 86), which VolumeRules never asks about, so the write starts at once
+        assertTrue("the write started", a.settingVolume)
+        assertNull("no question before it", org.robolectric.shadows.ShadowDialog.getLatestDialog())
+        assertNull(app.roomeq.android.engine.VolumeRules.question("Speaker A", 85.0, 86))
     }
 
     @Test fun `the ends of the range turn the matching step button off`() {
