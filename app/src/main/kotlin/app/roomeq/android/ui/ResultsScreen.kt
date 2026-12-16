@@ -959,7 +959,7 @@ class ResultsScreen(private val a: Activity, private val ui: Ui) {
             sh.add(FactGrid(a, listOf("H2" to Fmt.pctU(set.distH2Pct), "H3" to Fmt.pctU(set.distH3Pct), "H4\u2013H5" to Fmt.pctU(set.distH45Pct), "Judged" to "inside the speaker's range")), topDp = 4)
         }
         sh.add(Kit.text(a, "A harmonic warns when it is over its limit for more than 1/3 octave, or for more than ${Fmt.withUnit("10", "%")} of the fit range. Below ${Fmt.hzUWhole(Distortion.H2_NOTE_BELOW_HZ)} the 2nd harmonic warns only above ${Fmt.withUnit(Distortion.H2_BASS_WARN_PCT.toInt().toString(), "%")} or when it rises sharply with level. Defaults are from Fielder & Benjamin (JAES 1988).", Tokens.Type.BODY, k.ink), topDp = 12)
-        sh.add(Kit.text(a, "A curve's own limits are in its fit settings (Advanced); the defaults for new curves are in Settings.", Tokens.Type.VALUE, k.muted), topDp = 8)
+        sh.add(Kit.text(a, "These are the session's own limits, fixed when it was measured. New sessions start with the limits in Settings \u203A New curves start with.", Tokens.Type.VALUE, k.muted), topDp = 8)
         sh.bar.primary("Done") { sh.dismiss() }.tag = "done"
         sheet = sh
         return sh
