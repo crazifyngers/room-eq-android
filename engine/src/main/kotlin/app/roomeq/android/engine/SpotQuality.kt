@@ -140,8 +140,15 @@ object SpotQuality {
         "$name: measurement quality: " + ranges.joinToString("; ") { r -> "${r.problem} ${rangeText(r)} (worst ${valueText(r)}, limit ${limitText(r)})" }
 
     fun rangeText(r: QualityRange) = "%.1f\u00A0to\u00A0%.1f\u00A0Hz".format(java.util.Locale.US, r.loHz, r.hiHz)
-    fun valueText(r: QualityRange) = if (r.isSnr) "%.1f\u00A0dB".format(java.util.Locale.US, r.worst) else "%.1f\u00A0%%".format(java.util.Locale.US, r.worst)
+    fun valueText(r: QualityRange) = if (r.isSnr) "%.1f\u00A0dB".format(java.util.Locale.US, snrUnder(r.worst, r.limit)) else "%.1f\u00A0%%".format(java.util.Locale.US, r.worst)
     fun limitText(r: QualityRange) = if (r.isSnr) "%.0f\u00A0dB".format(java.util.Locale.US, r.limit) else "%.1f\u00A0%%".format(java.util.Locale.US, r.limit)
+
+    /**
+     * An SNR under its [limit] that one decimal would round up to the limit (19.97 dB under 20 dB) is cut to the tenth below it (19.9), so the
+     * log never reads "worst 20.0 dB, limit 20 dB". Every other value is unchanged (the app's screens do the same with Fmt.dbUnderU).
+     */
+    internal fun snrUnder(v: Double, limit: Double): Double =
+        if (v.isFinite() && v < limit && "%.1f".format(java.util.Locale.US, v) == "%.1f".format(java.util.Locale.US, limit)) kotlin.math.floor(v * 10.0) / 10.0 else v
 
     /**
      * The callout for the fit result: when a range of any spot used by [fit] overlaps the fit range, "Bass data below 31 Hz is

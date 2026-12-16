@@ -617,7 +617,9 @@ class ResultsScreen(private val a: Activity, private val ui: Ui) {
             g.fitRange = fitRange()
             caption("Signal over the room noise at each frequency. Under the dashed line (${Fmt.dbU(SnrCheck.WARN_DB)}) the measurement is noisy; under ${Fmt.withUnit(CombinePositions.SNR_FLOOR_DB.toInt().toString(), "dB")} the fit leaves it out. Hatched: outside the fit range.")
         }
-        val worst = ix.mapNotNull { i -> lowestSnr(i) }.minByOrNull { it.first }
+        // the spot row's rule: a spot with a low-SNR finding gives that finding's own lowest (the finding looks below the judged range), so the
+        // fact and the finding's "lowest" below it never give two numbers for one thing
+        val worst = ix.mapNotNull { i -> snrFindingLowest(i) ?: lowestSnr(i) }.minByOrNull { it.first }
         facts(listOf(
             "Lowest SNR" to (worst?.let { (db, hz) -> "${snrU(db)} at ${Fmt.hzU(hz)}" } ?: "\u2014"),
             "Room noise" to (ix.maxOfOrNull { s.positions[it].noiseRmsDbfs }?.let { Fmt.dbfsU(it) } ?: "\u2014"),

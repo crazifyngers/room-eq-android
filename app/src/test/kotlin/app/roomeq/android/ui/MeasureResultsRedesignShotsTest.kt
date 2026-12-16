@@ -463,6 +463,33 @@ class MeasureResultsRedesignShotsTest {
         }
     }
 
+    @Test fun `the Noise facts give the low-SNR finding's lowest, the same number as the finding below them`() {
+        // the facts' Lowest SNR used the judged range only, while the finding looks from the fit range's start: the stereo fixture's left side
+        // read "Lowest SNR 21.5 dB at 32.2 Hz" over "Low SNR at 30 Hz: Spot 3 · lowest 19.9 dB (limit 20 dB)"
+        val fact = Regex("Lowest SNR\\n(\\d+\\.\\d)${NB}dB at ")
+        val finding = Regex("lowest (\\d+\\.\\d)${NB}dB \\(limit ")
+        var compared = 0
+        for (s in listOf(stereo(3), example(5))) {
+            val a = live(); a.previewSession(s); a.showScreen("results"); settle()
+            for (side in if (s.channelMode == ChannelMode.INDIVIDUAL) listOf(0, 1) else listOf(0)) for (chip in 0..s.positions.size) {
+                a.resultsSide = side; a.resultsScreen.tab = 1; a.resultsScreen.spot = chip; a.render(); settle()
+                val facts = ShotKit.find(a.shellView.root) { it.tag == "noise-facts" } ?: continue
+                val shown = fact.find(ShotKit.text(facts))?.groupValues?.get(1) ?: continue
+                val listed = finding.find(ShotKit.text(a.shellView.root))?.groupValues?.get(1)
+                if (listed == null) continue
+                assertEquals("side $side, chip $chip: the fact and the finding give one lowest SNR", listed, shown)
+                compared++
+            }
+        }
+        assertTrue("the fixtures list a low-SNR finding beside the facts", compared > 0)
+        // the case the screenshot showed: stereo, left, all spots
+        val a = live(); a.previewSession(stereo(3)); a.showScreen("results")
+        a.resultsSide = 0; a.resultsScreen.tab = 1; a.resultsScreen.spot = 0; a.render(); settle()
+        val all = ShotKit.text(a.shellView.root)
+        assertNotNull("stereo left, all spots: a low-SNR finding is listed: $all", finding.find(all))
+        assertEquals(finding.find(all)!!.groupValues[1], fact.find(ShotKit.text(ShotKit.tagged(a.shellView.root, "noise-facts")))!!.groupValues[1])
+    }
+
     @Test fun `the compression mark says under the limit when the line is already under it where judging starts`() {
         val a = Robolectric.buildActivity(Activity::class.java).setup().get()
         val ui = Ui(a); val shell = Shell(a, ui); val screen = ResultsScreen(a, ui)
