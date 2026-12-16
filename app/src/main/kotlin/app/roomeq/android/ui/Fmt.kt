@@ -51,6 +51,12 @@ object Fmt {
     /** dB with one decimal and a sign ("+2.0", "-3.5", "0.0"). */
     fun dbSigned(v: Double): String = if (!v.isFinite()) "—" else f("%.1f", v).let { if (v > 0 && it != "0.0") "+$it" else it }
     fun dbU(v: Double): String = if (!v.isFinite()) "—" else "${db(v)}${NB}dB"
+    /**
+     * dB like [dbU] for a value judged against [limits]: a value under a limit that one decimal would round up to it (19.97 next to
+     * "limit 20 dB" would read "20.0 dB") is cut to the tenth below ("19.9 dB"), so it never reads as at the limit. Any other value as [dbU].
+     */
+    fun dbUnderU(v: Double, limits: List<Double>): String =
+        if (v.isFinite() && limits.any { v < it && db(v) == db(it) }) dbU(kotlin.math.floor(v * 10.0) / 10.0) else dbU(v)
     fun dbSignedU(v: Double): String = if (!v.isFinite()) "—" else "${dbSigned(v)}${NB}dB"
     fun dbfsU(v: Double): String = if (!v.isFinite()) "—" else "${db(v)}${NB}dBFS"
 

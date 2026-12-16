@@ -9,6 +9,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.Button
 import app.roomeq.android.AppState
+import app.roomeq.android.core.DisplayFmt
 import app.roomeq.android.core.analysis.CompressionResult
 import app.roomeq.android.core.analysis.DistortionResult
 import app.roomeq.android.core.analysis.FrequencyResponse
@@ -434,11 +435,31 @@ class MeasureResultsRedesignShotsTest {
             val row = ShotKit.text(ShotKit.tagged(a.shellView.root, "spot-$i"))
             val db = num.find(row)?.groupValues?.get(1)?.toDouble()
             assertNotNull(row, db)
-            assertTrue("the row's lowest is the finding's (under the 20 dB limit, to one decimal): $row", db!! <= 20.0)
+            assertTrue("the row's lowest is the finding's (under the 20 dB limit, never printed as it): $row", db!! < 20.0)
             assertFalse("the number shows the SNR problem, so it is not named twice: $row", row.contains("SNR low"))
             // what the numbers do not show (the volume) is still named
             for (short in r.verdict(i).second.split(" \u00B7 ").filter { !it.startsWith("SNR low") && !it.startsWith("+") })
                 assertTrue("'$short' in: $row", row.contains(short))
+        }
+    }
+
+    @Test fun `an SNR just under a limit never prints as the limit, in the finding and in the spot row`() {
+        // one spot's SNR is 19.97 dB (or 9.97 dB, the red limit) from 60 to 80 Hz: one decimal would round it to the limit it is under
+        for ((snr, shown, limit) in listOf(Triple(19.97, "19.9", "20"), Triple(9.97, "9.9", "10"))) {
+            fun FrequencyResponse.dip() = copy(snrDb = DoubleArray(freqHz.size) { j -> if (freqHz[j] in 60.0..80.0) snr else snrDb!![j] })
+            val s = clean()
+            val p = s.positions[0]
+            assertTrue("precondition: the fixture has points at 60-80 Hz", p.response.freqHz.any { it in 60.0..80.0 })
+            s.positions[0] = p.copy(response = p.response.dip(), sweeps = p.sweeps.map { it.dip() }, spot = p.spot?.let { sp -> SpotResult(sp.response.dip(), sp.usedIndices, sp.flags, sp.usable, sp.warnings) })
+            val a = live(); a.previewSession(s); a.showScreen("results")
+            a.resultsScreen.tab = 1; a.resultsScreen.spot = 0; a.render(); settle()
+            val all = ShotKit.text(a.shellView.root)
+            assertTrue("the finding is listed ($snr dB): $all", all.contains("Low SNR at") || all.contains("Very low SNR at"))
+            assertTrue("the finding's lowest is under its limit: $all", all.contains("lowest $shown${NB}dB (limit $limit${NB}dB)"))
+            assertFalse("never the limit itself: $all", all.contains("lowest $limit.0${NB}dB"))
+            a.showScreen("measure"); settle()
+            val row = ShotKit.text(ShotKit.tagged(a.shellView.root, "spot-0"))
+            assertTrue("the spot row gives the same number: $row", row.contains("Lowest SNR $shown${NB}dB"))
         }
     }
 
@@ -450,13 +471,19 @@ class MeasureResultsRedesignShotsTest {
         assertTrue("under the limit at the first judged point", start.fromStart)
         assertEquals("Under the limit", start.label)
         assertTrue("the range start (29.97 Hz): ${start.hz}", start.hz in 29.97..32.0)
+        // the fixture's line is under the limit only below 90 Hz: the run ends at the last point under 90 Hz, and the next point is over the limit
+        val flagged = Fake.compFlagged()
+        assertTrue("the first run ends just under 90 Hz: ${start.toHz}", start.toHz in 80.0..90.0)
+        val next = flagged.freqHz.indexOfFirst { it > start.toHz }
+        assertTrue("over the limit right after the run", flagged.diffDb[next] >= -flagged.limitDb)
         val inside = screen.crossingOf(Fake.compCrossesInside())!!
         assertFalse(inside.fromStart); assertEquals("Crosses the limit", inside.label)
         assertTrue("crosses at 60 Hz: ${inside.hz}", inside.hz in 60.0..63.0)
         assertNull("never under the limit", screen.crossingOf(Fake.compOk()))
         val cases = listOf(
-            listOf(Fake.compFlagged(), "Under the limit\nfrom ", "Crosses the limit", "The red mark is where judging starts: the line is already under the limit there."),
-            listOf(Fake.compCrossesInside(), "Crosses the limit\nat ", "Under the limit", "The red mark is where the line first crosses the limit."),
+            // where the first run under the limit ends, not an open-ended "from 30.4 Hz"
+            listOf(Fake.compFlagged(), "Under the limit\n" + DisplayFmt.hzSpan(start.hz, start.toHz), "from ", "The red mark is where judging starts: the line is already under the limit there."),
+            listOf(Fake.compCrossesInside(), "Crosses the limit\nat ${Fmt.hzU(inside.hz)}", "Under the limit", "The red mark is where the line first crosses the limit."),
         )
         for ((comp, want, not, caption) in cases) {
             val one = ResultsState(Fake.positions.take(1), null, SessionMath.rangeHz(Fake.cal), "Speaker A", null, null, CompressionCheck(comp as CompressionResult, null, null), null, emptyList())
