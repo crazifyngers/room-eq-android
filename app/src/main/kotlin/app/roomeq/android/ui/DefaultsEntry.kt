@@ -118,7 +118,7 @@ internal class LimitFields(private val a: Activity, sheet: BottomSheetView, star
 
     /**
      * The limits typed, checked as SessionSettings checks them (each 0.1 to 30 %). Throws IllegalArgumentException with the reason in words
-     * ("H3 limit: enter a number", "Distortion limits must be 0.1 % to 30 %.") when a value is refused.
+     * ("H3 limit: enter a number", "Distortion limits must be 0.10 % to 30 %.") when a value is refused.
      */
     fun read(): DistortionDefaults {
         fun d(e: EditText, what: String) = e.text.toString().trim().toDoubleOrNull()?.takeIf { it.isFinite() } ?: throw IllegalArgumentException("$what: enter a number")

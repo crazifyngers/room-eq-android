@@ -747,7 +747,7 @@ class CurvesScreenTest {
         val keep = o.freqHz.indices.filter { !span || (o.freqHz[it] >= o.fitLowHz && o.freqHz[it] <= o.fitHighHz) }   // the band is drawn inside the fit range
         assertTrue(keep.isNotEmpty())
         assertTrue(DoubleArray(keep.size) { o.targetDb[keep[it]] }.contentEquals(g.centerDb)); assertTrue(DoubleArray(keep.size) { o.freqHz[keep[it]] }.contentEquals(g.f))
-        assertEquals("±${Fmt.withUnit(Fmt.plainDb(o.flatnessDb), "dB")} goal", g.label)
+        assertEquals("the goal is written as the fit settings write it", "±${Fmt.withUnit(FitSettingsForm.dbText(o.flatnessDb), "dB")} goal", g.label)
         if (span) assertEquals(o.fitLowHz to o.fitHighHz, cv.fitRange)
         val t = cv.series.singleOrNull { it.name == "${who}Target" }
         assertNotNull("target series", t)
