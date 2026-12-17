@@ -282,9 +282,11 @@ class SessionScreensTest {
         val spots = Regex("\\bspot[s]? \\d+ of \\d+|\\bspot[s]? of \\d+|\\b\\d+ of \\d+ spots", RegexOption.IGNORE_CASE)
         for (k in listOf("measure", "results", "eq")) {
             tapBar(a, k); assertNull("$k: ${spots.find(screenText(a))?.value}", spots.find(screenText(a)))
-            // the EQ tab's tree names its root once ("Measurement: N spots · M sweeps · no EQ"): that line is a measured count, never a planned one
-            val rootRow = if (k == "eq") ShotKit.find(a.shellView.root) { it.tag == "root" }?.let { text(it) } else null
-            rootRow?.let { assertNull("the root row is a measured count: $it", spots.find(it)) }
+            // the EQ tab's tree names its root once ("Measurement: N spots · M sweeps · no EQ"): the measured count of the spots kept
+            if (k == "eq") {
+                val rootRow = text(ShotKit.tagged(a.shellView.root, "root"))
+                assertTrue("the root row names the ${Fake.positions.size} spots measured: $rootRow", rootRow.contains(Fmt.count(Fake.positions.size, "spot")))
+            }
         }
         done()
     }
