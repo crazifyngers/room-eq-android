@@ -626,8 +626,7 @@ class MeasureTab(private val s: SessionActivity) {
         val name = spotName(positions.last().name)
         val sh = BottomSheetView(this, name, "Its sweeps and results are part of this session.")
         sh.bar.button("Cancel", KitButton.Kind.TEXT) { sh.dismiss() }.tag = "cancel"
-        // a zero-height spacer (the kit's spacer() is wrap_content, which a bare View turns into the whole height of the sheet)
-        sh.bar.row.addView(View(this), LinearLayout.LayoutParams(0, 0, 1f))
+        sh.bar.spacer()
         sh.bar.button("Remove this spot", KitButton.Kind.DESTRUCTIVE) { sh.dismiss(); askRemoveLastSpot() }.tag = "spot-remove"
         show(sh, "sheet-spot-menu")
     }

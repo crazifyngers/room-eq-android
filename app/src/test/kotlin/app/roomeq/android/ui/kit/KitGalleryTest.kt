@@ -233,10 +233,12 @@ class KitGalleryTest {
         val applied = BottomActionBar(a).apply { add(KitButton.applied(a, "7:02 PM"), fill = true); button("Undo", KitButton.Kind.OUTLINE, Icon.UNDO) {} }
         val measuring = BottomActionBar(a).apply { button("Measure spot 4", KitButton.Kind.OUTLINE) {}; primary("Done → Results") {} }
         val stop = BottomActionBar(a).apply { button("Stop", KitButton.Kind.DESTRUCTIVE, small = true) {}; spacer(); caption("Details") }
+        val fresh = BottomActionBar(a).apply { primary("New measurement", Icon.PLUS) {} }   // a full-width button with an icon: the icon sits next to the label, both centred
         var picked = -1
         val nav = NavigationBar(a, listOf("Measure" to Icon.MIC, "Results" to Icon.BARS, "EQ" to Icon.TUNE), 0) { picked = it }
         nav.setItemEnabled(2, false)
         p.col.put(applied, 16); p.col.put(measuring, 0); p.col.put(stop, 0)
+        p.col.put(fresh, 0)
         p.root.addView(nav, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         checkLayout(a, p, tag, "04-chips-segments-buttons")
 

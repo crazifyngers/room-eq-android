@@ -135,8 +135,7 @@ class SpeakerActivity : Activity() {
         tools.add(ValueRow(this, "Speaker DSP", dspLine(), Icon.LINK, LeadState.NEUTRAL, Trailing.Chevron) { dspSheet() }.also { it.tag = "tool-dsp" })
         screen.add(tools)
         val bar = BottomActionBar(this)
-        // no icon: the kit draws a start icon at the far edge of a full-width button
-        bar.primary("New measurement") { openSession() }.tag = "new-measurement"
+        bar.primary("New measurement", Icon.PLUS) { openSession() }.tag = "new-measurement"
         screen.setBar(bar)
     }
 
