@@ -4,7 +4,7 @@ name: ci
 # land together on a land/** branch, and dev runs once when it moves.
 on:
   push:
-    branches: [dev, 'land/**']
+    branches: [dev, main, 'land/**']
   workflow_dispatch:
 
 # A newer commit on a branch cancels that branch's older run, even one already
@@ -41,8 +41,15 @@ jobs:
               settings.dependencyResolutionManagement.repositories.maven { name = 'CentralMirror'; url = mirror }
           }
           GRADLE
+      # Batch (land/**) runs test the debug build and lint. The release variant has
+      # minify off, so it runs the same code: dev and main run it once on the same
+      # sha, after the land run already passed everything else.
       - name: Tests and lint
-        run: ./gradlew --console=plain --continue :core:test :engine:test :ma-client:test :app:testDebugUnitTest :app:testReleaseUnitTest :app:lintDebug
+        if: github.ref != 'refs/heads/dev' && github.ref != 'refs/heads/main'
+        run: ./gradlew --console=plain --continue :core:test :engine:test :ma-client:test :app:testDebugUnitTest :app:lintDebug
+      - name: Release tests
+        if: github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/main'
+        run: ./gradlew --console=plain --continue :app:testReleaseUnitTest
       - name: Keep the test screenshots
         if: always()
         continue-on-error: true
