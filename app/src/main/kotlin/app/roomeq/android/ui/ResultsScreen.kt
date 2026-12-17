@@ -101,9 +101,14 @@ class ResultsState(
 /**
  * Taps the screen reports. [onVolume] != null puts a button under volume advice (null = no button); [volumeText] is its label: "Go to the volume control" while the
  * session's conditions can still be changed, and what the host does instead once a spot is kept (the volume is then a fixed fact of the session: a new session at
- * another volume). [onFitCurve]: the "Fit a curve" button (the host draws it in the shell's bar).
+ * another volume). [onFitCurve]: the "Fit a curve" button (the host draws it in the shell's bar). [onLimits]: Save in the Distortion limits sheet; the host makes
+ * them the session's own limits, stores them and redraws. It throws IllegalArgumentException or IllegalStateException, with the reason in words, when it refuses
+ * them (nothing is saved then). Null: the sheet only shows the limits.
  */
-class ResultsActions(val onVolume: (() -> Unit)? = null, val onSide: ((Int) -> Unit)? = null, val onFitCurve: (() -> Unit)? = null, val volumeText: String = VOLUME_GO) {
+class ResultsActions(
+    val onVolume: (() -> Unit)? = null, val onSide: ((Int) -> Unit)? = null, val onFitCurve: (() -> Unit)? = null, val volumeText: String = VOLUME_GO,
+    val onLimits: ((DistortionDefaults) -> Unit)? = null,
+) {
     companion object {
         const val VOLUME_GO = "Go to the volume control"
         /** The host's label once a spot is kept; the screen says it in the finding's direction ([VOLUME_NEW_SESSION_UP], [VOLUME_NEW_SESSION_OTHER]). */
@@ -1087,17 +1092,37 @@ class ResultsScreen(private val a: Activity, private val ui: Ui) {
 
     // ------------------------------------------------------------------------------------------------------------------ sheets
 
-    /** The distortion limits the spots on this screen are judged with (the session's), and where they are set. */
+    /**
+     * The distortion limits the spots of this session are judged with, as an editor: H2, H3 and H4-H5 in %, with the same fields and checks as
+     * Settings › New curves start with › Distortion limits ([LimitFields]). Save hands them to the host ([ResultsActions.onLimits]), which makes
+     * them the session's own limits; the findings, the green line, the numbers, the spot rows and the chart's limit lines then follow them, and the
+     * measurements and fits stay as they are. "Use the defaults from Settings" fills in the saved defaults without saving them; a refused value
+     * says why and saves nothing. With no host to save to (null [ResultsActions.onLimits]) the fields are read-only and Save is not offered.
+     */
     fun limitsSheet(): BottomSheetView {
         val s = st ?: error("bind() first")
-        val set = s.settings
-        val sh = BottomSheetView(a, "Distortion limits", "The limits the spots of this session are judged with.").apply { tag = "sheet-dist-limits" }
-        if (set != null) {
-            sh.add(FactGrid(a, listOf("H2" to Fmt.pctU(set.distH2Pct), "H3" to Fmt.pctU(set.distH3Pct), "H4\u2013H5" to Fmt.pctU(set.distH45Pct), "Judged" to "inside the speaker's range")), topDp = 4)
+        val set = s.settings ?: error("the Limits row is only shown with settings")
+        val save = act.onLimits
+        val sh = BottomSheetView(a, "Distortion limits", "Changes this session's warnings only. The measurements and fits stay the same.").apply { tag = "sheet-dist-limits" }
+        // quiet, under the fields: fills in Settings' saved defaults (the built-in values until some are saved); only Save writes anything
+        val useDefaults = if (save == null) null else KitButton(a, "Use the defaults from Settings", KitButton.Kind.TEXT).apply { tag = "limits-defaults" }
+        val fields = LimitFields(a, sh, DistortionDefaults.of(set),
+            "A harmonic warns when it is over its limit for more than 1/3 octave, or for more than ${Fmt.withUnit("10", "%")} of the fit range. Below ${Fmt.hzUWhole(Distortion.H2_NOTE_BELOW_HZ)} the 2nd harmonic warns only above ${Fmt.withUnit(Distortion.H2_BASS_WARN_PCT.toInt().toString(), "%")} or when it rises sharply with level. Each limit is 0.1 to ${Fmt.withUnit("30", "%")}. New sessions start with the limits in Settings \u203A New curves start with.", useDefaults)
+        useDefaults?.let { b ->
+            (b.layoutParams as LinearLayout.LayoutParams).width = ViewGroup.LayoutParams.WRAP_CONTENT
+            b.setOnClickListener { fields.fill(DefaultsStore.of(a).distortion()) }
         }
-        sh.add(Kit.text(a, "A harmonic warns when it is over its limit for more than 1/3 octave, or for more than ${Fmt.withUnit("10", "%")} of the fit range. Below ${Fmt.hzUWhole(Distortion.H2_NOTE_BELOW_HZ)} the 2nd harmonic warns only above ${Fmt.withUnit(Distortion.H2_BASS_WARN_PCT.toInt().toString(), "%")} or when it rises sharply with level. Defaults are from Fielder & Benjamin (JAES 1988).", Tokens.Type.BODY, k.ink), topDp = 12)
-        sh.add(Kit.text(a, "These are the session's own limits, fixed when it was measured. New sessions start with the limits in Settings \u203A New curves start with.", Tokens.Type.VALUE, k.muted), topDp = 8)
-        sh.bar.primary("Done") { sh.dismiss() }.tag = "done"
+        if (save == null) {
+            fields.setEditable(false)
+            sh.bar.primary("Done") { sh.dismiss() }.tag = "limits-done"
+        } else {
+            sh.bar.button("Cancel", KitButton.Kind.TEXT) { sh.dismiss() }.tag = "limits-cancel"
+            sh.bar.button("Save", KitButton.Kind.FILLED, fill = true) {
+                try { save(fields.read()); sh.dismiss() }
+                catch (e: IllegalArgumentException) { fields.refuse(e.message) }
+                catch (e: IllegalStateException) { fields.refuse(e.message) }
+            }.tag = "limits-save"
+        }
         sheet = sh
         return sh
     }

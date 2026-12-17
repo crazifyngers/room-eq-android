@@ -160,7 +160,7 @@ class CurveScreen(private val c: CurvesScreen) {
         g.yRange = yRange
         val fitSpan = if (o.fitLowHz.isFinite() && o.fitHighHz.isFinite()) o.fitLowHz to o.fitHighHz else null
         val who = side?.let { "${it.word}: " } ?: ""
-        val goalLabel = "±${Fmt.withUnit(Fmt.plainDb(o.flatnessDb), "dB")} goal"
+        val goalLabel = goalLegend(o.flatnessDb)
         g.series = listOf(
             ChartKit.measured(k, "${who}Measured", o.freqHz, o.smoothedDb),
             ChartKit.target(k, "${who}Target", o.freqHz, o.targetDb),
@@ -332,3 +332,6 @@ internal fun CurvesScreen.applyCount(id: String, key: String): String {
     val r = f.right?.optionBands(key.ifEmpty { f.option })?.size ?: return Fmt.count(l, "filter")
     return "$l + ${Fmt.count(r, "filter")}"
 }
+
+/** The chart legend of the flatness goal band, ± the goal as the fit settings sheet writes it ([FitSettingsForm.dbText]: a typed 1.25 stays "1.25", never "1.3"). */
+internal fun goalLegend(flatnessDb: Double): String = "±${Fmt.withUnit(FitSettingsForm.dbText(flatnessDb), "dB")} goal"

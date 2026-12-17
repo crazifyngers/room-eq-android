@@ -41,11 +41,14 @@ class ResultsTab(private val s: SessionActivity) {
         })
     }
 
-    /** The volume button of Results: the volume control while the conditions can still be set; once a spot is kept the volume is fixed for the session, so it starts a new session instead. */
+    /**
+     * The volume button of Results: the volume control while the conditions can still be set; once a spot is kept the volume is fixed for the session, so it starts a
+     * new session instead. Save in the Distortion limits sheet makes the limits the session's own ([SessionActivity.saveSessionLimits]).
+     */
     fun actions() = ResultsActions(
         onVolume = if (s.conditionsEditable()) { { s.showScreen("measure") } } else { { s.startNewSession() } },
         volumeText = if (s.conditionsEditable()) ResultsActions.VOLUME_GO else ResultsActions.VOLUME_NEW_SESSION,
-        onSide = { i -> s.resultsSide = i; s.render() }, onFitCurve = { s.fitACurve() })
+        onSide = { i -> s.resultsSide = i; s.render() }, onFitCurve = { s.fitACurve() }, onLimits = { lim -> s.saveSessionLimits(lim) })
 
     private fun streamNotes(): List<Pair<Tone, String>> = with(s) {
         buildList {

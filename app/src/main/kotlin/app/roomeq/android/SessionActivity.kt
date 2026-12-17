@@ -97,6 +97,7 @@ import app.roomeq.android.ui.BarItem
 import app.roomeq.android.ui.CurvesScreen
 import app.roomeq.android.ui.DialogButton
 import app.roomeq.android.ui.DialogRole
+import app.roomeq.android.ui.DistortionDefaults
 import app.roomeq.android.ui.PlainError
 import app.roomeq.android.ui.Fmt
 import app.roomeq.android.ui.FitText
@@ -1270,7 +1271,9 @@ class SessionActivity : Activity() {
         if (ui.busy) { ui.toast("Still working on the previous step."); return }
         val pass = s.pass(nodeId)
         val curveId = s.curveOf(nodeId)?.id ?: return
-        val st = settings.copy(eqRateHz = engine?.streamRateHz ?: s.settings.eqRateHz)
+        // the fit carries the session's own distortion limits (Results › Distortion › Limits), not the copy the curve took when it was added:
+        // a stored fit's settings become the session's (SavedSession.addFit), so an older copy would undo a change made there. No fit reads them.
+        val st = DistortionDefaults.of(s.settings).applyTo(settings.copy(eqRateHz = engine?.streamRateHz ?: s.settings.eqRateHz))
         val idx = (pass?.positions ?: s.positions).indices.toList()
         val params = FitParams(st, idx, passId = pass?.id)
         val run = FitRun(log, st, idx.size, persist = { rec.event(SavedSession.EVENT_FIT, null, it) })
@@ -1690,6 +1693,26 @@ class SessionActivity : Activity() {
     internal fun saveCurveSettings(nodeId: String, st: SessionSettings) {
         val rec = recorder ?: return
         rec.session.curve(nodeId)?.let { c -> c.settings = st; rec.save() }
+    }
+
+    /**
+     * Results › Distortion › Limits › Save: [lim] become this session's own distortion limits. They go into the session's settings and its
+     * file, so they last and reach the export, and Results judges the spots with them from this redraw on. Only the warnings change: the spots,
+     * curves, fits and applied state stay as they are (no fit reads the limits). Refused, changing nothing: a limit outside 0.1 % to 30 %
+     * (IllegalArgumentException, the SessionSettings check) or a step still running (IllegalStateException).
+     */
+    internal fun saveSessionLimits(lim: DistortionDefaults) {
+        val rec = recorder ?: throw IllegalStateException("Measure a spot first.")
+        if (ui.busy || previewBusy) throw IllegalStateException("Still working on the previous step. Save the limits when it has finished.")
+        val was = DistortionDefaults.of(rec.session.settings)
+        val next = lim.applyTo(rec.session.settings)
+        if (lim == was) return
+        val written = synchronized(rec) { rec.session.settings = next; rec.save() }
+        log.add("distortion limits of this session: H2 ${Fmt.pctU(was.h2Pct)}, H3 ${Fmt.pctU(was.h3Pct)}, H4-H5 ${Fmt.pctU(was.h45Pct)} -> " +
+            "H2 ${Fmt.pctU(lim.h2Pct)}, H3 ${Fmt.pctU(lim.h3Pct)}, H4-H5 ${Fmt.pctU(lim.h45Pct)} (warnings only; measurements and fits unchanged)")
+        render()
+        if (written) curves.snack("Distortion limits saved for this session.")
+        else curves.snack("The new limits are shown, but the session could not be saved on the phone.", null)
     }
 
     internal fun renameCurve(curveId: String, name: String?) {
