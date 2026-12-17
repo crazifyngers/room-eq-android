@@ -475,7 +475,9 @@ class MeasureResultsRedesignShotsTest {
                 a.resultsSide = side; a.resultsScreen.tab = 1; a.resultsScreen.spot = chip; a.render(); settle()
                 val facts = ShotKit.find(a.shellView.root) { it.tag == "noise-facts" } ?: continue
                 val shown = fact.find(ShotKit.text(facts))?.groupValues?.get(1) ?: continue
-                val listed = finding.find(ShotKit.text(a.shellView.root))?.groupValues?.get(1)
+                // the tab's own findings list (the rows under the facts, for the chosen spots), not the attention box at the top: that one is
+                // for the whole session and names its spot, so with one other spot chosen it rightly gives that spot's number
+                val listed = finding.find(belowFacts(a))?.groupValues?.get(1)
                 if (listed == null) continue
                 assertEquals("side $side, chip $chip: the fact and the finding give one lowest SNR", listed, shown)
                 compared++
@@ -485,10 +487,14 @@ class MeasureResultsRedesignShotsTest {
         // the case the screenshot showed: stereo, left, all spots
         val a = live(); a.previewSession(stereo(3)); a.showScreen("results")
         a.resultsSide = 0; a.resultsScreen.tab = 1; a.resultsScreen.spot = 0; a.render(); settle()
-        val all = ShotKit.text(a.shellView.root)
+        val all = belowFacts(a)
         assertNotNull("stereo left, all spots: a low-SNR finding is listed: $all", finding.find(all))
         assertEquals(finding.find(all)!!.groupValues[1], fact.find(ShotKit.text(ShotKit.tagged(a.shellView.root, "noise-facts")))!!.groupValues[1])
     }
+
+    /** The text of the current tab's findings list (the "find-N" rows). */
+    private fun belowFacts(a: SessionActivity): String =
+        ShotKit.findAll(a.shellView.root, { (it.tag as? String)?.startsWith("find-") == true }).joinToString("") { ShotKit.text(it) }
 
     @Test fun `the compression mark says under the limit when the line is already under it where judging starts`() {
         val a = Robolectric.buildActivity(Activity::class.java).setup().get()
