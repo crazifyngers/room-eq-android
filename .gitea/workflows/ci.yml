@@ -73,3 +73,44 @@ jobs:
           echo "5bc41815076e6ed6ef8fbecc9d9b75bcae31f39029ceb55da08086315316e3ba  gitleaks.tar.gz" | sha256sum -c -
           tar -xzf gitleaks.tar.gz gitleaks
           ./gitleaks detect --source . --gitleaks-ignore-path .gitleaksignore --redact --verbose
+
+  # After dev moves, delete the branches that dev already contains (their commits are
+  # all on dev). A branch with a tip under an hour old is left alone, and so are dev and
+  # main. Housekeeping only: it can never fail a dev run.
+  prune-merged:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/dev'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Delete branches already merged into dev
+        continue-on-error: true
+        shell: bash
+        env:
+          TOKEN: ${{ secrets.GITEA_TOKEN }}
+          API: ${{ github.server_url }}/api/v1/repos/${{ github.repository }}
+        run: |
+          enc() { jq -rn --arg s "$1" '$s | split("/") | map(@uri) | join("/")'; }
+          api() { curl -sS -f -H "Authorization: token $TOKEN" "$@"; }
+          cutoff=$(( $(date +%s) - 3600 ))
+          page=1
+          : > branches.txt
+          while :; do
+            chunk=$(api "$API/branches?limit=50&page=$page") || exit 1
+            [ "$(echo "$chunk" | jq length)" -gt 0 ] || break
+            echo "$chunk" | jq -r '.[] | [.name, .commit.timestamp] | @tsv' >> branches.txt
+            page=$((page + 1))
+          done
+          while IFS=$'\t' read -r name stamp; do
+            case "$name" in dev|main) continue ;; esac
+            if [ "$(date -d "$stamp" +%s)" -gt "$cutoff" ]; then
+              echo "keep $name: tip is under 1 hour old"
+              continue
+            fi
+            ahead=$(api "$API/compare/dev...$(enc "$name")" | jq -r '.total_commits') || { echo "skip $name: compare failed"; continue; }
+            if [ "$ahead" = "0" ]; then
+              if api -X DELETE "$API/branches/$(enc "$name")"; then echo "deleted $name"; else echo "could not delete $name"; fi
+            else
+              echo "keep $name: $ahead commits not on dev"
+            fi
+          done < branches.txt
