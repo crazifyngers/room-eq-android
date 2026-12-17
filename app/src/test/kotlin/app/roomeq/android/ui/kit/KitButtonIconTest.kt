@@ -35,7 +35,7 @@ class KitButtonIconTest {
         b.layout(0, 0, b.measuredWidth, b.measuredHeight)
         val bmp = Bitmap.createBitmap(b.width, b.height, Bitmap.Config.ARGB_8888)
         b.draw(Canvas(bmp))
-        val fill = Tokens.of(a).accent
+        val fill = bmp.getPixel(a.dp(8), b.height / 2)   // the button's own fill (it differs by kind), sampled where nothing is drawn
         fun isInk(x: Int): Boolean {
             for (y in b.height / 2 - a.dp(8)..b.height / 2 + a.dp(8)) {
                 val c = bmp.getPixel(x, y)
@@ -62,6 +62,7 @@ class KitButtonIconTest {
         val a = activity()
         val i = ink(a, KitButton(a, "Add a curve", KitButton.Kind.TONAL, small = true, icon = Icon.PLUS), 300)
         assertTrue("centred: ${i.left} px left, ${i.width - i.right} px right", abs(i.left - (i.width - i.right)) <= a.dp(4))
+        assertTrue("not at the start edge (${i.left} px in)", i.left > a.dp(40))
         assertTrue("the icon sits next to the label: a ${i.widestGap} px gap", i.widestGap < a.dp(16))
     }
 
