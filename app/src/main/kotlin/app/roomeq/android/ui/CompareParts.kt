@@ -20,12 +20,6 @@ internal object CompareParts {
     /** The alpha of a step that is not open yet (the mockup's greyed steps). */
     const val DIM = 0.38f
 
-    /**
-     * Free space in a bottom bar that pushes what follows to the right. The kit's BottomActionBar.spacer() adds a bare View with a WRAP_CONTENT
-     * height, which takes the whole height it is offered (the bar then fills the screen); this one is 0 dp tall.
-     */
-    fun spacer(bar: app.roomeq.android.ui.kit.BottomActionBar) { bar.row.addView(View(bar.context), LinearLayout.LayoutParams(0, 0, 1f)) }
-
     fun lp(ctx: Context, top: Int = 0): LinearLayout.LayoutParams =
         LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = ctx.dp(top) }
 

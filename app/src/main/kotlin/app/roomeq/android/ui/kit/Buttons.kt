@@ -2,6 +2,7 @@ package app.roomeq.android.ui.kit
 
 import android.content.Context
 import android.content.res.ColorStateList
+import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.StateListDrawable
@@ -37,7 +38,8 @@ class KitButton(ctx: Context, text: CharSequence, kind: Kind = Kind.FILLED, val 
         minWidth = 0; minimumWidth = 0; minHeight = ctx.dp(Tokens.Size.TOUCH); minimumHeight = ctx.dp(Tokens.Size.TOUCH)
         typeface = Tokens.Type.medium; fontFeatureSettings = Tokens.Type.TABULAR
         textSize = if (small) Tokens.Type.BODY else Tokens.Type.ROW_LABEL
-        gravity = Gravity.CENTER; includeFontPadding = false; maxLines = 1
+        // with an icon the label starts at the start edge (after the icon) and onDraw moves the pair to the middle
+        gravity = if (icon == null) Gravity.CENTER else Gravity.CENTER_VERTICAL or Gravity.START; includeFontPadding = false; maxLines = 1
         restyle(kind, onColor)
     }
 
@@ -70,6 +72,23 @@ class KitButton(ctx: Context, text: CharSequence, kind: Kind = Kind.FILLED, val 
             setCompoundDrawablesRelative(d, null, null, null); compoundDrawablePadding = ctx.dp(8)
         }
         tag = tag ?: "button-${kind.name.lowercase()}"
+    }
+
+    /**
+     * With an icon, the icon and the label are drawn as one group: the icon, 8 dp, the label, centred in the button. A bare compound
+     * drawable would stay at the start edge while the label is centred in the rest, so in a full-width button the icon sat far from the
+     * label. A button as wide as its content has no free width, so nothing moves.
+     */
+    override fun onDraw(canvas: Canvas) {
+        val d = if (icon == null) null else compoundDrawablesRelative[0]
+        val l = layout
+        if (d == null || l == null || l.lineCount == 0) { super.onDraw(canvas); return }
+        val group = d.bounds.width() + compoundDrawablePadding + l.getLineWidth(0)
+        val free = (width - paddingLeft - paddingRight - group) / 2f
+        val save = canvas.save()
+        if (free > 0f) canvas.translate(if (layoutDirection == LAYOUT_DIRECTION_RTL) -free else free, 0f)
+        super.onDraw(canvas)
+        canvas.restoreToCount(save)
     }
 
     companion object {
