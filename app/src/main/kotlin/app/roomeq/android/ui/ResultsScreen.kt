@@ -206,17 +206,25 @@ class ResultsScreen(private val a: Activity, private val ui: Ui) {
         val v = verdict(i)
         val r = reports.getOrNull(i)
         val parts = ArrayList<String>()
-        val low = lowestSnr(i)
-        low?.let { (db, hz) -> parts += "Lowest SNR ${Fmt.dbU(db)}" + if (hz.isFinite()) " at ${Fmt.hzU(hz)}" else "" }
+        // with a low-SNR finding the row gives that finding's own lowest: the finding looks below the judged range (down to the roll-off
+        // or the high-pass), so the judged range's lowest next to "SNR low 20 Hz" would read as a contradiction
+        val low = snrFindingLowest(i) ?: lowestSnr(i)
+        low?.let { (db, hz) -> parts += "Lowest SNR ${snrU(db)}" + if (hz.isFinite()) " at ${Fmt.hzU(hz)}" else "" }
         val worst = r?.distortionWarnings?.maxByOrNull { it.maxPct / it.limitPct }
         parts += when {
             p.distortion == null -> if (p.mode == MeasureMode.MOVING_MIC) "distortion not measured (pink noise)" else "distortion not measured"
             worst != null -> "H${worst.k} up to ${Fmt.pctU(worst.maxPct)} at ${Fmt.hzU(worst.atHz)} (limit ${Fmt.pctU(worst.limitPct)})"
             else -> "distortion within limits"
         }
-        // a problem the numbers do not show (clipping, sweeps that disagree, the timing reference) is named after them
-        val snrLow = (low?.first ?: 99.0) < SnrCheck.WARN_DB
-        if (v.first != Tone.OK && worst == null && !snrLow) parts += v.second
+        // a problem the numbers do not show (the volume, clipping, sweeps that disagree, the timing reference) is named after them;
+        // the SNR and distortion findings are left out when the numbers already show them
+        if (v.first != Tone.OK) {
+            val snrShown = (low?.first ?: 99.0) < SnrCheck.WARN_DB
+            val rest = findings(listOf(i)).filter { f ->
+                (f.tone == Tone.WARN || f.tone == Tone.ERROR) && !(snrShown && isSnrFinding(f)) && !(worst != null && f.title == DIST_TITLE)
+            }
+            if (rest.isNotEmpty()) parts += rest.take(2).joinToString(" \u00B7 ") { it.short } + if (rest.size > 2) " \u00B7 +${rest.size - 2}" else ""
+        }
         val comp = if (p.compression == null) null else s.compression?.result?.let { c -> compressionLine(c) }
         return Triple(v.first, parts.joinToString(" · "), comp)
     }
@@ -240,6 +248,22 @@ class ResultsScreen(private val a: Activity, private val ui: Ui) {
         val hi = r?.judgedHiHz?.takeIf { it.isFinite() } ?: fitRange().second
         return SnrCheck.lowest(p.response.freqHz, snr, lo, hi)
     }
+
+    /**
+     * The lowest SNR of spot [i] inside its low-SNR ranges (the ranges the "Low SNR" finding is built from) and where it is; null when the
+     * spot has none. The same figure the finding gives as its lowest.
+     */
+    private fun snrFindingLowest(i: Int): Pair<Double, Double>? {
+        val p = st?.positions?.getOrNull(i) ?: return null
+        val snr = p.response.snrDb ?: return null
+        return ranges.getOrNull(i)?.filter { it.isSnr }?.mapNotNull { SnrCheck.lowest(p.response.freqHz, snr, it.loHz, it.hiHz) }?.minByOrNull { it.first }
+    }
+
+    /** The finding [f] is the low-SNR one ("Low SNR at …" or "Very low SNR at …"). */
+    private fun isSnrFinding(f: F): Boolean = f.title.substringAfter(": ").let { it.startsWith("Low SNR") || it.startsWith("Very low SNR") }
+
+    /** The title of the distortion finding (a warning of at least 1/3 octave). */
+    private val DIST_TITLE = "Distortion over its limit"
 
     /** The volume hint of the session for the Measure tab (the volume advice of the spot that needs the biggest change); null when the volume is fine. */
     fun volumeHint(): String? {
@@ -367,7 +391,7 @@ class ResultsScreen(private val a: Activity, private val ui: Ui) {
             t == "Sweeps disagree" -> "Only the sweeps that agree are used."
             t == "Clipping" -> "Clipped sweeps bend the response."
             t == "Timing reference not heard" -> "Those sweeps were placed by their level instead, which is less exact."
-            t == "Distortion over its limit" || t.startsWith("Turn the volume") || t == "Volume" -> "The fit can still use these spots."
+            t == DIST_TITLE || t.startsWith("Turn the volume") || t == "Volume" -> "The fit can still use these spots."
             t == "Combining the spots failed" -> "No curve can be fitted until the spots combine."
             t == "Measure the main spot again" -> "The fit gives the main spot extra weight, so measure it again first."
             t == "Compression found" -> "The response was measured where the speaker compresses; a quieter session gives a truer one."
@@ -437,12 +461,12 @@ class ResultsScreen(private val a: Activity, private val ui: Ui) {
         val parts = ArrayList<String>()
         if (s.compression?.result?.status == CompressionStatus.OK) parts += "No compression"
         // the SNR passes only when no low-SNR finding is listed above (the finding looks at another window than the judged range, so its number would contradict this one)
-        val snrFinding = attention().any { f -> f.title.substringAfter(": ").let { it.startsWith("Low SNR") || it.startsWith("Very low SNR") } }
+        val snrFinding = attention().any { isSnrFinding(it) }
         val lows = s.positions.indices.mapNotNull { lowestSnr(it) }
-        if (!snrFinding) lows.minByOrNull { it.first }?.takeIf { it.first >= SnrCheck.WARN_DB }?.let { (db, hz) -> parts += "lowest SNR ${Fmt.dbU(db)} at ${Fmt.hzU(hz)}" }
+        if (!snrFinding) lows.minByOrNull { it.first }?.takeIf { it.first >= SnrCheck.WARN_DB }?.let { (db, hz) -> parts += "lowest SNR ${snrU(db)} at ${Fmt.hzU(hz)}" }
         if (s.positions.all { it.clippedSamples == 0 }) parts += "no clipping"
         // nor "distortion within limits" next to a finding that names a harmonic over its limit (the volume advice can, from the headroom)
-        val distFinding = attention().any { f -> f.title.substringAfter(": ") == "Distortion over its limit" || f.detail?.contains("over its limit") == true }
+        val distFinding = attention().any { f -> f.title.substringAfter(": ") == DIST_TITLE || f.detail?.contains("over its limit") == true }
         if (!distFinding && s.settings != null && s.positions.any { it.distortion != null } && reports.all { it?.distortionWarnings.isNullOrEmpty() }) parts += "distortion within limits"
         if (parts.isEmpty()) return null
         return parts.joinToString(" \u00B7 ").replaceFirstChar { it.uppercase() }
@@ -593,9 +617,11 @@ class ResultsScreen(private val a: Activity, private val ui: Ui) {
             g.fitRange = fitRange()
             caption("Signal over the room noise at each frequency. Under the dashed line (${Fmt.dbU(SnrCheck.WARN_DB)}) the measurement is noisy; under ${Fmt.withUnit(CombinePositions.SNR_FLOOR_DB.toInt().toString(), "dB")} the fit leaves it out. Hatched: outside the fit range.")
         }
-        val worst = ix.mapNotNull { i -> lowestSnr(i) }.minByOrNull { it.first }
+        // the spot row's rule: a spot with a low-SNR finding gives that finding's own lowest (the finding looks below the judged range), so the
+        // fact and the finding's "lowest" below it never give two numbers for one thing
+        val worst = ix.mapNotNull { i -> snrFindingLowest(i) ?: lowestSnr(i) }.minByOrNull { it.first }
         facts(listOf(
-            "Lowest SNR" to (worst?.let { (db, hz) -> "${Fmt.dbU(db)} at ${Fmt.hzU(hz)}" } ?: "\u2014"),
+            "Lowest SNR" to (worst?.let { (db, hz) -> "${snrU(db)} at ${Fmt.hzU(hz)}" } ?: "\u2014"),
             "Room noise" to (ix.maxOfOrNull { s.positions[it].noiseRmsDbfs }?.let { Fmt.dbfsU(it) } ?: "\u2014"),
             "Sweeps used" to sweepsUsedOf(ix),
             "Clipped samples" to ix.sumOf { s.positions[it].clippedSamples }.let { if (it == 0) "none" else it.toString() },
@@ -683,7 +709,7 @@ class ResultsScreen(private val a: Activity, private val ui: Ui) {
             val sp = snrAll.map { it.first }.distinct()
             out += F(
                 if (red) Tone.ERROR else Tone.WARN, (if (red) "Very low SNR at " else "Low SNR at ") + where,
-                "${who(sp)} · lowest ${Fmt.dbU(worst.worst)} (limit ${stepText(worst.limit)})" + if (red) " · left out of the fit" else "",
+                "${who(sp)} · lowest ${snrU(worst.worst)} (limit ${stepText(worst.limit)})" + if (red) " · left out of the fit" else "",
                 "SNR low " + compactSpan(merged[0].first, merged[0].second) + if (merged.size > 1) " …" else "", sp,
             )
         }
@@ -735,7 +761,7 @@ class ResultsScreen(private val a: Activity, private val ui: Ui) {
             val ks = dist.flatMap { reports[it]!!.distortionWarnings.map { w -> w.k } }.distinct().sorted()
             val kk = ks.joinToString(", ") { "H$it" }
             val ww = dist.flatMap { reports[it]!!.distortionWarnings }.maxByOrNull { it.maxPct / it.limitPct }!!
-            out += F(Tone.WARN, "Distortion over its limit", "${who(dist)} · $kk up to ${Fmt.pctU(ww.maxPct)} at ${Fmt.hzU(ww.atHz)} (limit ${Fmt.pctU(ww.limitPct)})", "$kk over limit", dist, goTab = 2)
+            out += F(Tone.WARN, DIST_TITLE, "${who(dist)} · $kk up to ${Fmt.pctU(ww.maxPct)} at ${Fmt.hzU(ww.atHz)} (limit ${Fmt.pctU(ww.limitPct)})", "$kk over limit", dist, goTab = 2)
         }
         // rule 2: bass H2 over its limit that is only a note (information, no warning, no volume advice)
         val h2n = ix.filter { reports.getOrNull(it)?.distortionNotes?.isNotEmpty() == true }
@@ -966,7 +992,7 @@ class ResultsScreen(private val a: Activity, private val ui: Ui) {
         val s = st!!
         val chk = s.compression
         val items = ArrayList<F>()
-        var crossHz: Double? = null
+        var cross: Crossing? = null
         if (chk == null) {
             items += F(Tone.INFO, "Compression was not checked", "A new measurement checks it once, with the first spot.", "")
         } else {
@@ -977,8 +1003,8 @@ class ResultsScreen(private val a: Activity, private val ui: Ui) {
                 val series = ArrayList(drawn.first)
                 // Individual: one axis for both sides' checks
                 val range = sideAxis(3)?.let { ChartRange.shared(it, drawn.second) } ?: drawn.second
-                crossHz = crossingOf(r)
-                crossHz?.let { hz -> series += ChartKitMore.crossing(k, "Crosses the limit", hz, range.lo, range.hi) }
+                cross = crossingOf(r)
+                cross?.let { c -> series += ChartKitMore.crossing(k, c.label, c.hz, range.lo, range.hi) }
                 val g = chart("Difference (dB)")
                 g.series = series; g.yRange = range
                 if (r.judgedLoHz.isFinite() && r.judgedHiHz > r.judgedLoHz) { g.fitRange = r.judgedLoHz to r.judgedHiHz; g.rangeLabels = "Judged range" to "Not judged (below the speaker's roll-off)" }
@@ -990,7 +1016,9 @@ class ResultsScreen(private val a: Activity, private val ui: Ui) {
             })
             if (judgedStatus && r.compared > 0) {
                 numLine(card, "Worst drop", if (r.maxAbsDb > 0.0 && r.atHz.isFinite()) "${Fmt.dbU(r.maxAbsDb)} at ${Fmt.hzU(r.atHz)}" else "none")
-                numLine(card, "Crosses the limit", crossHz?.let { "at ${Fmt.hzU(it)}" } ?: "nowhere")
+                // a line already under the limit where judging starts does not cross it there: it is under it from the start, and the row
+                // names where that first run ends (the line can be back over the limit above it)
+                cross?.let { c -> numLine(card, c.label, c.where) } ?: numLine(card, "Crosses the limit", "nowhere")
                 numLine(card, "Limit", "\u2212${Fmt.dbU(r.limitDb)}" + if (r.maxRepeatDb.isFinite()) " (repeat ${Fmt.dbU(r.maxRepeatDb)})" else "")
                 if (r.judgedLoHz.isFinite() && r.judgedHiHz.isFinite()) numLine(card, "Judged", DisplayFmt.hzSpan(r.judgedLoHz, r.judgedHiHz))
             }
@@ -1012,8 +1040,13 @@ class ResultsScreen(private val a: Activity, private val ui: Ui) {
         volumeButton(items)
         // the caption explains the chart, so only under a chart (a check that was not judged has none)
         val r = chk?.result
+        val c = cross
         if (r != null && r.compared > 0 && (r.status == CompressionStatus.OK || r.status == CompressionStatus.COMPRESSES || r.status == CompressionStatus.NOT_RELIABLE))
-            caption("Below ${Fmt.withUnit("0", "dB")} the speaker gave less at the full level than at the quiet one." + if (crossHz != null) " The red mark is where the line first crosses the limit." else "")
+            caption("Below ${Fmt.withUnit("0", "dB")} the speaker gave less at the full level than at the quiet one." + when {
+                c == null -> ""
+                c.fromStart -> " The red mark is where judging starts: the line is already under the limit there."
+                else -> " The red mark is where the line first crosses the limit."
+            })
     }
 
     /** The compression chart of [r] (the difference line and the limit) and its own axis; null when the check has nothing to draw. */
@@ -1029,11 +1062,27 @@ class ResultsScreen(private val a: Activity, private val ui: Ui) {
         return series to ChartRange.Range(min(own.lo, lim - 1.0), max(own.hi, 1.0), own.step)
     }
 
-    /** Where the compression line first drops under its limit inside the judged range (Hz); null when it never does. */
-    private fun crossingOf(r: CompressionResult): Double? {
+    /**
+     * Where the compression line is first under its limit inside the judged range: [fromStart] when it already is at the range's first point.
+     * [toHz] is the last point of that first run under the limit (the line is over the limit again after it, or the range ends there).
+     */
+    internal class Crossing(val hz: Double, val fromStart: Boolean, val toHz: Double = hz) {
+        /** The mark's name and the numbers row's: "Crosses the limit", or "Under the limit" when there is no crossing inside the range. */
+        val label: String get() = if (fromStart) "Under the limit" else "Crosses the limit"
+        /** The numbers row's value: the first run under the limit for [fromStart] ("30.4 to 89.1 Hz"; one point "at 30.4 Hz"), else "at 61.6 Hz". */
+        val where: String get() = if (fromStart && Fmt.hzU(hz) != Fmt.hzU(toHz)) DisplayFmt.hzSpan(hz, toHz) else "at ${Fmt.hzU(hz)}"
+    }
+
+    /** Where the compression line first drops under its limit inside the judged range; null when it never does. */
+    internal fun crossingOf(r: CompressionResult): Crossing? {
         val lim = -r.limitDb
         val jlo = r.judgedLoHz.takeIf { it.isFinite() } ?: 0.0; val jhi = r.judgedHiHz.takeIf { it.isFinite() } ?: Double.MAX_VALUE
-        return r.freqHz.indices.firstOrNull { i -> r.freqHz[i] in jlo..jhi && r.diffDb[i].isFinite() && r.diffDb[i] < lim }?.let { r.freqHz[it] }
+        val inRange = r.freqHz.indices.filter { i -> r.freqHz[i] in jlo..jhi && r.diffDb[i].isFinite() }
+        val first = inRange.indexOfFirst { r.diffDb[it] < lim }
+        if (first < 0) return null
+        var last = first
+        while (last + 1 < inRange.size && r.diffDb[inRange[last + 1]] < lim) last++
+        return Crossing(r.freqHz[inRange[first]], fromStart = first == 0, toHz = r.freqHz[inRange[last]])
     }
 
     // ------------------------------------------------------------------------------------------------------------------ sheets
@@ -1065,7 +1114,7 @@ class ResultsScreen(private val a: Activity, private val ui: Ui) {
                 val rs = ranges.getOrNull(i) ?: emptyList()
                 ui.table().set(
                     listOf("Range", "Problem", "Worst", "Limit"),
-                    rs.map { r -> listOf(rangeCell(r), r.problem, if (r.isSnr) Fmt.dbU(r.worst) else Fmt.pctU(r.worst), if (r.isSnr) Fmt.dbU(r.limit) else Fmt.pctU(r.limit)) },
+                    rs.map { r -> listOf(rangeCell(r), r.problem, if (r.isSnr) snrU(r.worst) else Fmt.pctU(r.worst), if (r.isSnr) Fmt.dbU(r.limit) else Fmt.pctU(r.limit)) },
                     numeric = setOf(2, 3), empty = "No range is noisy or over a distortion limit.",
                     rowBg = rs.mapIndexed { n, r -> n to (if (r.red) pal.errBg else pal.warnBg) }.toMap(),
                 )
@@ -1122,6 +1171,8 @@ class ResultsScreen(private val a: Activity, private val ui: Ui) {
         if (hi < 999.5) (if (Math.round(lo) == Math.round(hi)) "${Math.round(lo)}${Fmt.NB}Hz" else "${Math.round(lo)}-${Math.round(hi)}${Fmt.NB}Hz") else DisplayFmt.hzSpan(lo, hi)
     /** Sentences joined with one full stop each, empty ones left out. */
     private fun sentences(vararg parts: String) = parts.filter { it.isNotEmpty() }.joinToString(" ") { it.trimEnd('.') + "." }
+    /** An SNR as the screen prints it next to (or against) its limits: one under 20 dB or 10 dB never reads as that limit ([Fmt.dbUnderU]). */
+    private fun snrU(db: Double) = Fmt.dbUnderU(db, listOf(CombinePositions.SNR_FLOOR_DB, SnrCheck.WARN_DB))
     private fun stepText(db: Double) = Fmt.withUnit(Fmt.plainDb(db).removeSuffix(".0"), "dB")
     /** A range of the quality table; one point reads as that frequency ("20.3 Hz", never "20.3 to 20.3 Hz"). */
     private fun rangeCell(r: SpotQuality.QualityRange) = if (Fmt.hzU(r.loHz) == Fmt.hzU(r.hiHz)) Fmt.hzU(r.loHz) else DisplayFmt.hzSpan(r.loHz, r.hiHz)

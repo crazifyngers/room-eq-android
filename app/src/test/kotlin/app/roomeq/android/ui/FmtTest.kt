@@ -41,6 +41,19 @@ class FmtTest {
         assertEquals("—", Fmt.db(Double.POSITIVE_INFINITY))
     }
 
+    @Test fun `a value just under a limit is cut to the tenth below, never rounded up to the limit`() {
+        val lim = listOf(10.0, 20.0)
+        assertEquals("19.9\u00A0dB", Fmt.dbUnderU(19.97, lim))
+        assertEquals("19.9\u00A0dB", Fmt.dbUnderU(19.95, lim))
+        assertEquals("19.9\u00A0dB", Fmt.dbUnderU(19.94, lim))
+        assertEquals("9.9\u00A0dB", Fmt.dbUnderU(9.99, lim))
+        // at or over a limit, and anywhere else, it rounds as dbU does
+        assertEquals("20.0\u00A0dB", Fmt.dbUnderU(20.0, lim))
+        assertEquals("20.0\u00A0dB", Fmt.dbUnderU(20.04, lim))
+        assertEquals("15.4\u00A0dB", Fmt.dbUnderU(15.37, lim))
+        assertEquals("—", Fmt.dbUnderU(Double.NaN, lim))
+    }
+
     @Test fun `Q has two decimals below 10 and one from 10, ms are whole, percent fits its size`() {
         assertEquals("0.71", Fmt.q(0.7071))
         assertEquals("4.30", Fmt.q(4.3))

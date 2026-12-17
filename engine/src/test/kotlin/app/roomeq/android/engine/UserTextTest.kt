@@ -46,6 +46,29 @@ class UserTextTest {
         assertTrue(q.hint!!.contains("because the second harmonic (H2) is over its limit"), q.hint)
     }
 
+    /** A spot whose H3 is at [h3Db] (dB re the fundamental) between [lo] and [hi] Hz and far under its limit elsewhere; H2 clean. */
+    private fun h3Spot(lo: Double, hi: Double, h3Db: Double = -30.0): PositionResult {
+        val resp = FrequencyResponse(f, DoubleArray(f.size) { -30.0 }, DoubleArray(f.size) { 35.0 })
+        val dist = DistortionResult(f, DoubleArray(f.size), listOf(DoubleArray(f.size) { -80.0 }, DoubleArray(f.size) { if (f[it] in lo..hi) h3Db else -80.0 }),
+            listOf(DoubleArray(f.size) { -200.0 }, DoubleArray(f.size) { -200.0 }))
+        return PositionResult("Spot 1 (MLP)", true, MeasureMode.SWEEP_SPOTS, resp, emptyList(), null, emptyList(), -10.0, 0, -70.0, -30.0, null, distortion = dist)
+    }
+
+    @Test fun `the volume advice says when the harmonic it names is over its limit too narrowly for a warning`() {
+        // H3 at 3.2 % (limit 1 %) over about 0.14 octave: under the 1/3 octave a warning needs, but over its limit there
+        val narrow = SpotQuality.report(h3Spot(300.0, 330.0), settings, 20.0 to 20_000.0, "Speaker A")
+        assertTrue(narrow.distortionWarnings.isEmpty(), "precondition: no warning, ${narrow.distortionWarnings}")
+        assertTrue(narrow.headroom!!.first < 0 && narrow.headroom!!.second == 3, "precondition: H3 is over its limit at a point, ${narrow.headroom}")
+        val adv = narrow.screenAdvice.first()
+        assertTrue(adv.startsWith("Make the volume about 5${nb}dB quieter"), adv)
+        assertTrue(adv.contains("because the third harmonic (H3) goes over its limit ${SpotQuality.NARROW_TEXT}."), adv)
+        assertFalse(adv.contains("is over its limit"), adv)
+        // the same harmonic over a whole octave warns, and the advice says plainly that it is over its limit
+        val wide = SpotQuality.report(h3Spot(200.0, 400.0), settings, 20.0 to 20_000.0, "Speaker A")
+        assertEquals(listOf(3), wide.distortionWarnings.map { it.k })
+        assertTrue(wide.screenAdvice.first().contains("because the third harmonic (H3) is over its limit."), wide.screenAdvice.toString())
+    }
+
     @Test fun `the screen summary has one line per cause and repeats no table figures`() {
         val p = spot({ if (it in 25.0..45.0) 14.0 else 35.0 }, h2Db = -20.0)
         val q = SpotQuality.report(p, settings, 20.0 to 20_000.0, "Living Room")

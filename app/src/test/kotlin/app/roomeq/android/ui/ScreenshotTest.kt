@@ -450,6 +450,9 @@ internal object Fake {
         judgedLoHz = 29.97, judgedHiHz = 14_482.0, lfMinus6Hz = 21.19, hfMinus6Hz = 20_480.0, marginAtWorstDb = -0.29, worstMarginDb = -0.29, fitLowHz = 20.0, fitHighHz = 20_000.0)
     internal fun compFlagged() = CompressionResult(grid, compGrid { if (it < 90.0) -2.1 else 0.1 }, 2.1, 45.0, 310, 6.0, 0.5, compGrid { 0.3 }, CompressionStatus.COMPRESSES, null, 0.4,
         judgedLoHz = 29.97, judgedHiHz = 14_482.0, lfMinus6Hz = 21.19, hfMinus6Hz = 20_480.0, marginAtWorstDb = 1.3, worstMarginDb = 1.3, fitLowHz = 20.0, fitHighHz = 20_000.0)
+    /** Over its limit at 60-90 Hz only: the line crosses the limit inside the judged range (29.97 Hz up), not at its start. */
+    internal fun compCrossesInside() = CompressionResult(grid, compGrid { if (it in 60.0..90.0) -2.1 else 0.1 }, 2.1, 70.0, 310, 6.0, 0.5, compGrid { 0.3 }, CompressionStatus.COMPRESSES, null, 0.4,
+        judgedLoHz = 29.97, judgedHiHz = 14_482.0, lfMinus6Hz = 21.19, hfMinus6Hz = 20_480.0, marginAtWorstDb = 1.3, worstMarginDb = 1.3, fitLowHz = 20.0, fitHighHz = 20_000.0)
     internal fun compShaky() = CompressionResult(grid, compGrid { if (it in 600.0..900.0) -1.1 else 0.1 }, 1.1, 739.0, 310, 6.0, 0.5, compGrid { if (it in 400.0..2000.0) 1.6 else 0.3 }, CompressionStatus.NOT_RELIABLE, null, 1.6)
 
     /** Each result the compression check can give, one per spot (a real session only has one on its first spot). */

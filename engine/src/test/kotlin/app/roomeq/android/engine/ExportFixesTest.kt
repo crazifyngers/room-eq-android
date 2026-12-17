@@ -285,6 +285,22 @@ class ExportFixesTest {
     }
 
     @Test
+    fun `the log line never gives an SNR under its limit as the limit`() {
+        val nb = "\u00A0"
+        fun line(worst: Double, limit: Double, red: Boolean = false) =
+            SpotQuality.rangesLine("Spot 1", listOf(SpotQuality.QualityRange(60.0, 80.0, "snr", worst, limit, red)))!!
+        // one decimal would round 19.97 up to the 20 dB limit it is under (and 9.97 to the 10 dB one): the tenth below it instead
+        assertTrue(line(19.97, 20.0).contains("(worst 19.9${nb}dB, limit 20${nb}dB)"), line(19.97, 20.0))
+        assertTrue(line(9.97, 10.0, red = true).contains("(worst 9.9${nb}dB, limit 10${nb}dB)"), line(9.97, 10.0, red = true))
+        // every other value rounds as before
+        assertTrue(line(19.94, 20.0).contains("(worst 19.9${nb}dB,"), line(19.94, 20.0))
+        assertTrue(line(7.86, 20.0).contains("(worst 7.9${nb}dB,"), line(7.86, 20.0))
+        assertTrue(line(19.96, 10.0).contains("(worst 20.0${nb}dB,"), "not under this limit: " + line(19.96, 10.0))
+        // distortion values are not SNRs and stay as they were
+        assertTrue(SpotQuality.rangesLine("Spot 1", listOf(SpotQuality.QualityRange(60.0, 80.0, "h2", 2.97, 3.0, false)))!!.contains("(worst 3.0${nb}%,"))
+    }
+
+    @Test
     fun `the callout says the fit does or does not use noisy bass data`() {
         val s = raw
         val fit = Retune.fit(s, FitParams(s.settings, listOf(0, 1, 2)))
