@@ -35,6 +35,8 @@ application {
 tasks.test {
     useJUnitPlatform()
     maxHeapSize = "2g"
+    // Two test JVMs: the tests bind port 0 (random) and use per-test temp dirs, so classes do not share state.
+    maxParallelForks = 2
     testLogging {
         events("passed", "skipped", "failed")
         exceptionFormat = TestExceptionFormat.FULL
