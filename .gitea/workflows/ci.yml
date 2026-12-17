@@ -7,6 +7,12 @@ on:
     branches: [dev, 'land/**']
   workflow_dispatch:
 
+# A newer commit on a branch cancels that branch's older run, even one already
+# running, so the single runner never builds a replaced head.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build:
     runs-on: ubuntu-latest
