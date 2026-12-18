@@ -163,6 +163,13 @@ object AppState {
     var stimulusBase: String
         get() = prefs.getString("stim_base", DEFAULT_HOSTED_BASE)!!
         set(v) { prefs.edit().putString("stim_base", v.trim()).apply() }
+    /**
+     * Settings › Show hidden speakers, off by default: when on, the speakers list also lists the players Music Assistant keeps out of its own
+     * lists (disabled, hidden in the UI or private; [app.roomeq.android.ma.MaPlayer.hiddenInMa]), each marked so.
+     */
+    var showHiddenSpeakers: Boolean
+        get() = prefs.getBoolean("show_hidden_speakers", false)
+        set(v) { prefs.edit().putBoolean("show_hidden_speakers", v).apply() }
     /** Off by default: when on, Music Assistant is given the hosted https folder's links instead of the phone's. */
     var useHostedFallback: Boolean
         get() = prefs.getBoolean("stim_hosted_fallback", false)

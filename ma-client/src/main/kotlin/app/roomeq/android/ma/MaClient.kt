@@ -207,8 +207,13 @@ class MaClient(
 
     // ---- typed commands (names and args from server 2.10.8 sources, cited per method) ----------------
 
-    /** players/all (controllers/players/controller.py, scope players.read). */
-    fun players(): List<MaPlayer> = command("players/all", timeoutMs = readTimeoutMs).asObjectList().map(MaPlayer::fromJson)
+    /**
+     * players/all (scope players.read) with `return_disabled` true (server 2.10.14 players/controller.py:451-458: `return_unavailable=True`,
+     * `return_disabled=False`, `provider_filter`, `return_protocol_players=False`; iter_players skips disabled players unless asked and
+     * never looks at `hide_in_ui` or `private`). Disabled players come back too, so the app decides what to list ([MaPlayer.hiddenInMa]).
+     */
+    fun players(): List<MaPlayer> =
+        command("players/all", buildJsonObject { put("return_disabled", true) }, readTimeoutMs).asObjectList().map(MaPlayer::fromJson)
 
     /** players/get {player_id} (players/controller.py). */
     fun player(playerId: String): MaPlayer =

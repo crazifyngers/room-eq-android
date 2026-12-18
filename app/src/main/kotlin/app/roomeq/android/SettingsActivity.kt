@@ -46,11 +46,12 @@ import app.roomeq.android.ui.kit.Tokens
 import app.roomeq.android.ui.kit.Trailing
 import app.roomeq.android.ui.kit.ValueRow
 import app.roomeq.android.ui.kit.ownWidth
+import app.roomeq.android.ui.kit.switchRow
 
 /**
  * Settings (redesign 2026-12, mockup screen 3), opened from the gear of the speakers list. Everything set once, grouped by what it is about:
- * Music Assistant (address, token, Forget token), Microphones (one entry per input with its calibration file and dB SPL calibration, and the
- * stand-alone mic check), Test sounds (source and check), New curves start with (fit defaults, distortion limits) and Diagnostics (connection
+ * Music Assistant (address, token, Forget token; Show hidden speakers), Microphones (one entry per input with its calibration file and dB SPL
+ * calibration, and the stand-alone mic check), Test sounds (source and check), New curves start with (fit defaults, distortion limits) and Diagnostics (connection
  * log, crash report, heap dump). Each row shows its value; a tap opens its sheet (a [BottomSheetView] over the screen).
  */
 class SettingsActivity : Activity() {
@@ -125,7 +126,10 @@ class SettingsActivity : Activity() {
         screen.clear()
 
         screen.label("Connection")
-        screen.add(ListGroup(this).add(row("Music Assistant", maLine(), "row-ma", onClick = { maSheet() })))
+        screen.add(ListGroup(this).add(row("Music Assistant", maLine(), "row-ma", onClick = { maSheet() }))
+            .add(switchRow(this, "Show hidden speakers", "Also list speakers that are disabled or hidden in Music Assistant", AppState.showHiddenSpeakers) { on ->
+                AppState.showHiddenSpeakers = on
+            }.apply { tag = "row-show-hidden" }))
 
         screen.label("Microphones")
         val micGroup = ListGroup(this)

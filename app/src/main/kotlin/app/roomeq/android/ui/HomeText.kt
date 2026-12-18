@@ -1,11 +1,33 @@
 package app.roomeq.android.ui
 
 import app.roomeq.android.engine.SessionSummary
+import app.roomeq.android.ma.MaPlayer
 import java.util.Calendar
 import java.util.TimeZone
 
 /** Main screen wording (host-testable, no Android views). */
 object HomeText {
+    const val DISABLED_IN_MA = "Disabled in Music Assistant"
+    const val HIDDEN_IN_MA = "Hidden in Music Assistant"
+
+    /**
+     * The players a speaker list shows: with [showHidden] (Settings › Show hidden speakers) all of them, else only those Music Assistant lists
+     * itself (not disabled, not hidden in the UI, not private).
+     */
+    fun listed(players: List<MaPlayer>, showHidden: Boolean): List<MaPlayer> = if (showHidden) players else players.filter { !it.hiddenInMa }
+
+    /** The line of a listed player Music Assistant disables or hides: "Disabled in Music Assistant" or "Hidden in Music Assistant"; null otherwise. */
+    fun hiddenNote(p: MaPlayer): String? = when {
+        !p.enabled -> DISABLED_IN_MA
+        p.hideInUi || p.isPrivate -> HIDDEN_IN_MA
+        else -> null
+    }
+
+    /** "No speakers" when Music Assistant hides every one of its [count] players. */
+    fun allHidden(count: Int): String =
+        if (count == 1) "Music Assistant hides its one speaker. Turn on Settings \u203A Show hidden speakers to list it."
+        else "Music Assistant hides all $count of its speakers. Turn on Settings \u203A Show hidden speakers to list them."
+
     /** "Today 9:04 AM", "Yesterday 7:40 PM", "Dec 1, 4:15 PM" (12-hour, a non-breaking space before AM/PM). */
     fun whenText(ms: Long, nowMs: Long, zone: TimeZone = TimeZone.getDefault()): String {
         val c = Calendar.getInstance(zone).apply { timeInMillis = ms }

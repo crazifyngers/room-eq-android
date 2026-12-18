@@ -30,8 +30,9 @@ import app.roomeq.android.ui.kit.ValueRow
  * The first screen: the speakers list (redesign 2026-12, mockup screen 1). One row per Music Assistant player with what Room EQ has on it,
  * taken from this phone's own records (the sessions' Apply and Undo events); nothing is read from or written to a speaker for the list.
  * Below them, a row per speaker this phone has sessions of that Music Assistant does not list (not connected, renamed or removed there,
- * or imported), so those sessions stay reachable. A row opens that speaker's page. The connection is one quiet line under the list; when it
- * is down the line becomes a banner with Reconnect. Before Music Assistant is set up, an empty state explains it, with the one filled
+ * or imported), so those sessions stay reachable. Players Music Assistant disables or hides ([MaPlayer.hiddenInMa]) are left out unless
+ * Settings › Show hidden speakers is on; then each says so in a muted line. A row opens that speaker's page. The connection is one quiet
+ * line under the list; when it is down the line becomes a banner with Reconnect. Before Music Assistant is set up, an empty state explains it, with the one filled
  * button, Connect Music Assistant, at the bottom (it opens Settings). The gear at the top right opens Settings.
  */
 class HomeActivity : Activity() {
@@ -42,6 +43,8 @@ class HomeActivity : Activity() {
     private var connecting = false
     private var connectError = false
     private var sessions: List<SessionSummary> = emptyList()
+    /** [AppState.showHiddenSpeakers] as the last render used it: the list draws again on its return from Settings when it changed. */
+    private var shownHidden: Boolean? = null
     /** The [AppState.credentialsVersion] the list last connected with: Settings bumps it, and the list connects again on its return. */
     private var credentialsSeen = -1
     private val preview get() = intent.getBooleanExtra(EXTRA_PREVIEW, false)
@@ -74,6 +77,8 @@ class HomeActivity : Activity() {
                 if (hasCredentials()) connect() else render()
             }
         }
+        // Settings › Show hidden speakers changed while this list was not shown
+        if (shownHidden != null && shownHidden != AppState.showHiddenSpeakers) render()
         showSafetyNotice()
     }
 
@@ -97,19 +102,23 @@ class HomeActivity : Activity() {
     internal fun render() {
         val stored = AppState.secure.hasToken() || (preview && !previewNotSetUp)
         val others = storedOnly()
+        val showHidden = AppState.showHiddenSpeakers
+        shownHidden = showHidden
+        val shown = HomeText.listed(players, showHidden)
+        val left = players.size - shown.size
         screen.clear()
         crashNotice()
         if (!stored) emptyState()
         else if (connectError && !connecting) connectionBanner()
-        if (players.isEmpty() && others.isEmpty()) {
-            if (stored) noSpeakers()
+        if (shown.isEmpty() && others.isEmpty()) {
+            if (stored) noSpeakers(left)
         } else {
             val list = ListGroup(this)
-            players.forEach { p -> list.add(speakerRow(p)) }
+            shown.forEach { p -> list.add(speakerRow(p)) }
             others.forEach { s -> list.add(storedOnlyRow(s)) }
             screen.add(list, 12)
         }
-        connectionLine()
+        connectionLine(shown.size, left)
         screen.setBar(if (stored) null else BottomActionBar(this).also { bar ->
             bar.primary("Connect Music Assistant") { openSettings() }.tag = "open-settings"
         })
@@ -117,14 +126,15 @@ class HomeActivity : Activity() {
 
     private fun speakerRow(p: MaPlayer): View {
         val why = when { p.dspForcedOffByGroup -> "Grouped"; !p.available -> "Unavailable"; else -> null }
-        return row(p.name, p.playerId, why) {
+        return row(p.name, p.playerId, why, HomeText.hiddenNote(p)) {
             openSpeaker(p.playerId, p.name, p.dspForcedOffByGroup, arrayOf(p.playbackState ?: "unknown", app.roomeq.android.core.DisplayFmt.volume(p.volumeText), p.provider))
         }
     }
 
     /**
      * The speakers this phone has sessions of that are not in Music Assistant's list: every one while it is not connected, and one renamed or
-     * removed there or imported from another phone. One per speaker, named as in its newest session, so its sessions stay reachable.
+     * removed there or imported from another phone. One per speaker, named as in its newest session, so its sessions stay reachable. A player
+     * Music Assistant disables or hides is in its list, so it is not one of these (Show hidden speakers lists it with its sessions).
      */
     private fun storedOnly(): List<SessionSummary> {
         val listed = players.map { it.playerId }.toSet()
@@ -137,9 +147,10 @@ class HomeActivity : Activity() {
 
     /**
      * One speaker's row: its icon tile (teal while Room EQ is on it), the name, the state line (ink when Room EQ is on, else muted), the
-     * measured line and, in amber, [note] (Grouped, Unavailable, Not connected, Not in Music Assistant).
+     * measured line, muted, [hidden] (Disabled / Hidden in Music Assistant) and, in amber, [note] (Grouped, Unavailable, Not connected, Not in
+     * Music Assistant).
      */
-    private fun row(name: String, playerId: String, note: String?, onClick: () -> Unit): View {
+    private fun row(name: String, playerId: String, note: String?, hidden: String? = null, onClick: () -> Unit): View {
         val s = screen.s
         val st = HomeText.speakerState(playerId, sessions, AppState.snapshots.last(playerId)?.label, nowMs(),
             stereoPair = AppState.speakerLayouts.get(playerId) == app.roomeq.android.engine.SpeakerLayout.TWO_SIDES)
@@ -152,6 +163,7 @@ class HomeActivity : Activity() {
         }
         line(st.state, if (st.onSpeaker) s.ink else s.muted)
         st.measured?.let { line(it, s.muted) }
+        hidden?.let { line(it, s.muted) }
         note?.let { line(it, s.warn) }
         val r = ValueRow(this, name, text, Icon.SPEAKER, if (st.onSpeaker) LeadState.OK else LeadState.NEUTRAL, Trailing.Chevron, onClick = onClick)
         r.tag = "speaker-$playerId"
@@ -173,11 +185,12 @@ class HomeActivity : Activity() {
         screen.add(card, 12)
     }
 
-    /** Music Assistant is set up but there is nothing to list yet. */
-    private fun noSpeakers() {
+    /** Music Assistant is set up but there is nothing to list yet; [left] players are not listed because Music Assistant hides them. */
+    private fun noSpeakers(left: Int) {
         val list = ListGroup(this)
         val r = when {
             connecting -> ValueRow(this, "Looking for speakers…", "Asking Music Assistant", Icon.SPEAKER)
+            connected && left > 0 -> ValueRow(this, "No speakers", HomeText.allHidden(left), Icon.SPEAKER)
             connected -> ValueRow(this, "No speakers", "Music Assistant reports no players.", Icon.SPEAKER)
             else -> ValueRow(this, "No speakers yet", "Not connected to Music Assistant.", Icon.SPEAKER)
         }
@@ -197,12 +210,12 @@ class HomeActivity : Activity() {
         screen.add(card, 12)
     }
 
-    /** The one quiet connection line under the list. */
-    private fun connectionLine() {
+    /** The one quiet connection line under the list: [shown] speakers listed from Music Assistant, [left] of its players left out. */
+    private fun connectionLine(shown: Int, left: Int) {
         val s = screen.s
         val text: CharSequence = when {
             connecting -> "Connecting to Music Assistant…"
-            connected -> SpannableStringBuilder("${Fmt.count(players.size, "speaker")} from Music Assistant · ").also { b ->
+            connected -> SpannableStringBuilder("${Fmt.count(shown, "speaker")} from Music Assistant · ${if (left > 0) "$left hidden · " else ""}").also { b ->
                 val at = b.length
                 b.append("connected")
                 b.setSpan(ForegroundColorSpan(s.ok), at, b.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
@@ -250,7 +263,8 @@ class HomeActivity : Activity() {
             val info = AppState.connect()
             val list = AppState.connection.players().sortedBy { it.name.lowercase() }
             // on every connect, a level-match gain a comparison left on is switched off (once, with a notice)
-            runCatching { AppState.safetyCheck(list.filter { it.available && !it.dspForcedOffByGroup }.map { it.playerId }) }.onFailure { AppState.connLog.error("Level match gain check", it) }
+            // (players/all now returns disabled players too: they stay out of the check, as before)
+            runCatching { AppState.safetyCheck(list.filter { it.enabled && it.available && !it.dspForcedOffByGroup }.map { it.playerId }) }.onFailure { AppState.connLog.error("Level match gain check", it) }
             info to list
         }, always = { connecting = false }, failed = { connectFailed() }, retry = { connect() }) { (info, list) ->
             showPlayers(info.serverVersion.toString(), list)

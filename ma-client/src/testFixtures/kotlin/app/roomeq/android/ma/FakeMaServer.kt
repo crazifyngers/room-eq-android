@@ -318,7 +318,11 @@ class FakeMaServer(val adminToken: String = "admin-token", val readOnlyToken: St
                 is Fault.Pass, null -> {}
             }
             when (cmd) {
-                "players/all" -> ok(JsonArray(players.values.toList()))
+                // as MA 2.10.14 (players/controller.py iter_players): a disabled player only with return_disabled true
+                "players/all" -> {
+                    val withDisabled = args["return_disabled"]?.jsonPrimitive?.content == "true"
+                    ok(JsonArray(players.values.filter { withDisabled || it["enabled"]?.jsonPrimitive?.content != "false" }))
+                }
                 "players/get" -> players[args.s("player_id")]?.let { ok(it) } ?: err(10, "Player not found")
                 "players/cmd/volume_set" -> {
                     // MA 2.10.15 (players/controller.py cmd_volume_set): clamps to 0-100, ignores an unavailable or unknown player without an error,
