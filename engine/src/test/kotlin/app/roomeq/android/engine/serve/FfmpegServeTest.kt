@@ -21,8 +21,8 @@ import java.io.File
 import java.util.concurrent.TimeUnit
 
 /**
- * The proof that Music Assistant's own tools can use the phone's server: the real server code (a self-signed certificate, nothing
- * verified) is fetched over https by ffprobe and ffmpeg 7.x with the options MA 2.10.15 gives them (helpers/tags.py parse_tags,
+ * The proof that Music Assistant's own tools can use the phone's server: the real server code (plain http)
+ * is fetched by ffprobe and ffmpeg 7.x with the options MA 2.10.15 gives them (helpers/tags.py parse_tags,
  * helpers/ffmpeg.py get_ffmpeg_args: protocol whitelist, probesize, reconnect options), and the decoded audio is compared with the files.
  * ffmpeg/ffprobe come from $ROOMEQ_FF_DIR (a static build, 7.x); without them the test is skipped, loudly.
  */
@@ -37,11 +37,11 @@ class FfmpegServeTest {
     private var server: StimulusServer? = null
 
     @BeforeAll fun up() {
-        val a = TestTls.privateAddress()
+        val a = TestNet.privateAddress()
         assumeTrue(a != null && ffmpeg.canExecute() && ffprobe.canExecute(), "SKIPPED: needs an RFC 1918 address and ffmpeg/ffprobe in $ffDir")
         tmp = java.nio.file.Files.createTempDirectory("roomeq-ff").toFile()
         bundle = StimulusStore(File(tmp, "store"), "t").ensure(48_000)
-        server = StimulusServer(a!!, TestTls.identity().sslContext(), bundle.files(), { log += it }).also { it.start() }
+        server = StimulusServer(a!!, bundle.files(), { log += it }).also { it.start() }
         val v = run(listOf(ffmpeg.path, "-version")).first.lines().first()
         println("FFMPEG under test: $v")
     }
@@ -84,7 +84,7 @@ class FfmpegServeTest {
     }
 
     @Test
-    fun `ffprobe reads all three files over https with the self-signed certificate`() {
+    fun `ffprobe reads all three files over http`() {
         for ((e, secs) in listOf(bundle.sweep to 9.9, bundle.sweepM6 to 9.9, bundle.pink to 70.0)) {
             val j = probe(url(e))
             val st = j["streams"]!!.jsonArray[0].jsonObject
@@ -98,7 +98,7 @@ class FfmpegServeTest {
     }
 
     @Test
-    fun `ffmpeg decodes the sweeps and the pink noise bit for bit over https`() {
+    fun `ffmpeg decodes the sweeps and the pink noise bit for bit over http`() {
         for (e in bundle.entries) {
             val pcm = decode(url(e))
             val want = e.bytes.copyOfRange(44, e.bytes.size)
@@ -112,7 +112,7 @@ class FfmpegServeTest {
                 if (v / 8388608.0 != d[i]) bad++
             }
             assertEquals(0, bad, e.name)
-            println("FFMPEG ${e.name}: ${d.size} samples decoded over https, 0 differ (data sha256 equal)")
+            println("FFMPEG ${e.name}: ${d.size} samples decoded over http, 0 differ (data sha256 equal)")
         }
         // the sweep the analysis uses (generator, 24-bit rounding) equals what ffmpeg got
         val ref = app.roomeq.android.core.analysis.TimingReference.layout(StimulusSpec.sweep(48_000)).signal
@@ -133,14 +133,6 @@ class FfmpegServeTest {
         assertArrayEquals(bundle.pink.bytes.copyOfRange(44 + 30 * 48_000 * 3, bundle.pink.bytes.size), pink)
         println("SERVER LOG during the seek runs: " + log.filter { it.contains("bytes ") }.take(4))
         assertTrue(log.any { it.contains(" bytes ") }, "ffmpeg did not use a Range request: $log")
-    }
-
-    @Test
-    fun `ffmpeg only needs the certificate to be accepted, not trusted (as in MA), and a verifying client would refuse it`() {
-        // MA passes no -tls_verify, ffmpeg's default is not to verify
-        assertEquals(bundle.sweep.bytes.size - 44, decode(url(bundle.sweep)).size)
-        val (_, code) = runBytes(listOf(ffprobe.path, "-v", "error", "-tls_verify", "1", "-i", url(bundle.sweep)))
-        assertNotEquals(0, code, "a verifying client should refuse the self-signed certificate")
     }
 
     @Test

@@ -287,7 +287,7 @@ class LevelMatchFlow(
         cancelled = false; micLostReason = null; attempt = null
         val t = Track(req, now()); track = t
         try {
-            val r = runChecked(req, t)
+            val r = noise.measuring { runChecked(req, t) }
             attempt = r.toRecord()
             return r
         } catch (e: Throwable) {
@@ -316,7 +316,7 @@ class LevelMatchFlow(
         try {
             progress("Level match: ${entries.size} presets of ${req.speaker} at volume ${DisplayFmt.volume(Math.round(req.volume).toString())}, band ${DisplayFmt.hzRange(req.loHz, req.hiHz)}")
             checkVolume(req, "before the level match")
-            val url = noise.levelNoiseUrl(spec)
+            noise.prepareLevelNoise(spec)
             val work = entries.map { Work(it) }
             t.work = work
             work.forEach { it.predicted = LevelGuards.predictedChangeDb(it.entry.preset.config, req.rate, req.loHz, req.hiHz, req.micCal) }
@@ -324,8 +324,8 @@ class LevelMatchFlow(
             for (w in work) {
                 checkCancel()
                 load(req, w, gainDb = null)
-                val a = measure(req, url, "${w.entry.curve} at 0\u00A0dB (1 of 2)")
-                val b = measure(req, url, "${w.entry.curve} at 0\u00A0dB (2 of 2)")
+                val a = measure(req, spec, "${w.entry.curve} at 0\u00A0dB (1 of 2)")
+                val b = measure(req, spec, "${w.entry.curve} at 0\u00A0dB (2 of 2)")
                 w.level1 = a.levelDb; w.level2 = b.levelDb; w.half = maxOf(a.halfWidthDb, b.halfWidthDb)
                 w.sig1 = a.signalDbfs; w.sig2 = b.signalDbfs; w.minSnr = minOf(a.snrDb, b.snrDb)
                 progress("Level match: ${w.entry.curve}: ${DisplayFmt.db(w.level1)} and ${DisplayFmt.db(w.level2)} (differ by ${DisplayFmt.db(abs(w.level1 - w.level2))})")
@@ -349,7 +349,7 @@ class LevelMatchFlow(
                     checkCancel()
                     val g = gains.first { it.presetId == w.entry.presetId }.gainDb
                     load(req, w, gainDb = g)
-                    val m = measure(req, url, "${w.entry.curve} with ${DisplayFmt.db(g)} on")
+                    val m = measure(req, spec, "${w.entry.curve} with ${DisplayFmt.db(g)} on")
                     w.verifyLevel = m.levelDb; w.verifies++; w.half = maxOf(w.half, m.halfWidthDb)
                     measured += PresetLevelWithGain(w.entry.presetId, g, m.levelDb)
                 }
@@ -447,16 +447,16 @@ class LevelMatchFlow(
         )
     }
 
-    private fun measure(req: LevelMatchRequest, url: String, label: String): Measure =
-        try { capture(req, url, label) } catch (e: CaptureGapException) {
+    private fun measure(req: LevelMatchRequest, spec: LevelNoiseSpec, label: String): Measure =
+        try { capture(req, spec, label) } catch (e: CaptureGapException) {
             progress("Level match: $label: ${e.plainReason}; measuring it once more")
             clock.sleep(2_000)
-            try { capture(req, url, label) } catch (again: CaptureGapException) {
+            try { capture(req, spec, label) } catch (again: CaptureGapException) {
                 throw CaptureGapException.twiceInARow(again)
             }
         }
 
-    private fun capture(req: LevelMatchRequest, url: String, label: String): Measure {
+    private fun capture(req: LevelMatchRequest, spec: LevelNoiseSpec, label: String): Measure = noise.beginSound().use { _ ->
         checkCancel()
         checkMic(req, midRun = true)   // the phone can re-route the input between measurements (a USB mic pulled out)
         checkVolume(req, "before playing the noise")
@@ -465,6 +465,7 @@ class LevelMatchFlow(
         val meter = LoudnessMeter(req.loHz, minOf(req.hiHz, fs * 0.45), req.micCal)
         val buf = CaptureBuffer((fs * (SETTLE_SECONDS + MAX_SECONDS + 4)).toInt(), input::blockTimeNanos)
         val errors0 = input.readErrors
+        val url = noise.levelNoiseUrl(spec)   // for this one play: a server closed since the last sound has a new port and path
         input.start(buf::append)
         val settle = (SETTLE_SECONDS * fs).toInt()
         var signalDbfs = Double.NaN; var snrDb = Double.NaN
@@ -497,7 +498,7 @@ class LevelMatchFlow(
         if (!health.ok) throw health.toException(fs)
         checkVolume(req, "while the noise played")
         progress("Level match: $label: ${DisplayFmt.db(reading.levelDb)} (±${"%.2f".format(java.util.Locale.US, reading.halfWidth95Db)}\u00A0dB, ${DisplayFmt.sec(reading.durationSeconds)})")
-        return Measure(reading.levelDb, reading.halfWidth95Db, signalDbfs, snrDb)
+        Measure(reading.levelDb, reading.halfWidth95Db, signalDbfs, snrDb)
     }
 
     private fun waitSamples(buf: CaptureBuffer, n: Int, timeoutMs: Long = 120_000) {

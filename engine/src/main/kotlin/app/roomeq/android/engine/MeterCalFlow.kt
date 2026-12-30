@@ -39,6 +39,10 @@ class MeterCalFlow(
 
     fun run(req: MeterCalRequest): MeterCalMeasurement {
         cancelled = false
+        return noise.measuring { noise.beginSound().use { _ -> capture(req) } }
+    }
+
+    private fun capture(req: MeterCalRequest): MeterCalMeasurement {
         val spec = LevelNoiseSpec(req.rate, req.loHz, req.hiHz)
         checkVolume(req, "before the noise started")
         val url = noise.levelNoiseUrl(spec)

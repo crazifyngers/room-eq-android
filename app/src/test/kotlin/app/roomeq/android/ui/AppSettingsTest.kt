@@ -68,7 +68,7 @@ class AppSettingsTest {
 
     private val ctx get() = RuntimeEnvironment.getApplication()
     /** A failed test-sound check as the check itself reports it (the step, then the Java exception and its cause). */
-    private val RAW_CHECK_FAILURE = "Check failed while TLS handshake to 192.0.2.10:8443: javax.net.ssl.SSLHandshakeException: Handshake failed (caused by java.io.EOFException: (no message))"
+    private val RAW_CHECK_FAILURE = "Check failed while making the test sounds: java.io.IOException: write to /data/user/0/x/pink.wav failed (caused by java.io.EOFException: (no message))"
     private val controllers = ArrayList<ActivityController<*>>()
     private val oldZone: TimeZone = TimeZone.getDefault()
     private val zone: TimeZone = TimeZone.getTimeZone("America/New_York")
@@ -185,7 +185,7 @@ class AppSettingsTest {
         // Settings, connected: a calibrated USB mic, the phone's mic, test sounds checked
         val st = settingsWithMics()
         st.previewMa(true, "2.7.0")
-        st.previewSounds("Ready: the phone made the test sounds, started its https server on the private network, made a real TLS handshake to itself and fetched the first 1024 bytes of the pink noise file (206 Partial Content, bytes identical).", at(9, 12))
+        st.previewSounds("Ready: the phone made the test sounds and can serve them from 192.0.2.10 (private network). Nothing was opened or played.", at(9, 12))
         shot(st, st.screenView, "30-settings", tag)
         shotEnd(st, st.screenView, "31-settings-end", tag)
         // the Music Assistant sheet with a token stored (Forget token shows)
@@ -293,7 +293,7 @@ class AppSettingsTest {
         assertEquals("Calibration calibration.txt" + dot + Fmt.hzRange(Fake.cal.minHz, Fake.cal.maxHz) + dot + "dB${nb}SPL calibrated", valueOf(root, "mic-0"))
         assertEquals("No calibration file", valueOf(root, "mic-1"))
         assertEquals("Level, RTA and input details", valueOf(root, "row-mic-check"))
-        assertEquals("Served by this phone over HTTPS", valueOf(root, "row-sounds-source"))
+        assertEquals("Served by this phone over HTTP", valueOf(root, "row-sounds-source"))
         assertEquals("Last check 9:12${nb}AM" + dot + "passed", valueOf(root, "row-sounds-check"))
         assertEquals(DefaultsEntry.FIT_DEFAULTS_LINE, valueOf(root, "row-fit-defaults"))
         assertEquals(DefaultsEntry.DISTORTION_LIMITS_LINE, valueOf(root, "row-distortion-limits"))
@@ -595,8 +595,8 @@ class AppSettingsTest {
         s.previewSounds(RAW_CHECK_FAILURE, at(9, 14), ok = false)
         val sheet = s.soundsSheet(); settle()
         val card = text(ShotKit.tagged(sheet, "sounds-failed"))
-        assertTrue(card, card.contains("The check stopped while connecting to this phone's https server") && card.contains("Nothing was played."))
-        for (raw in listOf("SSLHandshakeException", "javax.", "EOFException", "caused by", "192.0.2.10")) assertFalse("'$raw' on the card: $card", card.contains(raw))
+        assertTrue(card, card.contains("The check stopped while making the test sounds") && card.contains("Nothing was played."))
+        for (raw in listOf("IOException", "java.", "EOFException", "caused by", "/data/user")) assertFalse("'$raw' on the card: $card", card.contains(raw))
         val details = ShotKit.tagged(sheet, "details-text") as TextView
         assertEquals(View.GONE, details.visibility)
         assertEquals(RAW_CHECK_FAILURE, details.text.toString())
@@ -604,7 +604,7 @@ class AppSettingsTest {
         assertEquals(View.VISIBLE, details.visibility)
         // a report that is already plain (no private address) has no Details
         assertEquals(PlainError.Say("No private network address: connect the phone to Wi-Fi.", null), SettingsText.soundsFailure("No private network address: connect the phone to Wi-Fi."))
-        assertEquals("The check stopped while making the test sounds, so Music Assistant may not be able to fetch the test sounds. Nothing was played.",
+        assertEquals("The check stopped while making the test sounds, so the phone may not be able to serve the test sounds. Nothing was played.",
             SettingsText.soundsFailure("Check failed while making the test sounds: java.lang.OutOfMemoryError: (no message)").plain)
     }
 
@@ -750,7 +750,7 @@ class AppSettingsTest {
         assertEquals("No calibration file", SettingsText.micValue(null, null, false, false))
         assertEquals("The stored calibration file cannot be read", SettingsText.micValue(null, null, true, false))
         assertEquals("Calibration a.txt" + dot + "10${nb}Hz to 20${nb}kHz" + dot + "dB${nb}SPL calibrated", SettingsText.micValue("a.txt", "10${nb}Hz to 20${nb}kHz", false, true))
-        assertEquals("Served by this phone over HTTPS", SettingsText.soundsSource(false, "https://ignored.example/"))
+        assertEquals("Served by this phone over HTTP", SettingsText.soundsSource(false, "https://ignored.example/"))
         assertEquals("Hosted https folder fallback", SettingsText.soundsSource(true, ""))
         assertEquals("Not checked yet", SettingsText.soundsCheck(null, null))
         assertEquals("Last check 6:12${nb}PM" + dot + "passed", SettingsText.soundsCheck(true, "6:12${nb}PM"))
@@ -776,6 +776,6 @@ class AppSettingsTest {
             assertTrue("a sentence: $t", t.first().isUpperCase())
             assertFalse("no trailing space: $t", t != t.trim())
         }
-        assertTrue(body.endsWith(".")); assertEquals("Room EQ is serving test sounds", title)
+        assertTrue(body.endsWith(".")); assertEquals("Room EQ is measuring", title)
     }
 }

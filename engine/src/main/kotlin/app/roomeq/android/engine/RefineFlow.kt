@@ -150,7 +150,7 @@ class RefineFlow(
         session: SavedSession, curveId: String, chainConfirmed: Boolean = false, settleMs: Long = 2_000,
         spots: List<Pair<String, Boolean>> = session.positions.map { it.name to it.isMlp }.distinct(),
         beforeSpot: (Int, String) -> Unit = { _, _ -> }, onSpot: (Int, PositionResult) -> Unit = { _, _ -> },
-    ): PassMeasurement {
+    ): PassMeasurement = engine.stimuli.measuring {
         val playerId = session.playerId
         val c = check(session, readLive(playerId))
         if (!c.ok) throw ConditionsDifferException(c)
@@ -184,7 +184,7 @@ class RefineFlow(
             out += p
             onSpot(i, p)
         }
-        return PassMeasurement(curveId, out, put.bands, put, prep)
+        PassMeasurement(curveId, out, put.bands, put, prep)
     }
 
     // ------------------------------------------------------------------------------------------------------------------ 5. record + refit

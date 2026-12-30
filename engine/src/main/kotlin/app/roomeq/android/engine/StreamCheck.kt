@@ -230,7 +230,7 @@ object StreamCheck {
         if (mediaType != null && mediaType != "sound_effect") {
             stop(
                 "Music Assistant treated the test sound as $mediaType, not a sound effect",
-                "The test sound must be a plain https URL of a WAV file without title/artist tags, otherwise Music Assistant treats it as music and may normalize it. Check the hosted files.",
+                "The test sound must be a plain link to a WAV file without title/artist tags, otherwise Music Assistant treats it as music and may normalize it. Check the hosted files.",
             )
         }
 

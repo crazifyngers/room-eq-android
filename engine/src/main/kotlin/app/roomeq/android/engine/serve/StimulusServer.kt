@@ -13,14 +13,12 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicInteger
-import java.util.concurrent.atomic.AtomicLong
-import javax.net.ssl.SSLContext
-import javax.net.ssl.SSLSocket
 
 /**
- * The tiny HTTPS server that hands the test sounds to Music Assistant (its ffmpeg fetches https URLs directly).
+ * The tiny HTTP server that hands the test sounds to Music Assistant (its ffmpeg fetches the URLs directly).
  *
- *  - HTTPS only: there is no plain-HTTP listener and no way to ask for one. The certificate comes from [sslContext].
+ *  - Plain HTTP: Music Assistant verifies TLS certificates and a phone has no certificate it would accept. What is served is test
+ *    sounds only, and [StimulusHost] keeps the server open only while they play.
  *  - Listens on one private address ([bind], must be RFC 1918; a random free port) and drops every connection whose source
  *    is not private ([allowPeer], RFC 1918 by default) before any byte is read, logging it.
  *  - Serves only the files in [files], read-only, under `/s/<token>/<name>`; the 128-bit random token is new for every
@@ -29,21 +27,24 @@ import javax.net.ssl.SSLSocket
  */
 class StimulusServer(
     private val bind: InetAddress,
-    private val sslContext: SSLContext,
     private val files: Map<String, ByteArray>,
     private val log: (String) -> Unit = {},
     private val allowPeer: (InetAddress) -> Boolean = PrivateNet::isRfc1918,
     private val maxConnections: Int = 8,
     private val readTimeoutMs: Int = 20_000,
-    /** Overall time allowed for the TLS handshake plus the request headers (a socket timeout alone cannot stop a client that trickles bytes). */
+    /** Overall time allowed for the request headers (a socket timeout alone cannot stop a client that trickles bytes). */
     private val headerDeadlineMs: Long = 10_000,
     /** How long a kept-alive connection may sit idle between two requests. */
     private val keepAliveIdleMs: Int = 5_000,
     /** Open connections allowed from one peer address. */
     private val maxPerAddress: Int = 4,
-    private val now: () -> Long = System::currentTimeMillis,
     /** Called with every file answer (not HEAD, not errors): how fast it was delivered. */
     private val onServed: (ServeStat) -> Unit = {},
+    /**
+     * The longest one file answer may take. A peer that stops reading (or vanished) would else hold its download, and with it the
+     * server, open for good. Far above any real one: the longest file is 70 s and Music Assistant reads it in well under that.
+     */
+    private val maxDownloadMs: Long = 5 * 60_000L,
 ) {
     init { require(PrivateNet.isRfc1918(bind)) { "The test-sound server only listens on private addresses (got a public one)." } }
 
@@ -56,7 +57,6 @@ class StimulusServer(
     private var pool: ExecutorService? = null
     private val open: MutableSet<Socket> = ConcurrentHashMap.newKeySet()
     private val servingThread = ThreadLocal<String>()
-    private var enabledProtocols: Array<String> = emptyArray()
     private var watchdog: java.util.concurrent.ScheduledExecutorService? = null
     /** The last [MAX_STATS] file answers, oldest first. */
     val stats = java.util.concurrent.CopyOnWriteArrayList<ServeStat>()
@@ -65,31 +65,26 @@ class StimulusServer(
     val port: Int get() = server?.localPort ?: -1
     val isRunning: Boolean get() = running
 
-    /** Last time a request arrived or a connection was accepted (epoch ms; the start time before any). */
-    val lastActivityMs: Long get() = lastActivity.get()
-    private val lastActivity = AtomicLong(0)
+    /** File answers being sent right now: the host does not close the server while there is one. */
+    val activeDownloads: Int get() = downloads.get()
+    private val downloads = AtomicInteger()
     val refusedConnections = AtomicInteger()
     val requestsServed = AtomicInteger()
     private val logged = AtomicInteger()
 
-    fun baseUrl(): String = "https://${bind.hostAddress}:$port/s/$token/"
+    fun baseUrl(): String = "http://${bind.hostAddress}:$port/s/$token/"
 
     @Synchronized fun start() {
         check(!running) { "already started" }
-        // a plain listener whose connections are wrapped in TLS one by one: closing the plain socket always interrupts a stuck handshake
-        val protos = sslContext.supportedSSLParameters.protocols.filter { it == "TLSv1.3" || it == "TLSv1.2" }
-        require(protos.isNotEmpty()) { "TLS 1.2 or 1.3 is not available" }
-        enabledProtocols = protos.toTypedArray()
         val ss = java.net.ServerSocket(0, 16, bind)
         server = ss
         running = true
-        lastActivity.set(now())
         // the threads that deliver the test sound have a real-time deadline: they raise their own priority once they run (Scheduling)
         val tf = java.util.concurrent.ThreadFactory { r -> Thread({ servingThread.set(Scheduling.raiseServing()); r.run() }, "roomeq-serve").apply { isDaemon = true } }
         pool = Executors.newCachedThreadPool(tf)
         watchdog = Executors.newSingleThreadScheduledExecutor { r -> Thread(r, "roomeq-serve-watchdog").apply { isDaemon = true } }
         acceptor = Thread({ Scheduling.raiseServing(); acceptLoop(ss) }, "roomeq-accept").apply { isDaemon = true; start() }
-        log("Test sounds: serving over https on ${bind.hostAddress}:${ss.localPort} (private network only), ${files.size} files")
+        log("Test sounds: serving over plain http on ${bind.hostAddress}:${ss.localPort} (private network only), ${files.size} files")
     }
 
     @Synchronized fun stop() {
@@ -133,7 +128,6 @@ class StimulusServer(
                 continue
             }
             open += s
-            lastActivity.set(now())
             try { pool?.execute { handle(s) } } catch (e: Exception) { open -= s; runCatching { s.close() } }
         }
     }
@@ -145,29 +139,19 @@ class StimulusServer(
     private fun handle(s: Socket) {
         try {
             s.soTimeout = readTimeoutMs
-            // The layered form (host and port of the accepted socket, autoClose false) is the one Conscrypt, the TLS stack on Android,
-            // implements; createSocket(Socket, InputStream, boolean) throws UnsupportedOperationException there. The host is the peer's
-            // literal address (no lookup). This is also how OkHttp's MockWebServer wraps accepted sockets on Android. We close [s] ourselves.
-            val ssl = sslContext.socketFactory.createSocket(s, s.inetAddress.hostAddress, s.port, false) as SSLSocket
-            ssl.useClientMode = false; ssl.needClientAuth = false; ssl.enabledProtocols = enabledProtocols
-            // the first deadline covers the handshake and the first request's headers
-            val first = deadline(s)
-            try { ssl.startHandshake() } catch (e: IOException) { first.cancel(false); throw e }
-            first.cancel(false)
-            val input = BufferedInputStream(ssl.getInputStream(), 8192)
-            val out = ssl.getOutputStream()
+            val input = BufferedInputStream(s.getInputStream(), 8192)
+            val out = s.getOutputStream()
             var served = 0
             while (running && served < 200) {
                 val dl = deadline(s)
                 if (served > 0) s.soTimeout = keepAliveIdleMs
                 val req = try { readRequest(input, onFirstByte = { s.soTimeout = readTimeoutMs }) } catch (e: BadRequest) { respond(out, e.status, e.text, closeAfter = true); return } finally { dl.cancel(false) } ?: return
                 served++
-                lastActivity.set(now())
-                val keep = respondTo(req, out, s.inetAddress)
+                val keep = respondTo(req, out, s)
                 if (!keep) return
             }
         } catch (e: IOException) {
-            // client went away, TLS failure or timeout: nothing to serve any more
+            // client went away or timeout: nothing to serve any more
         } catch (e: RuntimeException) {
             logLimited("Test sounds: a connection failed: ${e.javaClass.simpleName}")
         } finally {
@@ -176,9 +160,9 @@ class StimulusServer(
         }
     }
 
-    /** Closes [s] after [headerDeadlineMs] unless the returned future is cancelled first. */
-    private fun deadline(s: Socket): java.util.concurrent.Future<*> =
-        try { watchdog!!.schedule({ runCatching { s.close() } }, headerDeadlineMs, java.util.concurrent.TimeUnit.MILLISECONDS) }
+    /** Closes [s] after [afterMs] unless the returned future is cancelled first. */
+    private fun deadline(s: Socket, afterMs: Long = headerDeadlineMs): java.util.concurrent.Future<*> =
+        try { watchdog!!.schedule({ runCatching { s.close() } }, afterMs, java.util.concurrent.TimeUnit.MILLISECONDS) }
         catch (e: java.util.concurrent.RejectedExecutionException) { runCatching { s.close() }; java.util.concurrent.CompletableFuture<Unit>() }
 
     private class BadRequest(val status: Int, val text: String) : Exception()
@@ -213,7 +197,8 @@ class StimulusServer(
     }
 
     /** Answers one request; returns true when the connection may be used for another one. */
-    private fun respondTo(req: Request, out: OutputStream, peer: InetAddress): Boolean {
+    private fun respondTo(req: Request, out: OutputStream, socket: Socket): Boolean {
+        val peer = socket.inetAddress
         val keep = req.version == "HTTP/1.1" && !req.headers["connection"].orEmpty().lowercase().contains("close")
         if (req.method != "GET" && req.method != "HEAD") { respond(out, 405, "Method Not Allowed", closeAfter = true, extra = "Allow: GET, HEAD\r\n"); return false }
         val bytes = lookup(req.path)
@@ -237,7 +222,8 @@ class StimulusServer(
         }
         // heavy work (the analysis) steps back while a test sound is being sent, and only then (see Scheduling)
         val sending = !head && range !is Rng.Unsatisfiable
-        if (sending) Scheduling.sweepBegin()
+        val limit = if (sending) deadline(socket, maxDownloadMs) else null
+        if (sending) { downloads.incrementAndGet(); Scheduling.sweepBegin() }
         try { when (range) {
             is Rng.Unsatisfiable -> { respond(out, 416, "Range Not Satisfiable", closeAfter = !keep, extra = "Content-Range: bytes */$size\r\n"); return keep }
             is Rng.Part -> {
@@ -259,7 +245,7 @@ class StimulusServer(
                 record(size, 0)
                 logLimited("Test sounds: ${req.method} $name (whole file) to ${peer.hostAddress}")
             }
-        } } finally { if (sending) Scheduling.sweepEnd() }
+        } } finally { limit?.cancel(false); if (sending) { Scheduling.sweepEnd(); downloads.decrementAndGet() } }
         requestsServed.incrementAndGet()
         return keep
     }
@@ -305,7 +291,7 @@ class StimulusServer(
         } catch (e: NumberFormatException) { Rng.None }
     }
 
-    /** The body in 64 kB writes (one TLS record burst each), so a slow reader is seen as it goes and no write is one huge call. */
+    /** The body in 64 kB writes, so a slow reader is seen as it goes and no write is one huge call. */
     private fun writeBody(out: OutputStream, b: ByteArray, from: Int, len: Int) {
         var o = from; val end = from + len
         while (o < end) { val n = minOf(CHUNK, end - o); out.write(b, o, n); o += n }

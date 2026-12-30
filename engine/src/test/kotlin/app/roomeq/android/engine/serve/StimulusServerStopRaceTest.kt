@@ -10,7 +10,6 @@ import org.junit.jupiter.api.Test
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.Socket
-import javax.net.ssl.SSLSocket
 
 /**
  * stop() while a connection ends. A handler removes its socket from the server's open set whenever its client goes away, so the set
@@ -23,19 +22,19 @@ class StimulusServerStopRaceTest {
     private val toClose = mutableListOf<Socket>()
 
     @BeforeEach fun setUp() {
-        val a = TestTls.privateAddress()
+        val a = TestNet.privateAddress()
         assumeTrue(a != null, "SKIPPED: this machine has no RFC 1918 address to listen on")
         addr = a!!
     }
     @AfterEach fun tearDown() { toClose.forEach { runCatching { it.close() } } }
 
-    private fun newServer() = StimulusServer(addr, TestTls.identity().sslContext(), mapOf("a.wav" to ByteArray(10)), { log += it }, PrivateNet::isRfc1918)
+    private fun newServer() = StimulusServer(addr, mapOf("a.wav" to ByteArray(10)), { log += it }, PrivateNet::isRfc1918)
 
-    /** A connected TLS client, handshake done, so the server has accepted it and holds its socket in the open set. */
-    private fun connected(s: StimulusServer): SSLSocket {
+    /** A connected client; the callers wait until the server has accepted it and holds its socket in the open set. */
+    private fun connected(s: StimulusServer): Socket {
         val raw = Socket().apply { soTimeout = 5_000; connect(InetSocketAddress(addr, s.port), 3_000) }
         toClose += raw
-        return (TestTls.trustAll().socketFactory.createSocket(raw, addr.hostAddress, s.port, true) as SSLSocket).also { it.startHandshake() }
+        return raw
     }
 
     @Suppress("UNCHECKED_CAST")
@@ -61,7 +60,7 @@ class StimulusServerStopRaceTest {
         val s = newServer().also { it.start() }
         val vanishing = VanishingSet(openSet(s)).also { replaceOpenSet(s, it) }
         connected(s)
-        // the handler registered the socket (the handshake needs it); now arm: the next size read loses it
+        // the acceptor registers the socket; now arm: the next size read loses it
         val deadline = System.currentTimeMillis() + 3_000
         while (vanishing.size == 0 && System.currentTimeMillis() < deadline) Thread.sleep(10)
         assertEquals(1, vanishing.size, "the server did not register the connection")
@@ -102,6 +101,9 @@ class StimulusServerStopRaceTest {
         repeat(300) { round ->
             val s = newServer().also { it.start() }
             val c = connected(s)
+            val real = openSet(s)
+            val until = System.currentTimeMillis() + 1_000
+            while (real.isEmpty() && System.currentTimeMillis() < until) Thread.sleep(1)
             val go = java.util.concurrent.CountDownLatch(1)
             val closer = Thread { go.await(); runCatching { c.close() } }.apply { isDaemon = true; start() }
             go.countDown()

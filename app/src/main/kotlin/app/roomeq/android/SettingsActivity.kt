@@ -290,10 +290,10 @@ class SettingsActivity : Activity() {
     internal fun previewCalImportError() = calImportError("mic-calibration.txt", "IllegalArgumentException: calibration needs at least two points")
 
     internal fun soundsSheet(): BottomSheetView {
-        val sh = BottomSheetView(this, "Test sounds", "The phone makes the test sounds itself, and Music Assistant fetches them from this phone over HTTPS, on your private network only.")
+        val sh = BottomSheetView(this, "Test sounds", "The phone makes the test sounds itself. Music Assistant fetches them from this phone over plain HTTP, on your private network only, while they play and up to 30 seconds after.")
         var hosted = AppState.useHostedFallback
         lateinit var phone: OptionCard; lateinit var folder: OptionCard
-        phone = OptionCard(this, "Served by this phone over HTTPS", "The server runs only while a measurement needs it.", !hosted) { hosted = false; phone.setPicked(true); folder.setPicked(false) }
+        phone = OptionCard(this, "Served by this phone over HTTP", "The server opens only for test sounds and closes 30 seconds after the last one.", !hosted) { hosted = false; phone.setPicked(true); folder.setPicked(false) }
         folder = OptionCard(this, "Hosted https folder fallback", "Off by default. A hosted file is used only if it is byte for byte the file this phone made.", hosted) { hosted = true; phone.setPicked(false); folder.setPicked(true) }
         phone.tag = "sounds-phone"; folder.tag = "sounds-hosted"
         sh.add(phone, 4)
@@ -303,7 +303,7 @@ class SettingsActivity : Activity() {
         sh.add(base)
         // the check: a tonal button, then the last result as a green line or an amber card
         sh.add(SectionLabel(this, "Check"))
-        sh.add(muted("Makes the test sounds on this phone and fetches one over HTTPS. No sound is played."))
+        sh.add(muted("Makes the test sounds on this phone and checks that it is on a private network. Nothing is opened or played."))
         sh.add(ownWidth(KitButton(this, "Check test sounds", KitButton.Kind.TONAL).apply { tag = "sounds-check"; setOnClickListener { sh.dismiss(); checkSounds() } }), 10)
         soundsResult?.let { r ->
             val at = soundsAtMs?.let { FitText.timeShort(it) } ?: ""
@@ -327,7 +327,7 @@ class SettingsActivity : Activity() {
         return showSheet(sh, "sounds")
     }
 
-    /** Makes the test sounds and fetches one from the phone's own https server; nothing is played. */
+    /** Makes the test sounds and checks for a private network; nothing is served or played. */
     private fun checkSounds() {
         if (ui.busy) { ui.toast("Still working on the previous step."); return }
         checking = true; render()
@@ -348,7 +348,7 @@ class SettingsActivity : Activity() {
     /** The input called [label] in the list (tests open its sheet). */
     internal fun micNamed(label: String): MicEntry = mics.first { it.label == label }
 
-    /** Blocking and never throws: the real https server on the private address, a real TLS handshake from the phone to itself and one Range request, without the foreground service. */
+    /** Blocking and never throws: see [app.roomeq.android.engine.serve.SelfCheck]. */
     private fun checkOnPhone(): app.roomeq.android.engine.serve.CheckReport {
         val r = app.roomeq.android.engine.serve.SelfCheck.run(AppState.stimulusHost, AppState.lastStimulusRate)
         AppState.connLog.add("Test sounds check: " + r.text)

@@ -15,8 +15,9 @@ import app.roomeq.android.engine.serve.ForegroundGate
 import app.roomeq.android.engine.serve.ServingHooks
 
 /**
- * Keeps the app running while the test-sound server is up, so a locked screen does not stop it. It holds nothing else: the server
- * lives in [app.roomeq.android.AppState]; this service only shows the notification, a partial wake lock (CPU) and a Wi-Fi lock.
+ * Keeps the app running during a measurement and while the test-sound server is open, so a locked screen does not stop it (and the
+ * server can be opened again for the next sound). It holds nothing else: the server lives in [app.roomeq.android.AppState]; this
+ * service only shows the notification, a partial wake lock (CPU) and a Wi-Fi lock.
  */
 class StimulusService : Service() {
     private var wake: PowerManager.WakeLock? = null
@@ -40,8 +41,8 @@ class StimulusService : Service() {
         nm.createNotificationChannel(NotificationChannel(CHANNEL, "Test sounds", NotificationManager.IMPORTANCE_LOW))
         val n = Notification.Builder(this, CHANNEL)
             .setSmallIcon(android.R.drawable.stat_sys_upload)
-            .setContentTitle("Room EQ is serving test sounds")
-            .setContentText("Music Assistant fetches them from this phone, on your private network only. Stops when the measurement is done.")
+            .setContentTitle("Room EQ is measuring")
+            .setContentText("Music Assistant fetches the test sounds from this phone over plain HTTP, on your private network only, while they play and up to 30 seconds after.")
             .setOngoing(true)
             .build()
         if (Build.VERSION.SDK_INT >= 29) startForeground(NOTE_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC) else startForeground(NOTE_ID, n)
@@ -61,7 +62,7 @@ class StimulusService : Service() {
         super.onDestroy()
     }
 
-    /** What the server host calls when it starts and stops serving. */
+    /** What the server host calls when a measurement or the server begins, and when both are over. */
     class Hooks(private val ctx: Context) : ServingHooks {
         /** Refused starts (e.g. ForegroundServiceStartNotAllowedException) are rethrown for the host to log; serving goes on without the service. */
         override fun started() {

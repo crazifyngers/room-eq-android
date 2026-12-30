@@ -81,6 +81,23 @@ class MaClientTest {
         }
     }
 
+    @Test fun plainHttpIsSentOnlyForTheAppsOwnTestSoundServer() {
+        val own = "http://192.168.1.50:41234/s/0123456789abcdef0123456789abcdef/"
+        client().use { c ->
+            c.connect()
+            c.playMedia("up1", own + "sweep.wav?v=1", ownServer = own)
+            for ((url, server) in listOf(
+                own + "sweep.wav?v=1" to null,                                   // no server of ours running
+                "http://plain/x.wav" to own,                                     // another host
+                "http://192.168.1.50:41235/s/0123456789abcdef0123456789abcdef/sweep.wav" to own,   // another port
+                "http://192.168.1.50:41234/s/other/sweep.wav" to own,            // another path token
+                "file:///x.wav" to own,
+            )) assertThrows(IllegalArgumentException::class.java, { c.playMedia("up1", url, ownServer = server) }, "$url with $server")
+            c.playMedia("up1", "https://ha.example/x.wav", ownServer = own)
+        }
+        assertEquals(2, fake.commandsReceived("player_queues/play_media").size, "only the two allowed ones were sent")
+    }
+
     @Test fun playMediaSendsQueueIdUrlAndReplace() {
         client().use { c ->
             c.connect()

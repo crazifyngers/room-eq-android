@@ -3,10 +3,10 @@
 
     <!-- Capture from the Dayton UMM-6 USB measurement microphone. -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
-    <!-- Music Assistant API (wss) and the https server for the test sounds (listening sockets need it). Cleartext stays blocked (Android default). -->
+    <!-- Music Assistant API (wss) and the test-sound server (listening sockets need it). The app's own requests stay TLS only: cleartext stays blocked. -->
     <uses-permission android:name="android.permission.INTERNET" />
 
-    <!-- v0.3.0: the phone serves the test sounds over https to Music Assistant (private network only), from a foreground service. -->
+    <!-- The phone serves the test sounds to Music Assistant over plain http (private network only, only while they play), with a foreground service. -->
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />

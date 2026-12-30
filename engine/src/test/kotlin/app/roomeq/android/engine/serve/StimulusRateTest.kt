@@ -100,9 +100,9 @@ class StimulusRateTest {
             "the pink period read from its slice of the file equals the whole file's decode")
     }
 
-    @Test fun `the phone serves the asked rate and side over https from the same server`() {
-        val a = TestTls.privateAddress(); org.junit.jupiter.api.Assumptions.assumeTrue(a != null, "SKIPPED: no RFC 1918 address on this machine")
-        val h = StimulusHost(StimulusStore(dir, "t", {}), { listOf(PrivateNet.LocalAddress(a!!, PrivateNet.Link.WIFI, true)) }, TestTls.identity(), checkEveryMs = 3_600_000)
+    @Test fun `the phone serves the asked rate and side over http from the same server`() {
+        val a = TestNet.privateAddress(); org.junit.jupiter.api.Assumptions.assumeTrue(a != null, "SKIPPED: no RFC 1918 address on this machine")
+        val h = StimulusHost(StimulusStore(dir, "t", {}), { listOf(PrivateNet.LocalAddress(a!!, PrivateNet.Link.WIFI, true)) }, checkEveryMs = 3_600_000)
         try {
             val mono = h.urls(48_000)
             val left = h.urls(48_000, StimulusLayout.LEFT)

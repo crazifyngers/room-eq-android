@@ -232,12 +232,14 @@ class MaClient(
 
     /**
      * player_queues/play_media {queue_id, media, option} (player_queues/controller.py:488-500, scope queues.control).
-     * For MA's universal/Sendspin players queue_id == player_id. [url] must be https (TLS rule); MA's builtin
+     * For MA's universal/Sendspin players queue_id == player_id. [url] must be https (TLS rule), with one exception: a URL under
+     * [ownServer], the base URL of the app's own test-sound server (plain http, open only while test sounds play). MA's builtin
      * provider ffprobes it and caches the probe 30 days per URL string, so add a version query string.
      * Option "replace" replaces the queue and starts playback (QueueOption.REPLACE).
      */
-    fun playMedia(queueId: String, url: String, option: String = "replace") {
-        require(url.startsWith("https://")) { "stimulus URL must be https:// (TLS rule): $url" }
+    fun playMedia(queueId: String, url: String, option: String = "replace", ownServer: String? = null) {
+        val own = ownServer != null && ownServer.startsWith("http://") && ownServer.endsWith("/") && url.startsWith(ownServer)
+        require(url.startsWith("https://") || own) { "stimulus URL must be https:// (TLS rule) or one of the app's own test-sound server: $url" }
         command(
             "player_queues/play_media",
             buildJsonObject { put("queue_id", queueId); put("media", url); put("option", option) },

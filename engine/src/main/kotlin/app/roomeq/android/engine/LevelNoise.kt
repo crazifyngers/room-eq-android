@@ -63,10 +63,13 @@ data class LevelNoiseSpec(
     }
 }
 
-/** Where the level-match noise comes from: the phone's own HTTPS server ([app.roomeq.android.engine.serve.StimulusHost]); tests give a fixed text. */
-fun interface LevelNoiseSource {
+/** Where the level-match noise comes from: the phone's own server ([app.roomeq.android.engine.serve.StimulusHost]); tests give a fixed text. */
+fun interface LevelNoiseSource : SoundServing {
     /** Makes (or finds in the cache) the file for [spec], makes sure it is being served, and returns the URL Music Assistant plays. May throw with a message for the user. */
     fun levelNoiseUrl(spec: LevelNoiseSpec): String
+
+    /** Makes the file for [spec] ahead of its first play, so a problem shows before anything changes. Serves nothing. */
+    fun prepareLevelNoise(spec: LevelNoiseSpec) {}
 
     /** The SHA-256 of the file last made for [spec], for the session record; null when the source cannot tell. */
     fun noiseSha256(spec: LevelNoiseSpec): String? = null

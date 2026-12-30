@@ -1,5 +1,6 @@
 package app.roomeq.android.engine
 
+import java.io.Closeable
 import app.roomeq.android.core.analysis.ReferencedSweep
 import app.roomeq.android.core.analysis.Stimulus
 import app.roomeq.android.core.analysis.SweepStimulus
@@ -127,13 +128,43 @@ class StimulusUrls(
 }
 
 /**
- * Where the test-sound URLs come from. The phone's own server (new random path every time it starts) or, as an optional
- * fallback, the hosted folder. [urls] may make the files, start the server, and throw with a message for the user (no private address).
+ * What a measurement tells whoever serves its test sounds, so that the phone's own server listens only while they play. A source
+ * that serves nothing itself (the hosted folder, tests) keeps the defaults.
  */
-interface UrlSource {
+interface SoundServing {
+    /**
+     * Call right before a test sound's URL is taken; close the result after the speaker was stopped and cleared (also when the play
+     * failed or was cancelled). The server does not close while one is open.
+     */
+    fun beginSound(): Closeable = Closeable {}
+    /** For one whole measurement: keeps the app able to serve with the screen locked. The listening socket still opens only for sounds. */
+    fun beginMeasurement(): Closeable = Closeable {}
+    /** A measurement was cancelled or failed: close the server at once (unless another sound is playing). */
+    fun abandon(reason: String) {}
+    /** The base URL of the app's own running server, the only plain-http address a test sound may have; null when none runs. */
+    fun ownBaseUrl(): String? = null
+}
+
+/** Runs one whole measurement: see [SoundServing.beginMeasurement]; a cancel or an error closes the server at once. */
+fun <T> SoundServing.measuring(block: () -> T): T = beginMeasurement().use { _ ->
+    try { block() } catch (e: Throwable) {
+        val stopped = e is MeasurementCancelled || e is LevelMatchCancelled || e is MeterCalCancelled
+        abandon(if (stopped) "the measurement was stopped" else "the measurement ended with an error: ${e.javaClass.simpleName}")
+        throw e
+    }
+}
+
+/**
+ * Where the test-sound URLs come from. The phone's own server (new port and random path every time it opens) or, as an optional
+ * fallback, the hosted folder. [urls] may make the files, open the server, and throw with a message for the user (no private
+ * address); take a URL right before each play, inside [beginSound], because it changes when the server was closed in between.
+ */
+interface UrlSource : SoundServing {
     fun urls(rate: Int, layout: StimulusLayout = StimulusLayout.MONO): StimulusUrls
-    /** Make the files and the server ready now (called while checking the speaker), so a problem shows before any sound. */
+    /** Make the files ready now (called while checking the speaker), so a problem shows before any sound. Opens no server. */
     fun prepare(rate: Int) { urls(rate) }
+    /** [prepare] with the files of [layout] as well. */
+    fun prepare(rate: Int, layout: StimulusLayout) { urls(rate, layout) }
     /** name -> sha256 of the files that are played; empty until they are made. Never makes anything or starts anything (safe on the UI thread). */
     fun hashes(): Map<String, String> = emptyMap()
     /** The URLs given out last (null before the first), without starting anything. For the export and error texts. */
@@ -158,7 +189,7 @@ class StimulusSet(
     initialRate: Int,
     private val pinkPeriodFor: (Int) -> DoubleArray,
     private val source: UrlSource,
-) {
+) : SoundServing by source {
     @Volatile var playRate: Int = initialRate
         private set
     private val sweeps = java.util.concurrent.ConcurrentHashMap<Int, SweepStimulus>()
@@ -187,6 +218,7 @@ class StimulusSet(
     /** The -6 dB sweep for the compression check. */
     val sweepM6Url: String get() = urls().sweepM6
     fun prepare() = source.prepare(playRate)
+    fun prepare(layout: StimulusLayout) = source.prepare(playRate, layout)
     /** How many test-sound deliveries the source has recorded, and the ones after the first [n]. */
     fun servedCount(): Int = source.servedCount()
     fun servedSince(n: Int): List<ServeStat> {

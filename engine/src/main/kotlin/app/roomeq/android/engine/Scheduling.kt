@@ -6,7 +6,7 @@ import java.util.concurrent.atomic.AtomicInteger
 /**
  * Who may use the CPU while a test sound is being delivered to the speaker.
  *
- * The phone serves the sweep over HTTPS and the speaker plays it as it arrives, so the serving threads have a deadline (real time).
+ * The phone serves the sweep over HTTP and the speaker plays it as it arrives, so the serving threads have a deadline (real time).
  * The mic capture thread has one too. The analysis of the previous sweep, and any other heavy work, has none, so while a test sound
  * is being sent ([sweepBegin] .. [sweepEnd], called by the server around each answer) every registered heavy thread runs at
  * background priority (Java priority 4, which ART maps to nice 10 and the background group), and goes back to normal priority when

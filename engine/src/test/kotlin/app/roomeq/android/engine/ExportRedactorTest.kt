@@ -31,6 +31,18 @@ class ExportRedactorTest {
     }
 
     @Test
+    fun `an http test-sound URL loses its address and token, and the serving line labels the phone`() {
+        val t = "0123456789abcdef0123456789abcdef"
+        val lines = listOf(
+            "12:00:02 Test sounds: serving over plain http on 192.168.1.50:41234 (private network only), 3 files",
+            "12:00:03 Starting the test sound: http://192.168.1.50:41234/s/$t/sweep.wav?v=abc",
+        )
+        val r = ExportRedactor(lines)
+        assertEquals("12:00:02 Test sounds: serving over plain http on <phone>:41234 (private network only), 3 files", r.text(lines[0]))
+        assertEquals("12:00:03 Starting the test sound: http://<phone>:41234/s/<redacted>/sweep.wav?v=abc", r.text(lines[1]))
+    }
+
+    @Test
     fun `the export has no raw address, host or token and keeps ports, names, device model and server version`() {
         val txt = export()
         for (bad in listOf("192.168.1.50", "10.0.0.7", "10.0.0.9", "203.0.113.5", "ma.example.test", token))

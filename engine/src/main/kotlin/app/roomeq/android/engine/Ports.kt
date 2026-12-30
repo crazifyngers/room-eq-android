@@ -66,11 +66,16 @@ interface StimulusPlayer {
  * It asks [conn] for the live client on every call (never keeps one), so a socket that died between two captures is replaced.
  * play_media is NOT retried here (the engine redoes the whole capture); stop and clear are (idempotent, see [MaConnection]).
  */
-class MaStimulusPlayer(private val conn: MaConnection, private val playerId: String) : StimulusPlayer {
+class MaStimulusPlayer(
+    private val conn: MaConnection,
+    private val playerId: String,
+    /** The app's own running test-sound server ([SoundServing.ownBaseUrl]): the only plain-http URL that is sent. */
+    private val ownServer: () -> String? = { null },
+) : StimulusPlayer {
     /** One fixed client, no reconnect. */
-    constructor(client: MaClient, playerId: String) : this(MaConnection.fixed(client), playerId)
+    constructor(client: MaClient, playerId: String, ownServer: () -> String? = { null }) : this(MaConnection.fixed(client), playerId, ownServer)
 
-    override fun play(url: String) = conn.connected().playMedia(playerId, url, "replace")
+    override fun play(url: String) = conn.connected().playMedia(playerId, url, "replace", ownServer())
     override fun stopAndClear() {
         try { conn.stop(playerId) } finally { conn.clearQueue(playerId) }
     }

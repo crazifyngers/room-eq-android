@@ -176,7 +176,7 @@ class MeasurementEngine(
     private val input: AudioInput,
     val stimuli: StimulusSet,
     private val clock: Clock = SystemClock,
-    private val playerFor: (String) -> StimulusPlayer = { MaStimulusPlayer(conn, it) },
+    private val playerFor: (String) -> StimulusPlayer = { MaStimulusPlayer(conn, it, stimuli::ownBaseUrl) },
     progress: (String) -> Unit = {},
 ) {
     private val progressSink = progress
@@ -196,7 +196,7 @@ class MeasurementEngine(
         progress: (String) -> Unit = {},
     ) : this(
         MaConnection.fixed(client), dsp, editor, input, stimuli, clock,
-        playerFor ?: { MaStimulusPlayer(client, it) }, progress,
+        playerFor ?: { MaStimulusPlayer(client, it, stimuli::ownBaseUrl) }, progress,
     )
 
     /**
@@ -325,14 +325,14 @@ class MeasurementEngine(
         playerId: String, name: String, isMlp: Boolean, n: Int, cal: MicCal?, nudgePauseMs: Long,
         compressionCheckSides: Set<Side> = emptySet(), fitRangeHz: Pair<Double, Double> = 20.0 to 20_000.0, pipeline: Boolean = true,
         beforeSide: (Side) -> Unit = {},
-    ): SidePair {
+    ): SidePair = stimuli.measuring {   // one measurement: the service stays between the two sides
         val out = HashMap<Side, PositionResult>()
         for (side in Side.entries) {
             beforeSide(side)
             progress("$name: ${side.word.lowercase()} side${if (side == Side.L) " first, then the right" else ""} (the other side is silent)")
             out[side] = measureSpot(playerId, name, isMlp, n, cal, nudgePauseMs, compressionCheck = side in compressionCheckSides, fitRangeHz = fitRangeHz, pipeline = pipeline, side = side)
         }
-        return SidePair(out[Side.L]!!, out[Side.R]!!)
+        SidePair(out[Side.L]!!, out[Side.R]!!)
     }
 
     /**
@@ -765,17 +765,18 @@ class MeasurementEngine(
      * instead). A broken Music Assistant connection aborts the capture and it is done once more on a fresh connection; so is a
      * capture the speaker changed under (volume, mute). See the class doc.
      */
-    fun measureSweep(playerId: String, cal: MicCal?, url: String = stimuli.sweepUrl): SweepCapture =
-        try { analyse("", captureSweep(playerId, url), cal, announce = false) } catch (e: CaptureGapException) {
+    fun measureSweep(playerId: String, cal: MicCal?, quiet: Boolean = false): SweepCapture = stimuli.measuring {
+        try { analyse("", captureSweep(playerId, StimulusLayout.MONO, quiet), cal, announce = false) } catch (e: CaptureGapException) {
             // The timing references say samples were lost: measure the sweep once more
             progress("Redo sweep: ${e.plainReason}")
             redoReason = e.message
             sleepCancellable(REDO_SETTLE_MS)
-            analyse("", captureSweep(playerId, url), cal, announce = false)
+            analyse("", captureSweep(playerId, StimulusLayout.MONO, quiet), cal, announce = false)
         }
+    }
 
-    private fun captureSweep(playerId: String, url: String): RawCapture =
-        withRedo(playerId, if (url == stimuli.sweepUrl) "the sweep" else "the quieter sweep") { captureRaw(playerId, url) }
+    private fun captureSweep(playerId: String, side: StimulusLayout, quiet: Boolean): RawCapture =
+        withRedo(playerId, if (quiet) "the quieter sweep" else "the sweep") { captureRaw(playerId, side, quiet) }
 
     /**
      * The played file has a timing reference before and after the sweep (REW's acoustic timing reference, see
@@ -784,8 +785,10 @@ class MeasurementEngine(
      * then runs until the second reference is in. When no reference is found within [REF_WAIT_SEC] of the sound, the sweep is placed by
      * the sound level (logged as such; no clock offset).
      */
-    private fun captureRaw(playerId: String, url: String): RawCapture = guarded(playerId) { guard ->
+    private fun captureRaw(playerId: String, side: StimulusLayout, quiet: Boolean): RawCapture = guarded(playerId) { guard -> stimuli.beginSound().use { _ ->
         val an = analysisStimulus()
+        // the URL is taken for this one play: a server that was closed since the last sound opens again with a new port and path
+        val url = stimuli.urls(side).let { if (quiet) it.sweepM6 else it.sweep }
         val fs = an.captureRate
         val layout = an.referenced
         val ref = layout.reference
@@ -866,7 +869,7 @@ class MeasurementEngine(
             rec, buf.rmsDb(0, preEnd), buf.rmsDb(sweepFrom, sweepTo), ((soundAt - preEnd).toLong() * 1000) / fs, cleanupWarning,
             maxOf(0, end).toDouble() / fs, end >= fs / 4, h, refNoise, preEnd, (onset - preEnd) * 1000.0 / fs, an, health, redo,
         )
-    }
+    } }
 
     /** Why the next capture is a redo (set where a capture is thrown away, read by the capture that replaces it). */
     @Volatile private var redoReason: String? = null
@@ -986,7 +989,7 @@ class MeasurementEngine(
         private val pending = AtomicInteger()
         private val pool = Executors.newSingleThreadExecutor { r ->
             // At a fixed normal priority the analysis of the last sweep would compete on equal terms with the threads that serve the
-            // next test sound over https (also nice 0), and the speaker's stream would run late. So it is a "heavy" thread of
+            // next test sound over http (also nice 0), and the speaker's stream would run late. So it is a "heavy" thread of
             // [Scheduling]: background priority while a test sound is being sent, normal priority otherwise. Every capture is still checked for lost samples (CaptureHealth).
             lateinit var th: Thread
             th = Thread({ try { r.run() } finally { Fft.releaseScratch(); Scheduling.unregisterHeavy(th) } }, WORKER_PREFIX + seq.incrementAndGet()).apply { isDaemon = true }
@@ -1046,11 +1049,17 @@ class MeasurementEngine(
         compressionCheck: Boolean = false, fitRangeHz: Pair<Double, Double> = 20.0 to 20_000.0, pipeline: Boolean = true,
         /** Individual: the side this spot block measures (its test sounds play only that side); null = mono / both sides. */
         side: Side? = null,
+    ): PositionResult = stimuli.measuring { spotBlock(playerId, name0, isMlp, n, cal, nudgePauseMs, compressionCheck, fitRangeHz, pipeline, side) }
+
+    private fun spotBlock(
+        playerId: String, name0: String, isMlp: Boolean, n: Int, cal: MicCal?, nudgePauseMs: Long,
+        compressionCheck: Boolean, fitRangeHz: Pair<Double, Double>, pipeline: Boolean, side: Side?,
     ): PositionResult {
         opToken.set(current)   // a spot block belongs to the operation that is current when it starts
         // The progress lines say the side ("Spot 2 · Left: sweep 2 of 3"); the position keeps the spot's own name and its side
         val name = if (side == null) name0 else "$name0 \u00B7 ${side.word}"
-        val urls = stimuli.urls(side?.layout ?: StimulusLayout.MONO)
+        val layout = side?.layout ?: StimulusLayout.MONO
+        stimuli.prepare(layout)   // the files now, and no private network shows before any sound; each capture takes its own URL
         val check = compressionCheck && sessionKind != MeasureKind.REFINE
         val steps = ArrayList<Step>()
         steps += Step("1", Role.NORMAL)
@@ -1082,7 +1091,7 @@ class MeasurementEngine(
                     Role.REPEAT -> "$name: sweep 1b - the same again at full level, mic not moved (repeat reference)"
                     Role.QUIET -> "$name: sweep 1c - ${DisplayFmt.dbWhole(6.0)} quieter, mic not moved"
                 })
-                return captureSweep(playerId, if (s.role == Role.QUIET) urls.sweepM6 else urls.sweep)
+                return captureSweep(playerId, layout, s.role == Role.QUIET)
             }
             for ((k, s) in steps.withIndex()) {
                 jobs += submit(s, capture(s, holdStill = check && (s.label == "1b" || s.label == "1c")))
@@ -1228,14 +1237,14 @@ class MeasurementEngine(
         /** Individual: the side the noise plays on (the -L / -R pink-noise file); null = mono / both sides. */
         side: Side? = null,
         onProgress: (Double) -> Unit = {},
-    ): PositionResult = withRedo(playerId, "the moving-mic capture") {
-        captureMovingMic(playerId, name, isMlp, seconds, cal, onProgress, side)
+    ): PositionResult = stimuli.measuring {
+        withRedo(playerId, "the moving-mic capture") { captureMovingMic(playerId, name, isMlp, seconds, cal, onProgress, side) }
     }
 
     private fun captureMovingMic(
         playerId: String, name: String, isMlp: Boolean, seconds: Double, cal: MicCal?,
         onProgress: (Double) -> Unit, side: Side? = null,
-    ): PositionResult = guarded(playerId) { guard ->
+    ): PositionResult = guarded(playerId) { guard -> stimuli.beginSound().use { _ ->
         val pinkUrl = stimuli.urls(side?.layout ?: StimulusLayout.MONO).pink
         analysisStimulus()
         val fs = input.sampleRate
@@ -1300,7 +1309,7 @@ class MeasurementEngine(
             name, isMlp, MeasureMode.MOVING_MIC, resp, emptyList(), null, warnings, toDb(acc.peakAbs), acc.clipCount,
             noise, sig, ((onset - preEnd).toLong() * 1000) / fs, preRollSec = PRE_ROLL_SEC, highPass = sessionHighPass, otherEq = sessionOtherEq, side = side,
         )
-    }
+    } }
 
     // ---------------------------------------------------------------- helpers
 

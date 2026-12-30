@@ -13,7 +13,6 @@ import java.net.Socket
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.concurrent.atomic.AtomicBoolean
-import javax.net.ssl.SSLSocket
 
 /** A test sound is delivered faster than real time while the analysis keeps every core busy, and the priorities are as designed. */
 class ServingPriorityTest {
@@ -46,13 +45,13 @@ class ServingPriorityTest {
 
     @Test
     fun `a 5 s test sound is delivered well faster than real time while the analysis is busy on every core`() {
-        val a = TestTls.privateAddress(); assumeTrue(a != null, "SKIPPED: this machine has no RFC 1918 address to listen on")
+        val a = TestNet.privateAddress(); assumeTrue(a != null, "SKIPPED: this machine has no RFC 1918 address to listen on")
         val cores = Runtime.getRuntime().availableProcessors()
         val hookThreads = java.util.concurrent.CopyOnWriteArrayList<String>()
         Scheduling.audioHook = { hookThreads += Thread.currentThread().name; "audio priority" }
         val data = wav5s()
         val stats = java.util.concurrent.CopyOnWriteArrayList<ServeStat>()
-        val s = StimulusServer(a!!, TestTls.identity().sslContext(), mapOf("sweep.wav" to data), {}, onServed = { stats += it }).also { it.start(); server = it }
+        val s = StimulusServer(a!!, mapOf("sweep.wav" to data), {}, onServed = { stats += it }).also { it.start(); server = it }
 
         Scheduling.sweepBegin()               // a sweep is being served and recorded
         busyAnalysis(cores * 2)               // analysis threads: more than there are cores, all spinning
@@ -60,9 +59,9 @@ class ServingPriorityTest {
 
         val t0 = System.nanoTime()
         val raw = Socket().apply { soTimeout = 10_000; connect(InetSocketAddress(a, s.port), 3_000) }
-        val got = (TestTls.trustAll().socketFactory.createSocket(raw, a.hostAddress, s.port, true) as SSLSocket).use {
-            it.outputStream.write("GET /s/${s.token}/sweep.wav HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n".toByteArray()); it.outputStream.flush()
-            it.inputStream.readBytes()
+        val got = raw.use {
+            it.getOutputStream().write("GET /s/${s.token}/sweep.wav HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n".toByteArray()); it.getOutputStream().flush()
+            it.getInputStream().readBytes()
         }
         val seconds = (System.nanoTime() - t0) / 1e9
 

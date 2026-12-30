@@ -49,7 +49,7 @@ object SettingsText {
 
     /** The Source row of Test sounds. */
     fun soundsSource(hosted: Boolean, base: String): String =
-        if (!hosted) "Served by this phone over HTTPS"
+        if (!hosted) "Served by this phone over HTTP"
         else "Hosted https folder fallback" + base.trim().removePrefix("https://").takeIf { it.isNotEmpty() }?.let { " \u00B7 $it" }.orEmpty()
 
     /** The Check test sounds row: "Not checked yet", or "Last check 6:12 PM · passed" ([time] already reads 12-hour). */
@@ -66,13 +66,8 @@ object SettingsText {
      */
     fun soundsFailure(report: String): PlainError.Say {
         val m = FAILED_WHILE.find(report) ?: return PlainError.Say(report, null)
-        val raw = m.groupValues[1]
-        val step = when {
-            raw.startsWith("TLS handshake") -> "connecting to this phone's https server"
-            raw.startsWith("fetching") -> "fetching a test sound from this phone"
-            else -> raw
-        }
-        return PlainError.Say("The check stopped while $step, so Music Assistant may not be able to fetch the test sounds. Nothing was played.", report)
+        val step = m.groupValues[1]
+        return PlainError.Say("The check stopped while $step, so the phone may not be able to serve the test sounds. Nothing was played.", report)
     }
     private val FAILED_WHILE = Regex("""^Check failed while (.+?): """)
 

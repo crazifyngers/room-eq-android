@@ -382,7 +382,7 @@ class CompareActivity : Activity() {
                 val (lo, hi) = LevelNoiseSpec.usableBand(rate, hpHz, cal?.maxHz)
                 val calName = getSharedPreferences("cal", MODE_PRIVATE).getString("name." + AudioInputs.key(dev), null)
                 val spl = SplScale.choose(cal?.sensFactorDb, MeterCalActivity.micIdOf(cal, dev)?.let { AppState.splCalibrations.get(it) })
-                val fl = LevelMatchFlow(dsp, input, MaStimulusPlayer(AppState.connection, playerId), AppState.stimulusHost, SystemClock, VolumeReader.of(AppState.connection, playerId),
+                val fl = LevelMatchFlow(dsp, input, MaStimulusPlayer(AppState.connection, playerId, AppState.stimulusHost::ownBaseUrl), AppState.stimulusHost, SystemClock, VolumeReader.of(AppState.connection, playerId),
                     AppState.comparisonMarker, progress = { msg -> log.add(msg); matchLine(msg) })
                 f = fl; flow = fl
                 val result = fl.run(LevelMatchRequest(playerId, speaker, vol, rate, lo, hi, cal, mic, micCalName = calName, spl = spl))

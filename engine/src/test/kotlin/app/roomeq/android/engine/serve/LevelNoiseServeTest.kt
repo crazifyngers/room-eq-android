@@ -11,7 +11,7 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.io.File
 import java.net.URI
-import javax.net.ssl.HttpsURLConnection
+import java.net.HttpURLConnection
 
 /** The level-match noise is made on the phone, band-limited, cached by hash like the other test sounds and served over https. */
 class LevelNoiseServeTest {
@@ -77,13 +77,13 @@ class LevelNoiseServeTest {
         assertEquals(LevelNoiseSpec.DEFAULT_LOW_HZ, LevelNoiseSpec.usableBand(96_000, null, null).first)
     }
 
-    @Test fun `the host serves it over https at a URL that carries the sha prefix`() {
-        val a = TestTls.privateAddress(); assumeTrue(a != null, "SKIPPED: no RFC 1918 address on this machine")
+    @Test fun `the host serves it over http at a URL that carries the sha prefix`() {
+        val a = TestNet.privateAddress(); assumeTrue(a != null, "SKIPPED: no RFC 1918 address on this machine")
         val addrs = listOf(PrivateNet.LocalAddress(a!!, PrivateNet.Link.WIFI, true))
-        val h = StimulusHost(store(), { addrs }, TestTls.identity(), log = { log += it }, checkEveryMs = 3_600_000).also { host = it }
+        val h = StimulusHost(store(), { addrs }, log = { log += it }, checkEveryMs = 3_600_000).also { host = it }
         val spec = LevelNoiseSpec(44_100, 60.0, 8_000.0, fileSeconds = 6.0)
         val url = h.levelNoiseUrl(spec)
-        assertTrue(url.startsWith("https://")); assertTrue(h.isServing)
+        assertTrue(url.startsWith("http://")); assertTrue(h.isServing)
         val sha = h.levelNoiseHashes().getValue(spec.fileName())
         assertTrue(url.endsWith("/${spec.fileName()}?v=${sha.take(12)}"), url)
         assertEquals(sha, h.noiseSha256(spec))
@@ -91,14 +91,12 @@ class LevelNoiseServeTest {
         assertEquals(url, h.levelNoiseUrl(spec))
         val sweepUrl = h.urls(44_100).sweep
         assertEquals(URI(url).path.substringBeforeLast('/'), URI(sweepUrl).path.substringBeforeLast('/'), "one random path for all files")
-        val c = URI(url).toURL().openConnection() as HttpsURLConnection
-        c.sslSocketFactory = TestTls.trustAll().socketFactory; c.hostnameVerifier = javax.net.ssl.HostnameVerifier { _, _ -> true }
+        val c = URI(url).toURL().openConnection() as HttpURLConnection
         val body = c.inputStream.use { it.readBytes() }
         assertEquals(sha, StimulusFiles.sha256(body))
         val d = WavIo.decode(body); assertEquals(44_100, d.sampleRate)
         // a wrong token is refused like any other file
-        val bad = (URI(url).toURL().toString().replace(Regex("/s/[0-9a-f]+/"), "/s/00000000000000000000000000000000/")).let { URI(it).toURL().openConnection() as HttpsURLConnection }
-        bad.sslSocketFactory = TestTls.trustAll().socketFactory; bad.hostnameVerifier = javax.net.ssl.HostnameVerifier { _, _ -> true }
+        val bad = (URI(url).toURL().toString().replace(Regex("/s/[0-9a-f]+/"), "/s/00000000000000000000000000000000/")).let { URI(it).toURL().openConnection() as HttpURLConnection }
         assertEquals(404, bad.responseCode)
     }
 }

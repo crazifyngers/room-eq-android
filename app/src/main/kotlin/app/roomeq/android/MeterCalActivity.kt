@@ -207,7 +207,7 @@ class MeterCalActivity : Activity() {
             try {
                 val dev = device()
                 if (!input.isOpen && !input.open(dev)) throw IllegalStateException(input.error ?: "The microphone could not be opened.")
-                val f = MeterCalFlow(input, MaStimulusPlayer(AppState.connection, playerId), AppState.stimulusHost, SystemClock, VolumeReader.of(AppState.connection, playerId), progress = { log.add(it) })
+                val f = MeterCalFlow(input, MaStimulusPlayer(AppState.connection, playerId, AppState.stimulusHost::ownBaseUrl), AppState.stimulusHost, SystemClock, VolumeReader.of(AppState.connection, playerId), progress = { log.add(it) })
                 flow = f
                 val m = f.run(MeterCalRequest(playerId, speaker, vol, AppState.lastStimulusRate))
                 ui.main.post { ended(); askReading(m) }

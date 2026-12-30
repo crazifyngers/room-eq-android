@@ -87,7 +87,7 @@ class ExportRedactor(private val sources: List<String>, maUrls: List<String> = e
         private val RECORD_FULL_KEYS = setOf("log", "events", "stream", "measure_anyway", "detail")
         private val IPV4 = Regex("""(?<![\d.])(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)(?![\d])""")
         private val MA_LINE = Regex("""MA connecting to (\S+)""")
-        private val PHONE_LINE = Regex("""(?:serving over https on|started the https server at) ((?:\d{1,3}\.){3}\d{1,3})\b""")
+        private val PHONE_LINE = Regex("""(?:serving over (?:plain )?https? on|started the https server at) ((?:\d{1,3}\.){3}\d{1,3})\b""")
         private val PEER_CONTEXT = Regex("""(from|to)\s*$""")
         private fun hostOf(url: String): String = url.substringAfter("://").substringBefore('/').substringBefore('?').let {
             if (it.startsWith("[")) it.substringBefore(']') + "]" else it.substringBefore(':')

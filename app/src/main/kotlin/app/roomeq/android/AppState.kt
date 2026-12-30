@@ -9,7 +9,6 @@ import app.roomeq.android.engine.serve.HostedFallback
 import app.roomeq.android.engine.serve.StimulusHost
 import app.roomeq.android.engine.serve.StimulusStore
 import app.roomeq.android.serve.AndroidAddresses
-import app.roomeq.android.serve.AndroidKeystoreIdentity
 import app.roomeq.android.serve.StimulusService
 import app.roomeq.android.core.io.WavIo
 import app.roomeq.android.engine.EventLog
@@ -111,12 +110,7 @@ object AppState {
         stimulusHost = StimulusHost(
             StimulusStore(java.io.File(appCtx.filesDir, "stimuli"), BuildConfigCompat.version(appCtx).removePrefix("v")),
             AndroidAddresses(appCtx),
-            app.roomeq.android.engine.serve.SwitchingIdentity(
-                AndroidKeystoreIdentity(),
-                app.roomeq.android.engine.serve.AppMadeIdentity(java.io.File(appCtx.filesDir, "tls"), app.roomeq.android.serve.KeystoreSecretBox()),
-                log = ::dspEvent,
-            ),
-            StimulusService.Hooks(appCtx), log = ::dspEvent, idleMs = 3 * 60_000L,
+            StimulusService.Hooks(appCtx), log = ::dspEvent,
         )
         // the threads that serve the test sounds run at the platform's audio priority (set inside each thread)
         app.roomeq.android.engine.Scheduling.audioHook = {
@@ -219,13 +213,19 @@ object AppState {
         get() = prefs.getInt("stim_rate", StimulusSpec.HOSTED_RATE)
         set(v) { prefs.edit().putInt("stim_rate", v).apply() }
 
-    /** The phone makes the test sounds and serves them over https on the private network; the hosted folder is an optional fallback (off by default). */
+    /** The phone makes the test sounds and serves them over plain http on the private network, only while they play; the hosted folder is an optional fallback (off by default). */
     lateinit var stimulusHost: StimulusHost; private set
 
     private val urlSource = object : UrlSource {
         private fun current(): UrlSource = if (useHostedFallback) HostedFallback(stimulusBase, { r -> stimulusHost.bundle(r) }, { stimulusHost.hashes() }) else stimulusHost
         override fun urls(rate: Int, layout: app.roomeq.android.engine.StimulusLayout) = current().urls(rate, layout).also { if (rate != lastStimulusRate) lastStimulusRate = rate }
         override fun prepare(rate: Int) = current().prepare(rate)
+        override fun prepare(rate: Int, layout: app.roomeq.android.engine.StimulusLayout) = current().prepare(rate, layout)
+        override fun beginSound() = current().beginSound()
+        override fun beginMeasurement() = current().beginMeasurement()
+        // the phone's server is the only one there is to close or to name, whatever the setting says by now
+        override fun abandon(reason: String) = stimulusHost.abandon(reason)
+        override fun ownBaseUrl() = stimulusHost.ownBaseUrl()
         override fun hashes() = current().hashes()
         override fun lastUrls() = current().lastUrls()
         // forwarded, so the per-sweep "perf: served" lines and the slow-delivery warning run in the app

@@ -5,24 +5,15 @@ import app.roomeq.android.engine.StimulusLayout
 import app.roomeq.android.engine.StimulusSpec
 import app.roomeq.android.engine.StimulusUrls
 import app.roomeq.android.engine.UrlSource
+import java.io.Closeable
 import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledExecutorService
 import java.util.concurrent.TimeUnit
-import javax.net.ssl.SSLContext
 
 /** The phone's addresses right now (Android: from ConnectivityManager; tests: fixed lists). */
 fun interface AddressSource { fun candidates(): List<PrivateNet.LocalAddress> }
 
-/** The TLS identity of the phone: a self-signed certificate whose key stays in the Android Keystore. Never plain HTTP. */
-interface TlsIdentity {
-    fun sslContext(): SSLContext
-    /** sha256 fingerprint of the certificate, for the event log. */
-    fun fingerprint(): String
-    /** Where the key lives, in plain words (for the check and the event log). */
-    fun kind(): String = "certificate"
-}
-
-/** Keeps the app alive while it serves (Android: a foreground service). */
+/** Keeps the app alive while it measures and serves (Android: a foreground service). */
 interface ServingHooks {
     fun started()
     fun stopped()
@@ -32,19 +23,22 @@ interface ServingHooks {
 class NoPrivateAddressException(message: String) : IllegalStateException(message)
 
 /**
- * Owns the test sounds and the HTTPS server for one app: makes the files ([StimulusStore]), starts the server on the phone's
- * private address when a measurement asks for the URLs, gives every start a new random path, and stops it after [idleMs]
- * without requests, on [stop], or when the address it listens on is gone. It is the [UrlSource] the measurement engine reads.
+ * Owns the test sounds and the plain-HTTP server for one app: makes the files ([StimulusStore]) and serves them on the phone's
+ * private address only while test sounds play. The listening socket opens when the URL of a sound is asked for (right before it
+ * is played; [prepare] opens nothing), gives every start a new port and random path, and closes [lingerMs] after the last sound
+ * ended ([beginSound]), never while a sound plays or a download is open. It closes at once on [stop], on [abandon] (a
+ * measurement cancelled or failed) and when the address it listens on is gone. The foreground service ([hooks]) stays for the
+ * whole measurement ([beginMeasurement]), so the socket can be opened again with the screen locked. It is the [UrlSource] the
+ * measurement engine reads.
  */
 class StimulusHost(
     private val store: StimulusStore,
     private val addresses: AddressSource,
-    private val identity: TlsIdentity,
     private val hooks: ServingHooks = ServingHooks.NONE,
     private val log: (String) -> Unit = {},
-    private val idleMs: Long = 4 * 60_000L,
+    private val lingerMs: Long = LINGER_MS,
     private val now: () -> Long = System::currentTimeMillis,
-    private val checkEveryMs: Long = 10_000L,
+    private val checkEveryMs: Long = 1_000L,
 ) : UrlSource, app.roomeq.android.engine.LevelNoiseSource {
     @Volatile private var server: StimulusServer? = null
     @Volatile private var bundle: StimulusStore.Bundle? = null
@@ -52,7 +46,12 @@ class StimulusHost(
     private val served = java.util.concurrent.ConcurrentHashMap<String, ByteArray>()
     /** The level-match noise being served next to the bundle's files (one at a time; kept when the bundle is replaced). */
     private var levelNoise: StimulusStore.Entry? = null
-    private var lastTouch = 0L
+    /** Test sounds in progress ([beginSound] not yet closed), and measurements in progress ([beginMeasurement]). */
+    private var sounds = 0
+    private var measurements = 0
+    /** When the last test sound ended (or the server opened with none in progress): the close is counted from here, never from a request. */
+    private var quietSince = 0L
+    private var serviceOn = false
     private var watchdog: ScheduledExecutorService? = null
     private var boundTo: java.net.InetAddress? = null
 
@@ -83,6 +82,12 @@ class StimulusHost(
         return keys
     }
 
+    /** For [SelfCheck]: the address the server would listen on, and the files checked afresh. Opens nothing. */
+    @Synchronized fun checkFiles(rate: Int): Pair<PrivateNet.LocalAddress, StimulusStore.Bundle> {
+        val address = pickAddress()
+        return address to store.ensure(rate, releaseForCheck(rate)).also { use(it) }
+    }
+
     private fun use(b: StimulusStore.Bundle) {
         bundle = b
         val files = b.files()
@@ -92,7 +97,7 @@ class StimulusHost(
     }
 
     /**
-     * The URL of the level-match noise for [spec] on the running server (started when needed, like [urls]): generated on first use,
+     * The URL of the level-match noise for [spec] on the running server (opened when needed, like [urls]): generated on first use,
      * cached by content hash in the store and served next to the sweeps; the URL carries the first 12 hex digits of its sha256 (`?v=`).
      */
     @Synchronized override fun levelNoiseUrl(spec: app.roomeq.android.engine.LevelNoiseSpec): String {
@@ -101,6 +106,15 @@ class StimulusHost(
         levelNoise = e
         served[e.name] = e.bytes
         return server!!.baseUrl() + e.name + "?v=" + e.sha256.take(12)
+    }
+
+    /** Makes the level-match noise for [spec] ahead of its first play (and says why when there is no private network); opens nothing. */
+    @Synchronized override fun prepareLevelNoise(spec: app.roomeq.android.engine.LevelNoiseSpec) {
+        pickAddress()
+        bundle(spec.rate)
+        val e = store.ensureLevelNoise(spec)
+        levelNoise = e
+        served[e.name] = e.bytes
     }
 
     @Synchronized override fun noiseSha256(spec: app.roomeq.android.engine.LevelNoiseSpec): String? = levelNoise?.takeIf { it.name == spec.fileName() }?.sha256
@@ -128,7 +142,6 @@ class StimulusHost(
     @Synchronized override fun lastUrls(): StimulusUrls? = last
 
     @Synchronized override fun urls(rate: Int, layout: StimulusLayout): StimulusUrls {
-        lastTouch = now()
         var s = server
         if (s != null && !s.isRunning) { server = null; s = null }
         // The server (and its fresh check of the files) first, the bundle after: holding the old bundle in a local while the
@@ -153,34 +166,17 @@ class StimulusHost(
         return (pick as PrivateNet.Pick.Use).address
     }
 
-    /**
-     * Runs [block] against a real, short-lived https server on the private address, with NO hooks (no foreground service) and no
-     * watchdog; the server is always stopped afterwards. [block] gets the base url, the address to connect to and a note on the
-     * certificate in use. If a measurement is already being served, that server is used (and left running).
-     */
-    @Synchronized fun <T> withTemporaryServer(rate: Int, block: (baseUrl: String, address: java.net.InetAddress, certNote: String) -> T): T {
-        val running = server?.takeIf { it.isRunning }
-        if (running != null) { bundle(rate); return block(running.baseUrl(), boundTo!!, "${identity.kind()} ${identity.fingerprint().take(16)}…") }
-        val addr = pickAddress()
-        use(store.ensure(rate, releaseForCheck(rate)))
-        val srv = StimulusServer(addr.address, identity.sslContext(), served, log, now = now, onServed = ::onServed)
-        srv.start()
-        try {
-            return block(srv.baseUrl(), addr.address, "${identity.kind()}, sha256 ${identity.fingerprint().take(16)}…")
-        } finally { runCatching { srv.stop() } }
-    }
-
     private fun startServer(rate: Int, layouts: Set<StimulusLayout> = emptySet()): StimulusServer {
         val addr = pickAddress()
         // a fresh check of the files at the start of every serving window; rebuilt when missing or changed
         use(store.ensure(rate, releaseForCheck(rate) + layouts))
-        val ctx = identity.sslContext()
-        val srv = StimulusServer(addr.address, ctx, served, log, now = now, onServed = ::onServed)
+        val srv = StimulusServer(addr.address, served, log, onServed = ::onServed)
         srv.start()
         server = srv
         boundTo = addr.address
-        log("Test sounds: certificate sha256 ${identity.fingerprint().take(16)}…, address ${addr.address.hostAddress} (${addr.link.name.lowercase()}${if (addr.active) ", active network" else ""})")
-        try { hooks.started() } catch (t: Exception) { log("Test sounds: could not start the foreground service, serving without it while the screen is on: ${t.javaClass.simpleName}: ${t.message}") }
+        quietSince = now()
+        log("Test sounds: server opened for a test sound (${addr.link.name.lowercase()}${if (addr.active) ", active network" else ""})")
+        startService()
         if (watchdog == null) {
             watchdog = Executors.newSingleThreadScheduledExecutor { r -> Thread(r, "roomeq-serve-watch").apply { isDaemon = true } }.also {
                 it.scheduleWithFixedDelay({ runCatching { check() } }, checkEveryMs, checkEveryMs, TimeUnit.MILLISECONDS)
@@ -189,25 +185,65 @@ class StimulusHost(
         return srv
     }
 
-    /** Stops serving when idle or when the address went away. */
+    private fun startService() {
+        if (serviceOn) return
+        try { hooks.started(); serviceOn = true }
+        catch (e: Exception) { log("Test sounds: could not start the foreground service, serving without it while the screen is on: ${e.javaClass.simpleName}: ${e.message}") }
+    }
+
+    private fun stopService() {
+        if (!serviceOn) return
+        serviceOn = false
+        try { hooks.stopped() } catch (e: Exception) { log("Test sounds: could not stop the foreground service: ${e.javaClass.simpleName}: ${e.message}") }
+    }
+
+    /** A [Closeable] that runs [end] once, however often it is closed. */
+    private fun once(end: () -> Unit): Closeable {
+        val done = java.util.concurrent.atomic.AtomicBoolean()
+        return Closeable { if (done.compareAndSet(false, true)) end() }
+    }
+
+    @Synchronized override fun beginSound(): Closeable {
+        sounds++
+        return once { synchronized(this) { if (--sounds == 0) quietSince = now() } }
+    }
+
+    @Synchronized override fun beginMeasurement(): Closeable {
+        measurements++
+        startService()
+        return once { synchronized(this) { if (--measurements == 0 && server == null) stopService() } }
+    }
+
+    @Synchronized override fun abandon(reason: String) { if (sounds == 0) stop(reason) }
+
+    @Synchronized override fun ownBaseUrl(): String? = server?.takeIf { it.isRunning }?.baseUrl()
+
+    /** Closes the server when the address went away, or [lingerMs] after the last test sound with nothing playing or downloading. */
     @Synchronized fun check() {
         val s = server ?: return
         if (!s.isRunning) { stop("server ended"); return }
         val bound = boundTo
         if (bound != null && addresses.candidates().none { it.address == bound }) { stop("the phone no longer has the address ${bound.hostAddress}"); return }
-        val last = maxOf(lastTouch, s.lastActivityMs)
-        if (now() - last > idleMs) { stop("idle for ${idleMs / 60_000} min"); return }
+        if (sounds == 0 && s.activeDownloads == 0 && now() - quietSince >= lingerMs) stop("${lingerMs / 1000} s after the last test sound")
     }
 
-    /** Prepares the files and the server so that a problem (no private address) shows now. */
-    @Synchronized override fun prepare(rate: Int) { urls(rate) }
+    /** Makes the files and checks for a private address, so that a problem shows before any sound. Opens nothing. */
+    @Synchronized override fun prepare(rate: Int) { pickAddress(); bundle(rate) }
 
+    @Synchronized override fun prepare(rate: Int, layout: StimulusLayout) { pickAddress(); bundle(rate, setOf(StimulusLayout.MONO, layout)) }
+
+    /** Closes the server now. The foreground service stays while a measurement is still in progress. */
     @Synchronized fun stop(reason: String = "measurement ended") {
         val s = server ?: return
         server = null
-        log("Test sounds: stopping the server ($reason)")
+        log("Test sounds: closing the server ($reason)")
         s.stop()
         watchdog?.shutdownNow(); watchdog = null
-        try { hooks.stopped() } catch (t: Exception) { log("Test sounds: could not stop the foreground service: ${t.javaClass.simpleName}: ${t.message}") }
+        if (measurements == 0) stopService()
+    }
+
+    companion object {
+        /** How long the server stays open after the last test sound ended. */
+        const val LINGER_MS = 30_000L
     }
 }
