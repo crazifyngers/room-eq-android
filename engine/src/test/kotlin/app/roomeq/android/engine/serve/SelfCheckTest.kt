@@ -26,7 +26,7 @@ class SelfCheckTest {
         val h = host()
         val r = SelfCheck.run(h, 48_000)
         assertTrue(r.ok, r.text)
-        assertTrue(r.text.contains("Nothing was opened or played"), r.text); assertTrue(r.text.contains("Files: sweep "), r.text)
+        assertTrue(r.text.contains("Nothing was opened or played"), r.text); assertTrue(r.text.contains("Files: sweep-48k"), r.text)
         assertEquals(0, started); assertEquals(0, stopped); assertFalse(h.isServing)
     }
 
