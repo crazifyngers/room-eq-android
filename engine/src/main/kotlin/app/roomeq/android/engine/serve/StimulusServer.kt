@@ -58,6 +58,8 @@ class StimulusServer(
     private val open: MutableSet<Socket> = ConcurrentHashMap.newKeySet()
     private val servingThread = ThreadLocal<String>()
     private var watchdog: java.util.concurrent.ScheduledExecutorService? = null
+    /** True: no new file answer is started (the host waits for the last download before it closes). Running ones finish. */
+    @Volatile var draining = false
     /** The last [MAX_STATS] file answers, oldest first. */
     val stats = java.util.concurrent.CopyOnWriteArrayList<ServeStat>()
 
@@ -82,7 +84,9 @@ class StimulusServer(
         // the threads that deliver the test sound have a real-time deadline: they raise their own priority once they run (Scheduling)
         val tf = java.util.concurrent.ThreadFactory { r -> Thread({ servingThread.set(Scheduling.raiseServing()); r.run() }, "roomeq-serve").apply { isDaemon = true } }
         pool = Executors.newCachedThreadPool(tf)
-        watchdog = Executors.newSingleThreadScheduledExecutor { r -> Thread(r, "roomeq-serve-watchdog").apply { isDaemon = true } }
+        // a cancelled deadline leaves the queue at once, not only when it would have fired
+        watchdog = java.util.concurrent.ScheduledThreadPoolExecutor(1) { r -> Thread(r, "roomeq-serve-watchdog").apply { isDaemon = true } }
+            .apply { removeOnCancelPolicy = true }
         acceptor = Thread({ Scheduling.raiseServing(); acceptLoop(ss) }, "roomeq-accept").apply { isDaemon = true; start() }
         log("Test sounds: serving over plain http on ${bind.hostAddress}:${ss.localPort} (private network only), ${files.size} files")
     }
@@ -202,7 +206,7 @@ class StimulusServer(
         val keep = req.version == "HTTP/1.1" && !req.headers["connection"].orEmpty().lowercase().contains("close")
         if (req.method != "GET" && req.method != "HEAD") { respond(out, 405, "Method Not Allowed", closeAfter = true, extra = "Allow: GET, HEAD\r\n"); return false }
         val bytes = lookup(req.path)
-        if (bytes == null || !running) {
+        if (bytes == null || !running || draining) {
             logLimited("Test sounds: refused a request from ${peer.hostAddress} (no such file)")
             respond(out, 404, "Not Found", closeAfter = keep.not())
             return keep

@@ -187,24 +187,22 @@ class StimulusServerTest {
     @Test
     fun `keep-alive serves several requests on one connection and too many connections are refused`() {
         val s = start(max = 2)
-        val raw = Socket(addr, s.port).apply { soTimeout = 5_000 }
-        val ssl = raw
-        ssl.getOutputStream().write("HEAD ${path(s)} HTTP/1.1\r\nHost: x\r\n\r\nHEAD ${path(s, "b.wav")} HTTP/1.1\r\nHost: x\r\n\r\n".toByteArray()); ssl.getOutputStream().flush()
+        val socket = Socket(addr, s.port).apply { soTimeout = 5_000 }
+        socket.getOutputStream().write("HEAD ${path(s)} HTTP/1.1\r\nHost: x\r\n\r\nHEAD ${path(s, "b.wav")} HTTP/1.1\r\nHost: x\r\n\r\n".toByteArray()); socket.getOutputStream().flush()
         val buf = ByteArrayOutputStream(); val t0 = System.currentTimeMillis()
-        while (System.currentTimeMillis() - t0 < 2_000 && String(buf.toByteArray()).split("HTTP/1.1 200").size < 3) { val b = ByteArray(2048); val n = ssl.getInputStream().read(b); if (n < 0) break; buf.write(b, 0, n) }
+        while (System.currentTimeMillis() - t0 < 2_000 && String(buf.toByteArray()).split("HTTP/1.1 200").size < 3) { val b = ByteArray(2048); val n = socket.getInputStream().read(b); if (n < 0) break; buf.write(b, 0, n) }
         assertEquals(3, String(buf.toByteArray()).split("HTTP/1.1 200").size, String(buf.toByteArray()))
-        ssl.close()
+        socket.close()
     }
 
     @Test
     fun `header floods and junk do not hurt the server`() {
         val s = start()
-        val raw = Socket(addr, s.port).apply { soTimeout = 5_000 }
-        val ssl = raw
-        ssl.getOutputStream().write(("GET /x HTTP/1.1\r\n" + "X-A: ${"a".repeat(1000)}\r\n".repeat(30)).toByteArray()); ssl.getOutputStream().flush()
-        val got = String(runCatching { ssl.getInputStream().readBytes() }.getOrDefault(ByteArray(0)), Charsets.ISO_8859_1)
+        val socket = Socket(addr, s.port).apply { soTimeout = 5_000 }
+        socket.getOutputStream().write(("GET /x HTTP/1.1\r\n" + "X-A: ${"a".repeat(1000)}\r\n".repeat(30)).toByteArray()); socket.getOutputStream().flush()
+        val got = String(runCatching { socket.getInputStream().readBytes() }.getOrDefault(ByteArray(0)), Charsets.ISO_8859_1)
         assertTrue(got.startsWith("HTTP/1.1 431") || got.startsWith("HTTP/1.1 400"), got.take(40))
-        ssl.close()
+        socket.close()
         val junk = Socket(addr, s.port); junk.getOutputStream().write(ByteArray(300) { 7 }); junk.close()
         assertEquals(200, request(s, path(s)).status)
     }
@@ -229,30 +227,29 @@ class StimulusServerTest {
     @Test
     fun `a client that trickles header bytes is closed by the deadline although every read succeeds`() {
         val s = start(deadlineMs = 800)
-        val ssl = Socket(addr, s.port).apply { soTimeout = 3_000 }
+        val socket = Socket(addr, s.port).apply { soTimeout = 3_000 }
         val t0 = System.currentTimeMillis()
         var closed = false
         try {
-            ssl.getOutputStream().write("GET /x HTTP/1.1\r\n".toByteArray()); ssl.getOutputStream().flush()
-            while (System.currentTimeMillis() - t0 < 4_000) { ssl.getOutputStream().write('X'.code); ssl.getOutputStream().flush(); Thread.sleep(100) }
+            socket.getOutputStream().write("GET /x HTTP/1.1\r\n".toByteArray()); socket.getOutputStream().flush()
+            while (System.currentTimeMillis() - t0 < 4_000) { socket.getOutputStream().write('X'.code); socket.getOutputStream().flush(); Thread.sleep(100) }
         } catch (e: IOException) { closed = true }
         assertTrue(closed, "the server never cut the trickling client")
         assertTrue(System.currentTimeMillis() - t0 < 3_000)
-        runCatching { ssl.close() }
+        runCatching { socket.close() }
     }
 
     @Test
     fun `an idle kept-alive connection is closed after the idle time`() {
         val s = start(idleMs = 300)
-        val raw = Socket(addr, s.port).apply { soTimeout = 5_000 }
-        val ssl = raw
-        ssl.getOutputStream().write("HEAD ${path(s, "b.wav")} HTTP/1.1\r\nHost: x\r\n\r\n".toByteArray()); ssl.getOutputStream().flush()
-        val b = ByteArray(2048); assertTrue(ssl.getInputStream().read(b) > 0)
+        val socket = Socket(addr, s.port).apply { soTimeout = 5_000 }
+        socket.getOutputStream().write("HEAD ${path(s, "b.wav")} HTTP/1.1\r\nHost: x\r\n\r\n".toByteArray()); socket.getOutputStream().flush()
+        val b = ByteArray(2048); assertTrue(socket.getInputStream().read(b) > 0)
         val t0 = System.currentTimeMillis()
-        val r = try { ssl.getInputStream().read() } catch (e: IOException) { -1 }
+        val r = try { socket.getInputStream().read() } catch (e: IOException) { -1 }
         assertEquals(-1, r)
         assertTrue(System.currentTimeMillis() - t0 < 3_000, "idle connection stayed open")
-        ssl.close()
+        socket.close()
     }
 
     @Test

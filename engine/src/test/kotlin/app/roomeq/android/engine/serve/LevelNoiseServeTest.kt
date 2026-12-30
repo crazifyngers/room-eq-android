@@ -13,7 +13,7 @@ import java.io.File
 import java.net.URI
 import java.net.HttpURLConnection
 
-/** The level-match noise is made on the phone, band-limited, cached by hash like the other test sounds and served over https. */
+/** The level-match noise is made on the phone, band-limited, cached by hash like the other test sounds and served over plain http. */
 class LevelNoiseServeTest {
     @TempDir lateinit var dir: File
     private var host: StimulusHost? = null

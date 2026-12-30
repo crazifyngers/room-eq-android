@@ -205,6 +205,7 @@ class StimulusHost(
 
     @Synchronized override fun beginSound(): Closeable {
         sounds++
+        server?.draining = false
         return once { synchronized(this) { if (--sounds == 0) quietSince = now() } }
     }
 
@@ -224,7 +225,10 @@ class StimulusHost(
         if (!s.isRunning) { stop("server ended"); return }
         val bound = boundTo
         if (bound != null && addresses.candidates().none { it.address == bound }) { stop("the phone no longer has the address ${bound.hostAddress}"); return }
-        if (sounds == 0 && s.activeDownloads == 0 && now() - quietSince >= lingerMs) stop("${lingerMs / 1000} s after the last test sound")
+        if (sounds == 0 && now() - quietSince >= lingerMs) {
+            // a download still open is left to finish, but nothing new is served, so asking again cannot hold the server open
+            if (s.activeDownloads == 0) stop("${lingerMs / 1000} s after the last test sound") else s.draining = true
+        }
     }
 
     /** Makes the files and checks for a private address, so that a problem shows before any sound. Opens nothing. */

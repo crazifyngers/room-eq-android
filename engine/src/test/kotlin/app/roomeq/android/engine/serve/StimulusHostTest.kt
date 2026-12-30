@@ -140,6 +140,9 @@ class StimulusHostTest {
             Thread.sleep(200)
             clock += 60_000; h.check()
             assertTrue(h.isServing, "the file is still being sent")
+            assertEquals(404, status(url), "the 30 s are over: nothing new is served while the last download finishes")
+            h.beginSound().use { assertEquals(200, status(url), "a new sound is served again over the same server") }
+            clock += 60_000   // and the 30 s after that sound are over too
             assertTrue(it.getInputStream().readBytes().size > 1_000_000)
         }
         val t0 = System.currentTimeMillis()
