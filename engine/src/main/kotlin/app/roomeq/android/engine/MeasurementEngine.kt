@@ -1272,11 +1272,18 @@ class MeasurementEngine(
             progress("$name: test sound heard - move the mic slowly around the listening area")
             var fed = onset
             val deadline = onset + ((stimuli.pinkFileSeconds - 3.0) * fs).toLong()
+            // A mic that stops delivering must end the capture, as in [waitSamples]: nothing below would ever change again, and
+            // the test-sound server stays open for as long as this capture holds its sound.
+            val startedAt = clock.nowMs()
+            var lastNew = startedAt
             while (acc.secondsIntegrated < seconds) {
                 checkCancel()
                 clock.sleep(100)
                 val end = buf.size
-                if (end > fed) { val x = buf.copy(fed, end); acc.feed(stream?.feed(x) ?: x); fed = end }
+                val now = clock.nowMs()
+                if (end > fed) { val x = buf.copy(fed, end); acc.feed(stream?.feed(x) ?: x); fed = end; lastNew = now }
+                if (now - lastNew > 3_000) throw NoSignalException("The microphone stopped delivering audio.")
+                if (now - startedAt > 120_000) throw NoSignalException("Timed out waiting for audio.")
                 onProgress(acc.secondsIntegrated)
                 if (fed >= deadline) { warnings += "Stopped at the end of the pink-noise file."; break }
                 // the noise must still be playing: last 0.5 s well above the room noise

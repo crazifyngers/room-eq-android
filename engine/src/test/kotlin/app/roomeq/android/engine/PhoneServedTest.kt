@@ -118,6 +118,22 @@ class PhoneServedTest {
         assertTrue(log.lines.any { it.contains("closing the server (the measurement was stopped)") }, log.lines.toString())
     }
 
+    @Test fun `a mic that stops delivering ends a moving mic capture and closes the server at once`() {
+        up()
+        val noise = StimulusSpec.PINK_FILE
+        fake!!.queueProvider = { queue(itemName = noise, itemId = "https://ha.example.invalid/local/room-eq/$noise", dsp = fake!!.dsp[pid]) }
+        room.faults += FakeRoom.Fault(onPlay = 1, atSec = 8.0, holdMs = 1_000_000_000L)
+        var rounds = 0
+        val e = assertThrows(NoSignalException::class.java) {
+            // the guard turns a capture loop that never ends into a failure instead of a hanging build
+            engine.measureMovingMic(pid, "Moving mic 1", false, 20.0, null) { if (++rounds > 2_000) throw AssertionError("the capture loop did not end") }
+        }
+        assertTrue(e.message!!.contains("stopped delivering"), e.message)
+        assertTrue(rounds > 0, "the mic stopped during the capture, not before it")
+        assertFalse(host!!.isServing)
+        assertTrue(log.lines.any { it.contains("closing the server (the measurement ended with an error: NoSignalException)") }, log.lines.toString())
+    }
+
     @Test fun `a measurement that fails closes the server at once`() {
         up()
         fake!!.playOnPlayMedia = false
