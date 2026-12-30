@@ -88,6 +88,29 @@ class PlayerRatesTest {
         assertEquals(RatesSource.NOT_REPORTED, PlayerRates.fromConfig(null).source)
     }
 
+    /** A native Sendspin player on MA 2.11: none of the 2.10 rate keys, only playback quality and method. */
+    private fun ma211(quality: String) = FakeMaServer.playerConfig("bsmt", outputCodec = null, playbackQuality = quality)
+
+    @Test fun `MA 2_11 reports no rates - the mic's rate is suggested and 44_1, 48 and 96 kHz are offered`() {
+        for (q in listOf("lossless_uncompressed", "lossless_compressed")) {
+            val p = pick(ma211(q), mic = 48_000)
+            assertEquals(RatesSource.NOT_REPORTED, p.reported.source)
+            assertNull(p.reported.rates); assertNull(p.reported.outputCodec); assertEquals(q, p.reported.playbackQuality)
+            assertEquals(48_000, p.rate); assertTrue(p.needsConfirm); assertNull(p.maOutputRate)
+            assertEquals(listOf(44_100, 48_000, 96_000), p.candidates)
+            assertTrue(p.reason.startsWith("This Music Assistant version does not report"), p.reason)
+            assertTrue(p.warnings.isEmpty(), p.warnings.toString())
+            assertTrue(p.reported.describe().contains("playback quality $q"), p.reported.describe())
+        }
+        val chosen = pick(ma211("lossless_compressed"), mic = 48_000).confirmed(96_000)
+        assertEquals(96_000, chosen.rate); assertFalse(chosen.needsConfirm); assertEquals(listOf(44_100, 48_000, 96_000), chosen.candidates)
+    }
+
+    @Test fun `MA 2_11 playback quality compressed warns about the lossy format and names the setting`() {
+        val w = pick(ma211("compressed")).warnings.single()
+        assertTrue(w.contains("lossy") && w.contains("playback quality"), w)
+    }
+
     @Test fun `rate strings parse with the 2_10_15 splitter and the older one`() {
         assertEquals(RateBits(48_000, 16), PlayerRates.parseRateBits("48000||16"))
         assertEquals(RateBits(44_100, 24), PlayerRates.parseRateBits("44100;24"))

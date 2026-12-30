@@ -41,6 +41,8 @@ class PlayerRates(
     val flowModeSampleRate: String? = null,
     /** `output_codec` (flac, wav, mp3, aac, pcm ...; server constants.py:186, 492-505). Null: not reported. */
     val outputCodec: String? = null,
+    /** `playback_quality` of MA 2.11 (lossless_uncompressed | lossless_compressed | compressed). Null: not reported (MA 2.10). */
+    val playbackQuality: String? = null,
 ) {
     val rates: List<Int>? get() = supported?.map { it.rate }?.distinct()?.sorted()
 
@@ -56,6 +58,7 @@ class PlayerRates(
         flowMode?.let { append("; flow mode ").append(if (it) "on" else "off") }
         flowModeSampleRate?.let { append("; flow_mode_sample_rate ").append(it) }
         outputCodec?.let { append("; output codec ").append(it) }
+        playbackQuality?.let { append("; playback quality ").append(it) }
     }
 
     companion object {
@@ -87,6 +90,7 @@ class PlayerRates(
             }
             val flowRate = str("flow_mode_sample_rate")
             val codec = str("output_codec")
+            val quality = str("playback_quality")
 
             if (sendspin != null) {
                 val formats = (sendspin["options"] as? JsonArray).orEmpty().mapNotNull { o ->
@@ -94,11 +98,11 @@ class PlayerRates(
                 }.filter { it != SENDSPIN_AUTOMATIC && parseSendspin(it) != null }
                 val pref = str("preferred_sendspin_format") ?: SENDSPIN_AUTOMATIC
                 val fixed = parseSendspin(pref)?.takeIf { pref in formats }
-                if (fixed != null) return PlayerRates(listOf(fixed.second), RatesSource.SENDSPIN_FIXED_FORMAT, formats, pref, flow, flowRate, codec)
+                if (fixed != null) return PlayerRates(listOf(fixed.second), RatesSource.SENDSPIN_FIXED_FORMAT, formats, pref, flow, flowRate, codec, quality)
                 // automatic: the rates of the client's top codec (player.py:1409-1412 with _top_codec_formats :2405-2412)
                 val top = formats.firstOrNull()?.substringBefore(':')
                 val rates = formats.filter { it.substringBefore(':') == top }.mapNotNull { parseSendspin(it)?.second }.distinct().sortedWith(compareBy({ it.rate }, { it.bits }))
-                return PlayerRates(rates.ifEmpty { null }, if (rates.isEmpty()) RatesSource.NOT_REPORTED else RatesSource.SENDSPIN_FORMATS, formats, pref, flow, flowRate, codec)
+                return PlayerRates(rates.ifEmpty { null }, if (rates.isEmpty()) RatesSource.NOT_REPORTED else RatesSource.SENDSPIN_FORMATS, formats, pref, flow, flowRate, codec, quality)
             }
             val sr = value("sample_rates")
             if (sr != null) {
@@ -109,9 +113,9 @@ class PlayerRates(
                 }
                 val rates = items.mapNotNull { parseRateBits(it) }.distinct().sortedWith(compareBy({ it.rate }, { it.bits }))
                 // an empty or unparsable setting falls back to 44.1 kHz/16 in the server (models/player.py:1496-1512)
-                return PlayerRates(rates.ifEmpty { listOf(RateBits(44_100, 16)) }, RatesSource.SAMPLE_RATES_SETTING, flowMode = flow, flowModeSampleRate = flowRate, outputCodec = codec)
+                return PlayerRates(rates.ifEmpty { listOf(RateBits(44_100, 16)) }, RatesSource.SAMPLE_RATES_SETTING, flowMode = flow, flowModeSampleRate = flowRate, outputCodec = codec, playbackQuality = quality)
             }
-            return PlayerRates(null, RatesSource.NOT_REPORTED, flowMode = flow, flowModeSampleRate = flowRate, outputCodec = codec)
+            return PlayerRates(null, RatesSource.NOT_REPORTED, flowMode = flow, flowModeSampleRate = flowRate, outputCodec = codec, playbackQuality = quality)
         }
 
         /** "48000||16" (or "48000;16") -> RateBits; null when it does not parse. */
@@ -174,6 +178,9 @@ object NativeRate {
     private val LOSSY = setOf("mp3", "aac", "ogg", "opus", "vorbis", "m4a")
     /** MA's cap for a lossy output codec (audio.py:1265). */
     private const val LOSSY_CAP = 48_000
+    private const val QUALITY_COMPRESSED = "compressed"
+    /** The rates offered when Music Assistant does not say what the speaker takes. */
+    val OFFERED_WHEN_NOT_REPORTED = listOf(44_100, 48_000, 96_000)
 
     fun khz(rate: Int): String = if (rate % 1000 == 0) "${rate / 1000}\u00A0kHz" else "${"%.1f".format(java.util.Locale.US, rate / 1000.0).trimEnd('0').trimEnd('.')}\u00A0kHz"
 
@@ -199,16 +206,23 @@ object NativeRate {
 
     fun pick(r: PlayerRates, captureRate: Int): RatePick {
         val warnings = ArrayList<String>()
+        if (r.playbackQuality == QUALITY_COMPRESSED) warnings +=
+            "Music Assistant sends this speaker compressed audio, a lossy format: set its \"playback quality\" setting to a lossless choice for a clean measurement."
         val lossy = r.outputCodec?.lowercase()?.takeIf { it in LOSSY }
         if (lossy != null) warnings += "Music Assistant sends this speaker $lossy, a lossy format, at no more than ${khz(LOSSY_CAP)}: set its output codec to FLAC or WAV for a clean measurement."
         var s = r.rates ?: emptyList()
         if (lossy != null && s.isNotEmpty()) s = s.filter { it <= LOSSY_CAP }.ifEmpty { listOf(LOSSY_CAP) }
         fun done(rate: Int, confirm: Boolean, why: String) = RatePick(rate, confirm, why, outputRate(rate, r), s, warnings, r)
 
-        if (s.isEmpty()) return done(
-            captureRate, true,
-            "Music Assistant does not report this speaker's sample rates; ${khz(captureRate)} (the microphone's rate) is used unless you choose another. The stream check shows the rate Music Assistant really sends.",
-        )
+        if (s.isEmpty()) {
+            // MA 2.11 has no rate setting at all (its config has playback_quality instead): the user chooses, the stream check guards
+            val who = if (r.playbackQuality != null) "This Music Assistant version" else "Music Assistant"
+            return RatePick(
+                captureRate, true,
+                "$who does not report this speaker's sample rates; ${khz(captureRate)} (the microphone's rate) is used unless you choose another. The stream check shows the rate Music Assistant really sends.",
+                null, OFFERED_WHEN_NOT_REPORTED, warnings, r,
+            )
+        }
         val fixed = if (r.flowMode == true) r.flowModeSampleRate?.takeIf { it in setOf("highest", "48000", "96000") } else null
         if (fixed != null) {
             val out = outputRate(s.first(), r)!!

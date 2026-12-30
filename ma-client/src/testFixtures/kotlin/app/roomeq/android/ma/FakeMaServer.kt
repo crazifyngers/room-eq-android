@@ -429,6 +429,8 @@ class FakeMaServer(val adminToken: String = "admin-token", val readOnlyToken: St
             sendspinFormats: List<String>? = null,
             sendspinPreferred: String? = null,
             outputChannels: String? = "stereo",
+            /** MA 2.11: `playback_quality` and `playback_method` (pass [outputCodec] null for a 2.11 Sendspin player). */
+            playbackQuality: String? = null,
         ): JsonObject {
             fun entry(key: String, value: JsonElement, default: JsonElement, options: List<String> = emptyList(), dependsOn: String? = null) = buildJsonObject {
                 put("key", key); put("type", "string"); put("value", value); put("default_value", default)
@@ -440,6 +442,10 @@ class FakeMaServer(val adminToken: String = "admin-token", val readOnlyToken: St
             if (outputChannels != null) values["output_channels"] = entry("output_channels", JsonPrimitive(outputChannels), JsonPrimitive("stereo"), listOf("stereo", "left", "right", "mono"))
             if (outputCodec != null) values["output_codec"] = entry("output_codec", JsonPrimitive(outputCodec), JsonPrimitive("flac"), listOf("wav", "flac", "mp3", "aac"))
             if (sampleRates != null) values["sample_rates"] = entry("sample_rates", JsonArray(sampleRates.map { JsonPrimitive(it) }), JsonArray(listOf(JsonPrimitive("44100||16"), JsonPrimitive("48000||16"))))
+            if (playbackQuality != null) {
+                values["playback_quality"] = entry("playback_quality", JsonPrimitive(playbackQuality), JsonPrimitive("lossless_compressed"), listOf("lossless_uncompressed", "lossless_compressed", "compressed"))
+                values["playback_method"] = entry("playback_method", JsonNull, JsonPrimitive("player_queue"), listOf("track_by_track", "player_queue", "continuous"))
+            }
             if (flowMode != null) values["flow_mode"] = buildJsonObject { put("key", "flow_mode"); put("type", "boolean"); put("value", flowMode); put("default_value", false) }
             if (flowModeSampleRate != null) {
                 val dep = when { sendspinFormats != null -> "preferred_sendspin_format"; flowMode != null -> "flow_mode"; else -> null }

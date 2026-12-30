@@ -595,7 +595,12 @@ class MeasureTab(private val s: SessionActivity) {
             pk.warnings.forEach { w -> sh.add(AttentionCard(this, "Check this", w), topDp = 8) }
             sh.add(SectionLabel(this, "Rate for the test sounds"))
             (listOf(pk.rate) + pk.candidates).distinct().forEachIndexed { i, r ->
-                sh.add(OptionCard(this, app.roomeq.android.ma.NativeRate.khz(r), if (r == pk.rate) "Suggested from what Music Assistant reports" else null, pick == r) { pick = r; draw() }.apply { tag = "rate-$r" }, topDp = if (i == 0) 0 else 8)
+                val note = if (r != pk.rate) null else when {
+                    pk.reported.source != app.roomeq.android.ma.RatesSource.NOT_REPORTED -> "Suggested from what Music Assistant reports"
+                    pk.userConfirmed -> "Your choice"
+                    else -> "Suggested: the microphone's rate"
+                }
+                sh.add(OptionCard(this, app.roomeq.android.ma.NativeRate.khz(r), note, pick == r) { pick = r; draw() }.apply { tag = "rate-$r" }, topDp = if (i == 0) 0 else 8)
             }
         }
         draw()
@@ -610,7 +615,8 @@ class MeasureTab(private val s: SessionActivity) {
     /** What Music Assistant reports about the speaker's rates, in plain words (the raw line stays in the log and the export). */
     private fun reportedText(r: app.roomeq.android.ma.PlayerRates): String {
         val list = r.supported?.joinToString(", ") { "${app.roomeq.android.ma.NativeRate.khz(it.rate)} (${it.bits}-bit)" }
-        return (if (list == null) "It does not list the rates this speaker takes." else "Rates this speaker takes: $list.") +
+        val none = if (r.playbackQuality != null) "This Music Assistant version does not report the speaker's sample rates." else "It does not list the rates this speaker takes."
+        return (if (list == null) none else "Rates this speaker takes: $list.") +
             (r.flowModeSampleRate?.let { " Stream rate setting: $it." } ?: "")
     }
 
