@@ -35,7 +35,7 @@ class SpotCardTickTest {
         val m = nudging(now)
         sheet.start()
         sheet.setDetailsOpen(true)
-        sheet.update(m, "Nudge the mic a few inches", now)
+        sheet.update(m, "Move the mic a few inches", now)
         val rows = sheet.rowCount
         assertEquals("one running countdown (the nudge)", 1, sheet.countdownRows)
 
@@ -47,7 +47,7 @@ class SpotCardTickTest {
 
         // a second start() and many updates must not add a second chain or rows
         sheet.start()
-        repeat(200) { sheet.update(m, "Nudge the mic a few inches", now) }
+        repeat(200) { sheet.update(m, "Move the mic a few inches", now) }
         looper.idleFor(Duration.ofSeconds(30))
         val second = sheet.tickRuns - first
         assertTrue("still one chain after a second start(): $second ticks in 30 s", second in 100..125)

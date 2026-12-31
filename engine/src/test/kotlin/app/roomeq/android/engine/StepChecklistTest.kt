@@ -437,12 +437,21 @@ class StepChecklistTest {
         return eng to room
     }
 
+    /** The popup's plain steps after each message of the real engine: at most one runs, and none has an engine word in it. */
+    private fun plainSteps(c: StepChecklist) {
+        val p = SpotSteps.of(c)
+        assertTrue(p.steps.count { it.state == PlainState.RUNNING } <= 1, p.steps.joinToString("\n"))
+        val text = p.steps.joinToString("\n") + "\n" + p.status(0)
+        assertFalse(Regex("1b|1c|queue|timing reference|onset|Exception", RegexOption.IGNORE_CASE).containsMatchIn(text), text)
+    }
+
     /** Never ahead of the engine: after each message, what the checklist calls done has had its closing message already. */
     private fun neverAhead(events: List<String>, c: StepChecklist) {
         val seen = synchronized(events) { events.toList() }
         val cleared = seen.count { it == "Queue stopped and cleared" }
         val captured = seen.count { it.startsWith("Capture done:") }
         val lines = c.lines()
+        plainSteps(c)
         assertTrue(lines.count { it.depth == 1 && it.title.startsWith("Stop and clear") && it.state == StepState.DONE } <= cleared, c.dump())
         assertTrue(lines.count { it.depth == 1 && it.state == StepState.DONE && (it.title.startsWith("Record the sweep") || it.title.startsWith("Move the mic")) } <= captured, c.dump())
         val analysed = seen.count { it.contains(": analyzed sweep ") }
@@ -468,6 +477,9 @@ class StepChecklistTest {
         c.finish(p.warnings, p.analysisMs.values.sum())
         println(c.dump())
         assertEquals(5, room.plays)
+        val plain = SpotSteps.of(c)
+        assertEquals(listOf("Check the speaker", "Sweep 1 of 3", "Same sweep again", "Quieter sweep", "Sweep 2 of 3", "Sweep 3 of 3", "Check the result"), plain.steps.map { it.title })
+        assertTrue(plain.steps.all { it.state == PlainState.DONE }, plain.steps.joinToString("\n"))
         val top = c.lines().filter { it.depth == 0 }
         assertTrue(top.dropLast(1).all { it.state == StepState.DONE }, c.dump())
         assertEquals(if (p.warnings.isEmpty()) "Result: OK" else "Result: ${p.warnings.size} ${if (p.warnings.size == 1) "warning" else "warnings"}", top.last().title)
@@ -498,6 +510,7 @@ class StepChecklistTest {
 
     private fun neverAhead2(events: List<String>, c: StepChecklist) {
         val seen = synchronized(events) { events.toList() }
+        plainSteps(c)
         assertTrue(c.lines().count { it.depth == 1 && it.title.startsWith("Stop and clear") && it.state == StepState.DONE } <= seen.count { it == "Queue stopped and cleared" })
         if (seen.none { it.contains("nudge") }) assertTrue(c.lines().filter { it.title.startsWith("Pause") }.all { it.state == StepState.PENDING })
     }

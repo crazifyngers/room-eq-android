@@ -37,8 +37,8 @@ import org.robolectric.annotation.GraphicsMode
 import org.robolectric.shadows.ShadowDialog
 
 /**
- * UI review stage 2A: the measuring loop on the Measure tab. The running spot is one card (the instruction, the step and time left,
- * Stop; the step log under a closed Details row) that goes away by itself; after a spot, "Done measuring" is the filled button and
+ * UI review stage 2A: the measuring loop on the Measure tab. The running spot is one popup card (the instruction, the time left, the
+ * steps, Stop; the step log behind Details; SpotPopupTest has its own checks) that goes away by itself; after a spot, "Done measuring" is the filled button and
  * Measure another spot the quiet one; the last spot is removed from its own menu after a question. Screenshots (light and dark) go to
  * build/screenshots-stage2a/<light|dark>/.
  */
@@ -57,10 +57,12 @@ class MeasuringLoopTest {
         return c.setup().get().also { settle(); it.previewMic(true, Fake.cal, "calibration.txt", Fake.level) }
     }
 
-    private fun layoutShell(a: SessionActivity) = ShotKit.layout(a.shellView.root, a.resources.displayMetrics.widthPixels, a.resources.displayMetrics.heightPixels)
-    private fun tag(a: SessionActivity, t: String): View? { layoutShell(a); return ShotKit.find(a.shellView.root) { it.tag == t } }
+    /** The window's content: the shell and the popup card over it. */
+    private fun content(a: SessionActivity): ViewGroup = a.findViewById(android.R.id.content)
+    private fun layoutShell(a: SessionActivity) = ShotKit.layout(content(a), a.resources.displayMetrics.widthPixels, a.resources.displayMetrics.heightPixels)
+    private fun tag(a: SessionActivity, t: String): View? { layoutShell(a); return ShotKit.find(content(a)) { it.tag == t } }
     private fun text(v: View): String = (if (v is TextView) v.text.toString() + "\n" else "") + ((v as? ViewGroup)?.let { g -> (0 until g.childCount).joinToString("") { text(g.getChildAt(it)) } } ?: "")
-    private fun screenText(a: SessionActivity): String { layoutShell(a); return text(a.shellView.root) }
+    private fun screenText(a: SessionActivity): String { layoutShell(a); return text(content(a)) }
     private fun dialogRoot(): View = ShadowDialog.getLatestDialog().window!!.decorView
     private fun buttons(v: View): List<Button> = ShotKit.findAll(v, { it is Button }).map { it as Button }
 
@@ -88,7 +90,6 @@ class MeasuringLoopTest {
         val (m2, i2) = spotRun("Spot 3", false, *gap)
         a.previewSpotCard(m2, i2); settle(); a.spotCardView!!.setDetailsOpen(true); a.showScreen("measure")
         ShotKit.screen(a, a.shellView, "02-spot-card-nudge-details-open", tag)
-        ShotKit.full(a, a.shellView, "02-spot-card-nudge-details-open", tag)
         a.previewSpotEnds(); settle()
         a.previewSession(Fake.liveSession(Fake.positions)); a.showScreen("measure")
         ShotKit.screen(a, a.shellView, "03-between-spots-done-measuring", tag)
@@ -111,7 +112,6 @@ class MeasuringLoopTest {
         mf.failed("The microphone stopped delivering sound"); cf.update(mf, inf)
         reflectSet(f, "previewBusy", false); endProgress(f, keepCard = true)
         ShotKit.screen(f, f.shellView, "11-spot-failed-card-kept", tag)
-        ShotKit.full(f, f.shellView, "11-spot-failed-card-kept", tag)
         // Individual side check: the side-check button is the filled one, Done measuring is quiet
         val (first, out) = sideCheckSession()
         val g = live(); g.previewSession(first, out); g.showScreen("measure"); settle()
@@ -124,13 +124,13 @@ class MeasuringLoopTest {
         val (m, instr) = spotRun("Spot 3", false, *gap)
         val card = a.previewSpotCard(m, instr); settle()
         val t = screenText(a)
-        assertEquals("Nudge the mic a few inches", card.instructionText)
-        assertEquals("the nudge instruction is said once on the screen: $t", 1, Regex("nudge", RegexOption.IGNORE_CASE).findAll(t).count())
+        assertEquals("Move the mic a few inches", card.instructionText)
+        assertEquals("the large line, and the note on the next sweep: $t", 2, Regex("Move the mic a few inches").findAll(t).count())
         assertTrue(t, "Spot 3" in t && "Details" in t)
         assertFalse("the step log is closed", card.detailsShown); assertEquals(0, card.rowCount)
-        assertEquals("one Stop: the card's, in the bar", 1, ShotKit.findAll(a.shellView.root, { it.tag == "stop" }).size)
-        assertNotNull("the card's Stop sits in the bar", ShotKit.find(a.shellView.footer) { it.tag == "stop" })
-        assertNull("no Close button anywhere", ShotKit.find(a.shellView.root) { it is Button && it.text.toString() == "Close" })
+        assertEquals("one Stop: the card's", 1, ShotKit.findAll(content(a), { it.tag == "stop" }).size)
+        assertNotNull("the card's Stop sits on the card", ShotKit.find(card.root) { it.tag == "stop" })
+        assertNull("no Close button anywhere", ShotKit.find(content(a)) { it is Button && it.text.toString() == "Close" })
         // Details opens the step log
         tag(a, "spot-card-details")!!.performClick(); settle()
         assertTrue(card.detailsShown); assertTrue(card.rowCount > 5)
@@ -252,12 +252,12 @@ class MeasuringLoopTest {
         val t = screenText(a)
         assertEquals("This spot did not finish", card.instructionText)
         assertTrue(t, "The microphone stopped delivering sound" in t)
-        assertTrue("the step log is open on the failed step", card.detailsShown)
-        assertNull("nothing is running, so no Stop", ShotKit.find(a.shellView.root) { it is Button && it.text.toString() == "Stop measuring" })
+        assertEquals("the failed step is on the card", "Sweep 2 of 3", card.shownSteps.single { it.state == app.roomeq.android.engine.PlainState.FAILED }.title)
+        assertNull("nothing is running, so no Stop", ShotKit.find(content(a)) { it is Button && it.text.toString().startsWith("Stop") })
         assertFalse("not ticking any more", card.running)
         // the next spot can be started from the footer, and Close drops the card
         assertNotNull(tag(a, "measure"))
-        (ShotKit.find(a.shellView.root) { it is Button && it.text.toString() == "Close" } as Button).performClick(); settle()
+        (ShotKit.find(content(a)) { it is Button && it.text.toString() == "Close" } as Button).performClick(); settle()
         assertNull(a.spotCardView); assertNull(tag(a, "spot-card"))
     }
 

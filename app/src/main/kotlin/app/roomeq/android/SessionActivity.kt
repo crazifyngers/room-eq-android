@@ -629,6 +629,8 @@ class SessionActivity : Activity() {
 
     @Deprecated("Activity back")
     override fun onBackPressed() {
+        // the card has Back while it is up; this is for a Back that did not go through its views
+        spotCard?.takeIf { it.root.isShowing }?.let { it.back(); return }
         // Back goes one level up: a curve to the EQ tab, a tab to the speaker's page (never past it)
         if (openCurveNode() != null) { curves.showTree(); return }
         if (needsRestore()) ui.confirm("Leave the session?", restoreText(), "Turn it back on and leave") { endSession() }
@@ -776,8 +778,8 @@ class SessionActivity : Activity() {
     }
 
     /**
-     * The spot's job is over. The card goes by itself, except after a failure ([keepCard]): then it stays, ended, with its step log
-     * open, so the step that failed can be read; the user closes it, or it goes when the next spot starts.
+     * The spot's job is over. The card goes by itself, except after a failure ([keepCard]): then it stays, ended, with
+     * the step that failed and why, so it can be read; the user closes it, or it goes when the next spot starts.
      */
     private fun endProgress(keepCard: Boolean = false) {
         instruction = null; instr.reset(); ui.instruct(null); ui.status("")
@@ -915,15 +917,22 @@ class SessionActivity : Activity() {
             otherEq = s.otherEq, otherEqFilters = app.roomeq.android.ui.OtherEqText.checklistFilters(s.otherEq, confirmedPlan, liveOtherEq, if (s.adoptUserHighPass && s.highPass == otherEqView.adoptableHighPass) otherEqView.adoptableIndex else null), recordSec = recordSec, title = title))
         m.speakerChecked(DisplayFmt.volume(volume))
         steps = m
-        spotCard = SpotCard(this, ui.pal, onClose = { closeSpotCard() }) { askStop() }.also { it.update(m, instruction); it.start() }
+        spotCard = newSpotCard(m).also { it.start() }
         render()
+    }
+
+    /** The popup card of [m], over whatever screen is shown. */
+    private fun newSpotCard(m: StepChecklist): SpotCard = SpotCard(this, ui.pal, onClose = { closeSpotCard() }) { askStop() }.also {
+        it.levelSource = { measureTab.liveLevel() }
+        it.update(m, instruction)
+        it.showIn(findViewById(android.R.id.content))
     }
 
     /** Screenshot and unit tests: the card of a spot that runs now, without a job behind it. */
     internal fun previewSpotCard(m: StepChecklist, instruction: String?): SpotCard {
         spotCard?.close()
-        steps = m
-        return SpotCard(this, ui.pal, onClose = { closeSpotCard() }) { askStop() }.also { it.update(m, instruction); spotCard = it; previewBusy = true; render() }
+        steps = m; this.instruction = instruction
+        return newSpotCard(m).also { spotCard = it; previewBusy = true; render() }
     }
     internal val spotCardView: SpotCard? get() = spotCard
     /** Tests: the spot ends (kept, dropped or stopped): the card goes by itself. */
@@ -1578,8 +1587,9 @@ class SessionActivity : Activity() {
         val rec = recorder ?: return
         val s = rec.session
         val name = s.curve(curveId)?.name ?: curveId
+        if (spotCard?.failedShown == true) closeSpotCard()
         instr.reset()
-        // the spot card is on the Measure screen: the pass runs there and goes back to where it was started when it ends
+        // the spots so far are on the Measure screen: the pass runs there and goes back to where it was started when it ends
         if (screen != "measure") { refineReturn = screen; screen = "measure" }
         ui.run("Measuring with $name on", {
             val spots = s.positions.map { it.name to it.isMlp }.distinct().let { all -> if (refineChoice?.mainSeatOnly == true) all.filter { it.second }.ifEmpty { all } else all }
@@ -1592,7 +1602,7 @@ class SessionActivity : Activity() {
         }, retry = { refineCurve(curveId) }, failed = { e ->
             dismissStopAsk()
             steps?.let { m -> if (e is MeasurementCancelled) m.stopped() else m.failed(PlainError.say(e).plain); spotCard?.update(m, instruction) }
-            endProgress(); leaveMeasureScreen(); render()
+            endProgress(keepCard = e !is MeasurementCancelled); leaveMeasureScreen(); render()
         }) { out ->
             dismissStopAsk(); endProgress(); leaveMeasureScreen()
             when (out) {

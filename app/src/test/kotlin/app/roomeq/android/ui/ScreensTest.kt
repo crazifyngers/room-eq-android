@@ -207,7 +207,7 @@ class ScreensTest {
             val plan = StepPlan("Spot 2", MeasureMode.SWEEP_SPOTS, MeasureKind.RAW, 3, 45.0, firstSpot = false, prepares = false, title = "Spot 2 · Right")
             val m = StepChecklist(plan); var tt = 1_800_000_000_000L
             m.speakerChecked("40\u00A0%")
-            for (msg in listOf("Spot 2: right side (the other side is silent)", "Spot 2: sweep 1 of 3", "Discarding this capture: the microphone lost some samples", "Spot 2: sweep 1 of 3", "Spot 2: sweep 2 of 3")) { tt += 900; m.onProgress(msg, tt) }
+            for (msg in listOf("Spot 2: right side (the other side is silent)", "Spot 2: sweep 1 of 3", "Mic started (48\u00A0kHz); recording 3\u00A0s of room noise before the sound", "Discarding this capture: the microphone lost some samples", "Mic started (48\u00A0kHz); recording 3\u00A0s of room noise before the sound")) { tt += 900; m.onProgress(msg, tt) }
             ShotKit.sheetView(a, a.shellView, a.previewSteps(m, "Hold the mic still").root, "v031-41-steps-right-redo", tag)
             done()
         }

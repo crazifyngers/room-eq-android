@@ -2,7 +2,6 @@ package app.roomeq.android.ui.kit
 
 import android.content.Context
 import android.view.Gravity
-import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup
 import android.widget.FrameLayout
@@ -63,12 +62,8 @@ class BottomSheetView(ctx: Context, title: String, subtitle: String? = null, pri
     val body = RowList(ctx)
     val scroll = ScrollView(ctx).apply { isVerticalScrollBarEnabled = false; addView(body, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)) }
     val bar = BottomActionBar(ctx, background = Tokens.of(ctx).surface)
-    private var overlay: Overlay? = null
+    private var overlay: ModalOverlay? = null
     private var onDismiss: (() -> Unit)? = null
-    /** What had the focus before the sheet took it; it gets it back when the sheet closes. */
-    private var focusBefore: View? = null
-    /** The host's other children, hidden from accessibility while the sheet is open, each with the value it had before. */
-    private var hidden: List<Pair<View, Int>> = emptyList()
 
     /** True while the sheet is shown. */
     val isShowing: Boolean get() = overlay?.parent != null
@@ -111,49 +106,25 @@ class BottomSheetView(ctx: Context, title: String, subtitle: String? = null, pri
      */
     fun showIn(host: FrameLayout, onDismiss: () -> Unit = {}): FrameLayout {
         detach()
-        focusBefore = host.findFocus()
-        val o = Overlay(context).apply { setBackgroundColor(s.scrim) }
-        o.addView(this, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM))
-        host.addView(o, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        val o = ModalOverlay(context, "sheet-overlay", onBack = { dismiss() }, onOutside = { dismiss() })
+        o.attach(host, this, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM))
         overlay = o; this.onDismiss = onDismiss
-        hidden = (0 until host.childCount).map { host.getChildAt(it) }.filter { it !== o }.map { it to it.importantForAccessibility }
-        hidden.forEach { (v, _) -> v.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS }
-        o.requestFocus()
         return o
     }
 
     /** Closes the sheet and calls the onDismiss of [showIn] once. Does nothing when it is not shown. */
     fun dismiss() {
         if (overlay == null) return
-        val cb = onDismiss; val back = focusBefore
-        detach()
-        back?.takeIf { it.isAttachedToWindow }?.requestFocus()
+        val cb = onDismiss
+        detach(giveFocusBack = true)
         cb?.invoke()
     }
 
     /** Removes the sheet and its overlay without calling onDismiss, and shows the host's other children to accessibility again. */
-    private fun detach() {
-        hidden.forEach { (v, was) -> v.importantForAccessibility = was }; hidden = emptyList()
-        overlay?.let { o -> o.removeView(this); (o.parent as? ViewGroup)?.removeView(o) }
+    private fun detach(giveFocusBack: Boolean = false) {
+        overlay?.remove(giveFocusBack)
         (parent as? ViewGroup)?.removeView(this)
-        overlay = null; onDismiss = null; focusBefore = null
-    }
-
-    /** The scrim: a tap on it, or Back while the sheet is open, closes the sheet. */
-    private inner class Overlay(ctx: Context) : FrameLayout(ctx) {
-        init {
-            isClickable = true; isFocusable = true; isFocusableInTouchMode = true; tag = "sheet-overlay"
-            importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
-            setOnClickListener { dismiss() }
-        }
-
-        override fun dispatchKeyEvent(e: KeyEvent): Boolean {
-            if (e.keyCode == KeyEvent.KEYCODE_BACK) {
-                if (e.action == KeyEvent.ACTION_UP && !e.isCanceled) dismiss()
-                return true
-            }
-            return super.dispatchKeyEvent(e)
-        }
+        overlay = null; onDismiss = null
     }
 
     companion object {

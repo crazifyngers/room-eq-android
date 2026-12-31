@@ -9,7 +9,6 @@ import app.roomeq.android.engine.MeasureMode
 import app.roomeq.android.engine.StepChecklist
 import app.roomeq.android.engine.StepKind
 import app.roomeq.android.engine.StepPlan
-import app.roomeq.android.engine.StepState
 import app.roomeq.android.ma.HighPass
 import app.roomeq.android.ma.OtherEqMode
 import org.junit.Assert.assertEquals
@@ -23,9 +22,9 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
 /**
- * The spot card says each thing once. The large line is one short line (6 words at most): the engine's hands instruction during a sweep or a
- * pause, a short status ("Setting up the speaker") in every step where the hands have nothing to do. A step's full text (the speaker set-up
- * is a whole sentence) appears once, in its row under Details, never as the large line or the small line.
+ * The spot card says each thing once. The large line is one short line (6 words at most) that always says what the hands do now; what
+ * happens is the small line. A step's full text (the speaker set-up is a whole sentence) appears once, in its row under Details, never as
+ * the large line, the small line or a plain step.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
@@ -54,9 +53,8 @@ class SpotCardTextTest {
         a.update(r.m, r.instr, r.now)
         smallLines += what to a.detailText
         val big = a.instructionText
-        // a status (the hands have nothing to do) is 5 words at most; the hands instruction ("Nudge the mic a few inches") is 6 words at most
-        val hands = r.m.lines().firstOrNull { it.depth == 0 && it.state == StepState.RUNNING }?.kind.let { it == StepKind.CAPTURE || it == StepKind.NUDGE }
-        assertTrue("$what: large line '$big' has ${words(big)} words", words(big) in 1..(if (hands) 6 else 5))
+        assertTrue("$what: large line '$big' has ${words(big)} words", words(big) in 1..6)
+        assertTrue("$what: large line '$big' says what to do", r.m.ended || Regex("^(Hold|Move|Done, you can move) ?the mic").containsMatchIn(big))
         assertNotEquals("$what: the small line copies the large line", big, a.detailText)
         val longTitles = r.m.lines().filter { it.depth == 0 && words(it.title) > 6 }.map { it.title }
         // Details closed: the long texts are nowhere on the card
@@ -134,10 +132,10 @@ class SpotCardTextTest {
     @Test fun `the first spot says each thing once from the speaker set-up to the result`() {
         val seen = replay(plan(), firstSpotMsgs()) { it.finish(emptyList(), 5200) }
         val bigs = seen.map { it.second }.toSet()
-        assertTrue(bigs.toString(), setOf("Setting up the speaker", "Hold the mic still", "Nudge the mic a few inches", "Analyzing this spot").all { it in bigs })
-        // the DSP write: the large line is the short status, never the sentence
-        assertEquals("Setting up the speaker", seen.first { it.first.startsWith("Reading the DSP config of") }.second)
-        assertEquals("Spot finished", seen.last().second)
+        assertEquals(setOf("Hold the mic still", "Move the mic a few inches", "Done, you can move the mic"), bigs)
+        // the DSP write: the hands wait, the small line says what happens
+        assertEquals("Hold the mic still", seen.first { it.first.startsWith("Reading the DSP config of") }.second)
+        assertEquals("Done, you can move the mic", seen.last().second)
     }
 
     @Test fun `the set-up sentence is one row under Details and nothing else on the card`() {
@@ -149,8 +147,8 @@ class SpotCardTextTest {
         card.update(m, null, 1000)
         val sentence = m.lines().first { it.kind == StepKind.EQ }.title
         assertTrue(sentence, sentence.startsWith("Switch on the high-pass") && words(sentence) > 15)
-        assertEquals("Setting up the speaker", card.instructionText)
-        assertEquals("Set up the speaker", card.detailText)
+        assertEquals("Hold the mic still", card.instructionText)
+        assertEquals("Checking the speaker", card.detailText)
         assertEquals("closed: not on the card", 0, Regex(Regex.escape(sentence)).findAll(texts(card.root).joinToString("\n")).count())
         card.setDetailsOpen(true)
         assertEquals("open: once, as the row", 1, Regex(Regex.escape(sentence)).findAll(texts(card.root).joinToString("\n")).count())
@@ -164,14 +162,14 @@ class SpotCardTextTest {
             "$s: sweep 1 of 3") + capture() + listOf("$s: analyzing sweep 1", "$s: nudge the mic a few inches now (next sweep in 4${NB}s)", "$s: sweep 2 of 3") + capture() +
             listOf("$s: analyzing spot\u2026")
         val seen = replay(plan(kind = MeasureKind.REFINE), msgs) { it.finish(listOf("A warning that is long enough to be a sentence of its own, with a number 4.2${NB}dB."), 1000) }
-        assertEquals("Setting up the speaker", seen.first().second)
+        assertEquals("Hold the mic still", seen.first().second)
     }
 
     @Test fun `a later spot and a moving-mic capture say each thing once`() {
         val s = "Spot 2"
         val later = listOf("$s: sweep 1 of 3") + capture() + listOf("$s: analyzing sweep 1", "$s: nudge the mic a few inches now (next sweep in 4${NB}s)", "$s: sweep 2 of 3") + capture() + listOf("$s: analyzing spot\u2026")
         replay(StepPlan(s, MeasureMode.SWEEP_SPOTS, MeasureKind.RAW, 3, title = s), later) { it.finish(emptyList(), 1000) }
-        assertEquals("sweep spot: the analysis small line", "Sweeps done, you can move the mic", smallLines.single { it.first == "$s: analyzing spot\u2026" }.second.substringBefore(" \u00B7 "))
+        assertEquals("sweep spot: the analysis small line", "Checking the result", smallLines.single { it.first == "$s: analyzing spot\u2026" }.second)
         val mv = "Moving mic 1"
         val moving = prepare + listOf("Mic started (48${NB}kHz); recording 3${NB}s of room noise before the sound", "Starting the test sound: https://ha.example.invalid/local/room-eq/pink.flac",
             "Music Assistant reports Living Room playing after 0.9${NB}s", "Sound detected 1.4${NB}s after the play command (-30.0${NB}dBFS; room noise -72.0${NB}dBFS)",
@@ -180,7 +178,7 @@ class SpotCardTextTest {
             otherEqFilters = listOf("parametric EQ with 5 bands")), moving) { it.finish(emptyList(), 1000) }
         // a moving-mic spot has no sweeps: its analysis line must not talk about them, and the sweep spots keep theirs
         val analysis = smallLines.single { it.first == "$mv: analyzing spot\u2026" }.second
-        assertTrue("moving-mic analysis small line: '$analysis'", analysis.startsWith("Recording done") && !analysis.contains("weep", ignoreCase = true))
+        assertTrue("moving-mic analysis small line: '$analysis'", analysis == "Checking the result" && !analysis.contains("weep", ignoreCase = true))
         assertTrue("the moving-mic card never mentions sweeps: ${smallLines.map { it.second }.filter { it.contains("weep", true) }}", smallLines.none { it.second.contains("weep", true) })
         assertEquals("the hands line while the mic moves", "Move the mic slowly", seenMoving.single { it.first == "$mv: 12 of 45 s integrated" }.second)
     }

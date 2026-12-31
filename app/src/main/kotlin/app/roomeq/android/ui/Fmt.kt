@@ -92,7 +92,7 @@ object Fmt {
 
 /**
  * The one instruction the hands need while a spot is measured, made from the engine's progress messages: "Hold the mic still" while a
- * sweep plays or is recorded, "Nudge the mic a few inches" in the pause between sweeps. Said once, by the spot card; the spot's name,
+ * sweep plays or is recorded, "Move the mic a few inches" in the pause between sweeps. Said once, by the spot card; the spot's name,
  * the sweep number and the time left are the card's own lines. Returns null for a message that is not an instruction.
  */
 class MeasureInstruction {
@@ -116,7 +116,7 @@ class MeasureInstruction {
         return null
     }
 
-    private companion object {
+    internal companion object {
         val SWEEP = Regex("^(.+?): sweep (\\d+) of (\\d+)$")
         val NUDGE = Regex("^(.+?): nudge the mic a few inches now \\(next sweep in (\\d+) s\\)")
         val HOLD = Regex("^(.+?): hold the mic still for the next 3 sweeps \\(about (\\d+) s\\)")
@@ -126,7 +126,7 @@ class MeasureInstruction {
         val INTEGRATED = Regex("^(.+?): (\\d+) of (\\d+) s integrated$")
         val SPOT = Regex("^(Spot|Moving mic) \\d+")
         const val HOLD_STILL = "Hold the mic still"
-        const val NUDGE_TEXT = "Nudge the mic a few inches"
+        const val NUDGE_TEXT = "Move the mic a few inches"
         const val MOVE_TEXT = "Move the mic slowly"
     }
 }

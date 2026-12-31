@@ -130,6 +130,21 @@ internal object SweepSteps {
     )
 }
 
+/** A row of the checklist without its texts, for [SpotSteps]. */
+internal class StepFact(
+    val kind: StepKind, label: String?, val state: StepState, val detail: String?, val endsAtMs: Long?, val subs: List<Part>,
+    /** Why the analysis of this sweep failed; null: it did not. */
+    val analysisFailure: String?,
+    /** The engine said it does this capture once more. */
+    val repeatComing: Boolean,
+) {
+    class Part(val id: String, val state: StepState, val endsAtMs: Long?)
+    /** The sweep this row is a try of: "2" for sweep 2 and for its redo. */
+    val base: String = label.orEmpty().removeSuffix(StepChecklist.REDO_SUFFIX)
+    /** The first spot's two extra sweeps (compression check only). */
+    val extra: Boolean get() = base == "1b" || base == "1c"
+}
+
 class StepChecklist(val plan: StepPlan) {
     private class Sub(val id: String, var title: String, var state: StepState = StepState.PENDING, var detail: String? = null, var endsAtMs: Long? = null)
 
@@ -142,6 +157,8 @@ class StepChecklist(val plan: StepPlan) {
         /** "found at 1234 ms, clock offset +42.3 ppm (corrected)", reported by the analysis. */
         var timing: String? = null
         val notes = ArrayList<String>()
+        /** The engine said it does this (discarded) capture once more. */
+        var repeatComing = false
     }
 
     private val rows = ArrayList<Row>()
@@ -149,6 +166,12 @@ class StepChecklist(val plan: StepPlan) {
     private var redoNext: Row? = null       // a "redo sweep k" row waiting for its "sweep k of n" message
     private var failReason: String? = null  // why the capture just discarded was discarded: the reason on its line
     var ended = false; private set
+    /** Why the spot did not finish ([failed], [stopped]); null while it runs and after [finish]. */
+    var failure: String? = null; private set
+    /** The next sweep waits until the analysis of the earlier ones has caught up. */
+    internal var catchingUp = false; private set
+    /** The name without its side: the engine's moving-mic messages leave the side out. */
+    private val spotName = Side.entries.fold(plan.name) { n, s -> n.removeSuffix(" \u00B7 ${s.word}") }
 
     private val subDefs get() = if (plan.mode == MeasureMode.SWEEP_SPOTS) SweepSteps.subs else SweepSteps.movingSubs
     private val subRules get() = if (plan.mode == MeasureMode.SWEEP_SPOTS) SweepSteps.rules else SweepSteps.movingRules
@@ -200,8 +223,8 @@ class StepChecklist(val plan: StepPlan) {
     fun onProgress(raw: String, nowMs: Long) {
         if (ended) return
         val msg = raw.replace('\u00A0', ' ')
-        val own = "${plan.name}: "
-        if (msg.startsWith(own)) spotEvent(msg.removePrefix(own), nowMs) else plainEvent(msg, nowMs)
+        val own = listOf(plan.name, spotName).map { "$it: " }.firstOrNull { msg.startsWith(it) }
+        if (own != null) spotEvent(msg.removePrefix(own), nowMs) else plainEvent(msg, nowMs)
     }
 
     private fun spotEvent(m: String, now: Long) {
@@ -211,6 +234,7 @@ class StepChecklist(val plan: StepPlan) {
         if (m.startsWith("sweep 1c -")) { openSweep("1c", now); return }
         Regex("""^nudge the mic a few inches now \(next sweep in (\d+) s\)""").find(m)?.let { nudge(it.groupValues[1].toDouble(), now); return }
         Regex("""^redo sweep (\S+) of \d+$""").find(m)?.let { redo(it.groupValues[1]); return }
+        if (m.startsWith("waiting for the analysis to catch up")) { catchingUp = true; return }
         if (m.startsWith("analyzing spot")) { closeCapture(); closePrep(); rows.first { it.kind == StepKind.ANALYSE }.apply { state = StepState.RUNNING; detail = "waiting for the last sweeps to finish analyzing" }; return }
         Regex("""^timing of sweep (.+?): (.*)$""").find(m)?.let { x -> timing(x.groupValues[1], x.groupValues[2]); return }
         Regex("""^analyzing sweep (.+?) failed \((.*)\)$""").find(m)?.let { x -> background(x.groupValues[1], create = true) { it.state = StepState.FAILED; it.detail = plain(x.groupValues[2]) }; return }
@@ -240,6 +264,7 @@ class StepChecklist(val plan: StepPlan) {
         Regex("""^Discarding this capture(?: again)?: (.*)$""").find(m)?.let { discard(it.groupValues[1]); return }
         Regex("""^Connection to Music Assistant failed during (.*?): (.*)$""").find(m)?.let { discard("the connection to Music Assistant failed: ${it.groupValues[2]}"); return }
         if (m.startsWith("Mic started")) { micStarted(m, now); return }
+        if (ONCE_MORE.containsMatchIn(m)) cur?.repeatComing = true
         cur?.let { applyRules(it, m, now) }
     }
 
@@ -279,7 +304,7 @@ class StepChecklist(val plan: StepPlan) {
     private fun suffixIndex() = rows.indexOfFirst { it.kind == StepKind.ANALYSE }.let { if (it < 0) rows.size - 1 else it }
 
     private fun openSweep(label: String, now: Long) {
-        closeCapture(); closePrep(); closeNudges()
+        closeCapture(); closePrep(); closeNudges(); catchingUp = false
         val row = redoNext?.also { redoNext = null }
             ?: rows.firstOrNull { it.kind == StepKind.CAPTURE && it.label == label && it.state == StepState.PENDING }
             ?: captureRow(label).also { rows.add(suffixIndex(), it) }   // a sweep the plan did not have: shown, as it happened
@@ -295,7 +320,7 @@ class StepChecklist(val plan: StepPlan) {
 
     private fun redo(label: String) {
         closeCapture(); closeNudges()
-        val row = captureRow("$label (redo)", "Redo sweep $label of ${plan.sweeps}")
+        val row = captureRow("$label$REDO_SUFFIX", "Redo sweep $label of ${plan.sweeps}")
         rows.add(suffixIndex(), row); redoNext = row
     }
 
@@ -419,6 +444,7 @@ class StepChecklist(val plan: StepPlan) {
             r.subs.forEach { s -> if (s.state == StepState.PENDING) { s.state = StepState.SKIPPED; s.detail = "not run" } }
         }
         rows.last().apply { state = StepState.FAILED; title = "Result: $label"; detail = why }
+        failure = why
         ended = true
     }
 
@@ -473,10 +499,20 @@ class StepChecklist(val plan: StepPlan) {
         return listOfNotNull(move ?: detect, ref, bg).joinToString(" · ").ifEmpty { null }
     }
 
+    /** The rows as they stand, for the popup's plain steps ([SpotSteps]). */
+    internal fun facts(): List<StepFact> = rows.map { r ->
+        StepFact(r.kind, r.label, r.state, r.detail, r.endsAtMs, r.subs.map { StepFact.Part(it.id, it.state, it.endsAtMs) },
+            r.background?.takeIf { it.state == StepState.FAILED }?.let { it.detail ?: "" }, r.repeatComing)
+    }
+
     /** One text of the whole checklist, for the tests and the session log. */
     fun dump(): String = lines().joinToString("\n")
 
     companion object {
+        /** Ends the label of a sweep that is measured again after its analysis failed. */
+        internal const val REDO_SUFFIX = " (redo)"
+        /** "... letting the room go quiet for 3 s, then doing the sweep once more": the discarded capture is done again. */
+        private val ONCE_MORE = Regex("""\bthen doing .+ once more\b""")
         private val EXCEPTION = Regex("""^[A-Z][A-Za-z]*(Exception|Error): """)
         /** The reason without a leading exception class name ("NoSignalException: No sound ..." -> "No sound ..."): the sheet is for people. */
         fun plain(s: String) = s.replace(EXCEPTION, "").replaceFirstChar { it.uppercase() }

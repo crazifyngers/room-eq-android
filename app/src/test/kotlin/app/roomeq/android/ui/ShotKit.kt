@@ -26,8 +26,11 @@ internal object ShotKit {
     /** The shell as the phone shows it (header, content from the top, footer, bar). */
     fun screen(a: Activity, shell: Shell, name: String, tag: String) {
         val dm = a.resources.displayMetrics
-        layout(shell.root, dm.widthPixels, dm.heightPixels)
-        write(shell.root, dm.widthPixels, dm.heightPixels, name, tag, shell.pal.bg)
+        // with a popup card up, the whole window content: the page dimmed and the card over it
+        val content = a.findViewById<android.view.ViewGroup>(android.R.id.content)
+        val v = if (find(content) { it.tag == "popup-overlay" } != null) content else shell.root
+        layout(v, dm.widthPixels, dm.heightPixels)
+        write(v, dm.widthPixels, dm.heightPixels, name, tag, shell.pal.bg)
     }
 
     /** The scrolling content of the shell, full length (to check what is below the fold). */

@@ -71,11 +71,11 @@ class StopConfirmTest {
         assertEquals(1, a.stopConfirmed)
     }
 
-    @Test fun `the spot card's Stop (a red outline in the bar) asks first too`() {
+    @Test fun `the spot card's Stop (a red outline on the card) asks first too`() {
         val a = session(); a.previewMeasuring(true); settle()
         val m = StepChecklist(StepPlan("Spot 1 (MLP)", MeasureMode.SWEEP_SPOTS, MeasureKind.RAW, 3, firstSpot = true, prepares = true, title = "Spot 1 (main spot)"))
         a.previewSpotCard(m, null); settle()
-        val stop = buttons(a.shellView.footer).first { it.text.toString() == "Stop" }
+        val stop = buttons(a.findViewById<ViewGroup>(android.R.id.content)).first { it.text.toString() == "Stop" }
         assertEquals(app.roomeq.android.ui.kit.KitButton.Kind.DESTRUCTIVE, (stop as app.roomeq.android.ui.kit.KitButton).kind)
         stop.performClick(); settle()
         val d = org.robolectric.shadows.ShadowDialog.getLatestDialog() as android.app.AlertDialog

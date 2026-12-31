@@ -1,0 +1,266 @@
+package app.roomeq.android.ui
+
+import android.app.AlertDialog
+import android.content.Intent
+import android.os.Looper
+import android.view.KeyEvent
+import android.view.View
+import android.view.ViewGroup
+import app.roomeq.android.HomeActivity
+import app.roomeq.android.SessionActivity
+import app.roomeq.android.engine.MeasureKind
+import app.roomeq.android.engine.MeasureMode
+import app.roomeq.android.engine.PlainState
+import app.roomeq.android.engine.StepChecklist
+import app.roomeq.android.engine.StepPlan
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.Robolectric
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.android.controller.ActivityController
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+import org.robolectric.shadows.ShadowDialog
+
+/**
+ * The popup card of a running spot over the dimmed Measure screen: everything in view on a 360 x 640 dp phone, only the list scrolls when
+ * there is more, it opens and closes by itself, Back asks, a tap beside it does nothing, a turned phone keeps it, TalkBack hears each step
+ * once. Pictures (light and dark, small phone and normal phone): build/screenshots-0.2.9/popup-<light|dark>/. The steps' words are tested in
+ * the engine's SpotStepsTest.
+ */
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = [35], qualifiers = SpotPopupTest.SMALL)
+class SpotPopupTest {
+    private val controllers = ArrayList<ActivityController<SessionActivity>>()
+    @After fun done() { controllers.forEach { runCatching { it.pause().stop().destroy() } }; controllers.clear() }
+    private fun settle() = shadowOf(Looper.getMainLooper()).idle()
+    private val NB = "\u00A0"
+    private val dot = "\u00B7"
+
+    private fun live(spots: Int = 2): SessionActivity {
+        val i = Intent(RuntimeEnvironment.getApplication(), SessionActivity::class.java).putExtra(HomeActivity.EXTRA_PREVIEW, true).putExtra("player_id", "up_living").putExtra("name", "Living Room")
+        val c = Robolectric.buildActivity(SessionActivity::class.java, i); controllers += c
+        val a = c.setup().get(); settle()
+        a.previewMic(true, Fake.cal, "calibration.txt", Fake.level); a.previewSession(Fake.liveSession(Fake.positions.take(spots))); a.showScreen("measure"); settle()
+        return a
+    }
+
+    private fun content(a: SessionActivity): ViewGroup = a.findViewById(android.R.id.content)
+
+    // ------------------------------------------------------------------ the engine's lines
+
+    private val listen = "Mic started (48${NB}kHz); recording 3${NB}s of room noise before the sound"
+    private val play = listOf("Starting the test sound: https://ha.example.invalid/local/room-eq/sweep.flac", "Music Assistant reports Living Room playing after 0.9${NB}s",
+        "Sound detected 1.4${NB}s after the play command (-30.0${NB}dBFS; room noise -72.0${NB}dBFS)")
+    private val ref = "Timing reference found 1203${NB}ms after the play command (52${NB}dB above the room noise)"
+    private val stop = listOf("Capture done: 13.0${NB}s recorded", "Stopping playback and clearing the queue", "Queue stopped and cleared")
+    private val capture = listOf(listen) + play + ref + stop
+    private val redo = "Redo: the queue was stopped and cleared; letting the room go quiet for 3${NB}s, then doing the sweep once more"
+    private fun nudge(s: String) = "$s: nudge the mic a few inches now (next sweep in 4${NB}s)"
+
+    private fun plan(name: String, first: Boolean = false, n: Int = 3, mode: MeasureMode = MeasureMode.SWEEP_SPOTS, kind: MeasureKind = MeasureKind.RAW) =
+        StepPlan(name, mode, kind, n, firstSpot = first, prepares = first, title = name)
+
+    private val main = "Spot 1 (MLP)"
+    /** The whole first spot, as the engine tells it. */
+    private val firstSpot = listOf("Reading the DSP config of Living Room", "$main: hold the mic still for the next 3 sweeps (about 40${NB}s)", "$main: sweep 1 of 3") + capture +
+        "$main: sweep 1b - the same again at full level, mic not moved (repeat reference)" + capture + "$main: sweep 1c - 6${NB}dB quieter, mic not moved" + capture + nudge(main) +
+        "$main: sweep 2 of 3" + capture + nudge(main) + "$main: sweep 3 of 3" + capture + "$main: analyzing spot\u2026"
+    private fun later(s: String) = listOf("$s: sweep 1 of 3") + capture + nudge(s) + "$s: sweep 2 of 3" + listen + play + ref
+    private fun repeated(s: String) = later(s) + "Discarding this capture: the microphone lost some samples" + redo + listen
+
+    private inner class Run(val a: SessionActivity, plan: StepPlan) {
+        val m = StepChecklist(plan).also { it.speakerChecked("85$NB%") }
+        val ins = MeasureInstruction(); var instr: String? = null; val now = System.currentTimeMillis()
+        val card: SpotCard = a.previewSpotCard(m, null).also { it.levelSource = { SpotCard.LevelReading(-38.1, -82.0) } }
+        fun ev(msgs: List<String>, each: () -> Unit = {}): Run {
+            for (msg in msgs) { m.onProgress(msg, now); ins.from(msg.replace(NB, " "))?.let { instr = it }; card.update(m, instr, now); each() }
+            return this
+        }
+        fun fail(why: String) { m.failed(why); card.update(m, instr, now); end(true) }
+        fun end(keep: Boolean) {
+            SessionActivity::class.java.getDeclaredField("previewBusy").apply { isAccessible = true }.set(a, false)
+            SessionActivity::class.java.declaredMethods.first { it.name == "endProgress" && it.parameterCount == 1 }.apply { isAccessible = true }.invoke(a, keep); settle()
+        }
+    }
+
+    /** Lays the window out as a phone of this size does, without the [bars] dp that the status bar and three navigation buttons take. */
+    private fun layout(a: SessionActivity, bars: Int = BARS) { settle(); val dm = a.resources.displayMetrics; ShotKit.layout(content(a), dm.widthPixels, dm.heightPixels - a.dp(bars)) }
+
+    /** Where [v] starts in [root]. The offset takes the view's own scroll position off as well, which does not move the view itself. */
+    private fun top(v: View, root: View): Int { val r = android.graphics.Rect(0, 0, v.width, v.height); (root as ViewGroup).offsetDescendantRectToMyCoords(v, r); return r.top + v.scrollY }
+
+    /** The parts that never scroll are whole and inside the card. */
+    private fun fixedPartsShow(a: SessionActivity, c: SpotCard, what: String) {
+        val root = content(a)
+        for (t in listOf("spot-card-instruction", "spot-card-detail", "spot-card-meter", "stop")) {
+            val v = ShotKit.tagged(c.root, t); val y = top(v, root)
+            assertTrue("$what: $t is on the screen ($y + ${v.height} of ${root.height})", v.height > 0 && y >= 0 && y + v.height <= root.height)
+        }
+        assertTrue("$what: the instruction is above the list", top(ShotKit.tagged(c.root, "spot-card-instruction"), root) < top(c.root.scroll, root))
+        assertTrue("$what: Stop is below the list", top(ShotKit.tagged(c.root, "stop"), root) >= top(c.root.scroll, root) + c.root.scroll.height)
+    }
+
+    private fun scrolls(c: SpotCard) = c.root.body.height > c.root.scroll.height
+
+    private fun runningRowShows(c: SpotCard, what: String) {
+        val steps = ShotKit.tagged(c.root, "spot-card-steps") as ViewGroup
+        val row = steps.getChildAt(c.shownSteps.indexOfFirst { it.state == PlainState.RUNNING })
+        val y = row.top - c.root.scroll.scrollY
+        assertTrue("$what: the running step is in view ($y + ${row.height} of ${c.root.scroll.height})", y >= 0 && y + row.height <= c.root.scroll.height)
+    }
+
+    // ------------------------------------------------------------------ it fits
+
+    @Test fun `on a 360 x 640 dp phone every step of a first and a later spot shows without scrolling, at every message`() {
+        val a = live(0)
+        val r = Run(a, plan(main, first = true))
+        r.ev(firstSpot) { layout(a); fixedPartsShow(a, r.card, r.card.detailText); assertFalse("first spot, ${r.card.detailText}: ${r.card.root.body.height} in ${r.card.root.scroll.height}", scrolls(r.card)) }
+        assertEquals(7, r.card.shownSteps.size)
+        val b = live(2); val l = Run(b, plan("Spot 3"))
+        l.ev(repeated("Spot 3")) { layout(b); fixedPartsShow(b, l.card, l.card.detailText); assertFalse("later spot, ${l.card.detailText}", scrolls(l.card)) }
+        assertEquals(6, l.card.shownSteps.size)
+    }
+
+    @Test fun `with many sweeps only the list scrolls and it follows the running step`() {
+        val a = live(); val r = Run(a, plan("Spot 3", n = 16))
+        for (k in 1..16) {
+            r.ev(listOf("Spot 3: sweep $k of 16", listen)); layout(a)
+            assertTrue(scrolls(r.card)); fixedPartsShow(a, r.card, "sweep $k"); runningRowShows(r.card, "sweep $k")
+            r.ev(play + ref + stop)
+        }
+    }
+
+    @Test fun `with large text only the list scrolls`() {
+        RuntimeEnvironment.setFontScale(1.5f)
+        val a = live(0); val r = Run(a, plan(main, first = true))
+        r.ev(firstSpot) { layout(a); fixedPartsShow(a, r.card, r.card.detailText); if (r.card.shownSteps.any { it.state == PlainState.RUNNING }) runningRowShows(r.card, r.card.detailText) }
+    }
+
+    // ------------------------------------------------------------------ opens, closes, Back, a tap beside it
+
+    @Test fun `it opens over the dimmed screen by itself and closes by itself when the spot is done`() {
+        val a = live(); assertNull(ShotKit.find(content(a)) { it.tag == "popup-overlay" })
+        val r = Run(a, plan("Spot 3")).ev(later("Spot 3")); layout(a)
+        assertNotNull(ShotKit.find(content(a)) { it.tag == "popup-overlay" }); assertTrue(r.card.root.isShowing)
+        assertNull("no Close on a running spot", ShotKit.find(content(a)) { it.tag == "close" })
+        r.m.finish(emptyList()); r.end(false)
+        assertNull(a.spotCardView); assertFalse(r.card.root.isShowing); assertNull(ShotKit.find(content(a)) { it.tag == "popup-overlay" })
+    }
+
+    private fun back(a: SessionActivity) { for (k in listOf(KeyEvent.ACTION_DOWN, KeyEvent.ACTION_UP)) a.dispatchKeyEvent(KeyEvent(k, KeyEvent.KEYCODE_BACK)); settle() }
+
+    @Test fun `Back asks the stop question and a tap beside the card does nothing`() {
+        val a = live(); val r = Run(a, plan("Spot 3")).ev(later("Spot 3")); layout(a)
+        ShotKit.tagged(content(a), "popup-overlay").performClick(); settle()
+        assertTrue("a tap beside the card leaves it", r.card.root.isShowing); assertNull("and asks nothing", ShadowDialog.getLatestDialog())
+        back(a)
+        val d = ShadowDialog.getLatestDialog() as AlertDialog
+        assertTrue(d.isShowing); assertTrue(ShotKit.text(d.window!!.decorView).contains("Stop measuring?"))
+        assertTrue(r.card.root.isShowing); assertEquals(0, a.stopConfirmed); assertFalse(a.isFinishing)
+        d.getButton(AlertDialog.BUTTON_NEGATIVE).performClick(); settle()
+        assertTrue("Keep measuring keeps the card", r.card.root.isShowing); assertEquals(0, a.stopConfirmed)
+        // a Back that reaches the activity itself (the focus was elsewhere) asks too
+        @Suppress("DEPRECATION") a.onBackPressed(); settle()
+        val e = ShadowDialog.getLatestDialog() as AlertDialog
+        assertTrue(e.isShowing); assertFalse(a.isFinishing)
+        e.getButton(AlertDialog.BUTTON_POSITIVE).performClick(); settle()
+        assertEquals(1, a.stopConfirmed)
+    }
+
+    @Test fun `a failed spot stays with the failed step, its reason and Close, and Back closes it`() {
+        val a = live()
+        for (how in listOf("Close", "Back")) {
+            val r = Run(a, plan("Spot 3")).ev(later("Spot 3")); r.fail("The microphone stopped delivering sound"); layout(a)
+            assertTrue(how, r.card.root.isShowing)
+            assertEquals("Sweep 2 of 3", r.card.shownSteps.single { it.state == PlainState.FAILED }.title)
+            assertEquals("The microphone stopped delivering sound", r.card.detailText); assertEquals("This spot did not finish", r.card.instructionText)
+            assertNull("no Stop: nothing runs", ShotKit.find(r.card.root) { it.tag == "stop" })
+            ShotKit.tagged(content(a), "popup-overlay").performClick(); settle(); assertTrue("a tap beside it does not close it", r.card.root.isShowing)
+            if (how == "Close") { ShotKit.tagged(r.card.root, "close").performClick(); settle() } else back(a)
+            assertNull(how, a.spotCardView); assertFalse(how, r.card.root.isShowing); assertFalse(a.isFinishing)
+        }
+    }
+
+    @Test fun `turning the phone keeps the card, its step and Stop`() {
+        val a = live(); val r = Run(a, plan("Spot 3")).ev(later("Spot 3")); layout(a)
+        val before = r.card.shownSteps.map { it.toString() }
+        RuntimeEnvironment.setQualifiers("+w640dp-h360dp-land")
+        controllers.last().configurationChange(); settle()
+        assertSame("the activity is not made anew", a, controllers.last().get()); assertSame(r.card, a.spotCardView)
+        content(a).dispatchConfigurationChanged(a.resources.configuration)   // what the window does on a phone
+        layout(a, bars = 24)
+        assertTrue(r.card.root.isShowing); assertEquals(before, r.card.shownSteps.map { it.toString() })
+        fixedPartsShow(a, r.card, "landscape"); runningRowShows(r.card, "landscape")
+        assertTrue("not wider than 480 dp", r.card.root.width <= a.dp(480))
+    }
+
+    // ------------------------------------------------------------------ TalkBack
+
+    @Test fun `the page behind is hidden from TalkBack while the card is up, and each change is said once`() {
+        val a = live(); val page = a.shellView.root; val was = page.importantForAccessibility
+        val r = Run(a, plan("Spot 3")); val said = ArrayList<String>(); r.card.say = { said += it }
+        layout(a)
+        assertEquals(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS, page.importantForAccessibility)
+        assertTrue("the card has the focus", ShotKit.tagged(content(a), "popup-overlay").hasFocus())
+        assertEquals("Measuring Spot 3", r.card.root.accessibilityPaneTitle.toString())
+        r.ev(later("Spot 3")); repeat(5) { r.card.update(r.m, r.instr) }
+        assertEquals(listOf("Hold the mic still. Sweep 1 of 3", "Move the mic a few inches. Sweep 2 of 3", "Hold the mic still. Sweep 2 of 3"), said)
+        val row = (ShotKit.tagged(r.card.root, "spot-card-steps") as ViewGroup).getChildAt(2)
+        assertEquals("Sweep 2 of 3, running now, Playing", row.contentDescription.toString())
+        r.end(false); assertEquals("given back", was, page.importantForAccessibility)
+    }
+
+    // ------------------------------------------------------------------ what the hands do
+
+    @Test fun `the left side of a pair does not free the mic, the right side does`() {
+        val a = live()
+        for ((side, end) in listOf("Left" to "Hold the mic still", "Right" to "Done, you can move the mic")) {
+            val s = "Spot 3 $dot $side"
+            val r = Run(a, plan(s)).ev(listOf("$s: sweep 1 of 3") + capture + "$s: sweep 2 of 3" + capture + "$s: sweep 3 of 3" + capture + "$s: analyzing spot\u2026")
+            assertEquals(end, r.card.instructionText); assertEquals("$side speaker $dot Step 5 of 5", r.card.progressLine)
+        }
+    }
+
+    // ------------------------------------------------------------------ pictures
+
+    @Test fun smallLight() = shots("light", "small")
+    @Test @Config(qualifiers = "w360dp-h640dp-night-xhdpi") fun smallDark() = shots("dark", "small")
+    @Test @Config(qualifiers = "w412dp-h915dp-notnight-420dpi") fun phoneLight() = shots("light", "phone")
+    @Test @Config(qualifiers = "w412dp-h915dp-night-420dpi") fun phoneDark() = shots("dark", "phone")
+
+    private fun shots(theme: String, size: String) {
+        val tag = "popup-$theme"
+        fun shot(a: SessionActivity, name: String) { settle(); ShotKit.screen(a, a.shellView, "$size-$name", tag); a.previewSpotEnds(); settle() }
+        val a = live(0)
+        Run(a, plan(main, first = true)).ev(firstSpot.take(1)); shot(a, "01-first-spot-check")
+        Run(a, plan(main, first = true)).ev(firstSpot.take(3 + capture.size + 1 + 5)); shot(a, "02-first-spot-same-sweep-again")
+        Run(a, plan(main, first = true)).ev(firstSpot.takeWhile { !it.contains("nudge") } + nudge(main)); shot(a, "03-first-spot-move")
+        val b = live(2)
+        Run(b, plan("Spot 3")).ev(later("Spot 3")); shot(b, "04-later-spot-playing")
+        Run(b, plan("Spot 3")).ev(repeated("Spot 3")); shot(b, "05-repeat")
+        Run(b, plan("Spot 3")).ev(listOf("Spot 3: sweep 1 of 3") + capture + "Spot 3: sweep 2 of 3" + capture + "Spot 3: sweep 3 of 3" + capture + "Spot 3: analyzing spot\u2026"); shot(b, "06-check-the-result")
+        Run(b, plan("Spot 3")).ev(later("Spot 3")).fail("The microphone stopped delivering sound"); shot(b, "07-failed")
+        Run(b, plan("Moving mic 3", mode = MeasureMode.MOVING_MIC)).ev(listOf(listen) + play + "Moving mic 3: test sound heard - move the mic slowly around the listening area" + "Moving mic 3: 12 of 45 s integrated"); shot(b, "08-moving-mic")
+        Run(b, plan("Spot 3 $dot Left")).ev(later("Spot 3 $dot Left")); shot(b, "09-pair-left")
+        Run(b, plan("Spot 2", kind = MeasureKind.REFINE)).ev(later("Spot 2")); shot(b, "10-refine")
+        Run(b, plan("Spot 3")).ev(later("Spot 3")).card.setDetailsOpen(true); shot(b, "11-details")
+        Run(b, plan("Spot 3", n = 8)).ev((1..5).flatMap { listOf("Spot 3: sweep $it of 8") + capture } + "Spot 3: sweep 6 of 8" + listen); shot(b, "12-eight-sweeps")
+    }
+
+    companion object {
+        const val SMALL = "w360dp-h640dp-notnight-xhdpi"
+        /** The status bar and three navigation buttons, dp. */
+        const val BARS = 72
+    }
+}
