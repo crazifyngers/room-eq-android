@@ -307,7 +307,17 @@ class MeasureResultsRedesignShotsTest {
         ShotKit.tagged(a.shellView.root, "tab-1").performClick(); settle()
         ShotKit.tagged(a.shellView.root, "chip-3").performClick(); settle()
         assertNotNull(ShotKit.find(a.shellView.root) { it.tag == "spot-actions" })
+        assertFalse("a left-out spot is compared with nothing: ${screen(a)}", "Spot 3 is in line" in screen(a))
         full(a, "spots", "05-results-the-left-out-spot", tag)
+        // the compression check was made with the first spot: left out it still applies and says so, deleted it goes too
+        a.setSpotLeftOut(id(a, 0), true); settle()
+        ShotKit.tagged(a.shellView.root, "tab-3").performClick(); settle()
+        assertTrue(screen(a), "Compression was checked with the main spot, which is left out of the curve" in screen(a))
+        full(a, "spots", "11-compression-main-left-out", tag)
+        a.deleteSpot(id(a, 0)); settle()
+        ShotKit.tagged(a.shellView.root, "tab-3").performClick(); settle()
+        assertTrue(screen(a), "The check was made with the first spot, which was deleted." in screen(a))
+        full(a, "spots", "12-compression-main-deleted", tag)
 
         // a saved session with a curve: leaving a spot out says the curve's spots changed, putting it back clears that
         val s = example(3)
@@ -327,6 +337,7 @@ class MeasureResultsRedesignShotsTest {
         assertNull(ShotKit.find(b.shellView.root) { it.tag == "spots-changed" })
         // the main spot left out: the curve screen says all spots count equally
         b.setSpotLeftOut(id(b, 0), true); settle()
+        assertTrue(screen(b), "a new fit gives all spots the same weight" in screen(b))
         full(b, "spots", "09-curve-main-left-out", tag)
         b.setSpotLeftOut(id(b, 0), false); settle()
         // a middle spot deleted: the curve keeps its filters and says so

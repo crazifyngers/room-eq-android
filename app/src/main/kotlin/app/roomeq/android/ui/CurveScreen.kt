@@ -116,7 +116,9 @@ class CurveScreen(private val c: CurvesScreen) {
         val indices = if (stored != null && change == null) stored.params.includedPositions else session.usedIndices(passId)
         val spots = indices.mapNotNull { from.getOrNull(it) }
         if (spots.map { it.spotId }.distinct().size < 2 || spots.any { it.isMlp }) return
-        ui.add(Kit2.caption(a, "No main spot is in use, so all spots count equally.").apply { tag = "no-main-spot" }, top = 8)
+        // under a curve fitted from other spots, this is about the next fit, not the one shown
+        val text = if (change != null) "No main spot is in use, so a new fit gives all spots the same weight." else "No main spot is in use, so all spots count equally."
+        ui.add(Kit2.caption(a, text).apply { tag = "no-main-spot" }, top = 8)
     }
 
     private fun CurvesScreen.fitSettingsRow(id: String, isPass: Boolean, enabled: Boolean) {

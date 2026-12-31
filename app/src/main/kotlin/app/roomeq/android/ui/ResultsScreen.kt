@@ -561,9 +561,9 @@ class ResultsScreen(private val a: Activity, private val ui: Ui) {
         if (s.target != null) row.add(FilterChip(a, "Target", showTarget, swatch = k.seriesTarget, dashed = true) { on -> showTarget = on; draw() }.apply { tag = "series-target" })
         ui.add(row, top = 4)
         val series = ArrayList<CurveView.Series>()
-        if (many && showSpots) for (i in 0 until n) {
+        if (many && showSpots) for (i in u1) {
             val p = s.positions[i]
-            series += ChartKit.spot(k, label(i) + if (i in s.excluded) " (left out)" else "", p.response.freqHz, SessionMath.smoother.smooth(p.response.freqHz, p.response.levelDb))
+            series += ChartKit.spot(k, label(i), p.response.freqHz, SessionMath.smoother.smooth(p.response.freqHz, p.response.levelDb))
         }
         if (showAverage) {
             if (c != null) series += ChartKit.measured(k, "Average", c.freqHz, SessionMath.smoother.smooth(c.freqHz, c.levelDb))
@@ -803,7 +803,7 @@ class ResultsScreen(private val a: Activity, private val ui: Ui) {
             val mlp = ix.filter { ps[it].isMlp }
             if (c.remeasureMlp && mlp.isNotEmpty()) out += F(Tone.WARN, "Measure the main spot again", c.remeasureReasons.joinToString("; ") { app.roomeq.android.engine.SpotNames.plain(it) }.replaceFirstChar { it.uppercase() }, "Measure again", mlp)
             if (allView) c.warnings.forEach { out += F(Tone.WARN, "Combining the spots", it, "Combine warning") }
-            if (outliers.isEmpty() && !(c.remeasureMlp && mlp.isNotEmpty()) && (!allView || c.warnings.isEmpty())) {
+            if (outliers.isEmpty() && !(c.remeasureMlp && mlp.isNotEmpty()) && (!allView || c.warnings.isEmpty()) && ix.none { it in s.excluded }) {
                 val med = c.spreadDb.filterIndexed { k, _ -> c.freqHz[k] in 100.0..10000.0 }.sorted().let { it.getOrNull(it.size / 2) }
                 out += F(Tone.OK, "Spots agree", if (allView) "No spot stands out" + (med?.let { " · median spread ${Fmt.dbU(it)}" } ?: "") else "${label(ix[0])} is in line with the others")
             }
