@@ -860,8 +860,9 @@ class MeasurementEngine(
                 // Assistant may say so before the last of the sound has reached the mic
                 val watchUntil = minOf(end, (h.position + layout.spacing - STATE_END_MARGIN_SEC * fs).toInt())
                 val watch = PlaybackWatch(playerId)
-                while (stoppedState == null && buf.size < watchUntil) {
-                    waitSamples(buf, minOf(buf.size + fs / 2, watchUntil))
+                // a first "not playing" just before that point still gets its second read: the stream check can leave little time
+                while (stoppedState == null && (buf.size < watchUntil || watch.unconfirmed)) {
+                    waitSamples(buf, minOf(buf.size + fs / 2, end))
                     stoppedState = watch.stopped()
                 }
                 stoppedState?.let { progress("Music Assistant reports ${playerName ?: playerId} $it ${DisplayFmt.sec((buf.size - h.position) / fs)} after the first timing reference, before the sweep can have ended: stopping the recording") }
@@ -926,6 +927,7 @@ class MeasurementEngine(
      */
     private inner class PlaybackWatch(private val playerId: String) {
         private var seen = 0
+        val unconfirmed: Boolean get() = seen == 1
         fun stopped(): String? {
             val state = conn.player(playerId).playbackState
             seen = if (state == "paused" || state == "idle" || state == "stopped") seen + 1 else 0

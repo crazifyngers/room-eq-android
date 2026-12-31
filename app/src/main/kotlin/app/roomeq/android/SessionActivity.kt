@@ -1082,8 +1082,8 @@ class SessionActivity : Activity() {
         if (isFinishing || isDestroyed) return
         val body = "${quietText(q)}. The speaker may have turned itself down while it was measured, or the mic was much farther from it.\n\n${CaptureCutShortException.HINT}\n\n$note"
         ui.roleDialog("A spot is much quieter", listOf(ui.dialogText(body).apply { setTextIsSelectable(true) }), listOf(
-            DialogButton("Keep", DialogRole.ALTERNATIVE) { log.add("Level check: ${q.name} kept"); keep() },
-            DialogButton("Measure again", DialogRole.EXPECTED) { log.add("Level check: ${q.name} measured again"); again() },
+            DialogButton("Keep", DialogRole.CANCEL) { log.add("Level check: ${q.name} kept"); keep() },
+            DialogButton("Measure again", DialogRole.ALTERNATIVE) { log.add("Level check: ${q.name} measured again"); again() },
         ))
     }
 
@@ -1093,7 +1093,7 @@ class SessionActivity : Activity() {
         val body = "${e.message}. It was tried ${MeasurementEngine.MAX_CUT_SHORT_REPEATS + 1} times, so $what was not kept.\n\n${CaptureCutShortException.HINT}"
         ui.roleDialog("The speaker stopped too early", listOf(ui.dialogText(body).apply { setTextIsSelectable(true) }), listOf(
             DialogButton("Stop", DialogRole.CANCEL) { closeSpotCard() },
-            DialogButton("Try again", DialogRole.EXPECTED) { again() },
+            DialogButton("Try again", DialogRole.ALTERNATIVE) { again() },
         ))
     }
 
