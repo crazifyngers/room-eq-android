@@ -223,6 +223,16 @@ class PipelineTest {
         val iRedo = r.events.indexOfFirst { it == "Spot 1: redo sweep 2 of 3" }
         assertTrue(iRedo > r.events.indexOfFirst { it == "Spot 1: sweep 3 of 3" }, "the redo comes after the last normal sweep")
         assertTrue(r.events.subList(r.events.indexOfFirst { it == "Spot 1: sweep 3 of 3" }, iRedo).any { "nudge the mic" in it }, "a nudge before the redo")
+        // the popup's steps from these messages: the mic goes back in the pause, and the result is not checked before the repeat is recorded
+        val c = StepChecklist(StepPlan("Spot 1", MeasureMode.SWEEP_SPOTS, MeasureKind.RAW, 3, firstSpot = true))
+        val iEnd = r.events.indexOfLast { it == "Queue stopped and cleared" }
+        assertTrue(iEnd > iRedo, "the repeat was recorded")
+        r.events.subList(0, iEnd + 1).forEachIndexed { i, m ->
+            c.onProgress(m, 1_000_000L + i * 250L)
+            val now = SpotSteps.of(c).current
+            if ("nudge the mic" in m && i > r.events.indexOfFirst { it == "Spot 1: sweep 3 of 3" }) assertTrue(now!!.pause && now.title == "Sweep 2 again" && now.note == SpotSteps.BACK_FIRST, "$m: $now")
+            if (i >= iRedo) assertTrue(now!!.title == "Sweep 2 again" && !now.pause, "$m: $now")
+        }
         assertEquals(3, p.sweeps.size)
         assertTrue("2 (redo)" in p.analysisMs && p.analysisMs.keys.containsAll(listOf("1", "1b", "1c", "3")))
         assertEquals(CompressionStatus.OK, p.compression!!.status, "sweeps 1, 1b, 1c were fine, so the check is still judged")

@@ -22,7 +22,7 @@ class SpotStepsTest {
     private val listen = "Mic started (48${NB}kHz); recording 3${NB}s of room noise before the sound"
     private val play = arrayOf(
         "Starting the test sound: https://ha.example.invalid/local/room-eq/sweep.flac",
-        "Music Assistant reports Living Room playing after 0.8${NB}s",
+        "Music Assistant reports Speaker A playing after 0.8${NB}s",
         "Sound detected 1.2${NB}s after the play command (-30.0${NB}dBFS; room noise -72.0${NB}dBFS)",
         "Timing reference found 1203${NB}ms after the play command (52${NB}dB above the room noise)",
     )
@@ -37,7 +37,7 @@ class SpotStepsTest {
         assertEquals(listOf("RUNNING Check the speaker", "WAITING Sweep 1 of 3", "WAITING Same sweep again (Checks that the speaker isn't straining)",
             "WAITING Quieter sweep (Checks that the speaker isn't straining)", "WAITING Sweep 2 of 3", "WAITING Sweep 3 of 3", "WAITING Check the result"), c.shown())
         assertEquals(7, v.total); assertEquals(1, v.number); assertEquals("Checking the speaker", v.status(t))
-        c.ev("Reading the DSP config of Living Room", "Spot 1 (MLP): hold the mic still for the next 3 sweeps (about 40${NB}s)", "Spot 1 (MLP): sweep 1 of 3", *capture,
+        c.ev("Reading the DSP config of Speaker A", "Spot 1 (MLP): hold the mic still for the next 3 sweeps (about 40${NB}s)", "Spot 1 (MLP): sweep 1 of 3", *capture,
             "Spot 1 (MLP): sweep 1b - the same again at full level, mic not moved (repeat reference)", listen)
         assertEquals("Same sweep again", c.view().current!!.title); assertEquals(SweepPhase.NOISE, c.view().current!!.phase); assertEquals(3, c.view().number)
         c.ev(*play, *stop, "Spot 1 (MLP): sweep 1c - 6${NB}dB quieter, mic not moved", *capture)
@@ -82,14 +82,55 @@ class SpotStepsTest {
         assertEquals("RUNNING Sweep 2 again (try 3) [NOISE]", c.shown()[4])
     }
 
-    @Test fun `a sweep whose analysis failed is repeated at the end of the spot`() {
-        val c = spot().ev("Spot 2: sweep 1 of 3", *capture, "Spot 2: analyzing sweep 1", nudge("Spot 2"), "Spot 2: sweep 2 of 3", "Spot 2: analyzing sweep 1 failed (IllegalStateException: no usable impulse response)")
-        assertEquals("REPEATED Sweep 1 of 3 (No usable impulse response. Not used.)", c.shown()[1])
-        assertEquals("WAITING Sweep 1 again", c.shown()[4], "listed at once, after the sweeps still to come")
-        c.ev(*capture, nudge("Spot 2"), "Spot 2: sweep 3 of 3", *capture, "Spot 2: analyzing spot\u2026", "Spot 2: redo sweep 1 of 3", "Spot 2: sweep 1 of 3", listen)
-        assertEquals("RUNNING Sweep 1 again [NOISE]", c.shown()[4]); assertEquals(6, c.shown().size)
-        c.ev(*play, *stop); c.finish(emptyList())
+    /** A spot of three sweeps up to the wait for the last analyses, as the engine tells it: it reports a failed analysis only after that. */
+    private fun allSwept(s: String = "Spot 2") = spot(s).ev("$s: sweep 1 of 3", *capture, "$s: analyzing sweep 1", nudge(s), "$s: sweep 2 of 3", *capture, "$s: analyzing sweep 2", nudge(s),
+        "$s: sweep 3 of 3", *capture, "$s: analyzing sweep 3", "$s: analyzing spot\u2026")
+
+    @Test fun `a sweep whose analysis failed is repeated at the end of the spot, and the mic goes back for it before anything records`() {
+        val c = allSwept()
+        assertEquals("Check the result", c.view().current!!.title)
+        fun want(repeat: String) = listOf("DONE Check the speaker", "REPEATED Sweep 1 of 3 (No usable impulse response. Not used.)", "DONE Sweep 2 of 3", "DONE Sweep 3 of 3", repeat, "WAITING Check the result")
+        val back = "RUNNING Sweep 1 again (Move the mic back to this spot first)"
+        c.ev("Spot 2: analyzing sweep 1 failed (IllegalStateException: no usable impulse response)")
+        assertEquals(want(back), c.shown()); assertTrue(c.view().current!!.pause); assertEquals("Repeating sweep 1", c.view().status(t))
+        c.ev(nudge("Spot 2"))
+        assertEquals(want(back), c.shown()); assertTrue(c.view().current!!.pause); assertEquals("Repeating sweep 1 in 4${NB}s", c.view().status(t))
+        for (m in listOf("Spot 2: redo sweep 1 of 3", "Spot 2: sweep 1 of 3")) {
+            c.ev(m); assertEquals(want("RUNNING Sweep 1 again"), c.shown(), m); assertFalse(c.view().current!!.pause, m); assertEquals("Repeating sweep 1", c.view().status(t), m)
+        }
+        c.ev(listen); assertEquals(want("RUNNING Sweep 1 again [NOISE]"), c.shown())
+        assertEquals(2 to 5, c.view().number to c.view().total, "a repeat is the same step")
+        c.ev(*play, *stop, "Spot 2: analyzing sweep 1 (redo)"); assertEquals(want("RUNNING Sweep 1 again [SAVING]"), c.shown())
+        c.finish(emptyList())
         assertEquals(listOf(PlainState.DONE, PlainState.REPEATED, PlainState.DONE, PlainState.DONE, PlainState.DONE, PlainState.DONE), c.view().steps.map { it.state })
+    }
+
+    @Test fun `two sweeps whose analysis failed are repeated one after the other`() {
+        val c = allSwept().ev("Spot 2: analyzing sweep 1 failed (x: no usable impulse response)", nudge("Spot 2"), "Spot 2: redo sweep 1 of 3", "Spot 2: sweep 1 of 3", *capture, "Spot 2: analyzing sweep 1 (redo)",
+            "Spot 2: analyzing sweep 3 failed (x: no usable impulse response)", nudge("Spot 2"))
+        assertEquals(listOf("DONE Sweep 1 again", "RUNNING Sweep 3 again (Move the mic back to this spot first)", "WAITING Check the result"), c.shown().takeLast(3))
+        c.ev("Spot 2: redo sweep 3 of 3")
+        assertEquals(listOf("DONE Sweep 1 again", "RUNNING Sweep 3 again", "WAITING Check the result"), c.shown().takeLast(3))
+    }
+
+    private val dropped = "Connection to Music Assistant failed during the sweep: socket closed"
+    private val reconnecting = "Reconnecting, then stopping and clearing the queue of player_1"
+
+    @Test fun `a dropped connection shows the repeat at once, while the app reconnects`() {
+        val c = spot().ev("Spot 2: sweep 1 of 3", *capture, nudge("Spot 2"), "Spot 2: sweep 2 of 3", listen, play[0])
+        fun want(phase: String) = listOf("DONE Check the speaker", "DONE Sweep 1 of 3", "REPEATED Sweep 2 of 3 (The connection to Music Assistant broke. Not used.)", "RUNNING Sweep 2 again$phase",
+            "WAITING Sweep 3 of 3 (Move the mic a few inches first)", "WAITING Check the result")
+        for (m in listOf(dropped, reconnecting, "Queue stopped and cleared; letting the room go quiet for 3${NB}s, then doing the sweep once more")) {
+            c.ev(m); assertEquals(want(""), c.shown(), m); assertEquals("Repeating sweep 2", c.view().status(t), m)
+        }
+        c.ev(listen); assertEquals(want(" [NOISE]"), c.shown())
+    }
+
+    @Test fun `a connection that does not come back fails the sweep it broke`() {
+        val c = spot().ev("Spot 2: sweep 1 of 3", *capture, nudge("Spot 2"), "Spot 2: sweep 2 of 3", listen, play[0], dropped, reconnecting)
+        c.failed("Music Assistant does not answer")
+        assertEquals(listOf("DONE Check the speaker", "DONE Sweep 1 of 3", "FAILED Sweep 2 of 3 (Stopped here)", "NOT_RUN Sweep 3 of 3 (Not run)", "NOT_RUN Check the result (Not run)"), c.shown())
+        assertEquals("Music Assistant does not answer", c.view().status(t))
     }
 
     @Test fun `an extra sweep that could not be used is not repeated`() {
@@ -119,7 +160,7 @@ class SpotStepsTest {
         // in the pause while the sweep before it is still being analyzed: that sweep is not what stopped
         val q = spot().ev("Spot 2: sweep 1 of 3", *capture, "Spot 2: analyzing sweep 1", nudge("Spot 2")); q.failed("Lost the speaker")
         assertEquals(listOf("DONE Check the speaker", "DONE Sweep 1 of 3", "FAILED Sweep 2 of 3 (Stopped here)", "NOT_RUN Sweep 3 of 3 (Not run)", "NOT_RUN Check the result (Not run)"), q.shown())
-        val s = spot("Spot 1 (MLP)", first = true, prepares = true).ev("Reading the DSP config of Living Room"); s.failed("No answer")
+        val s = spot("Spot 1 (MLP)", first = true, prepares = true).ev("Reading the DSP config of Speaker A"); s.failed("No answer")
         assertEquals("FAILED Check the speaker (Stopped here)", s.shown()[0]); assertTrue(s.view().steps.drop(1).all { it.state == PlainState.NOT_RUN })
     }
 

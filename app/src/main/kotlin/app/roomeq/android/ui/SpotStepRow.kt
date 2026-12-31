@@ -52,7 +52,8 @@ internal class SpotStepRow(ctx: Context) : LinearLayout(ctx) {
         val size = context.dp(if (compact) 20 else 24)
         val pad = context.dp(if (compact) 4 else 7)
         setPadding(0, pad, 0, pad)
-        dot.layoutParams = (dot.layoutParams as LayoutParams).apply { width = size; height = size; marginEnd = context.dp(12) }
+        val at = dot.layoutParams as LayoutParams
+        if (at.width != size) dot.layoutParams = at.apply { width = size; height = size; marginEnd = context.dp(12) }   // only then: it asks for a layout
         dot.set(p.state)
         title.textSize = if (compact) Tokens.Type.ROW_LABEL else Tokens.Type.LEAD
         for (v in listOf(phases, note)) v.textSize = if (compact) Tokens.Type.CAPTION else Tokens.Type.VALUE

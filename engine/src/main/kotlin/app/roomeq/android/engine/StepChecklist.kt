@@ -56,8 +56,6 @@ class StepLine(
     val note: Boolean = false,
     /** The kind of a step (depth 0); null on sub-steps and notes. */
     val kind: StepKind? = null,
-    /** A short name for the card's small line (the step's own title can be a whole sentence, as for the speaker set-up); null: [title]. */
-    val shortTitle: String? = null,
 ) {
     fun countdownSec(nowMs: Long): Int? = endsAtMs?.takeIf { state == StepState.RUNNING }?.let { maxOf(0, ceil((it - nowMs) / 1000.0).toInt()) }
     override fun toString() = "${"  ".repeat(depth)}${state.name} $title${detail?.let { " — $it" } ?: ""}"
@@ -262,7 +260,12 @@ class StepChecklist(val plan: StepPlan) {
         if (plan.prepares && prepEvent(m, now)) return
         // a capture that is discarded and done again, or whose connection failed
         Regex("""^Discarding this capture(?: again)?: (.*)$""").find(m)?.let { discard(it.groupValues[1]); return }
-        Regex("""^Connection to Music Assistant failed during (.*?): (.*)$""").find(m)?.let { discard("the connection to Music Assistant failed: ${it.groupValues[2]}"); return }
+        Regex("""^Connection to Music Assistant failed during (.*?): (.*)$""").find(m)?.let {
+            discard("the connection to Music Assistant failed: ${it.groupValues[2]}")
+            // the engine says this only when it reconnects and does the capture once more; its "once more" line comes after the reconnect
+            cur?.repeatComing = true
+            return
+        }
         if (m.startsWith("Mic started")) { micStarted(m, now); return }
         if (ONCE_MORE.containsMatchIn(m)) cur?.repeatComing = true
         cur?.let { applyRules(it, m, now) }
@@ -463,7 +466,7 @@ class StepChecklist(val plan: StepPlan) {
             // a failed sweep shows its reason on the failed sub-step; the sweep's own line repeats it only when no sub-step carries it
             val detail = if (r.kind == StepKind.CAPTURE && r.state == StepState.DONE) foldedDetail(r)
                 else if (r.subs.any { it.state == StepState.FAILED && it.detail == r.detail }) null else r.detail
-            out += StepLine(0, shown, nb(r.title), detail?.let { nb(it) }, r.endsAtMs.takeIf { r.state == StepState.RUNNING }, kind = r.kind, shortTitle = shortTitle(r))
+            out += StepLine(0, shown, nb(r.title), detail?.let { nb(it) }, r.endsAtMs.takeIf { r.state == StepState.RUNNING }, kind = r.kind)
             if (r.kind == StepKind.CAPTURE && open) {
                 r.subs.forEach { out += StepLine(1, it.state, nb(it.title), it.detail?.let { d -> nb(d) }, it.endsAtMs) }
             }
@@ -473,17 +476,6 @@ class StepChecklist(val plan: StepPlan) {
             r.notes.forEach { out += StepLine(1, StepState.WARN, nb(it), note = true) }
         }
         return out
-    }
-
-    /** The short name of a step for the card's small line: the sweeps keep their number, the long ones are cut to a few words. */
-    private fun shortTitle(r: Row): String? = when (r.kind) {
-        StepKind.EQ -> "Set up the speaker"
-        StepKind.CAPTURE -> when (r.label) {
-            "1b" -> "Sweep 1b (repeat at full level)"
-            "1c" -> "Sweep 1c (${nb("6 dB")} quieter)"
-            else -> null
-        }
-        else -> null
     }
 
     /** A done sweep as one line: the sound's time and where its analysis stands. */

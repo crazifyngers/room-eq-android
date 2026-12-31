@@ -48,7 +48,7 @@ class SpotPopupTest {
     private val dot = "\u00B7"
 
     private fun live(spots: Int = 2): SessionActivity {
-        val i = Intent(RuntimeEnvironment.getApplication(), SessionActivity::class.java).putExtra(HomeActivity.EXTRA_PREVIEW, true).putExtra("player_id", "up_living").putExtra("name", "Living Room")
+        val i = Intent(RuntimeEnvironment.getApplication(), SessionActivity::class.java).putExtra(HomeActivity.EXTRA_PREVIEW, true).putExtra("player_id", "player_1").putExtra("name", "Speaker A")
         val c = Robolectric.buildActivity(SessionActivity::class.java, i); controllers += c
         val a = c.setup().get(); settle()
         a.previewMic(true, Fake.cal, "calibration.txt", Fake.level); a.previewSession(Fake.liveSession(Fake.positions.take(spots))); a.showScreen("measure"); settle()
@@ -60,7 +60,7 @@ class SpotPopupTest {
     // ------------------------------------------------------------------ the engine's lines
 
     private val listen = "Mic started (48${NB}kHz); recording 3${NB}s of room noise before the sound"
-    private val play = listOf("Starting the test sound: https://ha.example.invalid/local/room-eq/sweep.flac", "Music Assistant reports Living Room playing after 0.9${NB}s",
+    private val play = listOf("Starting the test sound: https://ha.example.invalid/local/room-eq/sweep.flac", "Music Assistant reports Speaker A playing after 0.9${NB}s",
         "Sound detected 1.4${NB}s after the play command (-30.0${NB}dBFS; room noise -72.0${NB}dBFS)")
     private val ref = "Timing reference found 1203${NB}ms after the play command (52${NB}dB above the room noise)"
     private val stop = listOf("Capture done: 13.0${NB}s recorded", "Stopping playback and clearing the queue", "Queue stopped and cleared")
@@ -73,11 +73,16 @@ class SpotPopupTest {
 
     private val main = "Spot 1 (MLP)"
     /** The whole first spot, as the engine tells it. */
-    private val firstSpot = listOf("Reading the DSP config of Living Room", "$main: hold the mic still for the next 3 sweeps (about 40${NB}s)", "$main: sweep 1 of 3") + capture +
+    private val firstSpot = listOf("Reading the DSP config of Speaker A", "$main: hold the mic still for the next 3 sweeps (about 40${NB}s)", "$main: sweep 1 of 3") + capture +
         "$main: sweep 1b - the same again at full level, mic not moved (repeat reference)" + capture + "$main: sweep 1c - 6${NB}dB quieter, mic not moved" + capture + nudge(main) +
         "$main: sweep 2 of 3" + capture + nudge(main) + "$main: sweep 3 of 3" + capture + "$main: analyzing spot\u2026"
     private fun later(s: String) = listOf("$s: sweep 1 of 3") + capture + nudge(s) + "$s: sweep 2 of 3" + listen + play + ref
     private fun repeated(s: String) = later(s) + "Discarding this capture: the microphone lost some samples" + redo + listen
+
+    /** Sweep 1 could not be analyzed: the engine says so after the last sweep, then pauses and repeats it. */
+    private fun repeatedAtTheEnd(s: String) = listOf("$s: sweep 1 of 3") + capture + "$s: analyzing sweep 1" + nudge(s) + "$s: sweep 2 of 3" + capture + "$s: analyzing sweep 2" + nudge(s) +
+        "$s: sweep 3 of 3" + capture + "$s: analyzing sweep 3" + "$s: analyzing spot\u2026" + "$s: analyzing sweep 1 failed (IllegalStateException: no usable impulse response)" + nudge(s) +
+        "$s: redo sweep 1 of 3" + "$s: sweep 1 of 3" + capture + "$s: analyzing sweep 1 (redo)"
 
     private inner class Run(val a: SessionActivity, plan: StepPlan) {
         val m = StepChecklist(plan).also { it.speakerChecked("85$NB%") }
@@ -192,6 +197,21 @@ class SpotPopupTest {
         }
     }
 
+    @Test fun `Retry or a new Refine takes the failed card of the last Refine away at once`() {
+        val a = live(); val (s, out) = Fake.savedSession(); a.previewSession(s, out); settle()
+        val retry = SessionActivity::class.java.declaredMethods.first { it.name == "refineCurve" && it.parameterCount == 1 }.apply { isAccessible = true }   // what Retry calls
+        val starts = listOf<Pair<String, () -> Unit>>("a new Refine" to { a.startRefine("curve-1", RefineChoice(3, false)) }, "Retry" to { retry.invoke(a, "curve-1") })
+        for ((what, start) in starts) {
+            val r = Run(a, plan("Spot 2", kind = MeasureKind.REFINE)).ev(later("Spot 2")); r.fail("The microphone stopped delivering sound")
+            assertTrue(what, r.card.root.isShowing && r.card.failedShown)
+            start()   // it reads the speaker first; there is none here, so nothing plays
+            assertNull("$what: gone before the speaker is read", a.spotCardView); assertFalse(what, r.card.root.isShowing)
+            val end = System.currentTimeMillis() + 10_000
+            while (a.uiView.busy && System.currentTimeMillis() < end) { settle(); Thread.sleep(25) }
+            settle(); assertFalse("$what: still reading", a.uiView.busy); assertNull(what, a.spotCardView)
+        }
+    }
+
     @Test fun `turning the phone keeps the card, its step and Stop`() {
         val a = live(); val r = Run(a, plan("Spot 3")).ev(later("Spot 3")); layout(a)
         val before = r.card.shownSteps.map { it.toString() }
@@ -222,6 +242,19 @@ class SpotPopupTest {
     }
 
     // ------------------------------------------------------------------ what the hands do
+
+    @Test fun `for a sweep repeated at the end the mic goes back, and the card does not say done before it is recorded`() {
+        val a = live(); val r = Run(a, plan("Spot 3")); val said = ArrayList<String>(); r.card.say = { said += it }
+        layout(a)
+        val msgs = repeatedAtTheEnd("Spot 3"); val large = ArrayList<String>()
+        r.ev(msgs) { layout(a); fixedPartsShow(a, r.card, r.card.detailText); assertFalse(r.card.detailText, scrolls(r.card)); large += r.card.instructionText }
+        val checking = msgs.indexOf("Spot 3: analyzing spot\u2026"); val redo = msgs.indexOf("Spot 3: redo sweep 1 of 3")
+        assertEquals("Done, you can move the mic", large[checking])
+        assertEquals("the failure, then the pause", listOf("Move the mic back", "Move the mic back"), large.subList(checking + 1, redo))
+        assertEquals("from the redo on", setOf("Hold the mic still"), large.drop(redo).toSet())
+        assertEquals(listOf("Hold the mic still. Sweep 1 of 3", "Move the mic a few inches. Sweep 2 of 3", "Hold the mic still. Sweep 2 of 3", "Move the mic a few inches. Sweep 3 of 3", "Hold the mic still. Sweep 3 of 3",
+            "Done, you can move the mic. Check the result", "Move the mic back. Sweep 1 again", "Hold the mic still. Sweep 1 again"), said)
+    }
 
     @Test fun `the left side of a pair does not free the mic, the right side does`() {
         val a = live()
@@ -255,6 +288,7 @@ class SpotPopupTest {
         Run(b, plan("Spot 3 $dot Left")).ev(later("Spot 3 $dot Left")); shot(b, "09-pair-left")
         Run(b, plan("Spot 2", kind = MeasureKind.REFINE)).ev(later("Spot 2")); shot(b, "10-refine")
         Run(b, plan("Spot 3")).ev(later("Spot 3")).card.setDetailsOpen(true); shot(b, "11-details")
+        Run(b, plan("Spot 3")).ev(repeatedAtTheEnd("Spot 3").takeWhile { !it.contains("redo sweep") }); shot(b, "13-repeat-at-the-end")
         Run(b, plan("Spot 3", n = 8)).ev((1..5).flatMap { listOf("Spot 3: sweep $it of 8") + capture } + "Spot 3: sweep 6 of 8" + listen); shot(b, "12-eight-sweeps")
     }
 

@@ -64,6 +64,7 @@ class SpotSteps private constructor(
             c.kind == PlainKind.CHECK -> timed("Checking the speaker")
             c.kind == PlainKind.RESULT -> "Checking the result"
             catchingUp -> "Checking the last sweep first"
+            c.pause && c.repeating != null -> if (left == null) c.repeating else "${c.repeating} in $left"
             c.pause -> if (left == null) "The next sweep starts now" else "Next sweep in $left"
             c.repeating != null -> c.phase?.let { p -> "${c.repeating} \u00B7 ${PHASE.getValue(p).lowercase()}" + (left?.let { ", $it" } ?: "") } ?: c.repeating
             else -> when (c.phase) {
@@ -79,6 +80,7 @@ class SpotSteps private constructor(
         /** The phases by name, in order. */
         val PHASE: Map<SweepPhase, String> = linkedMapOf(SweepPhase.NOISE to "Room noise", SweepPhase.PLAYING to "Playing", SweepPhase.SAVING to "Saving")
         const val MOVE_FIRST = "Move the mic a few inches first"
+        const val BACK_FIRST = "Move the mic back to this spot first"
         const val STRAIN = "Checks that the speaker isn't straining"
 
         fun of(m: StepChecklist): SpotSteps {
@@ -103,7 +105,8 @@ class SpotSteps private constructor(
             for (r in sweeps) {
                 val last = lastTry[r.base] === r
                 val state = when (r.state) {
-                    StepState.PENDING -> PlainState.WAITING
+                    // a repeat of a sweep that was all recorded ("redo sweep 1 of 3") is announced right before it starts
+                    StepState.PENDING -> if (r.base in tries) PlainState.RUNNING else PlainState.WAITING
                     StepState.RUNNING -> PlainState.RUNNING
                     StepState.SKIPPED -> PlainState.NOT_RUN
                     StepState.FAILED -> if (!last || r.repeatComing && !m.ended) PlainState.REPEATED else PlainState.FAILED
@@ -134,18 +137,21 @@ class SpotSteps private constructor(
             }
             out += later
 
-            // the pause belongs to the sweep that follows it
+            // the pause belongs to the sweep that follows it. A sweep whose analysis failed is repeated after all the others: by then the card
+            // may have said that the mic can be moved, so from the moment the repeat is known the mic has to go back to this spot
             val pause = rows.firstOrNull { it.kind == StepKind.NUDGE && it.state == StepState.RUNNING }
             val next = out.indexOfFirst { it.kind == PlainKind.SWEEP && it.state == PlainState.WAITING }
             if (next >= 0 && !m.ended) {
                 val p = out[next]
                 val sweepRuns = out.any { it.kind == PlainKind.SWEEP && it.state == PlainState.RUNNING }
-                if (pause != null && !sweepRuns) {
+                if (p.repeating != null && !sweepRuns) {
+                    out[next] = p.with(PlainState.RUNNING, BACK_FIRST, pause = true, endsAtMs = pause?.endsAtMs)
+                } else if (pause != null && !sweepRuns) {
                     out[next] = p.with(PlainState.RUNNING, if (m.catchingUp) null else MOVE_FIRST, pause = !m.catchingUp, endsAtMs = pause.endsAtMs)
                 } else if (p.note == null && p.repeating == null && next > 1) out[next] = p.with(p.state, MOVE_FIRST)
             }
             val total = number.size + 2
-            out += resultStep(rows, m, total, sweepRuns = out.any { it.state == PlainState.RUNNING }, sweepFailed = out.any { it.state == PlainState.FAILED })
+            out += resultStep(rows, m, total, sweepsLeft = out.any { it.state == PlainState.RUNNING || it.kind == PlainKind.SWEEP && it.state == PlainState.WAITING }, sweepFailed = out.any { it.state == PlainState.FAILED })
 
             // a run that failed between two steps: the first one that did not run is where it stopped
             if (m.failure != null && out.none { it.state == PlainState.FAILED }) {
@@ -173,12 +179,12 @@ class SpotSteps private constructor(
             return PlainStep(PlainKind.CHECK, "Check the speaker", state, 1, note, endsAtMs = own.firstNotNullOfOrNull { it.endsAtMs }.takeIf { state == PlainState.RUNNING })
         }
 
-        private fun resultStep(rows: List<StepFact>, m: StepChecklist, number: Int, sweepRuns: Boolean, sweepFailed: Boolean): PlainStep {
+        private fun resultStep(rows: List<StepFact>, m: StepChecklist, number: Int, sweepsLeft: Boolean, sweepFailed: Boolean): PlainStep {
             val analyse = rows.first { it.kind == StepKind.ANALYSE }.state
             val state = when {
                 m.failure != null -> if (analyse == StepState.FAILED && !sweepFailed) PlainState.FAILED else PlainState.NOT_RUN
                 m.ended -> PlainState.DONE
-                analyse == StepState.RUNNING && !sweepRuns -> PlainState.RUNNING
+                analyse == StepState.RUNNING && !sweepsLeft -> PlainState.RUNNING
                 else -> PlainState.WAITING
             }
             val note = when (state) { PlainState.FAILED -> STOPPED_HERE; PlainState.NOT_RUN -> NOT_RUN; else -> null }

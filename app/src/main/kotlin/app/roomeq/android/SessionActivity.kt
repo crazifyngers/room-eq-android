@@ -922,7 +922,7 @@ class SessionActivity : Activity() {
     }
 
     /** The popup card of [m], over whatever screen is shown. */
-    private fun newSpotCard(m: StepChecklist): SpotCard = SpotCard(this, ui.pal, onClose = { closeSpotCard() }) { askStop() }.also {
+    private fun newSpotCard(m: StepChecklist): SpotCard = SpotCard(this, onClose = { closeSpotCard() }) { askStop() }.also {
         it.levelSource = { measureTab.liveLevel() }
         it.update(m, instruction)
         it.showIn(findViewById(android.R.id.content))
@@ -939,7 +939,7 @@ class SessionActivity : Activity() {
     internal fun previewSpotEnds() { previewBusy = false; endProgress() }
 
     /** A spot card that is not on the screen (the screenshot tests draw its [SpotCard.root] directly). */
-    internal fun previewSteps(m: StepChecklist, instruction: String?): SpotCard = SpotCard(this, ui.pal) { askStop() }.also { it.update(m, instruction) }
+    internal fun previewSteps(m: StepChecklist, instruction: String?): SpotCard = SpotCard(this) { askStop() }.also { it.update(m, instruction) }
 
     private fun positionName(s: SessionSettings) = "${if (s.mode == MeasureMode.SWEEP_SPOTS) "Spot" else "Moving mic"} ${positions.size + 1}${if (nextIsMlp && positions.none { it.isMlp }) SpotNames.MAIN_SUFFIX else ""}"
 
@@ -1524,6 +1524,8 @@ class SessionActivity : Activity() {
     internal fun startRefine(curveId: String, choice: app.roomeq.android.ui.RefineChoice) { refineChoice = choice; refineCurve(curveId) }
 
     private fun refineCurve(curveId: String) {
+        // a failed spot's card goes when the user starts again (Retry, or a new refine), as in measure()
+        if (spotCard?.failedShown == true) closeSpotCard()
         val s = session ?: return
         if (ui.busy) { ui.toast("Still working on the previous step."); return }
         if (s.rootIsLegacyRefine) { ui.toast(app.roomeq.android.engine.SessionTree.LEGACY_REFINE_MESSAGE); return }
@@ -1587,7 +1589,6 @@ class SessionActivity : Activity() {
         val rec = recorder ?: return
         val s = rec.session
         val name = s.curve(curveId)?.name ?: curveId
-        if (spotCard?.failedShown == true) closeSpotCard()
         instr.reset()
         // the spots so far are on the Measure screen: the pass runs there and goes back to where it was started when it ends
         if (screen != "measure") { refineReturn = screen; screen = "measure" }

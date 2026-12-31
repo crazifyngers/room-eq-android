@@ -71,7 +71,7 @@ class SpotCardTextTest {
     private fun replay(plan: StepPlan, msgs: List<String>, ending: ((StepChecklist) -> Unit)? = null): List<Pair<String, String>> {
         val act = Robolectric.buildActivity(Activity::class.java).setup().get()
         val m = StepChecklist(plan)
-        val r = Replay(m, SpotCard(act, Pal(false)) {})
+        val r = Replay(m, SpotCard(act) {})
         val ins = MeasureInstruction()
         val seen = ArrayList<Pair<String, String>>()   // (message, large line)
         smallLines.clear()
@@ -143,7 +143,7 @@ class SpotCardTextTest {
         val m = StepChecklist(plan())
         m.speakerChecked("32$NB%")
         m.onProgress("Reading the DSP config of Living Room", 1000)
-        val card = SpotCard(act, Pal(false)) {}
+        val card = SpotCard(act) {}
         card.update(m, null, 1000)
         val sentence = m.lines().first { it.kind == StepKind.EQ }.title
         assertTrue(sentence, sentence.startsWith("Switch on the high-pass") && words(sentence) > 15)

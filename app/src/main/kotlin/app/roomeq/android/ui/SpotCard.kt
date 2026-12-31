@@ -1,11 +1,6 @@
 package app.roomeq.android.ui
 
 import android.app.Activity
-import android.content.Context
-import android.graphics.Canvas
-import android.graphics.Paint
-import android.graphics.Path
-import android.graphics.RectF
 import android.os.Handler
 import android.os.Looper
 import android.view.Gravity
@@ -16,6 +11,7 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import app.roomeq.android.engine.MeasureKind
 import app.roomeq.android.engine.PlainKind
+import app.roomeq.android.engine.PlainState
 import app.roomeq.android.engine.PlainStep
 import app.roomeq.android.engine.Side
 import app.roomeq.android.engine.SpotNames
@@ -41,7 +37,7 @@ import kotlin.math.log10
  * is the same question as Stop. Only a spot that failed keeps its card ([endedFailed]), with the step that failed and a Close.
  * Everything comes from [StepChecklist] (the engine's own progress messages); this class draws it.
  */
-class SpotCard(private val a: Activity, private val pal: Pal, private val onClose: () -> Unit = {}, private val onStop: () -> Unit) {
+class SpotCard(private val a: Activity, private val onClose: () -> Unit = {}, private val onStop: () -> Unit) {
     private val s = Tokens.of(a)
 
     /** A live mic reading for the meter: the last block's peak and the room noise of the mic check (both dBFS; null: not known). */
@@ -96,7 +92,6 @@ class SpotCard(private val a: Activity, private val pal: Pal, private val onClos
     private var detailsOpen = false
     private var checklist: StepChecklist? = null
     private var view: SpotSteps? = null
-    private var lines: List<StepLine> = emptyList()
     private val countdowns = ArrayList<Pair<TextView, StepLine>>()
     private val main = Handler(Looper.getMainLooper())
     private var ticking = false
@@ -194,7 +189,7 @@ class SpotCard(private val a: Activity, private val pal: Pal, private val onClos
     private fun instructionFor(v: SpotSteps, instr: String?, rightNext: Boolean): String = when {
         v.failure != null -> "This spot did not finish"
         v.ended || v.current?.kind == PlainKind.RESULT -> if (rightNext) MeasureInstruction.HOLD_STILL else DONE_TEXT
-        v.current?.pause == true -> MeasureInstruction.NUDGE_TEXT
+        v.current?.pause == true -> if (v.current?.repeating != null) MeasureInstruction.BACK_TEXT else MeasureInstruction.NUDGE_TEXT
         // moving mic: from the moment the noise is heard until it ends
         v.current?.phase == SweepPhase.PLAYING && instr == MeasureInstruction.MOVE_TEXT -> MeasureInstruction.MOVE_TEXT
         else -> MeasureInstruction.HOLD_STILL
@@ -245,8 +240,7 @@ class SpotCard(private val a: Activity, private val pal: Pal, private val onClos
 
     private fun rebuild(nowMs: Long) {
         list.removeAllViews(); countdowns.clear()
-        lines = checklist?.lines().orEmpty()
-        for (l in lines) list.addView(row(l, nowMs), LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        for (l in checklist?.lines().orEmpty()) list.addView(row(l, nowMs), LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
     }
 
     private fun refreshCountdowns(nowMs: Long) {
@@ -261,7 +255,7 @@ class SpotCard(private val a: Activity, private val pal: Pal, private val onClos
 
     private fun row(l: StepLine, nowMs: Long): View {
         val sub = l.depth > 0
-        val icon = StateIcon(a, pal, l.state, if (sub) 20 else 24)
+        val icon = StepDot(a).apply { set(dotState(l.state)) }
         val color = when (l.state) {
             StepState.FAILED -> s.danger
             StepState.WARN -> s.warn
@@ -298,6 +292,12 @@ class SpotCard(private val a: Activity, private val pal: Pal, private val onClos
         /** Where clipping sits on the meter's track (the rest of the track is the headroom above it). */
         const val CLIP_MARK = 0.88f
 
+        /** The mark of a line of the step log: the same marks as the plain steps have. */
+        private fun dotState(s: StepState) = when (s) {
+            StepState.PENDING -> PlainState.WAITING; StepState.RUNNING -> PlainState.RUNNING; StepState.DONE -> PlainState.DONE
+            StepState.FAILED -> PlainState.FAILED; StepState.WARN -> PlainState.NOT_USED; StepState.SKIPPED -> PlainState.NOT_RUN
+        }
+
         fun stateWord(s: StepState) = when (s) {
             StepState.PENDING -> "To do"; StepState.RUNNING -> "Running"; StepState.DONE -> "Done"
             StepState.FAILED -> "Failed"; StepState.WARN -> "Warning"; StepState.SKIPPED -> "Not run"
@@ -305,42 +305,5 @@ class SpotCard(private val a: Activity, private val pal: Pal, private val onClos
 
         /** A linear sample peak (0 to 1) as dBFS; -inf for silence. */
         fun peakDbfs(linear: Double): Double = if (linear > 0.0) 20.0 * log10(linear) else Double.NEGATIVE_INFINITY
-    }
-}
-
-/** A step's state icon, drawn (no font glyphs): pending ring, running half-filled ring, done tick, failed cross, warning mark, skipped dash. */
-class StateIcon(ctx: Context, private val pal: Pal, private val state: StepState, private val sizeDp: Int) : View(ctx) {
-    private val p = Paint(Paint.ANTI_ALIAS_FLAG)
-    private val k = Tokens.of(ctx)
-
-    override fun onDraw(c: Canvas) {
-        val w = width.toFloat(); val h = height.toFloat(); val s = minOf(w, h)
-        val sw = s * 0.11f
-        val r = RectF(sw, sw, s - sw, s - sw)
-        p.strokeWidth = sw; p.strokeCap = Paint.Cap.ROUND; p.strokeJoin = Paint.Join.ROUND
-        fun ring(color: Int) { p.style = Paint.Style.STROKE; p.color = color; c.drawOval(r, p) }
-        fun disc(color: Int) { p.style = Paint.Style.FILL; p.color = color; c.drawOval(r, p) }
-        fun mark(color: Int, path: Path) { p.style = Paint.Style.STROKE; p.color = color; c.drawPath(path, p) }
-        when (state) {
-            StepState.PENDING -> ring(k.faint)
-            StepState.RUNNING -> { ring(k.accent); p.style = Paint.Style.FILL; p.color = k.accent; c.drawArc(r, 90f, 180f, true, p) }   // left half filled
-            StepState.DONE -> {
-                disc(k.accent)
-                mark(k.onAccent, Path().apply { moveTo(s * 0.28f, s * 0.52f); lineTo(s * 0.44f, s * 0.67f); lineTo(s * 0.73f, s * 0.35f) })
-            }
-            StepState.FAILED -> {
-                disc(k.danger)
-                mark(k.onDanger, Path().apply { moveTo(s * 0.34f, s * 0.34f); lineTo(s * 0.66f, s * 0.66f); moveTo(s * 0.66f, s * 0.34f); lineTo(s * 0.34f, s * 0.66f) })
-            }
-            StepState.WARN -> {
-                disc(k.warn)
-                mark(k.surface, Path().apply { moveTo(s * 0.5f, s * 0.28f); lineTo(s * 0.5f, s * 0.58f) })
-                p.style = Paint.Style.FILL; p.color = k.surface; c.drawCircle(s * 0.5f, s * 0.72f, sw * 0.8f, p)
-            }
-            StepState.SKIPPED -> {
-                ring(k.faint)
-                mark(k.faint, Path().apply { moveTo(s * 0.3f, s * 0.5f); lineTo(s * 0.7f, s * 0.5f) })
-            }
-        }
     }
 }

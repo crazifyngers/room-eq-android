@@ -30,7 +30,7 @@ class SpotCardTickTest {
     @Test fun `the countdown tick runs as one chain, grows nothing and stops on close`() {
         val a = Robolectric.buildActivity(Activity::class.java).setup().get()
         val looper = shadowOf(Looper.getMainLooper())
-        val sheet = SpotCard(a, Pal(false)) {}
+        val sheet = SpotCard(a) {}
         val now = System.currentTimeMillis()
         val m = nudging(now)
         sheet.start()

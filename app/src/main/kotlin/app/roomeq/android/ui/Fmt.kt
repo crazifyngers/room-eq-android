@@ -127,6 +127,8 @@ class MeasureInstruction {
         val SPOT = Regex("^(Spot|Moving mic) \\d+")
         const val HOLD_STILL = "Hold the mic still"
         const val NUDGE_TEXT = "Move the mic a few inches"
+        /** Before a sweep that is repeated after all the others: the mic may have left the spot. */
+        const val BACK_TEXT = "Move the mic back"
         const val MOVE_TEXT = "Move the mic slowly"
     }
 }
