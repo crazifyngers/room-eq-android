@@ -31,6 +31,8 @@ class SpotEditTest {
     private val harman = flat.copy(target = BuiltInTargets.harman2013(48_000.0))
     private val ctx = SessionExport.Context("v0.4-test", "Test phone", "USB mic; 48 kHz", null, "Music Assistant test", "https://192.0.2.10:42603/s/Tok3nAbc/sweep.wav", "https://192.0.2.10:42603/s/Tok3nAbc/pink.wav")
 
+    private val main = "Spot 1" + SpotNames.MAIN_SUFFIX
+
     private fun resonance(f: Double, f0: Double, db: Double, q: Double): Double {
         val x = q * (f / f0 - f0 / f)
         val g = 10.0.pow(db / 20.0)
@@ -67,7 +69,7 @@ class SpotEditTest {
         assertEquals(listOf(1, 2, 3), s.spotIds())
         assertEquals(4, s.nextSpotNumber())
         s.deleteSpot(2)
-        assertEquals(listOf("Spot 1 (MLP)", "Spot 3"), s.positions.map { it.name }, "the names keep their numbers")
+        assertEquals(listOf(main, "Spot 3"), s.positions.map { it.name }, "the names keep their numbers")
         assertEquals(4, s.nextSpotNumber())
         s.positions += spot(4); s.ensureSpotIds()
         assertEquals(listOf(1, 3, 4), s.spotIds(), "a deleted spot's id is never used again")
@@ -121,9 +123,9 @@ class SpotEditTest {
         s.deleteSpot(2)
 
         assertEquals(bands, listOf(f1.bands, f2.bands, f3.bands), "no curve changes")
-        assertEquals(listOf("Spot 1 (MLP)", "Spot 3"), names(s, f1))
-        assertEquals(listOf("Spot 1 (MLP)", "Spot 3"), names(s, f2))
-        assertEquals(listOf("Spot 1 (MLP)", "Spot 3"), names(s, f3))
+        assertEquals(listOf(main, "Spot 3"), names(s, f1))
+        assertEquals(listOf(main, "Spot 3"), names(s, f2))
+        assertEquals(listOf(main, "Spot 3"), names(s, f3))
         assertEquals(listOf(1, 2, 3), f1.params.spotIds, "the fit still says what it was made from")
         assertTrue(s.fitSpotsChange(f1)!!.deleted)
         assertNull(s.fitSpotsChange(f2), "the curve that never used the spot is unchanged")
@@ -179,7 +181,7 @@ class SpotEditTest {
 
         rec.deleteSpot(3)
         val after = store.load(s.id)!!
-        assertEquals(listOf("Spot 1 (MLP)", "Spot 2"), after.positions.map { it.name })
+        assertEquals(listOf(main, "Spot 2"), after.positions.map { it.name })
         assertEquals(4, after.nextSpotId)
         assertEquals(listOf(listOf(0, 1)), after.fits.map { it.params.includedPositions })
     }
@@ -202,8 +204,8 @@ class SpotEditTest {
         val s = session(pos = pos).also { it.channelMode = ChannelMode.INDIVIDUAL }
         assertEquals(listOf(1, 1, 2, 2, 3, 3), s.positions.map { it.spotId })
         s.setSpotLeftOut(2, true)
-        assertEquals(listOf("Spot 1 (MLP)", "Spot 3"), s.usedPositions(Side.L).map { it.name })
-        assertEquals(listOf("Spot 1 (MLP)", "Spot 3"), s.usedPositions(Side.R).map { it.name })
+        assertEquals(listOf(main, "Spot 3"), s.usedPositions(Side.L).map { it.name })
+        assertEquals(listOf(main, "Spot 3"), s.usedPositions(Side.R).map { it.name })
         assertEquals(listOf(0, 1, 4, 5), s.usedIndices())
         val back = SessionFile.decode(SessionFile.encode(s))
         assertEquals(listOf(false, false, true, true, false, false), back.positions.map { it.leftOut })

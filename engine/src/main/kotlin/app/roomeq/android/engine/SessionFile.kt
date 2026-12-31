@@ -98,7 +98,7 @@ object SessionFile {
 
     fun encode(s: SavedSession): String = noNonFinite(buildJsonObject {
         s.syncTree()
-        s.ensureSpotIds()
+        s.syncFitSpots()
         put("format", FORMAT)
         // the distortion judging rule in force when this was saved (the file is judged again with the current rule on opening)
         put("distortion_rule", app.roomeq.android.core.analysis.Distortion.RULE_VERSION)

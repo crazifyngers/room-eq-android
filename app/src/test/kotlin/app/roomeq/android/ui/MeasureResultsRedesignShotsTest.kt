@@ -289,12 +289,14 @@ class MeasureResultsRedesignShotsTest {
         ShotKit.tagged(a.shellView.root, "spot-2-more").performClick(); settle()
         shot(a, "spots", "01-spot-menu", tag); closeSheet(a)
         a.setSpotLeftOut(id(a, 2), true); settle()
-        assertTrue(screen(a), "4 of 5 used" in screen(a) && "Left out of the curve" in screen(a))
+        // the section label is drawn in capitals
+        assertTrue(screen(a), screen(a).contains("4 of 5 used", ignoreCase = true) && "Left out of the curve" in screen(a))
         shot(a, "spots", "02-measure-left-out", tag); full(a, "spots", "02-measure-left-out", tag)
         val d = a.measureTab.askDeleteSpot(id(a, 1))!!; settle()
         val dm = a.resources.displayMetrics
         val decor = d.window!!.decorView
-        ShotKit.layout(decor, (dm.widthPixels * 0.9).toInt(), dm.heightPixels)
+        decor.measure(View.MeasureSpec.makeMeasureSpec((dm.widthPixels * 0.9).toInt(), View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(dm.heightPixels, View.MeasureSpec.AT_MOST))
+        decor.layout(0, 0, decor.measuredWidth, decor.measuredHeight)
         val bmp = Bitmap.createBitmap(decor.width, decor.height, Bitmap.Config.ARGB_8888)
         Canvas(bmp).also { it.drawColor(Pal.of(a).bg); decor.draw(it) }
         save(bmp, "spots", "03-delete-question", tag)
@@ -302,6 +304,7 @@ class MeasureResultsRedesignShotsTest {
         a.showScreen("results"); settle()
         assertTrue(screen(a), "4 of 5 spots used" in screen(a))
         shot(a, "spots", "04-results-left-out", tag); full(a, "spots", "04-results-left-out", tag)
+        ShotKit.tagged(a.shellView.root, "tab-1").performClick(); settle()
         ShotKit.tagged(a.shellView.root, "chip-3").performClick(); settle()
         assertNotNull(ShotKit.find(a.shellView.root) { it.tag == "spot-actions" })
         full(a, "spots", "05-results-the-left-out-spot", tag)
@@ -329,6 +332,9 @@ class MeasureResultsRedesignShotsTest {
         // a middle spot deleted: the curve keeps its filters and says so
         val bands = b.sessionRecord!!.fits.map { it.bands }
         b.deleteSpot(id(b, 1)); settle()
+        // the dropped curves are worked out again in the background
+        repeat(200) { if (b.ui.busy) { Thread.sleep(50); settle() } }
+        assertEquals(2, b.sessionRecord!!.positions.size)
         assertEquals(bands, b.sessionRecord!!.fits.map { it.bands })
         full(b, "spots", "10-curve-spot-deleted", tag)
     }
