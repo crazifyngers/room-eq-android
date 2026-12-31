@@ -58,7 +58,7 @@ class DefaultsStoreTest {
     private fun custom(goal: Double?, limit: Int?) = FitDefaults(
         maxFilters = 14, flatnessDb = 2.0, maxBoostDb = 5.0, combineMode = CombineMode.ROOM, allowLowShelf = false, allowHighShelf = false,
         mlpWeight = 2.5, alignLowHz = 100.0, alignHighHz = 6000.0, levelOffsetDb = 1.5, smoothingScale = 2.0, narrowBass = false,
-        shelfMaxCutDb = 9.0, shelfMaxBoostDb = 4.0, peakAllowDb = 2.0, peakAllowGoalDb = goal, rmsToleranceDb = 0.5, fitTimeLimitSec = limit, matchSideLevels = true)
+        shelfMaxCutDb = 9.0, shelfMaxBoostDb = 4.0, peakAllowDb = 2.0, peakAllowGoalDb = goal, rmsToleranceDb = 0.5, fitTimeLimitSec = limit, matchSideLevels = true, maxCutDb = 8.0)
 
     @Test fun `round trip, every field different, nullable peak goal and time limit`() {
         val dist = DistortionDefaults(2.0, 0.8, 0.25)
@@ -84,6 +84,7 @@ class DefaultsStoreTest {
         assertEquals(1.0, f.smoothingScale, 0.0); assertTrue(f.allowLowShelf && f.allowHighShelf && f.narrowBass)
         assertEquals(15.0, f.shelfMaxCutDb, 0.0); assertEquals(3.0, f.shelfMaxBoostDb, 0.0); assertEquals(1.0, f.peakAllowDb, 0.0)
         assertNull(f.peakAllowGoalDb); assertEquals(0.3, f.rmsToleranceDb, 0.0); assertNull(f.fitTimeLimitSec); assertFalse(f.matchSideLevels)
+        assertEquals(15.0, f.maxCutDb, 0.0)
         assertEquals(DistortionDefaults(3.0, 1.0, 0.5), s.distortion())
         assertFalse(s.hasFit); assertFalse(s.hasDistortion)
         assertEquals(b, f.applyTo(b)); assertEquals(b, s.distortion().applyTo(b))
@@ -107,6 +108,8 @@ class DefaultsStoreTest {
         both(listOf(b.copy(fitTimeLimitSec = 5), b.copy(fitTimeLimitSec = 3600), b.copy(fitTimeLimitSec = null)), listOf(b.copy(fitTimeLimitSec = 4), b.copy(fitTimeLimitSec = 3601)))
         both(listOf(b.copy(alignLowHz = 20.0), b.copy(alignHighHz = 20000.0), b.copy(alignLowHz = 1000.0, alignHighHz = 1500.0)),
             listOf(b.copy(alignLowHz = 19.0), b.copy(alignHighHz = 20001.0), b.copy(alignLowHz = 1000.0, alignHighHz = 1499.0)))
+        both(listOf(b.copy(maxCutDb = 1.0), b.copy(maxCutDb = 15.0)), listOf(b.copy(maxCutDb = 0.9), b.copy(maxCutDb = 15.1)))
+        assertEquals(1.0, FitLimits.MIN_MAX_CUT_DB, 0.0); assertEquals(15.0, FitLimits.MAX_MAX_CUT_DB, 0.0)
         for (v in listOf(0.1, 30.0)) assertNull(DistortionDefaults(v, v, v).problem())
         for (v in listOf(0.09, 30.1)) for (d in listOf(DistortionDefaults(v, 1.0, 0.5), DistortionDefaults(3.0, v, 0.5), DistortionDefaults(3.0, 1.0, v))) assertNotNull(d.problem())
         // the sheet's constants are those same ranges
@@ -133,6 +136,7 @@ class DefaultsStoreTest {
         walk("set-max-filters", FitLimits.MIN_FILTERS.toDouble(), FitLimits.MAX_FILTERS.toDouble()) { it.maxFilters.toDouble() }
         walk("set-flatness", FitLimits.MIN_FLATNESS_DB, FitLimits.MAX_FLATNESS_DB) { it.flatnessDb }
         walk("set-max-boost", FitLimits.MAX_BOOST_STEPPER_MIN_DB, FitLimits.MAX_BOOST_STEPPER_MAX_DB) { it.maxBoostDb }
+        walk("set-max-cut", FitLimits.MIN_MAX_CUT_DB, FitLimits.MAX_MAX_CUT_DB) { it.maxCutDb }
         assertEquals("Increase Max filters", stepper(host, "set-max-filters").plus.contentDescription)
         assertNull(FitDefaults.of(f.settings).problem())
     }

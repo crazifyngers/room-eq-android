@@ -284,7 +284,7 @@ class CurvesScreenTest {
         assertEquals("Other EQ: switched off (1 filter) · limiter kept", textOf(r.shell.root, "other-eq"))
         val fitted = w.s.chosenFit("curve-2")!!.params.settings
         val summary = plainTexts(ShotKit.tagged(r.shell.root, "fit-settings"))
-        assertTrue(summary.toString(), summary.contains("Fit settings") && summary.any { it.contains("≤ ${fitted.maxFilters} filters") && it.contains("boost ≤ ${Fmt.plain(fitted.maxBoostDb)} dB") })
+        assertTrue(summary.toString(), summary.contains("Fit settings") && summary.any { it.contains("≤ ${fitted.maxFilters} filters") && it.contains("boost ≤ ${Fmt.plain(fitted.maxBoostDb)} dB") && it.contains("cut ≤ ${Fmt.plain(fitted.maxCutDb)} dB") })
         assertTrue(textOf(r.shell.root, "target-line"), textOf(r.shell.root, "target-line").let { it.startsWith("Target: ") && it.contains(", aligned at ") && it.contains(" offset · fitted ") })
         val from = textOf(r.shell.root, "from-spots")
         assertTrue(from, from.startsWith("From 2 spots"))   // this curve was fitted from two spots
@@ -568,13 +568,29 @@ class CurvesScreenTest {
         // the steppers go on from a typed value
         stepper(sh, "Increase Flatness goal").performClick(); assertEquals(1.75, form.settings.flatnessDb, 1e-9)
         stepper(sh, "Decrease Max boost per filter").performClick(); assertEquals(14.0, form.settings.maxBoostDb, 1e-9)
+        // max cut: any value from 1 to 15; the shelf's deepest cut follows it down and cannot be typed past it
+        assertFalse(type("set-max-cut", "6.5").isShowing); assertEquals(6.5, form.settings.maxCutDb, 0.0); assertEquals("6.5 dB", textOf(sh, "set-max-cut-value"))
+        assertEquals(6.5, form.settings.shelfMaxCutDb, 0.0)
+        for (bad in listOf("0.5", "16")) {
+            ed = type("set-max-cut", bad)
+            assertTrue(ed.isShowing); textOf(ed, "field-error").let { m -> assertTrue(m, m.startsWith("Largest cut per filter must be")) }; assertEquals(6.5, form.settings.maxCutDb, 0.0)
+            ed.dismiss()
+        }
+        form.advanced.expanded = true
+        ed = type("set-shelf-cut", "9")
+        assertTrue(ed.isShowing); textOf(ed, "field-error").let { m -> assertTrue(m, m.startsWith("Shelf cut limit must be 0 to 6.5")) }; assertEquals(6.5, form.settings.shelfMaxCutDb, 0.0)
+        ed.dismiss()
+        assertFalse(type("set-shelf-cut", "3").isShowing); assertEquals(3.0, form.settings.shelfMaxCutDb, 0.0)
+        assertFalse(type("set-max-cut", "1.5").isShowing); assertEquals(1.5, form.settings.shelfMaxCutDb, 0.0)
+        stepper(sh, "Decrease Max cut per filter").performClick(); assertEquals(1.0, form.settings.maxCutDb, 1e-9)
+        stepper(sh, "Increase Max cut per filter").performClick(); assertEquals(2.0, form.settings.maxCutDb, 1e-9)
     }
 
     @Test @Config(qualifiers = "w412dp-h915dp-notnight-420dpi") fun `the fit settings sheet keeps changes as the curve's draft, fits only on its button and resets to the defaults`() {
         val w = world(); val r = rig(); r.screen.bind(state(w), actions(r.log)); r.screen.openNode("curve-2")
         val form = r.screen.fitSettingsSheet("curve-2"); val sh = form.sheet
         assertSame(sh, r.screen.sheet)
-        for (tag in listOf("set-max-filters", "set-flatness", "set-max-boost", "set-spots", "set-shelves", "advanced", "fit-reset", "fit-again", "fit-error")) assertNotNull(tag, ShotKit.tagged(sh, tag))
+        for (tag in listOf("set-max-filters", "set-flatness", "set-max-boost", "set-max-cut", "set-spots", "set-shelves", "advanced", "fit-reset", "fit-again", "fit-error")) assertNotNull(tag, ShotKit.tagged(sh, tag))
         for (tag in listOf("set-mlp", "set-align-low", "set-align-high", "set-offset", "set-smoothing", "set-narrow-bass", "set-shelf-cut", "set-shelf-boost", "set-peak", "set-peak-goal", "set-tolerance", "set-time-limit")) assertNotNull(tag, ShotKit.tagged(sh, tag))
         assertTrue("a curve's sheet has no new-filters row", tags(sh) { it == "set-new-filters" }.isEmpty())
         assertEquals("Fit this curve", plain((ShotKit.tagged(sh, "fit-again") as TextView).text.toString()))
@@ -593,7 +609,7 @@ class CurvesScreenTest {
         assertEquals(app.roomeq.android.core.analysis.CombineMode.ROOM, form.settings.combineMode)
         // Reset goes back to the user's defaults (here the built-in ones)
         clickIn(sh, "fit-reset"); assertEquals(FitDefaults.BUILT_IN.maxFilters, form.settings.maxFilters); assertEquals(FitDefaults.BUILT_IN.combineMode, form.settings.combineMode)
-        assertEquals(FitDefaults.BUILT_IN.maxBoostDb, form.settings.maxBoostDb, 0.0)
+        assertEquals(FitDefaults.BUILT_IN.maxBoostDb, form.settings.maxBoostDb, 0.0); assertEquals(15.0, form.settings.maxCutDb, 0.0)
         // an editor of the Advanced rows: a value out of range is refused in words, a valid one is kept and shown
         form.advanced.expanded = true
         clickIn(sh, "set-mlp"); val ed = form.lastEditor!!; assertEquals("sheet-edit", ed.tag)

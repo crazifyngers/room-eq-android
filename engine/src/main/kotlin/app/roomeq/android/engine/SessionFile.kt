@@ -183,7 +183,7 @@ object SessionFile {
         put("player_id", s.playerId); put("speaker", s.speakerName)
         put("target", s.target.name); s.targetImportText?.let { put("target_import_text", it) }
         put("mode", s.mode.name); put("sweeps_per_spot", s.sweepsPerSpot); put("moving_mic_s", s.movingMicSeconds)
-        put("combine", s.combineMode.name); put("mlp_weight", s.mlpWeight); put("max_filters", s.maxFilters); put("max_boost_db", s.maxBoostDb)
+        put("combine", s.combineMode.name); put("mlp_weight", s.mlpWeight); put("max_filters", s.maxFilters); put("max_boost_db", s.maxBoostDb); put("max_cut_db", s.maxCutDb)
         put("refine_max_new_filters", s.refineMaxNewFilters); put("nudge_pause_ms", s.nudgePauseMs)
         put("flatness_db", s.flatnessDb); put("align_low_hz", s.alignLowHz); put("align_high_hz", s.alignHighHz)
         put("level_offset_db", s.levelOffsetDb); put("smoothing_scale", s.smoothingScale)
@@ -611,6 +611,8 @@ object SessionFile {
             adoptUserHighPass = o.optBool("adopt_user_high_pass") ?: true,
             // older sessions were fitted with the fixed 3 dB limit
             maxBoostDb = o.optDbl("max_boost_db") ?: SessionSettings.DEFAULT_MAX_BOOST_DB,
+            // older sessions were fitted with the fixed 15 dB limit
+            maxCutDb = o.optDbl("max_cut_db") ?: SessionSettings.DEFAULT_MAX_CUT_DB,
             matchSideLevels = o.optBool("match_side_levels") ?: false,
         )
     }

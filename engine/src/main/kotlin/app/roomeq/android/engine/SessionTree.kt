@@ -92,6 +92,7 @@ object SessionTree {
     val SETTING_LABELS: List<Pair<(SessionSettings) -> Any?, (SessionSettings) -> String>> = listOf(
         { s: SessionSettings -> s.targetImportText } to { _: SessionSettings -> "imported" },
         { s: SessionSettings -> s.maxBoostDb } to { s: SessionSettings -> "boost ${DisplayFmt.dbWhole(s.maxBoostDb).let { t -> if (s.maxBoostDb == Math.rint(s.maxBoostDb)) t else DisplayFmt.db(s.maxBoostDb) }}" },
+        { s: SessionSettings -> s.maxCutDb } to { s: SessionSettings -> "cut ${if (s.maxCutDb == Math.rint(s.maxCutDb)) DisplayFmt.dbWhole(s.maxCutDb) else DisplayFmt.db(s.maxCutDb)}" },
         { s: SessionSettings -> s.maxFilters } to { s: SessionSettings -> "${s.maxFilters} filters" },
         { s: SessionSettings -> s.flatnessDb } to { s: SessionSettings -> "flat \u00B1${DisplayFmt.db(s.flatnessDb)}" },
         { s: SessionSettings -> s.allowLowShelf to s.allowHighShelf } to { s: SessionSettings -> when { s.allowLowShelf && s.allowHighShelf -> "shelves"; s.allowLowShelf -> "low shelf only"; s.allowHighShelf -> "high shelf only"; else -> "no shelves" } },

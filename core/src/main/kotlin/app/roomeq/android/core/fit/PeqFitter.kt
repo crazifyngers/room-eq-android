@@ -912,7 +912,10 @@ class PeqFitter(
 
     private fun quantise(s: Slot, boostScale: Double): Band {
         s.fixed?.let { return it }
-        val g = floor((if (s.g > 0) s.g * boostScale else s.g) * 100) / 100 // rounded DOWN: can only lower the sum
+        // rounded DOWN (can only lower the sum), but never past the slot's deepest cut: -1.1 * 100 floors to -111, not -110.
+        // The slot's own gain is already inside that limit, so stopping there stays at or below what was optimised.
+        val deepest = if (s.isShelf()) config.shelfCutDb else config.maxCutDb
+        val g = max(floor((if (s.g > 0) s.g * boostScale else s.g) * 100) / 100, -deepest)
         val f = round(s.f * 10) / 10
         val qCap = when (s.type) {
             BandType.LOW_SHELF, BandType.HIGH_SHELF -> config.shelfMaxQ

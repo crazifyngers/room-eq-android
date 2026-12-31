@@ -119,7 +119,7 @@ object SessionExport {
                 put("player_id", s.playerId); put("speaker", s.speakerName); put("target", s.target.name)
                 if (s.targetImportText != null) put("target_import_lines", s.targetImportText.lines().size)
                 put("mode", s.mode.name); put("sweeps_per_spot", s.sweepsPerSpot); put("moving_mic_s", s.movingMicSeconds)
-                put("combine", s.combineMode.name); put("mlp_weight", s.mlpWeight); put("max_filters", s.maxFilters); put("max_boost_db", s.maxBoostDb)
+                put("combine", s.combineMode.name); put("mlp_weight", s.mlpWeight); put("max_filters", s.maxFilters); put("max_boost_db", s.maxBoostDb); put("max_cut_db", s.maxCutDb)
                 put("refine_max_new_filters", s.refineMaxNewFilters)
                 put("flatness_db", s.flatnessDb); put("align_low_hz", s.alignLowHz); put("align_high_hz", s.alignHighHz)
                 put("level_offset_db", s.levelOffsetDb); put("smoothing_scale", s.smoothingScale)
@@ -270,7 +270,7 @@ object SessionExport {
                 put("combined", curve(c.freqHz, c.levelDb)); put("spread_db", curve(c.freqHz, c.spreadDb))
                 put("smoothed", curve(fit.freqHz, fit.smoothedDb)); put("target", curve(fit.freqHz, fit.targetDb))
                 put("eq", curve(fit.freqHz, fit.eqDb)); put("predicted", curve(fit.freqHz, fit.predictedDb))
-                put("summed_eq_max_db", round(fit.summedEqMaxDb * 10000) / 10000); put("max_boost_db", fit.maxBoostDb)
+                put("summed_eq_max_db", round(fit.summedEqMaxDb * 10000) / 10000); put("max_boost_db", fit.maxBoostDb); put("max_cut_db", fit.maxCutDb)
                 put("fit_range_hz", JsonArray(listOf(JsonPrimitive(r1(fit.fitLowHz)), JsonPrimitive(r1(fit.fitHighHz)))))
                 put("residual_rms_db", r2(fit.residualRmsDb)); put("residual_max_db", r2(fit.residualMaxDb)); put("residual_min_db", r2(fit.residualMinDb))
                 put("bands", bands(fit.bands)); put("previous_bands", bands(fit.previousBands))
@@ -375,7 +375,7 @@ object SessionExport {
     fun tree(s: SavedSession): JsonObject {
         s.syncTree()
         fun oneFit(f: StoredFit) = buildJsonObject {
-            put("id", f.id); put("option", f.option); put("filters", f.bands.size); put("max_boost_db", f.params.settings.maxBoostDb)
+            put("id", f.id); put("option", f.option); put("filters", f.bands.size); put("max_boost_db", f.params.settings.maxBoostDb); put("max_cut_db", f.params.settings.maxCutDb)
             put("summed_eq_max_db", round(f.summedEqMaxDb * 10000) / 10000); put("rms_db", r2(f.residualRmsDb)); put("max_db", r2(f.residualMaxDb))
             put("spots", JsonArray(f.params.includedPositions.map { JsonPrimitive(it + 1) })); put("bands", bands(f.bands))
         }
@@ -415,7 +415,7 @@ object SessionExport {
                 for (c in s.curves) add(buildJsonObject {
                     put("id", c.id); put("name", c.name); put("target", c.targetName); put("legacy", c.legacy)
                     if (c.settings.targetImportText != null) put("target_import_lines", c.settings.targetImportText!!.lines().size)
-                    put("max_boost_db", c.settings.maxBoostDb); put("max_filters", c.settings.maxFilters); put("flatness_db", c.settings.flatnessDb)
+                    put("max_boost_db", c.settings.maxBoostDb); put("max_cut_db", c.settings.maxCutDb); put("max_filters", c.settings.maxFilters); put("flatness_db", c.settings.flatnessDb)
                     put("display_name", s.displayName(c)); c.customName?.let { put("custom_name", it) }
                     if (s.channelMode == ChannelMode.INDIVIDUAL) { put("max_filters_per_side", c.settings.maxFilters); put("match_side_levels", c.settings.matchSideLevels) }
                     c.chosenFitId?.let { put("chosen_fit", it) }; c.chosenOption?.let { put("chosen_option", it) }

@@ -104,9 +104,9 @@ object SessionMath {
 
     /** The fitter settings of [s] (shelf rule, shelf gain range, narrow bass, RMS tolerance). */
     fun fitConfig(s: SessionSettings, maxFilters: Int = s.maxFilters) = FitConfig(
-        sampleRate = s.eqRateHz, maxFilters = maxFilters, maxBoostDb = s.maxBoostDb, flatnessDb = s.flatnessDb,
+        sampleRate = s.eqRateHz, maxFilters = maxFilters, maxBoostDb = s.maxBoostDb, maxCutDb = s.maxCutDb, flatnessDb = s.flatnessDb,
         allowLowShelf = s.allowLowShelf, allowHighShelf = s.allowHighShelf,
-        shelfMaxCutDb = s.shelfMaxCutDb, shelfMaxBoostDb = minOf(s.shelfMaxBoostDb, s.maxBoostDb),
+        shelfMaxCutDb = minOf(s.shelfMaxCutDb, s.maxCutDb), shelfMaxBoostDb = minOf(s.shelfMaxBoostDb, s.maxBoostDb),
         narrowBass = s.narrowBass, rmsToleranceDb = s.rmsToleranceDb,
         maxWorseDb = s.peakAllowDb, maxWorseGoalDb = s.peakAllowGoal,
     )
@@ -267,7 +267,7 @@ object SessionMath {
                     pickedKey(row.n), row.structure, row.weightedRmsDb), previous, cal, withPicks = false)
             },
             peakAllowDb = s.peakAllowDb, peakAllowGoalDb = s.peakAllowGoal, rmsToleranceDb = s.rmsToleranceDb,
-            highPass = s.highPass, maxBoostDb = s.maxBoostDb,
+            highPass = s.highPass, maxBoostDb = s.maxBoostDb, maxCutDb = s.maxCutDb,
         )
     }
 

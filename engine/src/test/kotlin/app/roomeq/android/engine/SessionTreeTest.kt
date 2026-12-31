@@ -234,6 +234,55 @@ class SessionTreeTest {
         assertEquals(3.0, SessionFile.decode(old).settings.maxBoostDb)
     }
 
+    // ------------------------------------------------------------------ max cut
+
+    @Test fun `max cut is a fit setting, default 15 dB, 1 to 15, and the shelf never cuts deeper`() {
+        assertEquals(15.0, flat.maxCutDb)
+        assertEquals(1.0, flat.copy(maxCutDb = 1.0).maxCutDb)
+        assertEquals(6.5, flat.copy(maxCutDb = 6.5).maxCutDb)
+        for (bad in listOf(0.9, 0.0, -6.0, 15.1, Double.NaN)) assertThrows(IllegalArgumentException::class.java) { flat.copy(maxCutDb = bad) }
+        assertEquals(15.0, SessionMath.fitConfig(flat).maxCutDb)
+        assertEquals(15.0, SessionMath.fitConfig(flat).shelfMaxCutDb)
+        assertEquals(6.0, SessionMath.fitConfig(flat.copy(maxCutDb = 6.0)).maxCutDb)
+        assertEquals(6.0, SessionMath.fitConfig(flat.copy(maxCutDb = 6.0)).shelfMaxCutDb)
+        assertEquals(4.0, SessionMath.fitConfig(flat.copy(maxCutDb = 6.0, shelfMaxCutDb = 4.0)).shelfMaxCutDb)
+    }
+
+    @Test fun `no filter of a session fit or its refine cuts deeper than the limit`() {
+        for (limit in listOf(6.0, 2.0)) {
+            val st = flat.copy(maxCutDb = limit)
+            val c = SessionMath.combine(pos, st)
+            val o = SessionMath.fit(c, st, null)
+            val every = o.bands + o.alternatives.flatMap { it.bands } + o.picks.values.flatMap { it.bands } + o.searchTable.flatMap { it.bands }
+            assertTrue(every.all { it.gain >= -limit - 1e-9 }, "limit $limit: ${every.minOf { it.gain }}")
+            assertTrue(every.any { it.gain <= -limit + 0.02 }, "limit $limit never reached: ${every.minOf { it.gain }}")
+            assertTrue(o.summedEqMaxDb <= 0.0)
+            assertEquals(limit, o.maxCutDb)
+            val deeper = o.bands.map { it.copy(gain = if (it.gain < 0) -14.0 else it.gain) }
+            val r = SessionMath.refine(c, st, null, deeper)
+            assertTrue(r.bands.all { it.gain >= -limit - 1e-9 }, "refine, limit $limit: ${r.bands.map { it.gain }}")
+        }
+    }
+
+    @Test fun `max cut survives the file and the export and tells curves apart`() {
+        val s = session(s = flat.copy(maxCutDb = 6.5))
+        val c = s.addCurve(s.settings, 1L); fit(s, s.settings, c.id)
+        val back = SessionFile.decode(SessionFile.encode(s))
+        assertEquals(6.5, back.settings.maxCutDb)
+        assertEquals(6.5, back.curves[0].settings.maxCutDb)
+        assertEquals(6.5, back.fits[0].params.settings.maxCutDb)
+        val curve = SessionExport.tree(back)["curves"]!!.jsonArray[0].jsonObject
+        assertEquals(6.5, curve["max_cut_db"]!!.toString().toDouble())
+        assertEquals(6.5, curve["fits"]!!.jsonArray[0].jsonObject["max_cut_db"]!!.toString().toDouble())
+        // a file from before the setting reads as the old fixed 15 dB
+        val old = SessionFile.encode(s).replace("\"max_cut_db\":6.5", "\"x\":0")
+        val read = SessionFile.decode(old)
+        assertEquals(15.0, read.settings.maxCutDb); assertEquals(15.0, read.curves[0].settings.maxCutDb); assertEquals(15.0, read.fits[0].params.settings.maxCutDb)
+        val other = s.addCurve(flat, 2L)
+        assertTrue(s.displayName(other).contains("cut 15"), s.displayName(other))
+        assertTrue(s.displayName(c).contains("cut 6"), s.displayName(c))
+    }
+
     // ------------------------------------------------------------------ the v4 file
 
     @Test fun `the tree, passes, chosen fits and applied node survive the v4 file`() {

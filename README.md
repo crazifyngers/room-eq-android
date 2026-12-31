@@ -89,7 +89,7 @@ Almost all logic is in the three JVM modules so it can be tested on a computer. 
 2. **Capture.** 2–3 s of room noise is recorded first (for the SNR), then the sweep. The timing chirps give t=0 and the clock offset between the microphone and the speaker's clock (in ppm); the capture is resampled by that offset before analysis.
 3. **Analysis.** Each sweep is deconvolved with the inverse sweep (Farina), windowed to the direct sound, calibrated with the microphone file and smoothed with a variable octave smoothing. A spot's sweeps are averaged in power (never coherently). Distortion is read from the harmonic impulse responses.
 4. **Combine.** Spots are shape-normalised, outliers are found, levels are aligned and the spots are averaged by power with SNR gating and trimming (rules adapted from Music Assistant's draft room-correction code, see `THIRD_PARTY_NOTICES.md`).
-5. **Fit.** The PEQ fitter searches peaks and, where REW's rule allows, shelves, for each filter count, under the rule that the summed EQ never exceeds 0 dB on a dense grid. Boost limits, flatness goal, narrow-bass handling and the number of filters are settings.
+5. **Fit.** The PEQ fitter searches peaks and, where REW's rule allows, shelves, for each filter count, under the rule that the summed EQ never exceeds 0 dB on a dense grid. Boost and cut limits per filter, flatness goal, narrow-bass handling and the number of filters are settings.
 6. **Apply.** One `parametric_eq` filter owned by the app is written before the safety limiter, the configuration is read back and every band is compared; a fingerprint marks the filter as the app's own so that it is never mistaken for yours. Each Apply stores an undo snapshot.
 
 ## Limits

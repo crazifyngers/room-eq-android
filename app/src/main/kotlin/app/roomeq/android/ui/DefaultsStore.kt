@@ -25,6 +25,10 @@ object FitLimits {
     const val MAX_BOOST_STEP_DB = 1.0
     const val MAX_BOOST_STEPPER_MIN_DB = 1.0
     const val MAX_BOOST_STEPPER_MAX_DB = 12.0
+    /** Max cut per filter: 1 to 15 dB, the stepper in steps of 1 (any value in the range can be typed). */
+    const val MAX_CUT_STEP_DB = 1.0
+    const val MIN_MAX_CUT_DB = SessionSettings.MIN_CUT_DB
+    const val MAX_MAX_CUT_DB = SessionSettings.DEFAULT_MAX_CUT_DB
     /** Main spot weight (×). */
     const val MIN_MLP_WEIGHT = 1.0
     const val MAX_MLP_WEIGHT = 3.0
@@ -73,6 +77,7 @@ data class FitDefaults(
     val rmsToleranceDb: Double,
     val fitTimeLimitSec: Int?,
     val matchSideLevels: Boolean,
+    val maxCutDb: Double = SessionSettings.DEFAULT_MAX_CUT_DB,
 ) {
     /** [s] with every fit setting set to these defaults (target, measurement conditions and distortion limits stay as they are). */
     fun applyTo(s: SessionSettings): SessionSettings = s.copy(
@@ -81,7 +86,7 @@ data class FitDefaults(
         alignLowHz = alignLowHz, alignHighHz = alignHighHz, levelOffsetDb = levelOffsetDb, smoothingScale = smoothingScale,
         narrowBass = narrowBass, shelfMaxCutDb = shelfMaxCutDb, shelfMaxBoostDb = shelfMaxBoostDb,
         peakAllowDb = peakAllowDb, peakAllowGoalDb = peakAllowGoalDb, rmsToleranceDb = rmsToleranceDb,
-        fitTimeLimitSec = fitTimeLimitSec, matchSideLevels = matchSideLevels,
+        fitTimeLimitSec = fitTimeLimitSec, matchSideLevels = matchSideLevels, maxCutDb = maxCutDb,
     )
 
     /** Null when these defaults make valid settings, else the reason (the same check as a curve's settings). */
@@ -95,7 +100,7 @@ data class FitDefaults(
         fun of(s: SessionSettings) = FitDefaults(
             s.maxFilters, s.flatnessDb, s.maxBoostDb, s.combineMode, s.allowLowShelf, s.allowHighShelf, s.mlpWeight,
             s.alignLowHz, s.alignHighHz, s.levelOffsetDb, s.smoothingScale, s.narrowBass, s.shelfMaxCutDb, s.shelfMaxBoostDb,
-            s.peakAllowDb, s.peakAllowGoalDb, s.rmsToleranceDb, s.fitTimeLimitSec, s.matchSideLevels,
+            s.peakAllowDb, s.peakAllowGoalDb, s.rmsToleranceDb, s.fitTimeLimitSec, s.matchSideLevels, s.maxCutDb,
         )
 
         /** The built-in values: what a curve started with before fit defaults existed. */
@@ -144,6 +149,7 @@ class DefaultsStore(private val prefs: SharedPreferences) {
             rmsToleranceDb = dbl(K_TOLERANCE) ?: b.rmsToleranceDb,
             fitTimeLimitSec = if (prefs.contains(K_TIME_LIMIT)) str(K_TIME_LIMIT)?.toIntOrNull() else b.fitTimeLimitSec,
             matchSideLevels = bool(K_MATCH_SIDES) ?: b.matchSideLevels,
+            maxCutDb = dbl(K_MAX_CUT) ?: b.maxCutDb,
         )
         return if (d.problem() == null) d else b
     }
@@ -159,7 +165,7 @@ class DefaultsStore(private val prefs: SharedPreferences) {
             .putString(K_SHELF_CUT, d.shelfMaxCutDb.toString()).putString(K_SHELF_BOOST, d.shelfMaxBoostDb.toString())
             .putString(K_PEAK, d.peakAllowDb.toString()).putString(K_PEAK_GOAL, d.peakAllowGoalDb?.toString() ?: "")
             .putString(K_TOLERANCE, d.rmsToleranceDb.toString()).putString(K_TIME_LIMIT, d.fitTimeLimitSec?.toString() ?: "")
-            .putBoolean(K_MATCH_SIDES, d.matchSideLevels)
+            .putBoolean(K_MATCH_SIDES, d.matchSideLevels).putString(K_MAX_CUT, d.maxCutDb.toString())
             .apply()
     }
 
@@ -198,6 +204,7 @@ class DefaultsStore(private val prefs: SharedPreferences) {
         const val K_MAX_FILTERS = "default.fit.max_filters"
         const val K_FLATNESS = "default.fit.flatness_db"
         const val K_MAX_BOOST = "default.fit.max_boost_db"
+        const val K_MAX_CUT = "default.fit.max_cut_db"
         const val K_COMBINE = "default.fit.combine"
         const val K_LOW_SHELF = "default.fit.allow_low_shelf"
         const val K_HIGH_SHELF = "default.fit.allow_high_shelf"
@@ -219,7 +226,7 @@ class DefaultsStore(private val prefs: SharedPreferences) {
         const val K_H45 = "default.dist.h45_pct"
 
         val FIT_KEYS = listOf(K_MAX_FILTERS, K_FLATNESS, K_MAX_BOOST, K_COMBINE, K_LOW_SHELF, K_HIGH_SHELF, K_MLP, K_ALIGN_LOW, K_ALIGN_HIGH, K_OFFSET,
-            K_SMOOTHING, K_NARROW_BASS, K_SHELF_CUT, K_SHELF_BOOST, K_PEAK, K_PEAK_GOAL, K_TOLERANCE, K_TIME_LIMIT, K_MATCH_SIDES)
+            K_SMOOTHING, K_NARROW_BASS, K_SHELF_CUT, K_SHELF_BOOST, K_PEAK, K_PEAK_GOAL, K_TOLERANCE, K_TIME_LIMIT, K_MATCH_SIDES, K_MAX_CUT)
         val DIST_KEYS = listOf(K_H2, K_H3, K_H45)
 
         fun of(ctx: Context) = DefaultsStore(ctx.getSharedPreferences(FILE, Context.MODE_PRIVATE))

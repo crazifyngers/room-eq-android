@@ -86,6 +86,8 @@ data class SessionSettings(
      * [SideLevelDifference.supported]; default off. [maxFilters] is per side in Individual sessions (up to 20 FL + 20 FR).
      */
     val matchSideLevels: Boolean = false,
+    /** Deepest cut of one filter (dB, [MIN_CUT_DB] to [DEFAULT_MAX_CUT_DB]), for a device whose own EQ has a small range. A shelf never cuts deeper either. */
+    val maxCutDb: Double = DEFAULT_MAX_CUT_DB,
 ) {
     init {
         require(eqRateHz in 8_000.0..384_000.0) { "The stream's sample rate must be 8000 to 384000\u00A0Hz." }
@@ -95,6 +97,7 @@ data class SessionSettings(
         require(mlpWeight in 1.0..3.0) { "Main spot weight must be 1 to 3." }
         require(maxFilters in 1..20) { "Maximum filters must be 1 to 20." }
         require(maxBoostDb.isFinite() && maxBoostDb > 0.0) { "Largest boost per filter must be above ${DisplayFmt.dbWhole(0.0)}." }
+        require(maxCutDb in MIN_CUT_DB..DEFAULT_MAX_CUT_DB) { "Largest cut per filter must be ${DisplayFmt.dbWhole(MIN_CUT_DB)} to ${DisplayFmt.dbWhole(DEFAULT_MAX_CUT_DB)}." }
         require(refineMaxNewFilters in 0..5) { "New filters per refine must be 0 to 5." }
         require(flatnessDb in MIN_FLATNESS_DB..MAX_FLATNESS_DB) { "Flatness goal must be ${DisplayFmt.db(MIN_FLATNESS_DB)} to ${DisplayFmt.db(MAX_FLATNESS_DB)}." }
         require(alignLowHz >= 20.0 && alignHighHz <= 20_000.0 && alignHighHz >= alignLowHz * 1.5) { "The level-alignment range must lie inside ${DisplayFmt.hzRange(20.0, 20_000.0)} and be at least half an octave wide." }
@@ -120,6 +123,7 @@ data class SessionSettings(
         const val DEFAULT_ALIGN_HIGH_HZ = 3000.0
         /** The fitter's single-filter limits (FitConfig.maxCutDb / maxBoostDb); the shelf range defaults to them. */
         const val DEFAULT_MAX_CUT_DB = 15.0
+        const val MIN_CUT_DB = 1.0
         const val DEFAULT_MAX_BOOST_DB = 3.0
         const val DEFAULT_RMS_TOLERANCE_DB = 0.3
         const val DEFAULT_PEAK_ALLOW_DB = 1.0
@@ -296,6 +300,8 @@ class FitOutcome(
     val highPass: HighPass? = null,
     /** The largest boost of one filter this fit was allowed (dB), for the fit summary. */
     val maxBoostDb: Double = SessionSettings.DEFAULT_MAX_BOOST_DB,
+    /** The deepest cut of one filter this fit was allowed (dB). */
+    val maxCutDb: Double = SessionSettings.DEFAULT_MAX_CUT_DB,
 ) {
     /** Excluded spans as (from Hz, to Hz), for shading. */
     fun excludedSpans(): List<Pair<Double, Double>> {
