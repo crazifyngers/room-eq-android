@@ -9,6 +9,7 @@ import app.roomeq.android.engine.SessionMath
 import app.roomeq.android.engine.Side
 import app.roomeq.android.engine.StreamVerdict
 import app.roomeq.android.engine.positionsOf
+import app.roomeq.android.engine.usedPositions
 import app.roomeq.android.ui.kit.ChartKitMore
 import app.roomeq.android.ui.kit.Kit
 import app.roomeq.android.ui.kit.KitButton
@@ -20,14 +21,14 @@ import app.roomeq.android.ui.kit.Tokens
  * forward action. Disabled in the bar until the first spot is kept.
  */
 class ResultsTab(private val s: SessionActivity) {
-    private val combinedBySide = HashMap<Side, Pair<Int, CombineResult?>>()
+    private val combinedBySide = HashMap<Side, Pair<List<Int>, CombineResult?>>()
     private var combined: CombineResult? = null
     private var combineError: String? = null
-    private var combinedFor: Int = -1
+    private var combinedFor: List<Int>? = null
     private var sideRangeCache: Pair<List<Int>, ChartRange.Range>? = null
 
     /** A spot was added, removed or replaced (or another session was opened): the combined responses are made again on the next draw. */
-    fun invalidate() { combinedFor = -1; combinedBySide.clear() }
+    fun invalidate() { combinedFor = null; combinedBySide.clear() }
 
     /** Draws the tab: the results of [rs] (from [state]) with the "Fit a curve" footer, or a line when nothing is measured yet. */
     fun bind(rs: ResultsState?) {
@@ -48,7 +49,8 @@ class ResultsTab(private val s: SessionActivity) {
     fun actions() = ResultsActions(
         onVolume = if (s.conditionsEditable()) { { s.showScreen("measure") } } else { { s.startNewSession() } },
         volumeText = if (s.conditionsEditable()) ResultsActions.VOLUME_GO else ResultsActions.VOLUME_NEW_SESSION,
-        onSide = { i -> s.resultsSide = i; s.render() }, onFitCurve = { s.fitACurve() }, onLimits = { lim -> s.saveSessionLimits(lim) })
+        onSide = { i -> s.resultsSide = i; s.render() }, onFitCurve = { s.fitACurve() }, onLimits = { lim -> s.saveSessionLimits(lim) },
+        onSpotMenu = { id -> s.measureTab.openSpotMenu(id) })
 
     private fun streamNotes(): List<Pair<Tone, String>> = with(s) {
         buildList {
@@ -70,9 +72,11 @@ class ResultsTab(private val s: SessionActivity) {
         if (ses.positions.isEmpty()) return null
         if (ses.channelMode == ChannelMode.INDIVIDUAL) return sideState(ses)
         val st = ses.settings
-        if (combinedFor != ses.positions.size) {
-            combinedFor = ses.positions.size; combined = null; combineError = null
-            if (ses.positions.size >= 2) runCatching { SessionMath.combine(ses.positions, st, cal) }
+        val used = ses.usedPositions()
+        val key = used.map { it.spotId }
+        if (combinedFor != key) {
+            combinedFor = key; combined = null; combineError = null
+            if (used.size >= 2) runCatching { SessionMath.combine(used, st, cal) }
                 .onFailure { log.error("Combining the spots", it); combineError = PlainError.say(it).plain }
                 .getOrNull()?.let { combined = it }
         }
@@ -81,7 +85,19 @@ class ResultsTab(private val s: SessionActivity) {
         val top = if (ses.channelMode == ChannelMode.COMBINED && app.roomeq.android.ma.PlayerChannels.isStereo(ses.outputChannels) && (ses.outputChannels != null || ses.speakerLayout != null))
             listOf(Triple(Tone.INFO, "Both sides played together", app.roomeq.android.engine.COMBINED_RESULTS_NOTE.removePrefix("Combined: both sides played together. "))) else emptyList()
         ResultsState(ses.positions, st, SessionMath.rangeHz(cal), speaker, combined, combineError, comp, choice, streamNotes() + splNotes(), topNotes = top + driftTop(), spl = splScale(),
-            fitRangeHz = fitRangeOf(ses.positions), target = targetOf(ses))
+            fitRangeHz = fitRangeOf(ses.usedPositions()), target = targetOf(ses), excluded = excludedOf(ses.positions), compressionNote = compressionNote(ses))
+    }
+
+    private fun excludedOf(ps: List<app.roomeq.android.engine.PositionResult>): Set<Int> = ps.indices.filter { ps[it].leftOut }.toSet()
+
+    /** The compression check belongs to the first spot measured: what to say once that spot is left out or deleted. */
+    private fun compressionNote(ses: SavedSession): String? {
+        if (ses.compressionCheckDeleted && ses.compressionCheck == null && ses.compressionBySide.isEmpty() && ses.positions.none { it.compression != null })
+            return "The check was made with the first spot, which was deleted."
+        val holder = ses.positions.firstOrNull { it.compression != null } ?: return null
+        if (!holder.leftOut) return null
+        val name = if (app.roomeq.android.engine.SpotNames.isMain(holder.name)) "the main spot" else app.roomeq.android.engine.SpotNames.plain(holder.name)
+        return "Compression was checked with $name, which is left out of the curve. The check still applies: it is about the speaker at this volume."
     }
 
     /**
@@ -106,10 +122,11 @@ class ResultsTab(private val s: SessionActivity) {
         val st = ses.settings
         val side = if (resultsSide == 1) Side.R else Side.L
         fun combinedOf(sd: Side): CombineResult? {
-            val ps = ses.positionsOf(sd)
-            combinedBySide[sd]?.takeIf { it.first == ps.size }?.let { return it.second }
+            val ps = ses.usedPositions(sd)
+            val key = ps.map { it.spotId }
+            combinedBySide[sd]?.takeIf { it.first == key }?.let { return it.second }
             val c = if (ps.size >= 2) runCatching { SessionMath.combine(ps, st, cal) }.onFailure { log.error("Combining the ${sd.word.lowercase()} spots", it) }.getOrNull() else null
-            combinedBySide[sd] = ps.size to c
+            combinedBySide[sd] = key to c
             return c
         }
         val ps = ses.positionsOf(side)
@@ -118,17 +135,17 @@ class ResultsTab(private val s: SessionActivity) {
         val comp = compOf(side)
         // each side's own spots, for the Needs attention block: a problem on the side whose chip is not selected is listed too, named by its side
         val sideStates = Side.entries.map { sd ->
-            sd.word to ResultsState(ses.positionsOf(sd), st, SessionMath.rangeHz(cal), speaker, combinedOf(sd), null, compOf(sd), choice, emptyList(), sideChips = true, sideSel = if (sd == Side.R) 1 else 0, sideName = sd.word, spl = splScale())
+            sd.word to ResultsState(ses.positionsOf(sd), st, SessionMath.rangeHz(cal), speaker, combinedOf(sd), null, compOf(sd), choice, emptyList(), sideChips = true, sideSel = if (sd == Side.R) 1 else 0, sideName = sd.word, spl = splScale(), excluded = excludedOf(ses.positionsOf(sd)))
         }
         val top = listOfNotNull(ses.sideLevelDifference()?.let { d -> Triple(Tone.INFO, "Level difference", d.text()) },
             ses.sideCheck?.text()?.takeIf { fromSaved || sideCheckAck }?.let { Triple(Tone.WARN, "Side check", it) })
         val both = if (resultsSide != 2) emptyList() else Side.entries.mapNotNull { sd ->
-            val c = combinedOf(sd); val one = ses.positionsOf(sd).singleOrNull()
+            val c = combinedOf(sd); val one = ses.usedPositions(sd).singleOrNull()
             val (f, db) = when { c != null -> c.freqHz to c.levelDb; one != null -> one.response.freqHz to one.response.levelDb; else -> return@mapNotNull null }
             ChartKitMore.side(Tokens.of(s), sd == Side.L, sd.word, f, SessionMath.smoother.smooth(f, db))
         }
         ResultsState(ps, st, SessionMath.rangeHz(cal), speaker, combinedOf(side), null, comp, choice, streamNotes() + splNotes(), sideChips = true, sideSel = resultsSide, topNotes = top + driftTop(), both = both,
-            sideRange = sideRange(ses, ::combinedOf), sideName = side.word, spl = splScale(), sideStates = sideStates, fitRangeHz = fitRangeOf(ses.positions))
+            sideRange = sideRange(ses, ::combinedOf), sideName = side.word, spl = splScale(), sideStates = sideStates, fitRangeHz = fitRangeOf(ses.usedPositions()), excluded = excludedOf(ps), compressionNote = compressionNote(ses))
     }
 
     /**

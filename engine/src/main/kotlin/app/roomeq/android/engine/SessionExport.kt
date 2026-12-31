@@ -150,6 +150,7 @@ object SessionExport {
                 for (p in positions) add(buildJsonObject {
                     put("name", p.name); put("mlp", p.isMlp); put("mode", p.mode.name)
                     p.side?.let { put("side", it.key) }
+                    if (p.leftOut) put("left_out", true)
                     put("peak_dbfs", r1(p.peakDbfs)); put("clipped", p.clippedSamples)
                     put("noise_rms_dbfs", r1(p.noiseRmsDbfs)); put("signal_rms_dbfs", r1(p.signalRmsDbfs))
                     splScale?.let { sc -> put("noise_rms_spl_db", r1(sc.spl(p.noiseRmsDbfs))); put("signal_rms_spl_db", r1(sc.spl(p.signalRmsDbfs))); put("peak_spl_db", r1(sc.spl(p.peakDbfs))) }
@@ -161,7 +162,7 @@ object SessionExport {
                 })
             }
             val individual = session?.channelMode == ChannelMode.INDIVIDUAL
-            if (!individual) judgedRangeJson(positions, fit, s)?.let { put("judged_range", it) }
+            if (!individual) judgedRangeJson(positions.filter { !it.leftOut }, fit, s)?.let { put("judged_range", it) }
             // session level, not per spot
             if (!individual) (session?.compressionCheck?.result ?: positions.firstNotNullOfOrNull { it.compression })?.let { compressionCheck(this, it, ctx) }
             // Individual: usable range and compression per side
@@ -169,7 +170,7 @@ object SessionExport {
                 for (side in Side.entries) putJsonObject(side.key) {
                     val ps = positions.filter { it.side == side }
                     put("spots", ps.size)
-                    judgedRangeJson(ps, sideFits?.get(side), s)?.let { put("judged_range", it) }
+                    judgedRangeJson(ps.filter { !it.leftOut }, sideFits?.get(side), s)?.let { put("judged_range", it) }
                     (session!!.compressionBySide[side]?.result ?: ps.firstNotNullOfOrNull { it.compression })?.let { compressionCheck(this, it, ctx) }
                 }
             }

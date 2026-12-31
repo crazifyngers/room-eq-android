@@ -19,6 +19,7 @@ import app.roomeq.android.engine.SideCheck
 import app.roomeq.android.engine.SpeakerLayout
 import app.roomeq.android.engine.StepChecklist
 import app.roomeq.android.engine.StepPlan
+import app.roomeq.android.engine.nextSpotNumber
 import app.roomeq.android.ui.kit.KitButton
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -97,7 +98,7 @@ class MeasuringLoopTest {
         val sh = a.measureTab.openSheet!!
         ShotKit.sheetView(a, a.shellView, sh, "04-spot-menu", tag)
         sh.dismiss(); settle()
-        val d = a.measureTab.askRemoveLastSpot()!!; settle()
+        val d = a.measureTab.askDeleteSpot(a.sessionRecord!!.positions.last().spotId)!!; settle()
         val dm = a.resources.displayMetrics
         ShotKit.layout(d.window!!.decorView, (dm.widthPixels * 0.9).toInt(), dm.heightPixels)
         d.dismiss(); settle()
@@ -193,28 +194,29 @@ class MeasuringLoopTest {
         assertNull("the checklist is gone", tag(a, "row-vol"))
     }
 
-    @Test @Config(qualifiers = "w412dp-h915dp-notnight-420dpi") fun `only the last spot has a menu, Remove asks first and Keep removes nothing`() {
+    @Test @Config(qualifiers = "w412dp-h915dp-notnight-420dpi") fun `every spot has a menu, Delete asks first and Keep deletes nothing`() {
         val a = live(); a.previewSession(Fake.liveSession(Fake.positions)); a.showScreen("measure"); settle()
-        assertNull(tag(a, "spot-0-more")); assertNull(tag(a, "spot-1-more")); assertNotNull(tag(a, "spot-2-more"))
-        tag(a, "spot-2-more")!!.performClick(); settle()
+        assertNotNull(tag(a, "spot-0-more")); assertNotNull(tag(a, "spot-1-more")); assertNotNull(tag(a, "spot-2-more"))
+        tag(a, "spot-1-more")!!.performClick(); settle()
         val menu = a.measureTab.openSheet!!
-        val sheet = text(menu); assertTrue(sheet, "Remove this spot" in sheet)
-        assertEquals(KitButton.Kind.DESTRUCTIVE, (ShotKit.tagged(menu, "spot-remove") as KitButton).kind)
-        buttons(menu).first { it.text.toString() == "Remove this spot" }.performClick(); settle()
+        val sheet = text(menu); assertTrue(sheet, "Leave out of the curve" in sheet && "Delete spot" in sheet)
+        ShotKit.tagged(menu, "spot-delete").performClick(); settle()
         val d = ShadowDialog.getLatestDialog() as AlertDialog
         assertTrue(d.isShowing); assertEquals("nothing is deleted before the answer", 3, a.sessionRecord!!.positions.size)
-        val body = text(d.window!!.decorView); assertTrue(body, "Remove Spot 3?" in body)
+        val body = text(d.window!!.decorView); assertTrue(body, "Delete Spot 2?" in body && "deleted from this session" in body)
         assertEquals(DialogRole.DESTRUCTIVE, d.getButton(AlertDialog.BUTTON_POSITIVE).tag); assertEquals(DialogRole.CANCEL, d.getButton(AlertDialog.BUTTON_NEGATIVE).tag)
         d.getButton(AlertDialog.BUTTON_NEGATIVE).performClick(); settle()
         assertEquals(3, a.sessionRecord!!.positions.size)
-        val d2 = a.measureTab.askRemoveLastSpot()!!; settle()
+        val d2 = a.measureTab.askDeleteSpot(a.sessionRecord!!.positions[1].spotId)!!; settle()
         d2.getButton(AlertDialog.BUTTON_POSITIVE).performClick(); settle()
-        assertEquals("the last spot is gone, the others stay", listOf("Spot 1 (MLP)", "Spot 2"), a.sessionRecord!!.positions.map { it.name })
+        assertEquals("the middle spot is gone, the others keep their names", listOf("Spot 1 (MLP)", "Spot 3"), a.sessionRecord!!.positions.map { it.name })
+        assertEquals("a new spot never takes a number still in the session", "Measure next spot", (tag(a, "measure") as Button).text.toString())
+        assertEquals(4, a.sessionRecord!!.nextSpotNumber())
     }
 
-    @Test @Config(qualifiers = "w412dp-h915dp-notnight-420dpi") fun `removing the first spot makes the next one the main spot again`() {
+    @Test @Config(qualifiers = "w412dp-h915dp-notnight-420dpi") fun `deleting the first spot makes the next one the main spot again`() {
         val a = live(); a.previewSession(Fake.liveSession(Fake.positions.take(1))); a.showScreen("measure"); settle()
-        a.measureTab.askRemoveLastSpot()!!.getButton(AlertDialog.BUTTON_POSITIVE).performClick(); settle()
+        a.measureTab.askDeleteSpot(a.sessionRecord!!.positions[0].spotId)!!.getButton(AlertDialog.BUTTON_POSITIVE).performClick(); settle()
         assertTrue(a.sessionRecord?.positions.isNullOrEmpty())
         assertTrue(a.nextSpotIsMainSpot)
     }

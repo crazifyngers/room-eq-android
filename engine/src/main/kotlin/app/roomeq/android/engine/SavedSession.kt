@@ -29,10 +29,20 @@ class SavedCal(val name: String?, val headerLines: List<String>, val freqHz: Dou
 /** The inputs of one fit besides the measurement: [settings] (target, weighting, goal, level, smoothing, max filters) and which positions were used. */
 class FitParams(
     val settings: SessionSettings,
-    val includedPositions: List<Int>,
+    includedPositions: List<Int>,
     /** Set for a refit of a refine pass ([RefinePass.id]): [includedPositions] then index that pass's spots, not the root's. */
     val passId: String? = null,
-)
+) {
+    /**
+     * Where the spots of this fit are now. A stored fit is made of [spotIds]; this is worked out from them again after a spot is deleted
+     * ([syncFitSpots]), and a deleted spot is then missing from it.
+     */
+    var includedPositions: List<Int> = includedPositions
+        internal set
+    /** The [PositionResult.spotId]s the fit was made from; empty until the fit is recorded in a session. */
+    var spotIds: List<Int> = emptyList()
+        internal set
+}
 
 /** One fit that was computed (live or from a saved session): its parameters and the numbers and bands it produced. */
 class StoredFit(
@@ -172,6 +182,11 @@ class SavedSession(
     /** Individual: the compression check of each side (run once per side at the start, mic untouched). */
     val compressionBySide: MutableMap<Side, CompressionCheck> = linkedMapOf(),
 ) {
+    /** The number the next new spot gets ([PositionResult.spotId]); saved, so a deleted spot's number is never used again. */
+    var nextSpotId: Int = 1
+    /** The spot the compression check was made with has been deleted, and the check with it. */
+    var compressionCheckDeleted: Boolean = false
+
     /** The level matches of this session's preset set, oldest first (see [ComparisonRecords.kt]). Empty in older files. */
     val levelMatches: MutableList<LevelMatchRecord> = mutableListOf()
 
@@ -187,9 +202,9 @@ class SavedSession(
     /** Indices into [positions] of one side's spots (all when [side] is null). */
     fun indicesOf(side: Side?): List<Int> = positions.indices.filter { side == null || positions[it].side == side }
 
-    /** Individual: the right-minus-left level difference over all spots (null when not Individual or no pair). */
+    /** Individual: the right-minus-left level difference over the spots in use (null when not Individual or no pair). */
     fun sideLevelDifference(): SideLevelDifference? =
-        if (channelMode != ChannelMode.INDIVIDUAL) null else SideLevelDifference.of(positionsOf(Side.L), positionsOf(Side.R), settings.alignLowHz, settings.alignHighHz)
+        if (channelMode != ChannelMode.INDIVIDUAL) null else SideLevelDifference.of(usedPositions(Side.L), usedPositions(Side.R), settings.alignLowHz, settings.alignHighHz)
 
     /** The compression check of [side] (Individual) or of the session. */
     fun compressionOf(side: Side?): CompressionCheck? = if (side == null) compressionCheck else compressionBySide[side]
@@ -328,9 +343,17 @@ object Retune {
     fun toStoredStereo(id: String, atMs: Long, o: StereoOutcome): StoredFit =
         toStored(id, atMs, o.paramsLeft, o.left, side = Side.L, right = toStored(id, atMs, o.paramsRight, o.right, side = Side.R), gainDb = o.gainDb)
 
-    /** The curves of a stored fit, without fitting again. */
-    fun show(s: SavedSession, f: StoredFit): FitOutcome =
-        SessionMath.rebuild(f.kind, combine(s, f.params), f.params.settings, s.micCal, f.previousBands, f.stats())
+    /**
+     * The curves of a stored fit, without fitting again. A spot left out since is still drawn (the curve is what was fitted); a deleted one
+     * has no sweeps any more, and when all of the fit's spots are gone the spots in use stand in (the screen says so, [fitSpotsChange]).
+     */
+    fun show(s: SavedSession, f: StoredFit): FitOutcome {
+        val p = if (f.params.includedPositions.isNotEmpty()) f.params else {
+            val from = s.positionsOf(f.params)
+            FitParams(f.params.settings, s.usedIndices(f.params.passId).filter { f.side == null || from[it].side == f.side }, f.params.passId)
+        }
+        return SessionMath.rebuild(f.kind, combine(s, p), f.params.settings, s.micCal, f.previousBands, f.stats())
+    }
 
     fun toStored(id: String, atMs: Long, p: FitParams, o: FitOutcome, side: Side? = null, right: StoredFit? = null, gainDb: Map<Side, Double> = emptyMap()): StoredFit = StoredFit(
         id, atMs, o.kind, p, o.bands, o.previousBands, o.summedEqMaxDb, o.fitLowHz, o.fitHighHz,

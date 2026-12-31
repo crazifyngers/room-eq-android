@@ -20,6 +20,7 @@ import app.roomeq.android.engine.curveOf
 import app.roomeq.android.engine.displayName
 import app.roomeq.android.engine.fitsOf
 import app.roomeq.android.engine.nodeOfFit
+import app.roomeq.android.engine.nodesWithChangedSpots
 import app.roomeq.android.engine.pass
 import app.roomeq.android.engine.passesOf
 import app.roomeq.android.engine.rootIsLegacyRefine
@@ -171,11 +172,16 @@ internal fun CurvesScreen.drawTree() {
         s.settings.otherEq == OtherEqMode.KEEP -> "other EQ kept on"
         else -> "no EQ"
     }
-    ui.add(TreeNode(a, 0, "Measurement", listOf(Fmt.count(s.positions.size, "spot"), Fmt.count(sweeps, "sweep"), during).joinToString(" · "), icon = Icon.BARS).apply { tag = "root" }, top = 0)
+    val total = s.positions.map { it.spotId }.distinct().size
+    val used = s.positions.filter { !it.leftOut }.map { it.spotId }.distinct().size
+    val spotsUsed = if (used < total) "$used of $total spots used" else Fmt.count(s.positions.size, "spot")
+    val changed = s.nodesWithChangedSpots()
+    ui.add(TreeNode(a, 0, "Measurement", listOf(spotsUsed, Fmt.count(sweeps, "sweep"), during).joinToString(" · "), icon = Icon.BARS).apply { tag = "root" }, top = 0)
     val on = s.appliedNodeId
     s.curves.forEach { c ->
         val applied = on == c.id
-        ui.add(TreeNode(a, 1, curveName(c), treeLine(c.id), badge = if (applied) Badge(a, "Applied", Badge.Kind.ACCENT) else null, highlighted = applied, chevron = true) { openNode(c.id) }
+        val line = treeLine(c.id) + if (changed.any { s.curveOf(it)?.id == c.id }) " \u00B7 spots changed" else ""
+        ui.add(TreeNode(a, 1, curveName(c), line, badge = if (applied) Badge(a, "Applied", Badge.Kind.ACCENT) else null, highlighted = applied, chevron = true) { openNode(c.id) }
             .apply { tag = "node-${c.id}" }, top = 0)
         // earlier fits of the curve (the one shown is its node), newest first; information only
         val shown = s.chosenFit(c.id)

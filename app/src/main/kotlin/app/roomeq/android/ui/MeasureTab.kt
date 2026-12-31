@@ -15,6 +15,11 @@ import app.roomeq.android.engine.MeasureMode
 import app.roomeq.android.engine.SessionMath
 import app.roomeq.android.engine.Side
 import app.roomeq.android.engine.SpotNames
+import app.roomeq.android.engine.holdsCompressionCheck
+import app.roomeq.android.engine.leaveOutRefusal
+import app.roomeq.android.engine.nextSpotNumber
+import app.roomeq.android.engine.nodesWithChangedSpots
+import app.roomeq.android.engine.passesOnlyOf
 import app.roomeq.android.engine.positionsOf
 import app.roomeq.android.ma.OtherEqMode
 import app.roomeq.android.ui.kit.AttentionCard
@@ -52,7 +57,13 @@ import app.roomeq.android.ui.kit.switchRow
 class ChecklistRow(val tag: String, val title: String, val value: String?, val icon: Icon, val lead: LeadState = LeadState.NEUTRAL, val editable: Boolean = true)
 
 /** One spot of the Measure list: its name, the line of numbers (lowest SNR, distortion), the compression line (only on the spot that has the check), its verdict and badge. */
-class SpotRow(val title: String, val sub: String?, val ok: Boolean, val compression: String? = null, val badge: String? = null)
+class SpotRow(
+    val title: String, val sub: String?, val ok: Boolean, val compression: String? = null, val badge: String? = null,
+    /** The spot's number in the session ([app.roomeq.android.engine.PositionResult.spotId]), for its menu. */
+    val spotId: Int = 0,
+    /** Left out of the curve: the row is greyed and says so. */
+    val leftOut: Boolean = false,
+)
 
 class MeasureState(
     val spots: List<SpotRow>,
@@ -62,7 +73,7 @@ class MeasureState(
     /** The filled or outline measure button's label ("Measure main spot", "Measure next spot", "Measure spot 4"); empty: no new spot can be measured. */
     val measureLabel: String,
     val canMeasure: Boolean,
-    /** The last spot can be removed (its row has a ⋯ menu with Remove). */
+    /** The spots have their ⋯ menu (leave out of the curve, delete): not while something is measured. */
     val canRemove: Boolean,
     /** A note under the list (the mic has to be checked first, a saved session ...). */
     val hint: String? = null,
@@ -84,13 +95,17 @@ class MeasureState(
     val volumeHint: String? = null,
     /** True from 3 spots on: \"Done → Results\" is the filled button. */
     val enough: Boolean = false,
+    /** The curves whose fit was made from other spots than the ones in use now (node ids); empty: none. */
+    val changedCurves: List<String> = emptyList(),
 )
 
 class MeasureActions(
     val onSpot: (index: Int) -> Unit = {},
     val onMeasure: () -> Unit = {},
-    /** The last spot's ⋯ menu (Remove). The activity asks first. */
-    val onRemove: () -> Unit = {},
+    /** A spot's ⋯ menu (leave out of the curve or use it again, delete). */
+    val onSpotMenu: (spotId: Int) -> Unit = {},
+    /** \"Fit again\" of the Spots changed card. */
+    val onFitAgain: () -> Unit = {},
     val onStop: () -> Unit = {},
     /** A side-check button ([MeasureState.sideActions] index). */
     val onSideAction: (Int) -> Unit = {},
@@ -126,7 +141,8 @@ class MeasureTab(private val s: SessionActivity) {
         val measuring = busy && !settingVolume
         if (level !== lastLevel) { lastLevel = level; levelAtMs = if (level != null) System.currentTimeMillis() else null }
         val canAdd = !fromSaved && (ses == null || ses.passes.isEmpty())
-        val canRemove = !fromSaved && positions.isNotEmpty() && ses?.passes.isNullOrEmpty() && ses?.fits.isNullOrEmpty()
+        // every spot, also of a saved session: leaving one out or deleting it changes no fit and nothing on the speaker
+        val canRemove = ses != null && positions.isNotEmpty()
         val hint = when {
             fromSaved -> "This is a saved session: the spots stay as measured. New spots or other conditions are a new session. Refine a curve from the EQ tab."
             ses != null && ses.passes.isNotEmpty() -> "A refine pass has been measured: more spots would not match it. Start a new session to measure more."
@@ -142,13 +158,13 @@ class MeasureTab(private val s: SessionActivity) {
         val editable = conditionsEditable()
         val list = if (editable) checklist() else emptyList()
         val mw = if (editable || ses == null) emptyList() else measuredFactsShort()
-        val n = rows.size
+        val n = rows.count { !it.leftOut }
         val word = if (modeMoving && first || ses?.positions?.lastOrNull()?.mode == MeasureMode.MOVING_MIC) "moving mic" else "spot"
         val label = when {
             !canAdd -> ""
             first -> if (nextIsMlp) (if (modeMoving) "Measure main spot (moving mic)" else "Measure main spot") else (if (modeMoving) "Measure moving mic" else "Measure the first spot")
             n < FEW_SPOTS -> "Measure next $word"
-            else -> "Measure $word ${n + 1}"
+            else -> "Measure $word ${ses?.nextSpotNumber() ?: (n + 1)}"
         }
         val advice = if (!canAdd || first || measuring) null else adviceFor(n)
         val vh = if (!canAdd || first || measuring) null else results.volumeHint()
@@ -158,7 +174,8 @@ class MeasureTab(private val s: SessionActivity) {
             card = card, advice = advice, checklist = list, measuredWith = mw,
             firstSpot = if (first && canAdd && !measuring) firstSpotText() else null,
             volumeHint = vh?.let { "$it Volume is fixed for this session, so start a new session to change it." },
-            enough = n >= FEW_SPOTS)
+            enough = n >= FEW_SPOTS,
+            changedCurves = if (ses == null || measuring) emptyList() else ses.nodesWithChangedSpots())
     }
 
     /** The first-spot card: where the mic goes, and whether this spot becomes the main spot. */
@@ -179,7 +196,8 @@ class MeasureTab(private val s: SessionActivity) {
     private fun actions() = MeasureActions(
         onSpot = { i -> s.resultsSide = 0; s.render(); s.results.openSpot(i); s.showScreen("results") },
         onMeasure = { s.measure() },
-        onRemove = { openSpotMenu() },
+        onSpotMenu = { id -> openSpotMenu(id) },
+        onFitAgain = { fitAgain() },
         onStop = { s.askStop() },
         onDone = { s.showScreen("results") },
         onSideAction = { i -> s.sideCheckAction(i) },
@@ -259,7 +277,8 @@ class MeasureTab(private val s: SessionActivity) {
         positions.mapIndexed { i, p ->
             val f = results.spotSummary(i)
             SpotRow(spotTitle(p.name), f.second, f.first == Tone.OK, f.third,
-                badge = if (p.isMlp && ses.settings.combineMode == app.roomeq.android.core.analysis.CombineMode.SEAT && w > 1.0) "counts \u00D7${Fmt.plain(w)}" else null)
+                badge = if (p.isMlp && !p.leftOut && ses.settings.combineMode == app.roomeq.android.core.analysis.CombineMode.SEAT && w > 1.0) "counts \u00D7${Fmt.plain(w)}" else null,
+                spotId = p.spotId, leftOut = p.leftOut)
         }
     }
 
@@ -275,12 +294,11 @@ class MeasureTab(private val s: SessionActivity) {
             verdicts.setState(ResultsState(ps, st, SessionMath.rangeHz(cal), speaker, null, null, ses.compressionOf(side), null, emptyList(), spl = splScale()))
             ps.indices.map { verdicts.spotSummary(it) }
         }
-        val names = ses.positionsOf(Side.L).map { it.name }
-        names.mapIndexed { k, name ->
+        ses.positionsOf(Side.L).mapIndexed { k, p ->
             val l = bySide[Side.L]!!.getOrNull(k); val r = bySide[Side.R]!!.getOrNull(k)
             val ok = l?.first == Tone.OK && r?.first == Tone.OK
             val comp = listOfNotNull(l?.third?.let { "Left: ${it.replaceFirstChar { c -> c.lowercase() }}" }, r?.third?.let { "Right: ${it.replaceFirstChar { c -> c.lowercase() }}" }).joinToString("\n").ifEmpty { null }
-            SpotRow(spotTitle(name), "Left: ${l?.second ?: "-"}\nRight: ${r?.second ?: "-"}", ok, comp)
+            SpotRow(spotTitle(p.name), "Left: ${l?.second ?: "-"}\nRight: ${r?.second ?: "-"}", ok, comp, spotId = p.spotId, leftOut = p.leftOut)
         }
     }
 
@@ -310,11 +328,18 @@ class MeasureTab(private val s: SessionActivity) {
             card.refreshLevel()
         }
         if (st.spots.isNotEmpty()) {
-            ui.add(SectionLabel(a, if (card != null) "Spots so far" else "Spots"), top = 0)
+            val used = st.spots.count { !it.leftOut }
+            val count = if (used < st.spots.size) " \u00B7 $used of ${st.spots.size} used" else ""
+            ui.add(SectionLabel(a, (if (card != null) "Spots so far" else "Spots") + count), top = 0)
             val g = ListGroup(a)
-            val last = st.spots.lastIndex
-            st.spots.forEachIndexed { i, r -> g.add(spotRow(i, r, menu = i == last && st.canRemove && !st.busy, tappable = !st.busy, act = act)) }
+            st.spots.forEachIndexed { i, r -> g.add(spotRow(i, r, menu = st.canRemove && !st.busy, tappable = !st.busy, act = act)) }
             ui.add(g, top = 0)
+        }
+        if (st.changedCurves.isNotEmpty() && !st.busy) {
+            val one = st.changedCurves.size == 1
+            ui.add(AttentionCard(a, "Spots changed", if (one) "Your curve still uses the old set of spots." else "Your curves still use the old set of spots.").apply { tag = "spots-changed" }, top = 12)
+            val go = ui.add(KitButton(a, if (one) "Fit again" else "Open EQ", KitButton.Kind.TONAL, small = true).apply { tag = "fit-again"; setOnClickListener { act.onFitAgain() } }, top = 8)
+            (go.layoutParams as LinearLayout.LayoutParams).width = ViewGroup.LayoutParams.WRAP_CONTENT
         }
         st.advice?.let { (lead, note) -> ui.add(KitCard(a).lines(null, lead, note).apply { tag = "advice" }, top = 12) }
         st.volumeHint?.let { ui.add(AttentionCard(a, "Volume hint", it).apply { tag = "volume-hint" }, top = 12) }
@@ -396,21 +421,26 @@ class MeasureTab(private val s: SessionActivity) {
         }
     }
 
-    /** One spot as a row: the verdict tile, the name (and the main spot's weight), its numbers; a tap opens its results, the last one has a ⋯ menu. */
+    /** One spot as a row: the verdict tile, the name (and the main spot's weight), its numbers; a tap opens its results, ⋯ its menu. */
     private fun spotRow(i: Int, r: SpotRow, menu: Boolean, tappable: Boolean, act: MeasureActions): View {
         val a = s
-        val value = listOfNotNull(r.sub, r.compression).joinToString("\n").ifEmpty { null }
+        val value = if (r.leftOut) LEFT_OUT else listOfNotNull(r.sub, r.compression).joinToString("\n").ifEmpty { null }
         val more: View? = if (!menu) null else FrameLayout(a).apply {
-            tag = "spot-$i-more"; contentDescription = "Spot menu"; isClickable = true; isFocusable = true
+            tag = "spot-$i-more"; contentDescription = "Menu of ${r.title}"; isClickable = true; isFocusable = true
             background = Kit.ripple(null)
             addView(Kit.icon(a, Icon.MORE, k.faint), FrameLayout.LayoutParams(a.dp(Tokens.Size.ICON), a.dp(Tokens.Size.ICON), Gravity.CENTER))
             layoutParams = ViewGroup.LayoutParams(a.dp(Tokens.Size.TOUCH), a.dp(Tokens.Size.TOUCH))
-            setOnClickListener { act.onRemove() }
+            setOnClickListener { act.onSpotMenu(r.spotId) }
         }
-        val row = ValueRow(a, r.title, value, icon = if (r.ok) Icon.CHECK else Icon.WARN, lead = if (r.ok) LeadState.OK else LeadState.WARN,
+        val row = ValueRow(a, r.title, value, icon = if (r.leftOut) Icon.MINUS else if (r.ok) Icon.CHECK else Icon.WARN,
+            lead = if (r.leftOut) LeadState.NEUTRAL else if (r.ok) LeadState.OK else LeadState.WARN,
             trailing = more?.let { Trailing.Control(it) } ?: Trailing.None, onClick = if (tappable) ({ act.onSpot(i) }) else null)
         row.tag = "spot-$i"
         row.valueView.fontFeatureSettings = Tokens.Type.TABULAR
+        if (r.leftOut) {
+            row.labelView.setTextColor(k.muted)
+            row.labelView.paintFlags = row.labelView.paintFlags or android.graphics.Paint.STRIKE_THRU_TEXT_FLAG
+        }
         r.badge?.let { b ->
             // the badge follows the name on its line
             val texts = row.labelView.parent as LinearLayout
@@ -627,20 +657,44 @@ class MeasureTab(private val s: SessionActivity) {
      * \"Make main spot\" is not here: the main spot is part of each spot's stored name and of the spot lists the fits keep, so it is chosen
      * before a spot is measured (Method, \"The next spot is the main spot\").
      */
-    internal fun openSpotMenu(): BottomSheetView? = with(s) {
-        if (ui.busy || positions.isEmpty()) return null
-        val name = spotName(positions.last().name)
-        val sh = BottomSheetView(this, name, "Its sweeps and results are part of this session.")
-        sh.bar.button("Cancel", KitButton.Kind.TEXT) { sh.dismiss() }.tag = "cancel"
+    /** The ⋯ menu of spot [spotId] (from its row here, or from Results): leave it out of the curve or use it again, and delete it. */
+    internal fun openSpotMenu(spotId: Int): BottomSheetView? = with(s) {
+        val ses = session ?: return null
+        val i = positions.indexOfFirst { it.spotId == spotId }
+        if (ui.busy || previewBusy || i < 0) return null
+        val pos = positions[i]
+        // the verdict under the name, as in the list (an Individual spot has two, one per side: the list shows them)
+        val sub = if (pos.leftOut) LEFT_OUT else if (ses.channelMode == ChannelMode.INDIVIDUAL) "Left and right go together." else results.verdict(i).second.ifEmpty { null }
+        val sh = BottomSheetView(this, spotName(pos.name), sub)
+        fun item(title: String, note: String, itemTag: String, refusal: String?, red: Boolean, onClick: () -> Unit) {
+            val row = ValueRow(this, title, refusal ?: note, inSheet = true, onClick = if (refusal != null) null else ({ sh.dismiss(); onClick() }))
+            row.tag = itemTag; row.isEnabled = refusal == null
+            row.labelView.setTextColor(if (refusal != null) k.faint else if (red) k.danger else k.ink)
+            sh.row(row)
+        }
+        if (pos.leftOut) item("Use in the curve", "Counts in the average and in new fits again.", "spot-use", null, false) { setSpotLeftOut(spotId, false) }
+        else item("Leave out of the curve", "Keeps the sweeps. You can put it back any time.", "spot-leave-out", ses.leaveOutRefusal(spotId), false) { setSpotLeftOut(spotId, true) }
+        item("Delete spot", "Asks first. The sweeps are gone for good.", "spot-delete", spotDeleteRefusal(spotId), true) { askDeleteSpot(spotId) }
         sh.bar.spacer()
-        sh.bar.button("Remove this spot", KitButton.Kind.DESTRUCTIVE) { sh.dismiss(); askRemoveLastSpot() }.tag = "spot-remove"
+        sh.bar.button("Cancel", KitButton.Kind.TEXT) { sh.dismiss() }.tag = "cancel"
         show(sh, "sheet-spot-menu")
     }
 
-    internal fun askRemoveLastSpot(): android.app.AlertDialog? = with(s) {
-        if (ui.busy || positions.isEmpty()) return null
-        val name = spotName(positions.last().name)
-        ui.confirmDestructive("Remove $name?", "Its sweeps and results are deleted from this session.", ok = "Remove", cancel = "Keep") { removeLastSpot() }
+    internal fun askDeleteSpot(spotId: Int): android.app.AlertDialog? = with(s) {
+        val ses = session ?: return null
+        val pos = positions.firstOrNull { it.spotId == spotId } ?: return null
+        if (ui.busy || previewBusy) return null
+        val name = spotName(pos.name)
+        val msg = "Its sweeps and results are deleted from this session." +
+            (if (ses.holdsCompressionCheck(spotId)) " The compression check was made with this spot and goes with it." else "") +
+            (if (ses.passesOnlyOf(spotId).isNotEmpty()) " A refine pass measured only this spot and keeps that measurement." else "")
+        ui.confirmDestructive("Delete $name?", msg, ok = "Delete", cancel = "Keep") { deleteSpot(spotId) }
+    }
+
+    /** \"Fit again\" of the Spots changed card: the one curve that changed is fitted now; several are chosen on the EQ tab. */
+    private fun fitAgain() {
+        val changed = s.sessionRecord?.nodesWithChangedSpots().orEmpty()
+        if (changed.size == 1) s.fitAgainFromSpots(changed[0]) else s.showScreen("eq")
     }
 
     companion object {
@@ -648,5 +702,6 @@ class MeasureTab(private val s: SessionActivity) {
         const val MM_MIN_S = 10.0
         const val MM_MAX_S = 60.0
         const val MM_STEP_S = 5.0
+        const val LEFT_OUT = "Left out of the curve"
     }
 }

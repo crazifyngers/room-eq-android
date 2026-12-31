@@ -98,6 +98,7 @@ object SessionFile {
 
     fun encode(s: SavedSession): String = noNonFinite(buildJsonObject {
         s.syncTree()
+        s.ensureSpotIds()
         put("format", FORMAT)
         // the distortion judging rule in force when this was saved (the file is judged again with the current rule on opening)
         put("distortion_rule", app.roomeq.android.core.analysis.Distortion.RULE_VERSION)
@@ -151,6 +152,8 @@ object SessionFile {
             put("positions", buildJsonArray { s.positions.forEach { add(position(it, s.settings.distortionLimits)) } })
             (s.compressionCheck ?: s.positions.firstNotNullOfOrNull { p -> p.compression?.let { c -> CompressionCheck(c, p.quietSweep, p.repeatSweep) } })?.let { put("compression", compressionCheckJson(it)) }
             if (s.rootIsLegacyRefine) put("legacy_refine", true)
+            put("next_spot_id", s.nextSpotId)
+            if (s.compressionCheckDeleted) put("compression_check_deleted", true)
             // Individual: the compression check of each side
             if (s.compressionBySide.isNotEmpty()) put("compression_sides", buildJsonObject { s.compressionBySide.forEach { (side, k) -> put(side.key, compressionCheckJson(k)) } })
         })
@@ -262,6 +265,7 @@ object SessionFile {
 
     private fun position(p: PositionResult, limits: DistortionLimits) = buildJsonObject {
         put("name", p.name); put("mlp", p.isMlp); put("mode", p.mode.name)
+        put("spot_id", p.spotId); if (p.leftOut) put("left_out", true)
         p.side?.let { put("side", it.key) }
         put("response", response(p.response))
         put("sweeps", buildJsonArray { p.sweeps.forEach { add(response(it)) } })
@@ -346,6 +350,7 @@ object SessionFile {
     private fun fit(f: StoredFit): JsonObject = buildJsonObject {
         put("id", f.id); put("at_ms", f.atMs); put("kind", f.kind.name)
         put("settings", settings(f.params.settings)); put("positions", JsonArray(f.params.includedPositions.map { JsonPrimitive(it) }))
+        if (f.params.spotIds.isNotEmpty()) put("spot_ids", JsonArray(f.params.spotIds.map { JsonPrimitive(it) }))
         put("bands", bands(f.bands)); put("previous_bands", bands(f.previousBands))
         put("summed_eq_max_db", f.summedEqMaxDb); put("fit_low_hz", f.fitLowHz); put("fit_high_hz", f.fitHighHz)
         put("rms", f.residualRmsDb); put("max", f.residualMaxDb); put("min", f.residualMinDb)
@@ -488,6 +493,8 @@ object SessionFile {
         s.speakerLayout = o.str("speaker_layout")
         s.sideCheck = readSideCheck(o["side_check"] as? JsonObject)
         if (fmt == FORMAT) readTree(o, s) else readFlat(o, s)
+        // number the spots of an older file and give its fits their spots' numbers
+        s.syncFitSpots()
         s.log = o.strList("log")
         ComparisonJson.read(o["comparison"] as? JsonObject, s.levelMatches, s.comparisons)
         return s
@@ -511,6 +518,8 @@ object SessionFile {
     private fun readTree(o: JsonObject, s: SavedSession) {
         val root = o["root"]!!.jsonObject
         root["positions"]!!.jsonArray.forEach { s.positions += readPosition(it.jsonObject) }
+        s.nextSpotId = (root["next_spot_id"] as? JsonPrimitive)?.intOrNull ?: 1
+        s.compressionCheckDeleted = (root["compression_check_deleted"] as? JsonPrimitive)?.booleanOrNull == true
         s.compressionCheck = (root["compression"] as? JsonObject)?.let { readCompressionCheck(it) }
         (root["compression_sides"] as? JsonObject)?.forEach { (k, v) -> Side.of(k)?.let { side -> (v as? JsonObject)?.let { readCompressionCheck(it) }?.let { s.compressionBySide[side] = it } } }
         withSessionCompression(s)
@@ -705,6 +714,8 @@ object SessionFile {
             highPass = readHighPass(o["highpass"] as? JsonObject),
             otherEq = readOtherEq(o["other_eq"] as? JsonObject),
             side = Side.of(o.str("side")),
+            spotId = (o["spot_id"] as? JsonPrimitive)?.intOrNull ?: 0,
+            leftOut = (o["left_out"] as? JsonPrimitive)?.booleanOrNull == true,
         )
     }
 
@@ -715,7 +726,8 @@ object SessionFile {
 
     private fun readFit(o: JsonObject, passId: String?, fitSettings: SessionSettings): StoredFit = StoredFit(
         o.str("id")!!, o.long("at_ms"), MeasureKind.valueOf(o.str("kind")!!),
-        FitParams(fitSettings, o["positions"]!!.jsonArray.map { it.jsonPrimitive.int() }, passId),
+        FitParams(fitSettings, o["positions"]!!.jsonArray.map { it.jsonPrimitive.int() }, passId)
+            .also { p -> (o["spot_ids"] as? JsonArray)?.let { a -> p.spotIds = a.map { it.jsonPrimitive.int() } } },
         readBands(o["bands"]!!.jsonArray, fitSettings.eqRateHz), readBands(o["previous_bands"]!!.jsonArray, fitSettings.eqRateHz),
         o.dbl("summed_eq_max_db"), o.dbl("fit_low_hz"), o.dbl("fit_high_hz"), o.dbl("rms"), o.dbl("max"), o.dbl("min"),
         o.strList("notes"), o.strList("warnings"), o.str("apo") ?: "", o.bool("calibrated"),

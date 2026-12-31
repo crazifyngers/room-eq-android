@@ -6,6 +6,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.LinearLayout
 import android.widget.TextView
+import app.roomeq.android.core.analysis.CombineMode
 import app.roomeq.android.core.fit.Band
 import app.roomeq.android.engine.FitChoices
 import app.roomeq.android.engine.FitOutcome
@@ -16,9 +17,11 @@ import app.roomeq.android.engine.Side
 import app.roomeq.android.engine.StoredFit
 import app.roomeq.android.engine.chosenFit
 import app.roomeq.android.engine.curveOf
+import app.roomeq.android.engine.fitSpotsChange
 import app.roomeq.android.engine.node
 import app.roomeq.android.engine.pass
 import app.roomeq.android.engine.rootIsLegacyRefine
+import app.roomeq.android.engine.usedIndices
 import app.roomeq.android.ui.kit.AttentionCard
 import app.roomeq.android.ui.kit.Badge
 import app.roomeq.android.ui.kit.ChartKit
@@ -66,6 +69,7 @@ class CurveScreen(private val c: CurvesScreen) {
         // 3. what affects trust, before the graph
         if (spots != null && spots < FEW_SPOTS) ui.add(AttentionCard(a, "From ${spotsText(spots)}", FEW_SPOTS_WARNING).apply { tag = "few-spots-warning" }, top = 10)
         state.staleWarning()?.let { ui.add(AttentionCard(a, "The speaker changed", it).apply { tag = "stale-warning" }, top = 10) }
+        spotsNotes(id, stored, fitting)
         if (curve.legacy || session.rootIsLegacyRefine) ui.add(Kit2.caption(a, SessionTree.LEGACY_REFINE_MESSAGE).apply { tag = "legacy-note" }, top = 8)
 
         if (fitting) { fittingView(id); return }
@@ -90,6 +94,31 @@ class CurveScreen(private val c: CurvesScreen) {
 
     // ------------------------------------------------------------------------------------------------------------ the lines above the chart
 
+    /** The fit was made from other spots than the ones in use now: say so and offer to fit again. And say when no main spot counts. */
+    private fun CurvesScreen.spotsNotes(id: String, stored: StoredFit?, fitting: Boolean) {
+        val change = stored?.let { session.fitSpotsChange(it) }
+        if (change != null) {
+            val text = "This curve was fitted from another set of spots than the ones in use now. The EQ on the speaker stays as it is until you apply a new fit." +
+                (if (change.deleted) " A spot it was made from is deleted, so the measured line is drawn without it." else "") +
+                (if (change.noneUsed) " No spot of this refine pass is in use, so it cannot be fitted again." else "")
+            ui.add(AttentionCard(a, "Spots changed", text).apply { tag = "spots-changed" }, top = 10)
+            if (!change.noneUsed && !fitting) {
+                val go = ui.add(KitButton(a, "Fit again", KitButton.Kind.TONAL, small = true).apply {
+                    tag = "spots-fit-again"; isEnabled = !state.busy; setOnClickListener { act.fitAgain(id, settingsOf(id)) }
+                }, top = 8)
+                (go.layoutParams as LinearLayout.LayoutParams).width = ViewGroup.LayoutParams.WRAP_CONTENT
+            }
+        }
+        if (settingsOf(id).combineMode != CombineMode.SEAT) return
+        // what the shown fit was made from while nothing changed, else what a new fit would use
+        val passId = session.pass(id)?.id
+        val from = session.pass(id)?.positions ?: session.positions
+        val indices = if (stored != null && change == null) stored.params.includedPositions else session.usedIndices(passId)
+        val spots = indices.mapNotNull { from.getOrNull(it) }
+        if (spots.map { it.spotId }.distinct().size < 2 || spots.any { it.isMlp }) return
+        ui.add(Kit2.caption(a, "No main spot is in use, so all spots count equally.").apply { tag = "no-main-spot" }, top = 8)
+    }
+
     private fun CurvesScreen.fitSettingsRow(id: String, isPass: Boolean, enabled: Boolean) {
         val have = session.pass(id)?.appliedBands?.size ?: 0
         val g = ListGroup(a)
@@ -109,7 +138,10 @@ class CurveScreen(private val c: CurvesScreen) {
     /** "From 3 spots · fit range 40 Hz–16.7 kHz" (the side shown for an Individual fit); returns that spot count. Not fitted: the spots it will use. */
     private fun CurvesScreen.fromSpots(id: String, stored: StoredFit?, pair: Boolean, isPass: Boolean): Int? {
         val n = if (stored != null) { spotCounts(id).getOrNull(if (pair && side == Side.R) 1 else 0) ?: return null }
-            else { session.pass(id)?.positions?.size?.takeIf { isPass } ?: session.positions.size }
+            else {
+                val from = session.pass(id)?.positions ?: session.positions
+                session.usedIndices(session.pass(id)?.id).map { from[it].spotId }.distinct().size
+            }
         val range = if (stored != null) fitRangeOf(outcomeOf(id, if (pair) side else Side.L)?.second) else rangeText()
         ui.add(Kit2.caption(a, "From ${spotsText(n)}" + (range?.let { " · fit range $it" } ?: "")).apply { tag = "from-spots" }, top = 2)
         return n

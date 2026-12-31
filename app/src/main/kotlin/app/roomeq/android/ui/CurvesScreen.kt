@@ -341,7 +341,9 @@ class CurvesScreen(internal val a: Activity, internal val ui: Ui, internal val s
     /** How many spots the chosen fit of [id] used: one number, or left and right for an Individual fit. Empty when there is no fit. */
     internal fun spotCounts(id: String): List<Int> {
         val f = session.chosenFit(id) ?: return emptyList()
-        return listOfNotNull(f.params.includedPositions.size, f.right?.params?.includedPositions?.size)
+        // the spots the fit was made from, also one that has been deleted since
+        fun count(p: app.roomeq.android.engine.FitParams) = if (p.spotIds.isEmpty()) p.includedPositions.size else p.spotIds.size
+        return listOfNotNull(count(f.params), f.right?.params?.let(::count))
     }
 
     internal fun spotsText(n: Int) = "$n${Fmt.NB}${if (n == 1) "spot" else "spots"}"

@@ -96,7 +96,7 @@ import java.util.concurrent.Executor
  * How each dialog is reached ("app" = the app's own code builds the dialog; it is read back with ShadowDialog.getLatestDialog()):
  *  - app, internal / public entry point: Ui.showError, Ui.confirmFacts, Ui.runningDialog (the call site of "Checking the mic" is copied),
  *    Ui.run with a throwing job (the real failure path), SessionActivity.askStop / deleteSession / requestVolume / reenableDialog / onBackPressed /
- *    micResultFinished / micResultStopped / micResultFailed, MeasureTab.askRemoveLastSpot (a.measureTab), SpeakerActivity.askDelete,
+ *    micResultFinished / micResultStopped / micResultFailed, MeasureTab.askDeleteSpot (a.measureTab), SpeakerActivity.askDelete,
  *    SettingsActivity.askForgetToken / previewCalImportError, CompareDialogs.*, MeterCalActivity.askReading, HomeActivity.showSafetyNotice,
  *    CurvesScreen.confirmDeleteCurve / confirmDeletePasses / confirmDeletePass (CurveSheets.kt; a CurvesScreen bound on a plain activity,
  *    the way CurvesScreenTest builds one: red Delete outline, quiet Keep, nothing filled).
@@ -686,8 +686,8 @@ class DialogRolesGalleryTest {
         g.step("compression-found-volume-unknown", Expect("$speaker compresses at this volume", positive = "Drop this spot" to EXPECTED, negative = "Keep anyway" to ALTERNATIVE), make = ::session, via = "app: SessionActivity.askCompression (volume not read: two actions)") { a ->
             opened { call(a, "askCompression", Fake.settings, "Spot 1 (MLP)", true, Fake.compressionVariants[1], noop) }
         }
-        g.step("remove-last-spot", Expect("Remove Spot 3?", positive = "Remove" to DESTRUCTIVE, negative = "Keep" to CANCEL), make = ::session, via = "app: MeasureTab.askRemoveLastSpot (from the last spot's menu)") { a ->
-            (a as SessionActivity).previewSession(Fake.liveSession()); settle(); a.measureTab.askRemoveLastSpot()
+        g.step("delete-spot", Expect("Delete Spot 3?", positive = "Delete" to DESTRUCTIVE, negative = "Keep" to CANCEL), make = ::session, via = "app: MeasureTab.askDeleteSpot (from a spot's menu)") { a ->
+            (a as SessionActivity).previewSession(Fake.liveSession()); settle(); a.measureTab.askDeleteSpot(a.sessionRecord!!.positions.last().spotId)
         }
         g.step("cant-confirm-eq", Expect("Can't confirm $speaker's EQ", positive = "Stop" to EXPECTED, negative = "Measure anyway" to ALTERNATIVE), make = ::session, via = "app: SessionActivity.askMeasureAnyway (with Details)") { a ->
             val e = StreamUnconfirmedException(StreamCheck.unconfirmedMessage(speaker, 3, MeasureKind.RAW, null), StreamCheckResult.unread("test://sound", "no audio_processing reported"))

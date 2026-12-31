@@ -274,6 +274,10 @@ fun SavedSession.addFit(fit: StoredFit, curveId: String? = null): TreeNode {
         else -> curveForSettings(fit.params.settings, fit.atMs)
     }
     fit.nodeId = n.id
+    ensureSpotIds()
+    val from = positionsOf(fit.params)
+    for (f in listOfNotNull(fit, fit.right) + fit.alternatives + (fit.right?.alternatives ?: emptyList()))
+        if (f.params.spotIds.isEmpty()) f.params.spotIds = f.params.includedPositions.mapNotNull { from.getOrNull(it)?.spotId }.distinct()
     fit.alternatives.forEach { it.nodeId = n.id }
     fits += fit
     if (n is Curve) n.settings = fit.params.settings
@@ -305,7 +309,8 @@ fun SavedSession.addRefinePass(
     require(positions.isNotEmpty()) { "A refine pass needs at least one spot." }
     val p = RefinePass("${curveId}-pass-${passesOf(curveId).size + 1}", curveId, nowMs, positions.toMutableList(), eq.bands, conditions, eq.right, eq.gainDb)
     passes += p
-    return p
+    ensureSpotIds()
+    return passes.last()
 }
 
 // ---------------------------------------------------------------------------------------------------------------------- delete
