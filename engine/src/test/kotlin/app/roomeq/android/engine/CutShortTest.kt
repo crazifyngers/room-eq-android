@@ -28,6 +28,8 @@ import app.roomeq.android.core.target.BuiltInTargets
 import java.io.File
 import kotlin.math.ln
 import kotlin.math.pow
+import app.roomeq.android.core.analysis.CompressionResult
+import app.roomeq.android.core.analysis.CompressionStatus
 
 /**
  * A speaker that stops before the test sound has ended (it pauses, with or without Music Assistant saying so, or pauses and plays
@@ -181,5 +183,59 @@ class CutShortTest {
         rec.replaceSpot("Spot 2", listOf(flat("Spot 2", -20.0, -41.0)))
         assertEquals(listOf("Spot 1", "Spot 2", "Spot 3"), session.positions.map { it.name })
         assertEquals(listOf(-51.0, -41.0, -53.0), session.positions.map { it.signalRmsDbfs })
+    }
+
+    private fun emptySession(mode: ChannelMode = ChannelMode.MONO): SavedSession {
+        val settings = SessionSettings(pid, "Living Room", BuiltInTargets.FLAT)
+        return SavedSession("20261205-093000-$pid-0001", 1_000L, 1_000L, "v-test", 1, pid, "Living Room", "40", MeasureKind.RAW, SessionStatus.IN_PROGRESS, settings).also { it.channelMode = mode }
+    }
+
+    private fun checked(name: String, side: Side? = null) = flat(name, -20.0, -50.0, side).let { p ->
+        p.copy(compression = CompressionResult.notRun(CompressionStatus.SKIPPED, "from the first recording"), quietSweep = p.response, repeatSweep = p.response)
+    }
+
+    private fun assertNotJudged(s: SavedSession, side: Side?) {
+        val check = (if (side == null) s.compressionCheck else s.compressionBySide[side])!!
+        val first = s.positions.first { it.side == side }
+        for (r in listOf(check.result, first.compression!!)) {
+            assertEquals(CompressionStatus.NOT_JUDGED, r.status)
+            assertEquals(FIRST_SPOT_AGAIN_NOTE, r.note)
+        }
+        assertNull(check.quietSweep); assertNull(check.repeatSweep); assertNull(first.quietSweep); assertNull(first.repeatSweep)
+    }
+
+    @Test fun `the first spot measured again - the old compression check is gone, also after loading`(@TempDir dir: File) {
+        val store = FileSessionStore(dir)
+        val session = emptySession()
+        val rec = SessionRecorder(store, session, { 5_000L })
+        val first = checked("Spot 1")
+        rec.addPosition(first)
+        rec.update { it.compressionCheck = CompressionCheck(first.compression!!, first.quietSweep, first.repeatSweep) }
+        rec.addPosition(flat("Spot 2", -20.0, -50.0))
+        rec.replaceSpot("Spot 1", listOf(flat("Spot 1", -20.0, -49.0)))
+        assertNotJudged(session, null)
+        assertNotJudged(store.load(session.id)!!, null)
+    }
+
+    @Test fun `the first spot measured again in left and right - both old compression checks are gone, also after loading`(@TempDir dir: File) {
+        val store = FileSessionStore(dir)
+        val session = emptySession(ChannelMode.INDIVIDUAL)
+        val rec = SessionRecorder(store, session, { 5_000L })
+        rec.addSidePair(MeasurementEngine.SidePair(checked("Spot 1", Side.L), checked("Spot 1", Side.R)))
+        rec.addSidePair(MeasurementEngine.SidePair(flat("Spot 2", -20.0, -50.0, Side.L), flat("Spot 2", -20.0, -50.0, Side.R)))
+        rec.replaceSpot("Spot 1", listOf(flat("Spot 1", -20.0, -49.0, Side.L), flat("Spot 1", -20.0, -49.0, Side.R)))
+        for (side in Side.entries) {
+            assertNotJudged(session, side)
+            assertNotJudged(store.load(session.id)!!, side)
+        }
+    }
+
+    @Test fun `a spot is not replaced once a curve is fitted`() {
+        val session = emptySession()
+        session.positions += listOf(flat("Spot 1", -20.0, -50.0), flat("Spot 2", -20.0, -50.0))
+        assertNull(session.replaceRefusal())
+        val o = SessionMath.fit(SessionMath.combine(session.positions, session.settings), session.settings, null)
+        session.addFit(Retune.toStored("fit-1", 2_000L, FitParams(session.settings, listOf(0, 1)), o))
+        assertTrue("delete that curve" in session.replaceRefusal()!!)
     }
 }

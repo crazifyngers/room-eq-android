@@ -682,7 +682,7 @@ class DialogRolesGalleryTest {
             opened { call(a, "askResampled", "Spot 1 (MLP)", noRate, noop) }
         }
         g.step("spot-cut-short", Expect("The speaker stopped too early", positive = "Try again" to ALTERNATIVE, negative = "Stop" to CANCEL), make = ::session, via = "app: SessionActivity.askCutShort") { a ->
-            opened { call(a, "askCutShort", "Spot 2", CaptureCutShortException(), noop) }
+            opened { call(a, "askCutShort", "Spot 2", CaptureCutShortException(), null, noop) }
         }
         g.step("spot-much-quieter", Expect("A spot is much quieter", positive = "Measure again" to ALTERNATIVE, negative = "Keep" to CANCEL), make = ::session, via = "app: SessionActivity.askQuiet") { a ->
             opened { call(a, "askQuiet", QuietSpot("Spot 2", null, 12.0), "To measure it again, put the mic back where it was for this spot.", noop, noop) }

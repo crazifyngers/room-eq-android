@@ -155,6 +155,35 @@ class RefineFlowTest {
         assertEquals(compressionBefore?.result?.status, back.compressionCheck?.result?.status)
     }
 
+    @Test fun `a quiet refine pass measured again - it plays with the same EQ and takes the old pass's place`(@TempDir dir: File) {
+        val store = FileSessionStore(dir)
+        val (session, rec) = liveSession(store)
+        val (c, _) = fitCurve(session, rec, settings(OtherEqMode.OFF), 2_000)
+        // plays 1 and 2 were the root's spots: the second spot of the pass is turned down
+        room.behaviours += FakeRoom.Behaviour(4, FakeRoom.Act.QUIET, 2.2, forSec = 4.0, db = 15.0)
+        val m = flow.measurePass(session, c.id, chainConfirmed = true, settleMs = 0, beforeSpot = { i, _ -> room.position = i })
+        applyEvent(session, m.put, 5_000)
+        val quiet = flow.recordPass(session, c.id, m.positions, 6_000, m.appliedBands, rec, appliedEq = m.appliedEq)
+        assertEquals(listOf("Spot 2"), SpotLevels.quiet(m.positions).map { it.name })
+        // the quiet pass has no fit, so a plain refine cannot run on top of it
+        assertThrows(IllegalStateException::class.java) { flow.measurePass(session, c.id, chainConfirmed = true, settleMs = 0) }
+
+        val savesBefore = saves(); val playsBefore = room.plays
+        val again = flow.measurePass(session, c.id, chainConfirmed = true, settleMs = 0, beforeSpot = { i, _ -> room.position = i }, replaces = quiet.id)
+        assertEquals(2, room.plays - playsBefore)
+        assertFalse(again.put.written, "the speaker still holds the EQ the pass was measured with")
+        assertEquals(savesBefore, saves())
+        assertEquals(listOf(quiet), session.passesOf(c.id), "the quiet pass stays until the new one is recorded")
+
+        val pass = flow.recordPass(session, c.id, again.positions, 7_000, again.appliedBands, rec, appliedEq = again.appliedEq, replaces = quiet.id)
+        assertEquals(listOf(pass), session.passesOf(c.id))
+        assertTrue(bandsEquivalent(pass.appliedBands, quiet.appliedBands))
+        assertTrue(SpotLevels.quiet(pass.positions).isEmpty())
+        val back = store.load(session.id)!!
+        assertEquals(1, back.passesOf(c.id).size)
+        assertTrue(bandsEquivalent(back.passesOf(c.id).single().appliedBands, quiet.appliedBands))
+    }
+
     // ------------------------------------------------------------------ a saved session (synthetic root, read from a file)
 
     private val grid = LogGrid.forSampleRate(48_000)
