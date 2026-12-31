@@ -1635,7 +1635,8 @@ class SessionActivity : Activity() {
         render()
     }
 
-    private fun runPass(flow: RefineFlow, curveId: String) {
+    /** [replaces]: a quiet pass that is measured again; it is deleted only once the new one is done. */
+    private fun runPass(flow: RefineFlow, curveId: String, replaces: String? = null) {
         val rec = recorder ?: return
         val s = rec.session
         val name = s.curve(curveId)?.name ?: curveId
@@ -1653,7 +1654,7 @@ class SessionActivity : Activity() {
         }, retry = { refineCurve(curveId) }, handled = { e ->
             if (e !is CaptureCutShortException) false else {
                 ui.status("Measuring with $name on: ${e.message}. The pass was not kept.", Tone.ERROR)
-                askCutShort("this refine pass", e) { runPass(flow, curveId) }
+                askCutShort("this refine pass", e) { runPass(flow, curveId, replaces) }
                 true
             }
         }, failed = { e ->
@@ -1663,10 +1664,10 @@ class SessionActivity : Activity() {
         }) { out ->
             dismissStopAsk(); endProgress(); leaveMeasureScreen()
             when (out) {
-                is PassOutcome.NeedsChain -> { steps?.let { m -> m.failed("The speaker's DSP is off; asked what to do before anything was written"); spotCard?.update(m, instruction) }; askChain(out.e) { runPass(flow, curveId) } }
-                is PassOutcome.Unconfirmed -> { steps?.let { m -> m.failed("Music Assistant did not say how it plays the test sound; asked what to do"); spotCard?.update(m, instruction) }; askMeasureAnyway(name, out.e) { runPass(flow, curveId) } }
+                is PassOutcome.NeedsChain -> { steps?.let { m -> m.failed("The speaker's DSP is off; asked what to do before anything was written"); spotCard?.update(m, instruction) }; askChain(out.e) { runPass(flow, curveId, replaces) } }
+                is PassOutcome.Unconfirmed -> { steps?.let { m -> m.failed("Music Assistant did not say how it plays the test sound; asked what to do"); spotCard?.update(m, instruction) }; askMeasureAnyway(name, out.e) { runPass(flow, curveId, replaces) } }
                 is PassOutcome.Differs -> { refineCheck = out.e.check; refineBlock = RefineBlock(out.e.check.message() ?: "The speaker is not as it was measured.", out.e.check.mismatches.map { RestoreAction(it.what.name, restoreLabel(it)) }); showScreen("eq"); curves.showRefine(curveId) }
-                is PassOutcome.Done -> passMeasured(flow, curveId, out.m)
+                is PassOutcome.Done -> passMeasured(flow, curveId, out.m, replaces)
             }
         }
         render()
@@ -1681,12 +1682,14 @@ class SessionActivity : Activity() {
         class Differs(val e: RefineFlow.ConditionsDifferException) : PassOutcome()
     }
 
-    private fun passMeasured(flow: RefineFlow, curveId: String, m: RefineFlow.PassMeasurement) {
+    private fun passMeasured(flow: RefineFlow, curveId: String, m: RefineFlow.PassMeasurement, replaces: String? = null) {
         val rec = recorder ?: return
         val s = rec.session
         val now = System.currentTimeMillis()
         // the curve's EQ was written for the pass: that is an Apply of its node (so the tree says what is on the speaker)
         if (m.put.written) { rec.update { it.events += m.put.event(now) }; applied = true }
+        // only now that the new measurement exists does the quiet one it replaces go
+        if (replaces != null && s.passesOf(curveId).lastOrNull()?.id == replaces) { rec.removeLastPass(curveId); log.add("Level check: refine pass $replaces replaced") }
         val pass = flow.recordPass(s, curveId, m.positions, now, m.appliedBands, rec, appliedEq = m.appliedEq)
         // the refine sheet's "max new filters" is the pass's fit setting (shown, editable, before Fit this pass)
         refineChoice?.let { c -> curves.drafts[pass.id] = (s.curve(curveId)?.settings ?: s.settings).copy(refineMaxNewFilters = c.maxNewFilters) }
@@ -1698,7 +1701,7 @@ class SessionActivity : Activity() {
         render()
         SpotLevels.quiet(m.positions).firstOrNull()?.let { q ->
             log.add("Level check: ${quietText(q)} (refine pass ${pass.id})")
-            askQuiet(q, "Measure again repeats the whole refine pass.", keep = {}) { deletePass(pass.id); runPass(flow, curveId) }
+            askQuiet(q, "Measure again repeats the whole refine pass. The new one takes this one's place when it is done.", keep = {}) { runPass(flow, curveId, pass.id) }
         }
     }
 
