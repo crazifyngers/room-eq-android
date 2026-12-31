@@ -32,6 +32,7 @@ import app.roomeq.android.ui.kit.BottomSheetView
 import app.roomeq.android.ui.kit.KitButton
 import app.roomeq.android.ui.kit.Tokens
 import app.roomeq.android.ui.kit.TreeNode
+import app.roomeq.android.ui.kit.ValueRow
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -568,9 +569,8 @@ class CurvesScreenTest {
         // the steppers go on from a typed value
         stepper(sh, "Increase Flatness goal").performClick(); assertEquals(1.75, form.settings.flatnessDb, 1e-9)
         stepper(sh, "Decrease Max boost per filter").performClick(); assertEquals(14.0, form.settings.maxBoostDb, 1e-9)
-        // max cut: any value from 1 to 15; the shelf's deepest cut follows it down and cannot be typed past it
+        // max cut: any value from 1 to 15; the shelf's deepest cut is held to it and cannot be typed past it
         assertFalse(type("set-max-cut", "6.5").isShowing); assertEquals(6.5, form.settings.maxCutDb, 0.0); assertEquals("6.5 dB", textOf(sh, "set-max-cut-value"))
-        assertEquals(6.5, form.settings.shelfMaxCutDb, 0.0)
         for (bad in listOf("0.5", "16")) {
             ed = type("set-max-cut", bad)
             assertTrue(ed.isShowing); textOf(ed, "field-error").let { m -> assertTrue(m, m.startsWith("Largest cut per filter must be")) }; assertEquals(6.5, form.settings.maxCutDb, 0.0)
@@ -583,12 +583,36 @@ class CurvesScreenTest {
         }
         form.advanced.expanded = true
         ed = shelfCut("9")
-        assertTrue(ed.isShowing); textOf(ed, "field-error").let { m -> assertTrue(m, m.startsWith("Shelf cut limit must be 0 to 6.5")) }; assertEquals(6.5, form.settings.shelfMaxCutDb, 0.0)
+        assertTrue(ed.isShowing); textOf(ed, "field-error").let { m -> assertTrue(m, m.startsWith("Shelf cut limit must be 0 to 6.5")) }; assertEquals(15.0, form.settings.shelfMaxCutDb, 0.0)
         ed.dismiss()
         assertFalse(shelfCut("3").isShowing); assertEquals(3.0, form.settings.shelfMaxCutDb, 0.0)
-        assertFalse(type("set-max-cut", "1.5").isShowing); assertEquals(1.5, form.settings.shelfMaxCutDb, 0.0)
+        assertFalse(type("set-max-cut", "1.5").isShowing); assertEquals(3.0, form.settings.shelfMaxCutDb, 0.0)
         stepper(sh, "Decrease Max cut per filter").performClick(); assertEquals(1.0, form.settings.maxCutDb, 1e-9)
         stepper(sh, "Increase Max cut per filter").performClick(); assertEquals(2.0, form.settings.maxCutDb, 1e-9)
+    }
+
+    @Test fun `lowering max cut and putting it back to 15 gives the same settings as before`() {
+        val w = world(); val r = rig(); r.screen.bind(state(w), actions(r.log)); r.screen.openNode("curve-2")
+        val form = r.screen.fitSettingsSheet("curve-2"); val sh = form.sheet
+        form.advanced.expanded = true
+        val before = form.settings
+        assertEquals(15.0, before.maxCutDb, 0.0); assertEquals(15.0, before.shelfMaxCutDb, 0.0)
+        fun shelfRow() = plain(((ShotKit.tagged(sh, "set-shelf-cut") as ValueRow).trailingView as TextView).text.toString())
+        fun doneUnchanged() { clickIn(sh, "set-shelf-cut"); val e = form.lastEditor!!; clickIn(e, "field-done"); assertFalse(e.isShowing) }
+        // the steppers down and up again
+        repeat(9) { stepper(sh, "Decrease Max cut per filter").performClick() }
+        assertEquals(6.0, form.settings.maxCutDb, 1e-9); assertEquals("6 dB", shelfRow())
+        assertEquals(6.0, SessionMath.fitConfig(form.settings).shelfMaxCutDb, 1e-9)
+        repeat(9) { stepper(sh, "Increase Max cut per filter").performClick() }
+        assertEquals(before, form.settings); assertEquals("15 dB", shelfRow())
+        // a typed value and back, with the shelf editor confirmed as it stands on the way
+        fun typeCut(v: String) {
+            clickIn(sh, "set-max-cut-value"); val e = form.lastEditor!!
+            (ShotKit.tagged(e, "field-0") as EditText).setText(v); clickIn(e, "field-done")
+        }
+        typeCut("6.5"); assertEquals("6.5 dB", shelfRow()); assertEquals(6.5, SessionMath.fitConfig(form.settings).shelfMaxCutDb, 0.0)
+        doneUnchanged()
+        typeCut("15"); assertEquals(before, form.settings); assertEquals("15 dB", shelfRow())
     }
 
     @Test @Config(qualifiers = "w412dp-h915dp-notnight-420dpi") fun `the fit settings sheet keeps changes as the curve's draft, fits only on its button and resets to the defaults`() {

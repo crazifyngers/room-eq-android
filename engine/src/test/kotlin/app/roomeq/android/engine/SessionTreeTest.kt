@@ -280,7 +280,7 @@ class SessionTreeTest {
         assertEquals(15.0, read.settings.maxCutDb); assertEquals(15.0, read.curves[0].settings.maxCutDb); assertEquals(15.0, read.fits[0].params.settings.maxCutDb)
         val other = s.addCurve(flat, 2L)
         assertTrue(s.displayName(other).contains("cut 15"), s.displayName(other))
-        assertTrue(s.displayName(c).contains("cut 6"), s.displayName(c))
+        assertTrue(s.displayName(c).contains("cut 6.5"), s.displayName(c))
     }
 
     // ------------------------------------------------------------------ the v4 file

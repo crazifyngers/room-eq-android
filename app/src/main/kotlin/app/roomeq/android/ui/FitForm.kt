@@ -98,10 +98,10 @@ class FitSettingsForm(
         }
         stepRow("Max cut per filter", "For an EQ with a small range", "set-max-cut", { "${Fmt.plain(settings.maxCutDb)}${Fmt.NB}dB" },
             { settings.maxCutDb > FitLimits.MIN_MAX_CUT_DB }, { settings.maxCutDb < FitLimits.MAX_MAX_CUT_DB },
-            { change(withMaxCut(maxOf(FitLimits.MIN_MAX_CUT_DB, settings.maxCutDb - FitLimits.MAX_CUT_STEP_DB))) },
-            { change(withMaxCut(minOf(FitLimits.MAX_MAX_CUT_DB, settings.maxCutDb + FitLimits.MAX_CUT_STEP_DB))) }) {
+            { change(settings.copy(maxCutDb = maxOf(FitLimits.MIN_MAX_CUT_DB, settings.maxCutDb - FitLimits.MAX_CUT_STEP_DB))) },
+            { change(settings.copy(maxCutDb = minOf(FitLimits.MAX_MAX_CUT_DB, settings.maxCutDb + FitLimits.MAX_CUT_STEP_DB))) }) {
             numberEditor("Max cut per filter", "1 to 15${Fmt.NB}dB. No single filter or shelf cuts deeper than this; filters that overlap can add up to more.",
-                listOf(Field("Deepest cut of one filter (dB, 1 to 15)", Fmt.plain(settings.maxCutDb)))) { v -> withMaxCut(num(v[0], "Deepest cut of one filter")) }
+                listOf(Field("Deepest cut of one filter (dB, 1 to 15)", Fmt.plain(settings.maxCutDb)))) { v -> settings.copy(maxCutDb = num(v[0], "Deepest cut of one filter")) }
         }
         spotsRow()
         if (raw) shelvesRow()
@@ -127,11 +127,12 @@ class FitSettingsForm(
         valueRow("Smoothing before the fit", null, "set-smoothing", { FitText.smoothingName(settings.smoothingScale) }) { smoothingPicker() }
         switch("Narrow bass filters", "Q up to 10 below 200${Fmt.NB}Hz", "set-narrow-bass", { settings.narrowBass }) { on -> settings.copy(narrowBass = on) }
         if (raw) {
-            valueRow("Shelf: deepest cut", "Up to the max cut per filter", "set-shelf-cut", { Fmt.withUnit(Fmt.plain(settings.shelfMaxCutDb), "dB") }) {
-                numberEditor("Shelf: deepest cut", "0${Fmt.NB}dB to the max cut per filter.", listOf(Field("Shelf: deepest cut (dB, 0 to the filter limit)", Fmt.plain(settings.shelfMaxCutDb)))) { v ->
+            valueRow("Shelf: deepest cut", "Up to the max cut per filter", "set-shelf-cut", { Fmt.withUnit(Fmt.plain(shelfCutInUse()), "dB") }) {
+                numberEditor("Shelf: deepest cut", "0${Fmt.NB}dB to the max cut per filter.", listOf(Field("Shelf: deepest cut (dB, 0 to the filter limit)", Fmt.plain(shelfCutInUse())))) { v ->
                     val cut = num(v[0], "Shelf deepest cut")
                     require(cut <= settings.maxCutDb) { "Shelf cut limit must be 0 to ${Fmt.plain(settings.maxCutDb)}${Fmt.NB}dB, the max cut per filter." }
-                    settings.copy(shelfMaxCutDb = cut)
+                    // Done on the shown value changes nothing: it must not store the max cut over the shelf's own limit.
+                    if (cut == shelfCutInUse()) settings else settings.copy(shelfMaxCutDb = cut)
                 }
             }
             valueRow("Shelf: largest boost", "Up to the max boost per filter", "set-shelf-boost", { Fmt.withUnit(Fmt.plain(settings.shelfMaxBoostDb), "dB") }) {
@@ -187,8 +188,8 @@ class FitSettingsForm(
     /** [settings] with the max boost per filter [mb]; the shelf's largest boost comes down with it when it would be over the new limit. */
     private fun withMaxBoost(mb: Double) = settings.copy(maxBoostDb = mb, shelfMaxBoostDb = minOf(settings.shelfMaxBoostDb, FitLimits.maxShelfBoostDb(mb)))
 
-    /** [settings] with the max cut per filter [mc]; the shelf's deepest cut comes down with it when it would be over the new limit. */
-    private fun withMaxCut(mc: Double) = settings.copy(maxCutDb = mc, shelfMaxCutDb = minOf(settings.shelfMaxCutDb, mc))
+    /** The shelf's deepest cut as the fit uses it: never past the max cut. The stored value is kept, so raising the max cut brings it back. */
+    private fun shelfCutInUse() = minOf(settings.shelfMaxCutDb, settings.maxCutDb)
 
     /**
      * "Allow shelves": the switch turns both shelves on or off (the mockup's control); a tap on the row picks low and high, low only, high
@@ -338,7 +339,7 @@ class FitSettingsForm(
 
         private const val PEAK_HELP = "How much higher than the most accurate fit's leftover peak a fewest-filters fit may leave: 0 to 6${Fmt.NB}dB. The second limit follows the flatness goal when it is empty."
 
-        /** The fit settings in one line, for the row that opens this sheet: "≤ 15 filters · ±1.5 dB · boost ≤ 5 dB · shelves · main ×2". */
+        /** The fit settings in one line, for the row that opens this sheet: "≤ 15 filters · ±1.5 dB · boost ≤ 5 dB · cut ≤ 15 dB · shelves · main ×2". */
         fun summary(st: SessionSettings, stereo: Boolean, isPass: Boolean, passFilters: Int = 0): String {
             val parts = ArrayList<String>()
             parts += if (isPass) "≤${Fmt.NB}${passFilters + st.refineMaxNewFilters} filters (${st.refineMaxNewFilters} new)" else "≤${Fmt.NB}${st.maxFilters} filters" + if (stereo) " per side" else ""
