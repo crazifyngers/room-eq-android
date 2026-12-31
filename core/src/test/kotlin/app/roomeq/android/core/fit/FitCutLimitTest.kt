@@ -4,8 +4,12 @@ import app.roomeq.android.core.target.BuiltInTargets
 import app.roomeq.android.core.target.TargetLevel
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.Timeout
+import java.util.concurrent.TimeUnit
 
 /** [FitConfig.maxCutDb] and the shelf's cut limit: no filter of any fit the search or a refine returns cuts deeper. */
+// a refine with new filters once looped for ever at a small limit: a timeout on its own thread turns that into a failure
+@Timeout(value = 10, unit = TimeUnit.MINUTES, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
 class FitCutLimitTest {
     private val grid = SyntheticRoom.GRID
 

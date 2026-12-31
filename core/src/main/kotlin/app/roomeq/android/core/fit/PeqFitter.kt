@@ -463,7 +463,7 @@ class PeqFitter(
         val blocked = mutableListOf<Double>()
         val before = p.cost(slots)
         repeat(6) {
-            val cand = candidate(p, slots, blocked, allowShelf = false) ?: return null
+            val cand = candidate(p, slots, blocked, allowShelf = false)?.first ?: return null
             val trial = slots.map { it.copy() }.toMutableList()
             trial += cand
             optimise(p, trial)
@@ -828,7 +828,7 @@ class PeqFitter(
         val blocked = mutableListOf<Double>()
         var cost = p.cost(slots)
         while (slots.size < limit) {
-            val cand = candidate(p, slots, blocked) ?: break
+            val (cand, atHz) = candidate(p, slots, blocked) ?: break
             val snapshot = slots.map { it.copy() }
             val localBefore = localMaxAbs(p, slots, cand.f)
             slots += cand
@@ -840,6 +840,9 @@ class PeqFitter(
             if (newCost >= cost || localAfter > localBefore - 0.2 * (localBefore - config.flatnessDb)) {
                 slots.clear(); slots.addAll(snapshot)
                 blocked += cand.f
+                // The optimiser may have moved the filter, and a shelf's corner is not at the point that asked for it. If that point is
+                // still open, the same rejected filter is built again for ever (likely when a small cut limit makes a filter useless).
+                if (abs(log2(atHz / cand.f)) >= 1.0 / 6) blocked += atHz
                 continue
             }
             cost = newCost
@@ -857,8 +860,8 @@ class PeqFitter(
         return m
     }
 
-    /** Next filter to add: at the largest |residual| above the flatness target that a filter can still reduce. */
-    private fun candidate(p: Problem, slots: List<Slot>, blocked: List<Double>, allowShelf: Boolean = config.allowShelves): Slot? {
+    /** Next filter to add: at the largest |residual| above the flatness target that a filter can still reduce, and the frequency of that point. */
+    private fun candidate(p: Problem, slots: List<Slot>, blocked: List<Double>, allowShelf: Boolean = config.allowShelves): Pair<Slot, Double>? {
         val total = p.total(slots)
         val boost = p.boostTotal(slots)
         val r = DoubleArray(p.nFit) { p.dev[it] + total[it] }
@@ -895,7 +898,7 @@ class PeqFitter(
                 }
             }
             clamp(s)
-            return s
+            return s to f
         }
         return null
     }

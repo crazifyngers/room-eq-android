@@ -576,11 +576,16 @@ class CurvesScreenTest {
             assertTrue(ed.isShowing); textOf(ed, "field-error").let { m -> assertTrue(m, m.startsWith("Largest cut per filter must be")) }; assertEquals(6.5, form.settings.maxCutDb, 0.0)
             ed.dismiss()
         }
+        // an Advanced row opens its editor from the row itself (it has no "-value" view like the steppers)
+        fun shelfCut(v: String) = run {
+            clickIn(sh, "set-shelf-cut"); val e = form.lastEditor!!
+            (ShotKit.tagged(e, "field-0") as EditText).setText(v); clickIn(e, "field-done"); e
+        }
         form.advanced.expanded = true
-        ed = type("set-shelf-cut", "9")
+        ed = shelfCut("9")
         assertTrue(ed.isShowing); textOf(ed, "field-error").let { m -> assertTrue(m, m.startsWith("Shelf cut limit must be 0 to 6.5")) }; assertEquals(6.5, form.settings.shelfMaxCutDb, 0.0)
         ed.dismiss()
-        assertFalse(type("set-shelf-cut", "3").isShowing); assertEquals(3.0, form.settings.shelfMaxCutDb, 0.0)
+        assertFalse(shelfCut("3").isShowing); assertEquals(3.0, form.settings.shelfMaxCutDb, 0.0)
         assertFalse(type("set-max-cut", "1.5").isShowing); assertEquals(1.5, form.settings.shelfMaxCutDb, 0.0)
         stepper(sh, "Decrease Max cut per filter").performClick(); assertEquals(1.0, form.settings.maxCutDb, 1e-9)
         stepper(sh, "Increase Max cut per filter").performClick(); assertEquals(2.0, form.settings.maxCutDb, 1e-9)
