@@ -602,7 +602,7 @@ class CurvesScreenTest {
         // the steppers down and up again
         repeat(9) { stepper(sh, "Decrease Max cut per filter").performClick() }
         assertEquals(6.0, form.settings.maxCutDb, 1e-9); assertEquals("6 dB", shelfRow())
-        assertEquals(6.0, SessionMath.fitConfig(form.settings).shelfMaxCutDb, 1e-9)
+        assertEquals(6.0, SessionMath.fitConfig(form.settings).shelfMaxCutDb!!, 1e-9)
         repeat(9) { stepper(sh, "Increase Max cut per filter").performClick() }
         assertEquals(before, form.settings); assertEquals("15 dB", shelfRow())
         // a typed value and back, with the shelf editor confirmed as it stands on the way
@@ -610,7 +610,7 @@ class CurvesScreenTest {
             clickIn(sh, "set-max-cut-value"); val e = form.lastEditor!!
             (ShotKit.tagged(e, "field-0") as EditText).setText(v); clickIn(e, "field-done")
         }
-        typeCut("6.5"); assertEquals("6.5 dB", shelfRow()); assertEquals(6.5, SessionMath.fitConfig(form.settings).shelfMaxCutDb, 0.0)
+        typeCut("6.5"); assertEquals("6.5 dB", shelfRow()); assertEquals(6.5, SessionMath.fitConfig(form.settings).shelfMaxCutDb!!, 0.0)
         doneUnchanged()
         typeCut("15"); assertEquals(before, form.settings); assertEquals("15 dB", shelfRow())
     }
