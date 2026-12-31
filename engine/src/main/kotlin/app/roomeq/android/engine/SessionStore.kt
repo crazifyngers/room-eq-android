@@ -109,6 +109,26 @@ class SessionRecorder(
         save()
     }
 
+    /**
+     * A spot measured again: [fresh] (one position, or the left and right blocks) takes the place of the positions named [name], so
+     * names and order stay. A new first spot replaces the compression check and the side check that came from the old one.
+     */
+    @Synchronized fun replaceSpot(name: String, fresh: List<PositionResult>) {
+        val at = session.positions.indexOfFirst { it.name == name }.let { if (it < 0) session.positions.size else it }
+        session.positions.removeAll { it.name == name }
+        session.positions.addAll(at, fresh)
+        if (at == 0) {
+            for (p in fresh) {
+                val c = p.compression ?: continue
+                val check = CompressionCheck(c, p.quietSweep, p.repeatSweep)
+                val side = p.side
+                if (side == null) session.compressionCheck = check else session.compressionBySide[side] = check
+            }
+            if (fresh.size == 2) session.sideCheck = MeasurementEngine.SidePair(fresh[0], fresh[1]).sideCheck()
+        }
+        save()
+    }
+
     /** Drops the last spot: its left and right blocks in an Individual session, else the last position. */
     @Synchronized fun removeLastSpot() {
         if (session.channelMode != ChannelMode.INDIVIDUAL) { removeLastPosition(); return }

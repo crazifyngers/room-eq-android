@@ -60,6 +60,22 @@ class FakeRoom(
     // [Fault.echoSamples] > 0 (on play [Fault.onPlay], atSec ignored): the first timing reference reaches the mic mostly as a
     // reflection that arrives that many samples after a weak direct sound, the second one as a direct sound (nothing is lost)
     val faults = mutableListOf<Fault>()
+
+    /**
+     * What the speaker does to play number [onPlay] (0 = every play), [atSec] after the play command and for [forSec]:
+     * [Act.PAUSE] goes silent and then plays on from where it was, [Act.QUIET] turns itself down [db] while the file runs on,
+     * [Act.SAY] changes nothing in the sound. [report] is the player state Music Assistant shows from [atSec] on (until a finite
+     * pause ends).
+     */
+    enum class Act { PAUSE, QUIET, SAY }
+    class Behaviour(val onPlay: Int, val act: Act, val atSec: Double, val forSec: Double = 1e6, val db: Double = 0.0, val report: String? = null)
+    val behaviours = mutableListOf<Behaviour>()
+    private var reporting: Behaviour? = null
+
+    private fun report(state: String) {
+        val p = fake.players[playerId] ?: return
+        fake.players[playerId] = kotlinx.serialization.json.JsonObject(p + ("playback_state" to kotlinx.serialization.json.JsonPrimitive(state)))
+    }
     private var errorCount = 0
     override val readErrors: Int get() = errorCount
     private val held = ArrayList<FloatArray>()
@@ -164,10 +180,24 @@ class FakeRoom(
             for (i in orig.indices) { p[from + i] = 0.35 * orig[i] }
             for (i in orig.indices) if (from + i + f.echoSamples < p.size) p[from + i + f.echoSamples] += orig[i]
         }
+        val does = behaviours.filter { it.onPlay == 0 || it.onPlay == plays }
+        for (b in does) {
+            val p = playing!!
+            val at = minOf(p.size, (b.atSec * sampleRate).toInt())
+            when (b.act) {
+                Act.QUIET -> { val k = 10.0.pow(-b.db / 20); for (i in at until minOf(p.size.toLong(), at + (b.forSec * sampleRate).toLong()).toInt()) p[i] *= k }
+                Act.PAUSE -> playing = if (b.forSec >= 1e6) p.copyOf(at) else {
+                    val gap = (b.forSec * sampleRate).toInt()
+                    DoubleArray(p.size + gap) { if (it < at) p[it] else if (it < at + gap) 0.0 else p[it - gap] }
+                }
+                Act.SAY -> {}
+            }
+        }
+        reporting = does.firstOrNull { it.report != null }
         pos = 0
     }
 
-    fun onStop() { playing = null }
+    fun onStop() { playing = null; reporting = null }
 
     private fun filter(x: DoubleArray, b: Band, rate: Int = sampleRate): DoubleArray {
         val c = Biquad.coefficients(b, rate.toDouble())
@@ -196,6 +226,10 @@ class FakeRoom(
             buf[i] = v.toFloat()
         }
         now += ms
+        reporting?.let { b ->
+            val from = (b.atSec * sampleRate).toLong(); val until = from + (b.forSec * sampleRate).toLong()
+            if (playing != null && pos >= from) report(if (pos < until) b.report!! else "playing")
+        }
         // Capture faults (see [Fault])
         var out = buf
         if (p != null) for (f in faults) if (!f.done && f.onPlay == plays && pos >= (f.atSec * sampleRate).toLong() && startPos < pos) {
