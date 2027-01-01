@@ -101,7 +101,7 @@ class SessionRecorder(
     /** Deletes this session's file for good. Never touches the speaker. A later save does nothing, so it cannot come back. */
     @Synchronized fun deleteSession(): Boolean { deleted = true; return store.delete(session.id) }
 
-    @Synchronized fun addPosition(p: PositionResult) { session.positions += p; save() }
+    @Synchronized fun addPosition(p: PositionResult) { session.positions += p; session.ensureSpotIds(); save() }
 
     /**
      * Individual: adds one spot's left and right blocks; the first block of each side carries its compression check (stored per side on the
@@ -114,7 +114,8 @@ class SessionRecorder(
             val side = p.side ?: continue
             if (session.compressionBySide[side] == null) p.compression?.let { session.compressionBySide[side] = CompressionCheck(it, p.quietSweep, p.repeatSweep) }
         }
-        if (first || session.sideCheck == null) session.sideCheck = pair.sideCheck()
+        session.ensureSpotIds()
+        if (first || session.sideCheck == null) { session.sideCheck = pair.sideCheck(); session.sideCheckSpot = session.positions.last().spotId }
         save()
     }
 
@@ -146,8 +147,19 @@ class SessionRecorder(
     /** Drops the last spot: its left and right blocks in an Individual session, else the last position. */
     @Synchronized fun removeLastSpot() {
         if (session.channelMode != ChannelMode.INDIVIDUAL) { removeLastPosition(); return }
+        val last = session.positions.lastOrNull()?.spotId
         repeat(2) { if (session.positions.lastOrNull()?.side != null) session.positions.removeLastOrNull() }
+        last?.let { session.dropSideCheckOf(it) }
         if (session.positions.isEmpty()) { session.compressionBySide.clear(); session.sideCheck = null; store.delete(session.id) } else save()
+    }
+
+    /** Leaves a spot out of the curve or puts it back ([setSpotLeftOut]) and saves. Never touches the speaker. */
+    @Synchronized fun setSpotLeftOut(spotId: Int, out: Boolean) { session.setSpotLeftOut(spotId, out); save() }
+
+    /** Deletes a spot ([SavedSession.deleteSpot]) and saves; deleting the only spot empties the session and removes its file. */
+    @Synchronized fun deleteSpot(spotId: Int) {
+        session.deleteSpot(spotId)
+        if (session.positions.isEmpty()) { session.compressionCheckDeleted = false; store.delete(session.id) } else save()
     }
 
     /** Deletes a curve with its passes ([SavedSession.removeCurve]) and saves. Never touches the speaker. */

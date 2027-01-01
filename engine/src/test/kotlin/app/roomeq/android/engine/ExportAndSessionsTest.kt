@@ -264,6 +264,15 @@ class ExportAndSessionsTest {
     private fun saves() = fake.commandsReceived("config/players/dsp/save")
     private fun apply() = ApplyFlow.apply(conn, dsp, editor, pid, "Speaker 1", bands, "apply test curve", 48_000.0)
 
+    @Test fun `a lost socket is reported before the request waiting on it fails`() {
+        val client = conn.connected()
+        var told = false
+        client.addCloseListener { Thread.sleep(200); told = true }   // slow on purpose: the failed call must still come after it
+        fake.fault("config/players/dsp/get", FakeMaServer.Fault.DropConnection, times = 1)
+        assertThrows(Exception::class.java) { client.getDsp(pid) }
+        assertTrue(told)
+    }
+
     @Test fun `a socket reset right after the save is re-read and the apply still completes with one save`() {
         // reads: before the save (pass), the read-back (reset), the app's final read (pass)
         fake.fault("config/players/dsp/get", FakeMaServer.Fault.Pass, times = 1)

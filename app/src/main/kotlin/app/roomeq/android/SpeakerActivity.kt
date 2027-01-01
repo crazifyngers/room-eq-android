@@ -15,6 +15,7 @@ import app.roomeq.android.engine.SessionStatus
 import app.roomeq.android.engine.SessionSummary
 import app.roomeq.android.engine.SpeakerLayout
 import app.roomeq.android.engine.enabledChainBands
+import app.roomeq.android.engine.spotIds
 import app.roomeq.android.engine.parametricBandsLenient
 import app.roomeq.android.ma.DspSnapshot
 import app.roomeq.android.ma.HighPass
@@ -447,7 +448,7 @@ class SpeakerActivity : Activity() {
                 AppState.sessionStore.import(text).let { (s, had) ->
                     // a session of another speaker is listed under that speaker on the speakers list (a row is kept for it there)
                     val where = if (s.playerId != playerId) " It is under ${s.speakerName} on the speakers list." else ""
-                    (if (had) "$name: this phone already has that session (${s.speakerName}); nothing was changed.$where" else "Imported ${s.speakerName}: ${Fmt.count(s.positions.size, "spot")}, ${Fmt.count(s.fits.size, "fit")}.$where") to (null as SessionFileException?)
+                    (if (had) "$name: this phone already has that session (${s.speakerName}); nothing was changed.$where" else "Imported ${s.speakerName}: ${Fmt.count(s.spotIds().size, "spot")}, ${Fmt.count(s.fits.size, "fit")}.$where") to (null as SessionFileException?)
                 }
             }
             catch (e: SessionFileException) { "" to e }

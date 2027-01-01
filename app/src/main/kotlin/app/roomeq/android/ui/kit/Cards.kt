@@ -99,6 +99,11 @@ class AttentionCard(ctx: Context, title: String, body: CharSequence) : LinearLay
         addView(Kit.text(ctx, body, Tokens.Type.BODY, s.ink), LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = ctx.dp(4) })
     }
 
+    /** Puts [button] inside the card, under its text, as wide as its own words. */
+    fun action(button: android.view.View) {
+        addView(button, LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = context.dp(10) })
+    }
+
     companion object {
         /** "[lead]: [rest]" with the lead in bold, for the body of an attention card. */
         fun boldLead(lead: String, rest: String): CharSequence = SpannableStringBuilder("$lead: $rest").apply {

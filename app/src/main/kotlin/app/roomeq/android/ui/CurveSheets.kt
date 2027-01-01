@@ -140,7 +140,7 @@ internal fun CurvesScreen.refineSheet(curveId: String): BottomSheetView {
     val eq = session.currentEqOf(curveId)
     val has = eq?.bandCount ?: 0
     var n = (session.curve(curveId)?.settings?.refineMaxNewFilters ?: 0).coerceIn(0, 5)
-    val mlp = session.positions.indexOfFirst { it.isMlp }
+    val mlp = session.positions.indexOfFirst { it.isMlp && !it.leftOut }
     var mainOnly = false
     val latest = session.passesOf(curveId).lastOrNull()?.id ?: curveId
     val onSpeaker = session.appliedNodeId == latest

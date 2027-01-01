@@ -38,6 +38,8 @@ import app.roomeq.android.engine.positionsOf
 import app.roomeq.android.ma.HighPass
 import app.roomeq.android.ui.kit.KitButton
 import org.junit.After
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -87,7 +89,7 @@ class MeasureResultsRedesignShotsTest {
         val n = SavedSession(s.id, s.createdAtMs, s.updatedAtMs, s.appVersion, s.appVersionCode, A, "Speaker A", s.volumeText, s.kind, s.status, s.settings, cal = s.cal, levelCheck = s.levelCheck)
         val ps = s.positions.toMutableList()
         var k = ps.size
-        while (ps.size < spots) { val src = s.positions[1 + (ps.size % 2)]; k++; ps += src.copy(name = "Spot $k", isMlp = false, compression = null) }
+        while (ps.size < spots) { val src = s.positions[1 + (ps.size % 2)]; k++; ps += src.copy(name = "Spot $k", isMlp = false, compression = null, spotId = 0) }
         n.positions += ps.take(spots)
         n.compressionCheck = s.compressionCheck
         if (spots == s.positions.size) n.fits += s.fits
@@ -277,6 +279,131 @@ class MeasureResultsRedesignShotsTest {
         }
     }
 
+    /** The saved example session with its curve, on Measure, and the fit's spot numbers. */
+    private fun saved(): SessionActivity {
+        val s = example(3)
+        val a = live(); a.previewSaved(s, outcomes(s)); settle()
+        a.showScreen("measure"); settle()
+        return a
+    }
+
+    private fun waitFor(cond: () -> Boolean): Boolean {
+        val end = System.currentTimeMillis() + 120_000
+        while (!cond()) {
+            if (System.currentTimeMillis() > end) return false
+            Thread.sleep(25); settle()
+        }
+        return true
+    }
+
+    private fun exported(a: SessionActivity) = Json.parseToJsonElement(a.exportText()!!).jsonObject
+
+    @Test fun `Fit again right after a delete fits the spots that are left, and an export before it has the curve`() {
+        val a = saved()
+        val rec = a.sessionRecord!!
+        val deleted = rec.positions[1].spotId
+        a.deleteSpot(deleted); settle()
+        assertTrue("the export has the fit at once", "result" in exported(a))
+        ShotKit.tagged(a.shellView.root, "fit-again").performClick(); settle()
+        assertTrue("the fit ran", waitFor { rec.fits.size == 2 })
+        assertEquals(rec.positions.map { it.spotId }, rec.fits.last().params.spotIds)
+        assertFalse(deleted in rec.fits.last().params.spotIds)
+    }
+
+    @Test fun `deleting an ordinary spot keeps the user's main spot switch off, deleting the main spot turns it on`() {
+        val a = saved()
+        val positions = a.sessionRecord!!.positions
+        a.nextIsMlp = false
+        a.deleteSpot(positions[1].spotId); settle()
+        assertFalse(a.nextSpotIsMainSpot)
+        a.deleteSpot(positions.first { it.isMlp }.spotId); settle()
+        assertTrue(a.nextSpotIsMainSpot)
+    }
+
+    @Test fun `an Individual session counts each spot once on the EQ tree and in the details`() {
+        val a = live(); a.previewSession(stereo(3)); a.showScreen("measure"); settle()
+        a.setSpotLeftOut(a.sessionRecord!!.positions.last().spotId, true); settle()
+        a.showScreen("eq"); settle()
+        val tree = ShotKit.text(a.shellView.root)
+        assertTrue(tree, "2 of 3 spots used" in tree)
+        a.setSpotLeftOut(a.sessionRecord!!.positions.last().spotId, false); settle()
+        val back = ShotKit.text(a.shellView.root)
+        assertTrue(back, "3 spots" in back && "6 spots" !in back)
+    }
+
+    @Test fun `spots light`() = spotShots("light")
+    @Test @Config(qualifiers = "w412dp-h915dp-night-420dpi") fun `spots dark`() = spotShots("dark")
+
+    /** A spot left out and deleted after the sweeps, on Measure, Results and the curve: build/screenshots-redesign/spots/<light|dark>/. */
+    private fun spotShots(tag: String) {
+        fun id(a: SessionActivity, i: Int) = a.sessionRecord!!.positions[i].spotId
+        fun screen(a: SessionActivity) = ShotKit.text(a.shellView.root)
+        // five spots, no curve yet
+        val a = live(); a.previewSession(example(5)); a.showScreen("measure"); settle()
+        ShotKit.tagged(a.shellView.root, "spot-2-more").performClick(); settle()
+        shot(a, "spots", "01-spot-menu", tag); closeSheet(a)
+        a.setSpotLeftOut(id(a, 2), true); settle()
+        // the section label is drawn in capitals
+        assertTrue(screen(a), screen(a).contains("4 of 5 used", ignoreCase = true) && "Left out of the curve" in screen(a))
+        shot(a, "spots", "02-measure-left-out", tag); full(a, "spots", "02-measure-left-out", tag)
+        val d = a.measureTab.askDeleteSpot(id(a, 1))!!; settle()
+        val dm = a.resources.displayMetrics
+        val decor = d.window!!.decorView
+        decor.measure(View.MeasureSpec.makeMeasureSpec((dm.widthPixels * 0.9).toInt(), View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(dm.heightPixels, View.MeasureSpec.AT_MOST))
+        decor.layout(0, 0, decor.measuredWidth, decor.measuredHeight)
+        val bmp = Bitmap.createBitmap(decor.width, decor.height, Bitmap.Config.ARGB_8888)
+        Canvas(bmp).also { it.drawColor(Pal.of(a).bg); decor.draw(it) }
+        save(bmp, "spots", "03-delete-question", tag)
+        d.dismiss(); settle()
+        a.showScreen("results"); settle()
+        assertTrue(screen(a), "4 of 5 spots used" in screen(a))
+        shot(a, "spots", "04-results-left-out", tag); full(a, "spots", "04-results-left-out", tag)
+        ShotKit.tagged(a.shellView.root, "tab-1").performClick(); settle()
+        ShotKit.tagged(a.shellView.root, "chip-3").performClick(); settle()
+        assertNotNull(ShotKit.find(a.shellView.root) { it.tag == "spot-actions" })
+        assertFalse("a left-out spot is compared with nothing: ${screen(a)}", "Spot 3 is in line" in screen(a))
+        full(a, "spots", "05-results-the-left-out-spot", tag)
+        // the compression check was made with the first spot: left out it still applies and says so, deleted it goes too
+        a.setSpotLeftOut(id(a, 0), true); settle()
+        ShotKit.tagged(a.shellView.root, "tab-3").performClick(); settle()
+        assertTrue(screen(a), "Compression was checked with the main spot, which is left out of the curve" in screen(a))
+        full(a, "spots", "11-compression-main-left-out", tag)
+        a.deleteSpot(id(a, 0)); settle()
+        ShotKit.tagged(a.shellView.root, "tab-3").performClick(); settle()
+        assertTrue(screen(a), "The check was made with the first spot, which was deleted." in screen(a))
+        full(a, "spots", "12-compression-main-deleted", tag)
+
+        // a saved session with a curve: leaving a spot out says the curve's spots changed, putting it back clears that
+        val s = example(3)
+        val b = live(); b.previewSaved(s, outcomes(s)); settle()
+        b.showScreen("measure"); settle()
+        b.setSpotLeftOut(id(b, 1), true); settle()
+        assertNotNull(ShotKit.find(b.shellView.root) { it.tag == "spots-changed" })
+        shot(b, "spots", "06-saved-measure-spots-changed", tag); full(b, "spots", "06-saved-measure-spots-changed", tag)
+        val node = b.sessionRecord!!.curves.first().id
+        b.showScreen("eq"); settle()
+        assertTrue(screen(b), "2 of 3 spots used" in screen(b) && "spots changed" in screen(b))
+        shot(b, "spots", "07-eq-tree", tag)
+        b.curves.openNode(node); settle()
+        assertNotNull(ShotKit.find(b.shellView.root) { it.tag == "spots-changed" })
+        shot(b, "spots", "08-curve-spots-changed", tag); full(b, "spots", "08-curve-spots-changed", tag)
+        b.setSpotLeftOut(id(b, 1), false); settle()
+        assertNull(ShotKit.find(b.shellView.root) { it.tag == "spots-changed" })
+        // the main spot left out: the curve screen says all spots count equally
+        b.setSpotLeftOut(id(b, 0), true); settle()
+        assertTrue(screen(b), "a new fit gives all spots the same weight" in screen(b))
+        full(b, "spots", "09-curve-main-left-out", tag)
+        b.setSpotLeftOut(id(b, 0), false); settle()
+        // a middle spot deleted: the curve keeps its filters and says so
+        val bands = b.sessionRecord!!.fits.map { it.bands }
+        b.deleteSpot(id(b, 1)); settle()
+        // the dropped curves are worked out again in the background
+        repeat(200) { if (b.ui.busy) { Thread.sleep(50); settle() } }
+        assertEquals(2, b.sessionRecord!!.positions.size)
+        assertEquals(bands, b.sessionRecord!!.fits.map { it.bands })
+        full(b, "spots", "10-curve-spot-deleted", tag)
+    }
+
     private fun resultsShots(tag: String) {
         // the example room (findings: bass distortion): every tab, the target, a spot, the sheets
         run {
@@ -378,19 +505,15 @@ class MeasureResultsRedesignShotsTest {
         assertTrue("the row stays a row: ${row.height}", row.height < a.dp(110))
     }
 
-    @Test fun `the spot menu is a sheet with its buttons in one row, not a sheet-high gap`() {
-        // (5 spots: the fixture's own 3 carry a fit, and a session with a fit has no Remove)
+    @Test fun `the spot menu is a small sheet with its two choices and Cancel`() {
         val a = live(); a.previewSession(example(5)); a.showScreen("measure"); settle()
         ShotKit.tagged(a.shellView.root, "spot-4-more").performClick(); settle()
         val sh = a.measureTab.openSheet!!
         val dm = a.resources.displayMetrics
         ShotKit.layout(a.findViewById<ViewGroup>(android.R.id.content), dm.widthPixels, dm.heightPixels)
         assertTrue("the bar is one row of buttons: ${sh.bar.height}", sh.bar.height in 1 until a.dp(120))
-        assertTrue("the sheet is not the whole screen: ${sh.height} of ${dm.heightPixels}", sh.height < dm.heightPixels / 2)
-        val cancel = ShotKit.tagged(sh, "cancel"); val remove = ShotKit.tagged(sh, "spot-remove")
-        assertTrue("both buttons are drawn", cancel.isShown && remove.isShown && remove.height > 0)
-        assertTrue("Cancel at the start, Remove at the end", cancel.right < remove.left)
-        assertEquals("Remove is the red outline", KitButton.Kind.DESTRUCTIVE, (remove as KitButton).kind)
+        assertTrue("the sheet is not the whole screen: ${sh.height} of ${dm.heightPixels}", sh.height < dm.heightPixels * 2 / 3)
+        for (t in listOf("spot-leave-out", "spot-delete", "cancel")) assertTrue(t, ShotKit.tagged(sh, t).let { it.isShown && it.height > 0 })
     }
 
     @Test fun `the High-pass row keeps its non-breaking spaces`() {

@@ -161,7 +161,7 @@ class RefineFlow(
      */
     fun measurePass(
         session: SavedSession, curveId: String, chainConfirmed: Boolean = false, settleMs: Long = 2_000,
-        spots: List<Pair<String, Boolean>> = session.positions.map { it.name to it.isMlp }.distinct(),
+        spots: List<Pair<String, Boolean>> = session.usedPositions().map { it.name to it.isMlp }.distinct(),
         beforeSpot: (Int, String) -> Unit = { _, _ -> }, onSpot: (Int, PositionResult) -> Unit = { _, _ -> },
         /** The newest pass, measured again ([putCurveOnSpeaker]); it stays until [recordPass] replaces it with the new one. */
         replaces: String? = null,
@@ -230,7 +230,7 @@ class RefineFlow(
      * pass so the new EQ appears under it. [includedPositions] indexes the pass's spots (default all). With a [recorder] the file is written.
      */
     fun refitPass(
-        session: SavedSession, pass: RefinePass, settings: SessionSettings, nowMs: Long, includedPositions: List<Int> = pass.positions.indices.toList(),
+        session: SavedSession, pass: RefinePass, settings: SessionSettings, nowMs: Long, includedPositions: List<Int> = pass.positions.indices.filter { !pass.positions[it].leftOut },
         recorder: SessionRecorder? = null, control: FitControl? = null, progress: ((FitProgress) -> Unit)? = null,
     ): StoredFit {
         val params = FitParams(settings, includedPositions, passId = pass.id)

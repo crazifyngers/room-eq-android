@@ -96,6 +96,8 @@ class ResultsState(
     val fitRangeHz: Pair<Double, Double>? = null,
     /** A target to show on the Response chart (frequencies, level aligned to the measurement) from a curve of this session; null: no Target chip. */
     val target: Pair<DoubleArray, DoubleArray>? = null,
+    /** What to say about the compression check when its spot was left out or deleted; null: nothing. */
+    val compressionNote: String? = null,
 )
 
 /**
@@ -108,6 +110,8 @@ class ResultsState(
 class ResultsActions(
     val onVolume: (() -> Unit)? = null, val onSide: ((Int) -> Unit)? = null, val onFitCurve: (() -> Unit)? = null, val volumeText: String = VOLUME_GO,
     val onLimits: ((DistortionDefaults) -> Unit)? = null,
+    /** The ⋯ menu of a spot (leave out of the curve, delete), by its number in the session; null: the spot has none. */
+    val onSpotMenu: ((spotId: Int) -> Unit)? = null,
 ) {
     companion object {
         const val VOLUME_GO = "Go to the volume control"
@@ -185,7 +189,7 @@ class ResultsScreen(private val a: Activity, private val ui: Ui) {
         val s = st ?: return null
         if (s.positions.isEmpty()) return null
         if (s.combineError != null) return "!" to Tone.ERROR
-        val bad = s.positions.indices.any { verdict(it).first != Tone.OK } ||
+        val bad = used().any { verdict(it).first != Tone.OK } ||
             s.combined?.let { it.remeasureMlp || it.warnings.isNotEmpty() } == true ||
             s.compression?.result?.status.let { it == CompressionStatus.COMPRESSES || it == CompressionStatus.NOT_RELIABLE }
         return if (bad) "!" to Tone.WARN else "✓" to Tone.OK
@@ -274,7 +278,7 @@ class ResultsScreen(private val a: Activity, private val ui: Ui) {
     fun volumeHint(): String? {
         val s = st ?: return null
         if (s.positions.isEmpty()) return null
-        return findings(s.positions.indices.toList()).firstOrNull { it.volume }?.detail?.substringBefore("\n")
+        return findings(used()).firstOrNull { it.volume }?.detail?.substringBefore("\n")
     }
 
     /** The fit range (Hz): given by the host, else the calibration's range raised to the high-pass. */
@@ -292,10 +296,16 @@ class ResultsScreen(private val a: Activity, private val ui: Ui) {
 
     /** "Main spot" for the main spot, else the spot's own name ("Spot 2"). */
     private fun label(i: Int) = st!!.positions[i].name.let { n -> if (app.roomeq.android.engine.SpotNames.isMain(n)) "Main spot" else app.roomeq.android.engine.SpotNames.plain(n) }
-    private fun sel(): List<Int> { val n = st!!.positions.size; return if (spot in 1..n) listOf(spot - 1) else (0 until n).toList() }
+    /** The spots that count: all but the ones left out. */
+    private fun used(): List<Int> {
+        val s = st!!
+        return s.positions.indices.filter { it !in s.excluded }.ifEmpty { s.positions.indices.toList() }
+    }
+    private fun usedPositions(): List<PositionResult> = used().map { st!!.positions[it] }
+    private fun sel(): List<Int> { val n = st!!.positions.size; return if (spot in 1..n) listOf(spot - 1) else used() }
     private fun who(ix: List<Int>): String {
         val n = st!!.positions.size
-        return if (n > 1 && ix.size == n) "All spots" else ResultsView.groupName(ix.map { app.roomeq.android.engine.SpotNames.plain(st!!.positions[it].name) })
+        return if (n > 1 && ix.size > 1 && ix.toSet() == used().toSet()) "All spots" else ResultsView.groupName(ix.map { app.roomeq.android.engine.SpotNames.plain(st!!.positions[it].name) })
     }
 
     private fun draw() {
@@ -306,6 +316,7 @@ class ResultsScreen(private val a: Activity, private val ui: Ui) {
         val attn = attention()
         if (attn.isNotEmpty()) attentionBlock(attn)
         okLine()?.let { ui.add(OkLine(a, it).apply { tag = "ok-line" }, top = if (attn.isEmpty()) 0 else 6) }
+        if (s.excluded.isNotEmpty()) caption("${used().size} of $n spots used").tag = "used-count"
         val seg = SegmentedControl(a, tabNames, tab) { tab = it; draw() }
         for (i in 0 until seg.childCount) seg.getChildAt(i).tag = "tab-$i"
         ui.add(seg, top = 6)
@@ -353,8 +364,16 @@ class ResultsScreen(private val a: Activity, private val ui: Ui) {
         val s = st!!
         val row = ChipRow(a)
         if (withAll) row.add(FilterChip(a, "All spots", selected == 0) { _ -> spot = 0; draw() }.apply { tag = "chip-0" })
-        for (i in s.positions.indices) row.add(FilterChip(a, label(i), selected == i + 1) { _ -> spot = i + 1; draw() }.apply { tag = "chip-${i + 1}" })
+        for (i in s.positions.indices) row.add(FilterChip(a, label(i) + if (i in s.excluded) " (left out)" else "", selected == i + 1) { _ -> spot = i + 1; draw() }.apply { tag = "chip-${i + 1}" })
         ui.add(row, top = 4)
+        val i = selected - 1
+        val menu = act.onSpotMenu
+        if (menu != null && i in s.positions.indices && s.positions[i].spotId != 0) {
+            val g = ListGroup(a)
+            val id = s.positions[i].spotId
+            g.add(ValueRow(a, label(i), if (i in s.excluded) "Left out of the curve" else "Used in the curve", trailing = Trailing.Menu, onClick = { menu(id) }).apply { tag = "spot-actions" })
+            ui.add(g, top = 8)
+        }
     }
 
     // ---- things to look at (above the segments, on every tab)
@@ -368,7 +387,7 @@ class ResultsScreen(private val a: Activity, private val ui: Ui) {
             load(state)
             try {
                 if (state.positions.isEmpty()) return emptyList()
-                return findings(state.positions.indices.toList()).filter { it.tone == Tone.ERROR || it.tone == Tone.WARN }
+                return findings(used()).filter { it.tone == Tone.ERROR || it.tone == Tone.WARN }
                     .map { f -> f.copy(title = prefix + f.title, side = side, go = attentionTarget(f)) }
             } finally { st = keep.first; reports = keep.second; ranges = keep.third }
         }
@@ -467,12 +486,12 @@ class ResultsScreen(private val a: Activity, private val ui: Ui) {
         if (s.compression?.result?.status == CompressionStatus.OK) parts += "No compression"
         // the SNR passes only when no low-SNR finding is listed above (the finding looks at another window than the judged range, so its number would contradict this one)
         val snrFinding = attention().any { isSnrFinding(it) }
-        val lows = s.positions.indices.mapNotNull { lowestSnr(it) }
+        val lows = used().mapNotNull { lowestSnr(it) }
         if (!snrFinding) lows.minByOrNull { it.first }?.takeIf { it.first >= SnrCheck.WARN_DB }?.let { (db, hz) -> parts += "lowest SNR ${snrU(db)} at ${Fmt.hzU(hz)}" }
-        if (s.positions.all { it.clippedSamples == 0 }) parts += "no clipping"
+        if (usedPositions().all { it.clippedSamples == 0 }) parts += "no clipping"
         // nor "distortion within limits" next to a finding that names a harmonic over its limit (the volume advice can, from the headroom)
         val distFinding = attention().any { f -> f.title.substringAfter(": ") == DIST_TITLE || f.detail?.contains("over its limit") == true }
-        if (!distFinding && s.settings != null && s.positions.any { it.distortion != null } && reports.all { it?.distortionWarnings.isNullOrEmpty() }) parts += "distortion within limits"
+        if (!distFinding && s.settings != null && usedPositions().any { it.distortion != null } && used().all { reports.getOrNull(it)?.distortionWarnings.isNullOrEmpty() }) parts += "distortion within limits"
         if (parts.isEmpty()) return null
         return parts.joinToString(" \u00B7 ").replaceFirstChar { it.uppercase() }
     }
@@ -532,22 +551,23 @@ class ResultsScreen(private val a: Activity, private val ui: Ui) {
         val s = st!!
         val n = s.positions.size
         val many = n > 1
-        val c = s.combined?.takeIf { many }
+        val u1 = used()
+        val c = s.combined?.takeIf { u1.size > 1 }
         // the chips are the legend: Average (the combined spots; one spot: that spot), Spots (each spot, thin grey), Target (when a curve gives one).
         // Several spots that did not combine: no Average, but every spot is still drawn (never only the first one under its name).
         val row = ChipRow(a)
-        if (c != null || !many) row.add(FilterChip(a, if (c != null) "Average" else label(0), showAverage, swatch = k.seriesMeasured) { on -> showAverage = on; draw() }.apply { tag = "series-average" })
+        if (c != null || u1.size == 1) row.add(FilterChip(a, if (c != null) "Average" else label(u1[0]), showAverage, swatch = k.seriesMeasured) { on -> showAverage = on; draw() }.apply { tag = "series-average" })
         if (many) row.add(FilterChip(a, "Spots", showSpots, swatch = k.seriesSpot) { on -> showSpots = on; draw() }.apply { tag = "series-spots" })
         if (s.target != null) row.add(FilterChip(a, "Target", showTarget, swatch = k.seriesTarget, dashed = true) { on -> showTarget = on; draw() }.apply { tag = "series-target" })
         ui.add(row, top = 4)
         val series = ArrayList<CurveView.Series>()
-        if (many && showSpots) for (i in 0 until n) {
+        if (many && showSpots) for (i in u1) {
             val p = s.positions[i]
-            series += ChartKit.spot(k, label(i) + if (i in s.excluded) " (left out)" else "", p.response.freqHz, SessionMath.smoother.smooth(p.response.freqHz, p.response.levelDb))
+            series += ChartKit.spot(k, label(i), p.response.freqHz, SessionMath.smoother.smooth(p.response.freqHz, p.response.levelDb))
         }
         if (showAverage) {
             if (c != null) series += ChartKit.measured(k, "Average", c.freqHz, SessionMath.smoother.smooth(c.freqHz, c.levelDb))
-            else if (!many) { val p = s.positions[0]; series += ChartKit.measured(k, label(0), p.response.freqHz, SessionMath.smoother.smooth(p.response.freqHz, p.response.levelDb)) }
+            else if (u1.size == 1) { val p = s.positions[u1[0]]; series += ChartKit.measured(k, label(u1[0]), p.response.freqHz, SessionMath.smoother.smooth(p.response.freqHz, p.response.levelDb)) }
         }
         val tg = s.target
         if (tg != null && showTarget) series += ChartKit.target(k, "Target", tg.first, tg.second)
@@ -558,14 +578,14 @@ class ResultsScreen(private val a: Activity, private val ui: Ui) {
         g.fitRange = fitRange()
         // low SNR the fit skips: the combined response's skipped points (or the one spot's own), above the high-pass and the roll-off
         val hp = s.settings?.highPass
-        val edge = if (c != null) maxOf(hp?.frequencyHz ?: 0.0, s.settings?.let { st0 -> SessionMath.judgedRange(s.positions, s.combined, st0)?.first?.lfMinus6Hz?.takeIf { it.isFinite() } } ?: 0.0)
-            else SpotQuality.snrLowEdgeHz(s.positions[0], hp)
+        val edge = if (c != null) maxOf(hp?.frequencyHz ?: 0.0, s.settings?.let { st0 -> SessionMath.judgedRange(usedPositions(), s.combined, st0)?.first?.lfMinus6Hz?.takeIf { it.isFinite() } } ?: 0.0)
+            else SpotQuality.snrLowEdgeHz(s.positions[u1[0]], hp)
         // (spots that did not combine have no skipped points to show: one spot's own would read as all of them)
-        val skipped = if (c != null) SessionMath.excludedMask(c)?.let { spans(c.freqHz, it) } ?: emptyList() else if (!many) lowSnrSpans(s.positions[0]) else emptyList()
+        val skipped = if (c != null) SessionMath.excludedMask(c)?.let { spans(c.freqHz, it) } ?: emptyList() else if (u1.size == 1) lowSnrSpans(s.positions[u1[0]]) else emptyList()
         g.excluded = skipped.filter { it.second > edge }.map { maxOf(it.first, edge) to it.second }
         caption((s.sideName?.let { "$it side. " } ?: "") + "Hatched: outside the fit range" + (if (g.excluded.isNotEmpty()) "; gray stripes: too noisy, the fit skips it" else "") + ". Tap the chart to read a value.")
-        val jr = judged((0 until n).toList())
-        val u = s.settings?.let { SessionMath.judgedRange(s.positions, s.combined, it)?.first }
+        val jr = judged(u1)
+        val u = s.settings?.let { SessionMath.judgedRange(usedPositions(), s.combined, it)?.first }
         val fr = fitRange()
         facts(listOf(
             "Judged range" to (jr?.let { DisplayFmt.hzSpan(it.first, it.second) } ?: "\u2014"),
@@ -579,8 +599,9 @@ class ResultsScreen(private val a: Activity, private val ui: Ui) {
     /** "11 (5 + 3 + 3)": the sweeps used of every spot, and their sum; a moving mic counts as its capture. */
     private fun sweepsAnalyzed(): String {
         val s = st!!
-        if (s.positions.all { it.mode == MeasureMode.MOVING_MIC }) return Fmt.count(s.positions.size, "moving-mic capture")
-        val per = s.positions.map { p -> p.spot?.usedIndices?.size ?: if (p.mode == MeasureMode.MOVING_MIC) 1 else 0 }
+        val ps = usedPositions()
+        if (ps.all { it.mode == MeasureMode.MOVING_MIC }) return Fmt.count(ps.size, "moving-mic capture")
+        val per = ps.map { p -> p.spot?.usedIndices?.size ?: if (p.mode == MeasureMode.MOVING_MIC) 1 else 0 }
         return if (per.size == 1) per[0].toString() else "${per.sum()} (${per.joinToString(" + ")})"
     }
 
@@ -603,7 +624,7 @@ class ResultsScreen(private val a: Activity, private val ui: Ui) {
             return if (r.judgedLoHz.isFinite() && r.judgedHiHz > r.judgedLoHz) r.judgedLoHz to r.judgedHiHz else null
         }
         val set = s.settings ?: return null
-        val u = SessionMath.judgedRange(s.positions, s.combined, set)?.first ?: return null
+        val u = SessionMath.judgedRange(usedPositions(), s.combined, set)?.first ?: return null
         val lo = max(s.rangeHz.first, u.lfHz); val hi = min(s.rangeHz.second, u.hfHz)
         return if (hi > lo) lo to hi else null
     }
@@ -700,6 +721,8 @@ class ResultsScreen(private val a: Activity, private val ui: Ui) {
     private fun findings(ix: List<Int>): List<F> {
         val s = st!!; val ps = s.positions
         val out = ArrayList<F>()
+        // the view of the session as a whole (not of one spot)
+        val allView = ix.toSet() == used().toSet()
         // low SNR: one finding; the ranges of all selected spots merged (a spot's own numbers are in the full table)
         val snrAll = ix.flatMap { i -> ranges.getOrNull(i)?.filter { it.isSnr }?.map { i to it } ?: emptyList() }
         if (snrAll.isNotEmpty()) {
@@ -774,19 +797,19 @@ class ResultsScreen(private val a: Activity, private val ui: Ui) {
         // the spots against each other
         val c = s.combined
         if (s.combineError != null) out += F(Tone.ERROR, "Combining the spots failed", s.combineError, "Combine failed", goTab = null)
-        if (c != null && ps.size > 1) {
+        if (c != null && used().size > 1) {
             val outliers = ix.filter { ps[it].name in c.outlierPositions }
             if (outliers.isNotEmpty()) out += F(Tone.WARN, "Spots disagree", "${who(outliers)} differ${if (outliers.size == 1) "s" else ""} from the rest and ${if (outliers.size == 1) "was" else "were"} left out of the combined response", "Differs from the others", outliers)
             val mlp = ix.filter { ps[it].isMlp }
             if (c.remeasureMlp && mlp.isNotEmpty()) out += F(Tone.WARN, "Measure the main spot again", c.remeasureReasons.joinToString("; ") { app.roomeq.android.engine.SpotNames.plain(it) }.replaceFirstChar { it.uppercase() }, "Measure again", mlp)
-            if (ix.size == ps.size) c.warnings.forEach { out += F(Tone.WARN, "Combining the spots", it, "Combine warning") }
-            if (outliers.isEmpty() && !(c.remeasureMlp && mlp.isNotEmpty()) && (ix.size != ps.size || c.warnings.isEmpty())) {
+            if (allView) c.warnings.forEach { out += F(Tone.WARN, "Combining the spots", it, "Combine warning") }
+            if (outliers.isEmpty() && !(c.remeasureMlp && mlp.isNotEmpty()) && (!allView || c.warnings.isEmpty()) && ix.none { it in s.excluded }) {
                 val med = c.spreadDb.filterIndexed { k, _ -> c.freqHz[k] in 100.0..10000.0 }.sorted().let { it.getOrNull(it.size / 2) }
-                out += F(Tone.OK, "Spots agree", if (ix.size == ps.size) "No spot stands out" + (med?.let { " · median spread ${Fmt.dbU(it)}" } ?: "") else "${label(ix[0])} is in line with the others")
+                out += F(Tone.OK, "Spots agree", if (allView) "No spot stands out" + (med?.let { " · median spread ${Fmt.dbU(it)}" } ?: "") else "${label(ix[0])} is in line with the others")
             }
         }
         val comp = s.compression?.result
-        if (ix.size == ps.size && comp != null && (comp.status == CompressionStatus.COMPRESSES || comp.status == CompressionStatus.NOT_RELIABLE))
+        if (allView && comp != null && (comp.status == CompressionStatus.COMPRESSES || comp.status == CompressionStatus.NOT_RELIABLE))
             out += F(Tone.WARN, if (comp.status == CompressionStatus.COMPRESSES) "Compression found" else "Compression not reliable", "See the Compression tab", if (comp.status == CompressionStatus.COMPRESSES) "Compresses" else "Compression unreliable", goTab = 3, volumeFix = comp.status == CompressionStatus.COMPRESSES)
         // anything else a spot reported
         val other = LinkedHashMap<String, MutableList<Int>>()
@@ -796,11 +819,11 @@ class ResultsScreen(private val a: Activity, private val ui: Ui) {
         }
         for ((w, sp) in other) out += F(Tone.WARN, "Other warning", (if (ix.size > 1) "${who(sp)} · " else "") + w, "Warning", sp)
         // left out by the user
-        val ex = ix.filter { it in s.excluded }
-        if (ex.isNotEmpty()) out += F(Tone.INFO, "Left out of the combined response", "${who(ex)} · excluded by you", "Left out", ex)
+        val ex = if (allView) s.excluded.sorted() else ix.filter { it in s.excluded }
+        if (ex.isNotEmpty()) out += F(Tone.INFO, "Left out of the curve", "${ResultsView.groupName(ex.map { app.roomeq.android.engine.SpotNames.plain(ps[it].name) })} · left out by you", "Left out", ex)
         // fine
         val withSweeps = ix.filter { ps[it].spot != null }
-        if (withSweeps.isNotEmpty() && sweepLines.isEmpty()) out += F(Tone.OK, "Sweeps agree", "Every sweep of ${if (ix.size == ps.size && ps.size > 1) "every spot" else label(ix[0]).replaceFirstChar { it.lowercase() }} was used")
+        if (withSweeps.isNotEmpty() && sweepLines.isEmpty()) out += F(Tone.OK, "Sweeps agree", "Every sweep of ${if (allView && ix.size > 1) "every spot" else label(ix[0]).replaceFirstChar { it.lowercase() }} was used")
         // the judged range
         judgedLine(ix)?.let { out += F(Tone.INFO, "Speaker range", it, "Range") }
         if (s.notes.isNotEmpty()) out += F(Tone.INFO, "Measurement notes", "${Fmt.count(s.notes.size, "note")} in the full quality table", "Notes")
@@ -837,7 +860,7 @@ class ResultsScreen(private val a: Activity, private val ui: Ui) {
             val u = r.usable ?: return null
             lo = r.judgedLoHz; hi = r.judgedHiHz; lf = u.lfMinus6Hz
         } else {
-            val u = SessionMath.judgedRange(s.positions, s.combined, set)?.first ?: return null
+            val u = SessionMath.judgedRange(usedPositions(), s.combined, set)?.first ?: return null
             lo = max(s.rangeHz.first, u.lfHz); hi = min(s.rangeHz.second, u.hfHz); lf = u.lfMinus6Hz
         }
         if (!lo.isFinite() || !hi.isFinite()) return null
@@ -999,7 +1022,7 @@ class ResultsScreen(private val a: Activity, private val ui: Ui) {
         val items = ArrayList<F>()
         var cross: Crossing? = null
         if (chk == null) {
-            items += F(Tone.INFO, "Compression was not checked", "A new measurement checks it once, with the first spot.", "")
+            items += F(Tone.INFO, "Compression was not checked", s.compressionNote ?: "A new measurement checks it once, with the first spot.", "")
         } else {
             val r = chk.result
             val judgedStatus = r.status == CompressionStatus.OK || r.status == CompressionStatus.COMPRESSES || r.status == CompressionStatus.NOT_RELIABLE
@@ -1041,6 +1064,7 @@ class ResultsScreen(private val a: Activity, private val ui: Ui) {
             if (s.compressionChoice?.let { it.contains("keep", true) || it.contains("kept", true) } == true && (r.status == CompressionStatus.COMPRESSES || r.status == CompressionStatus.NOT_RELIABLE))
                 items += F(Tone.INFO, "Kept anyway", "You chose to keep this measurement although the check was flagged.", "")
         }
+        if (chk != null) s.compressionNote?.let { items += F(Tone.INFO, "Checked with a spot that is left out", it, "") }
         findingList(items)
         volumeButton(items)
         // the caption explains the chart, so only under a chart (a check that was not judged has none)
@@ -1130,7 +1154,7 @@ class ResultsScreen(private val a: Activity, private val ui: Ui) {
     /** The full quality table for the current spot selection (a sheet: show it). Tables per spot, the levels, the timing reference and the notes. */
     fun qualitySheet(): BottomSheetView {
         val s = st ?: error("bind() first")
-        val ix = sel(); val set = s.settings
+        val ix = if (spot in 1..s.positions.size) sel() else s.positions.indices.toList(); val set = s.settings
         val sh = BottomSheetView(a, "Measurement quality", if (set != null) "Amber: SNR under ${Fmt.withUnit(SnrCheck.WARN_DB.toInt().toString(), "dB")} or a harmonic over its limit. Red: SNR under ${Fmt.withUnit(CombinePositions.SNR_FLOOR_DB.toInt().toString(), "dB")}." else null).apply { tag = "sheet-quality" }
         ui.within(sh.body) {
             if (set != null) for (i in ix) {

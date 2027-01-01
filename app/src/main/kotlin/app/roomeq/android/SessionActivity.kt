@@ -33,6 +33,10 @@ import app.roomeq.android.engine.AppEq
 import app.roomeq.android.engine.ApplyFlow
 import app.roomeq.android.engine.ChannelMode
 import app.roomeq.android.engine.Side
+import app.roomeq.android.engine.deleteRefusal
+import app.roomeq.android.engine.ensureSpotIds
+import app.roomeq.android.engine.holdsCompressionCheck
+import app.roomeq.android.engine.nextSpotNumber
 import app.roomeq.android.engine.positionsOf
 import app.roomeq.android.engine.CalNames
 import app.roomeq.android.engine.CompressionCheck
@@ -90,7 +94,11 @@ import app.roomeq.android.engine.curveOf
 import app.roomeq.android.engine.node
 import app.roomeq.android.engine.pass
 import app.roomeq.android.engine.rootIsLegacyRefine
+import app.roomeq.android.engine.spotCount
+import app.roomeq.android.engine.spotIds
 import app.roomeq.android.engine.syncTree
+import app.roomeq.android.engine.usedIndices
+import app.roomeq.android.engine.usedPositions
 import app.roomeq.android.ma.DspEditor
 import app.roomeq.android.ma.HighPass
 import app.roomeq.android.ma.OtherEqMode
@@ -340,6 +348,7 @@ class SessionActivity : Activity() {
     /** A session of this screen with [s] as its saved record (spots and fits as given), still a new session (not a saved one opened from the list). */
     internal fun previewSession(s: SavedSession, precomputed: Map<String, FitOutcome> = emptyMap()) {
         outcomes.putAll(precomputed)
+        s.ensureSpotIds()
         playerId = s.playerId; speaker = s.speakerName
         recorder = SessionRecorder(AppState.sessionStore, s, onError = {}, onSaved = { CompareBridge.commit(s.id) })
         cal = s.micCal ?: cal; calName = s.cal?.name ?: calName; level = s.levelCheck ?: level; volume = s.volumeText; volumeNow = s.volumeText.trim().removeSuffix("%").trim().toDoubleOrNull()
@@ -492,11 +501,64 @@ class SessionActivity : Activity() {
     internal fun spotName(name: String) = if (SpotNames.isMain(name)) SpotNames.plain(name) + " · main spot" else name
     internal fun spotName(p: PositionResult) = spotName(p.name)
 
+    /** Why spot [spotId] cannot be deleted here; null when it can. */
+    internal fun spotDeleteRefusal(spotId: Int): String? {
+        val s = session ?: return null
+        if (fromSaved && s.spotIds().size == 1) return "It is the only spot of this saved session. Delete the session instead."
+        return s.deleteRefusal(spotId)
+    }
+
+    /** "Main spot" or "Spot 3": the spot [spotId] as the lists name it. */
+    internal fun spotLabel(spotId: Int): String = positions.firstOrNull { it.spotId == spotId }?.name
+        ?.let { if (SpotNames.isMain(it)) "Main spot" else SpotNames.plain(it) } ?: "Spot"
+
+    /** Leaves a spot out of the curve or puts it back. No fit changes and nothing is sent to the speaker. */
+    internal fun setSpotLeftOut(spotId: Int, out: Boolean) {
+        val rec = recorder ?: return
+        if (ui.busy || previewBusy) { ui.toast("Wait for the current step to end."); return }
+        val name = spotLabel(spotId)
+        runCatching { rec.setSpotLeftOut(spotId, out) }.getOrElse { ui.toast(PlainError.say(it).plain); return }
+        log.add("$name ${if (out) "left out of the curve" else "used in the curve again"}")
+        resultsTab.invalidate()
+        render()
+    }
+
+    /** Deletes a spot, its sweeps and results, after the question ([MeasureTab.askDeleteSpot]). Nothing is sent to the speaker. */
+    internal fun deleteSpot(spotId: Int) {
+        val rec = recorder ?: return
+        if (ui.busy || previewBusy) { ui.toast("Wait for the current step to end."); return }
+        spotDeleteRefusal(spotId)?.let { ui.toast(it); return }
+        val name = spotLabel(spotId)
+        // the cached curves of fits made with this spot still draw its sweeps: they are worked out again without them
+        val had = rec.session.fits.filter { f -> spotId in f.params.spotIds || f.right?.params?.spotIds?.contains(spotId) == true }.map { it.id }
+        val checked = rec.session.holdsCompressionCheck(spotId)
+        val wasMain = positions.any { it.spotId == spotId && it.isMlp }
+        runCatching { rec.deleteSpot(spotId) }.getOrElse { PlainError.say(it).let { e -> ui.showError("Delete spot", e.plain, details = e.details) }; return }
+        eqTab.redraw(rec.session, had)
+        if (rec.session.sideCheck == null) sideCheckAck = false
+        results.spot = 0   // the chosen chip was an index: after a delete it would be another spot
+        if (checked) compressionChoice = null
+        // the main spot is gone, or nothing is left: the next spot is the main spot again. Another spot's delete keeps the user's choice.
+        if (positions.isEmpty() || (wasMain && positions.none { it.isMlp })) nextIsMlp = true
+        if (positions.isEmpty()) { session?.compressionCheck = null; settingsUsed = null }
+        log.add("$name deleted")
+        resultsTab.invalidate()
+        render()
+    }
+
+    /** "Fit again" of the Spots changed card: opens curve node [nodeId] and fits it from the spots in use. */
+    internal fun fitAgainFromSpots(nodeId: String) {
+        showScreen("eq")
+        curves.openNode(nodeId)
+        fitNode(nodeId, curves.settingsOf(nodeId))
+    }
+
     internal fun removeLastSpot() {
         if (ui.busy || positions.isEmpty()) return
+        val wasMain = positions.lastOrNull()?.isMlp == true
         recorder?.removeLastSpot()
         keptQuiet.retainAll(positions.map { it.name }.toSet())   // the name is used again by the next spot
-        if (positions.none { it.isMlp }) nextIsMlp = true   // the main spot is gone: the next spot is the main spot again
+        if (positions.isEmpty() || (wasMain && positions.none { it.isMlp })) nextIsMlp = true   // see deleteSpot
         if (positions.isEmpty()) { session?.compressionCheck = null; settingsUsed = null }
         resultsTab.invalidate()
         render()
@@ -987,7 +1049,7 @@ class SessionActivity : Activity() {
     /** A spot card that is not on the screen (the screenshot tests draw its [SpotCard.root] directly). */
     internal fun previewSteps(m: StepChecklist, instruction: String?): SpotCard = SpotCard(this) { askStop() }.also { it.update(m, instruction) }
 
-    private fun positionName(s: SessionSettings) = "${if (s.mode == MeasureMode.SWEEP_SPOTS) "Spot" else "Moving mic"} ${positions.size + 1}${if (nextIsMlp && positions.none { it.isMlp }) SpotNames.MAIN_SUFFIX else ""}"
+    private fun positionName(s: SessionSettings) = "${if (s.mode == MeasureMode.SWEEP_SPOTS) "Spot" else "Moving mic"} ${session?.nextSpotNumber() ?: 1}${if (nextIsMlp && positions.none { it.isMlp }) SpotNames.MAIN_SUFFIX else ""}"
 
     /** [replace]: the name of a kept spot that is measured again and takes its place when the new one is done. */
     private fun runPosition(s: SessionSettings, dropped: DroppedSpot? = null, replace: String? = null) {
@@ -1291,7 +1353,7 @@ class SessionActivity : Activity() {
     }
 
     /** Screenshot tests: opens [s] as a saved session without the phone's store. */
-    internal fun previewSaved(s: SavedSession, precomputed: Map<String, FitOutcome> = emptyMap()) { outcomes.putAll(precomputed); adopt(s) }
+    internal fun previewSaved(s: SavedSession, precomputed: Map<String, FitOutcome> = emptyMap()) { outcomes.putAll(precomputed); s.ensureSpotIds(); adopt(s) }
 
     private fun adopt(s: SavedSession) {
         playerId = s.playerId; speaker = s.speakerName
@@ -1378,7 +1440,8 @@ class SessionActivity : Activity() {
         // the fit carries the session's own distortion limits (Results › Distortion › Limits), not the copy the curve took when it was added:
         // a stored fit's settings become the session's (SavedSession.addFit), so an older copy would undo a change made there. No fit reads them.
         val st = DistortionDefaults.of(s.settings).applyTo(settings.copy(eqRateHz = engine?.streamRateHz ?: s.settings.eqRateHz))
-        val idx = (pass?.positions ?: s.positions).indices.toList()
+        val idx = s.usedIndices(pass?.id)
+        if (idx.isEmpty()) { ui.toast("No spot of this measurement is in use. Put a spot back, or measure a new refine pass."); return }
         val params = FitParams(st, idx, passId = pass?.id)
         val run = FitRun(log, st, idx.size, persist = { rec.event(SavedSession.EVENT_FIT, null, it) })
         fitRun = run; fittingNode = nodeId; run.started(); tick.postDelayed(fitTick, 500)
@@ -1691,7 +1754,7 @@ class SessionActivity : Activity() {
         // the spots so far are on the Measure screen: the pass runs there and goes back to where it was started when it ends
         if (screen != "measure") { refineReturn = screen; screen = "measure" }
         ui.run("Measuring with $name on", {
-            val spots = s.positions.map { it.name to it.isMlp }.distinct().let { all -> if (refineChoice?.mainSeatOnly == true) all.filter { it.second }.ifEmpty { all } else all }
+            val spots = s.usedPositions().map { it.name to it.isMlp }.distinct().let { all -> if (refineChoice?.mainSeatOnly == true) all.filter { it.second }.ifEmpty { all } else all }
             try { PassOutcome.Done(flow.measurePass(s, curveId, chainConfirmed = chainConfirmed, spots = spots,
                 replaces = replaces,
                 beforeSpot = { i, spot -> ui.post { instr.reset(); openSteps(s.settings, spot, MeasureKind.REFINE, firstSpot = false, prepares = i == 0) } },
@@ -1908,7 +1971,7 @@ class SessionActivity : Activity() {
         facts += "Calibration file" to (cal?.let { c -> CalNames.shown(calName, c.headerLines.firstOrNull()) } ?: "None")
         val st = s?.settings
         facts += "Method" to if ((st?.mode ?: if (modeMoving) MeasureMode.MOVING_MIC else MeasureMode.SWEEP_SPOTS) == MeasureMode.MOVING_MIC) "Moving mic" else "Spots, ${st?.sweepsPerSpot ?: sweeps} sweeps each"
-        facts += "Spots" to positions.size.toString()
+        facts += "Spots" to (s?.spotCount()?.let { (used, total) -> if (used == total) "$total" else "$used of $total used" } ?: "0")
         facts += "Curves" to (s?.curves?.size ?: 0).toString()
         if (s != null && s.positions.isNotEmpty()) facts += measuredFacts(s)
         s?.appVersion?.let { facts += "Measured with the app" to it }
@@ -1979,7 +2042,8 @@ class SessionActivity : Activity() {
         val node = curves.openNodeId?.let { id -> session?.node(id) }
         val f0 = node?.let { session?.chosenFit(it.id) } ?: session?.fits?.lastOrNull()
         val key = node?.chosenOption ?: f0?.option ?: ""
-        val shown = f0?.let { outcomes[it.id] }?.let { o -> o.choice(key) ?: o }
+        // a curve not drawn yet (the screen has not shown it) is worked out here, so the export always carries the fit
+        val shown = f0?.let { f -> outcomes[f.id] ?: runCatching { Retune.show(session!!, f) }.onFailure { log.error("Showing ${f.id} for the export", it) }.getOrNull() }?.let { o -> o.choice(key) ?: o }
         val sideFits = f0?.right?.let { r -> runCatching { mapOf(Side.L to (shown ?: Retune.show(session!!, f0)), Side.R to Retune.show(session!!, r.optionFit(key))) }.getOrNull() }
         // level-match attempts of the Compare screen that no session holds yet are exported too: a failed attempt is never "nothing to export"
         return SessionExport.build(ctx, s, level, prep, positions, shown, events, session, sideFits, pendingLevelMatches = CompareBridge.pendingFor(playerId))

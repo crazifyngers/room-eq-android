@@ -172,6 +172,14 @@ data class PositionResult(
      * level can be told from one that does not ([app.roomeq.android.core.analysis.Distortion.H2_RISE_RATIO]); null where there was no such sweep and in older files.
      */
     val quietDistortion: DistortionResult? = null,
+    /**
+     * The spot this position belongs to: a number that stays with it for the life of the session and is never used again, so a fit names
+     * its spots by it and not by their place in the list. The left and right blocks of one spot share it. 0: not numbered yet
+     * ([ensureSpotIds]).
+     */
+    val spotId: Int = 0,
+    /** Left out of the curve by the user: the sweeps are kept; the average, the findings and every new fit skip the spot. */
+    val leftOut: Boolean = false,
 )
 
 /**
