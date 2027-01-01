@@ -158,14 +158,17 @@ class PipelineTest {
     @Test fun `a Stop for a winding-down operation survives the next operation starting, and does not cancel that one`() {
         var next: Throwable? = null
         val r = rig()
+        val bDone = CountDownLatch(1)
         r.engine.beforeAnalysis = { label ->
             if (label == "1") {                                       // in the analysis of the first sweep of spot block A:
                 r.engine.cancel()                                     // Stop for A ...
-                val b = Thread { try { r.engine.preflight(pid) } catch (e: Throwable) { next = e } }   // ... then operation B starts before A has looked
+                val b = Thread { try { r.engine.preflight(pid) } catch (e: Throwable) { next = e } finally { bDone.countDown() } }   // ... then operation B starts before A has looked
                 b.start(); b.join()
             }
         }
         assertThrows(MeasurementCancelled::class.java) { r.engine.measureSpot(pid, "Spot 1", true, 3, null, 1000) }
+        // A stopping interrupts the thread this hook runs on, so the join above may end early: wait for B here
+        assertTrue(bDone.await(60, TimeUnit.SECONDS), "operation B did not finish")
         assertNull(next, "the next operation must not be cancelled: $next")
         assertTrue(waitNoWorkers(r.engine))
         // and the next spot block (part of B) runs to the end
