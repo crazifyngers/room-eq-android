@@ -225,6 +225,7 @@ object AppState {
         override fun beginMeasurement() = current().beginMeasurement()
         // the phone's server is the only one there is to close or to name, whatever the setting says by now
         override fun abandon(reason: String) = stimulusHost.abandon(reason)
+        override fun <T> idle(reason: String, wait: () -> T): T = stimulusHost.idle(reason, wait)
         override fun ownBaseUrl() = stimulusHost.ownBaseUrl()
         override fun hashes() = current().hashes()
         override fun lastUrls() = current().lastUrls()

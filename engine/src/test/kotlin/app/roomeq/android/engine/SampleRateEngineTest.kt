@@ -70,6 +70,7 @@ class SampleRateEngineTest {
         val stimuli = StimulusSet(play, { r -> StimulusSpec.pinkPeriod(r) }, urls)
         val room = FakeRoom(fake, pid, stimuli, seed = 7, clockPpm = ppm, latencyJitterSec = 0.2, captureRate = capture)
         val engine = MeasurementEngine(client, dsp, editor, room, stimuli, room, { RoomPlayer(MaStimulusPlayer(client, it), room) }, { events += it })
+        engine.onWaitingForReady = { engine.ready() }   // a failed analysis is repeated only after a tap: no test may hang on it
         engine.prepare(pid, MeasureKind.RAW, 0, otherEq = app.roomeq.android.ma.OtherEqMode.KEEP)
         return Rig(room, engine, events, stimuli)
     }

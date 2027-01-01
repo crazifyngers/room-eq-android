@@ -604,15 +604,23 @@ class SessionActivity : Activity() {
     internal fun askStop(): AlertDialog? {
         if (!((ui.busy && !settingVolume) || previewBusy)) return null
         stopDialog?.let { if (it.isShowing) return it }
-        stopDialog = ui.confirmDestructive(
-            "Stop measuring?",
-            "This spot's sweeps are thrown away, including the compression check if it has run. Measuring keeps going while you decide.",
-            ok = "Stop", cancel = "Keep measuring",
-        ) {
+        stopDialog = ui.confirmDestructive("Stop measuring?", stopQuestion(), ok = "Stop", cancel = "Keep measuring") {
             stopConfirmed++
             if (ui.busy) { log.add("Stop pressed and confirmed"); engine?.cancel() }
         }
         return stopDialog
+    }
+
+    /** While a repeat waits for Ready nothing goes on, so the question does not say that it does. */
+    private fun stopQuestion() = "$STOP_LOSES " +
+        (if (spotCard?.waiting == true) "Nothing is recorded until you tap Ready." else "Measuring keeps going while you decide.") + " This cannot be undone."
+
+    /** The wait may begin, or end, behind the open Stop question: its words follow. */
+    private fun retellStopQuestion() {
+        val d = stopDialog?.takeIf { it.isShowing } ?: return
+        fun find(v: View): TextView? = (v as? TextView)?.takeIf { it.text.startsWith(STOP_LOSES) }
+            ?: (v as? ViewGroup)?.let { g -> (0 until g.childCount).firstNotNullOfOrNull { find(g.getChildAt(it)) } }
+        d.window?.decorView?.let(::find)?.text = stopQuestion()
     }
 
     /** How many times the Stop question was answered Stop (the tests read it; the engine is not running in them). */
@@ -635,6 +643,8 @@ class SessionActivity : Activity() {
 
     @Deprecated("Activity back")
     override fun onBackPressed() {
+        // the card has Back while it is up; this is for a Back that did not go through its views
+        spotCard?.takeIf { it.root.isShowing }?.let { it.back(); return }
         // Back goes one level up: a curve to the EQ tab, a tab to the speaker's page (never past it)
         if (openCurveNode() != null) { curves.showTree(); return }
         if (needsRestore()) ui.confirm("Leave the session?", restoreText(), "Turn it back on and leave") { endSession() }
@@ -653,6 +663,21 @@ class SessionActivity : Activity() {
 
     internal fun device() = devices.getOrNull(deviceIdx)
 
+    /**
+     * The chosen mic as the phone lists it now: unplugged and plugged in again it is the same mic with a new id, and the old entry
+     * would record from whatever the phone picks. False when it is not there; no other input is taken in its place.
+     */
+    private fun findMicAgain(): Boolean {
+        val want = device() ?: return true
+        val key = AudioInputs.key(want)
+        val now = AudioInputs.list(am)
+        val same = now.indexOfFirst { it.id == want.id && AudioInputs.key(it) == key }
+        val i = if (same >= 0) same else now.indexOfFirst { AudioInputs.key(it) == key }
+        if (i < 0) return false
+        devices = now; deviceIdx = i
+        return true
+    }
+
     internal fun loadCal() {
         val d = device()
         val t = d?.let { calPrefs.getString("text." + AudioInputs.key(it), null) }
@@ -666,8 +691,11 @@ class SessionActivity : Activity() {
             requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 1); return
         }
         measureTab.closeMicSheet()   // the picker closes when the check starts; whatever the ending, only its result dialog is left on screen
+        // looked up on this thread, before the check: it changes what the screen holds
+        val micThere = input.isOpen || findMicAgain()
         micRunning = ui.runningDialog("Checking the mic", "Listening for ${Fmt.withUnit("3", "s")}. Stay quiet until this finishes.") { engine?.cancel() }
         ui.run("Checking the mic", {
+            if (!micThere) throw MicGoneException("not listed: ${device()?.let { AudioInputs.label(it) }}")
             if (!input.isOpen && !input.open(device())) throw MicOpenException(input.error ?: "could not open the mic")
             engine().levelCheck(3.0)
         }, retry = { levelCheck() }, always = { micRunning?.dismiss(); micRunning = null; measureTab.closeMicSheet() }, handled = { e -> micCheckFailed(e); true }) { l -> micCheckDone(l) }
@@ -703,6 +731,7 @@ class SessionActivity : Activity() {
         measureTab.closeMicSheet()
         micResult = when {
             e is MeasurementCancelled -> micResultStopped()
+            e is MicGoneException -> micResultFailed("The chosen microphone is not connected. Plug it in, or choose another input under Microphone.", "${EventLog.className(e)}: ${e.message}")
             e is MicOpenException -> micResultFailed("The microphone could not be opened. Check that it is plugged in and that no other app is using it.", "${EventLog.className(e)}: ${e.message}")
             else -> PlainError.say(e).let { micResultFailed(it.plain, it.details) }
         }
@@ -710,6 +739,7 @@ class SessionActivity : Activity() {
 
     /** The mic could not be opened (the input said why in its own words, kept as the raw text for Details). */
     private class MicOpenException(raw: String) : IllegalStateException(raw)
+    private class MicGoneException(raw: String) : IllegalStateException(raw)
 
     private var micRunning: AlertDialog? = null
     /** The mic check's ending dialog (passed, problems found, stopped, failed to run; screenshots and tests read it). */
@@ -777,13 +807,16 @@ class SessionActivity : Activity() {
         val next = instr.from(plain)
         if (next != null) instruction = next
         steps?.let { m -> m.onProgress(msg, System.currentTimeMillis()); spotCard?.update(m, instruction) }
+        retellStopQuestion()
         // the capture check's own sentence (sample counts) is engine detail: it stays in the event log, and a real capture gap reaches the user through PlainError
-        if (next == null && !msg.startsWith(ENGINE_DETAIL_PREFIX)) ui.status(EventLog.plain(msg))
+        // ... and why an analysis failed is said by the card in plain words
+        val technical = msg.startsWith(ENGINE_DETAIL_PREFIX) || (": analyzing sweep " in msg && " failed (" in msg)
+        if (next == null && !technical) ui.status(EventLog.plain(msg))
     }
 
     /**
-     * The spot's job is over. The card goes by itself, except after a failure ([keepCard]): then it stays, ended, with its step log
-     * open, so the step that failed can be read; the user closes it, or it goes when the next spot starts.
+     * The spot's job is over. The card goes by itself, except after a failure ([keepCard]): then it stays, ended, with
+     * the step that failed and why, so it can be read; the user closes it, or it goes when the next spot starts.
      */
     private fun endProgress(keepCard: Boolean = false) {
         instruction = null; instr.reset(); ui.instruct(null); ui.status("")
@@ -921,22 +954,38 @@ class SessionActivity : Activity() {
             otherEq = s.otherEq, otherEqFilters = app.roomeq.android.ui.OtherEqText.checklistFilters(s.otherEq, confirmedPlan, liveOtherEq, if (s.adoptUserHighPass && s.highPass == otherEqView.adoptableHighPass) otherEqView.adoptableIndex else null), recordSec = recordSec, title = title))
         m.speakerChecked(DisplayFmt.volume(volume))
         steps = m
-        spotCard = SpotCard(this, ui.pal, onClose = { closeSpotCard() }) { askStop() }.also { it.update(m, instruction); it.start() }
+        spotCard = newSpotCard(m).also { it.start() }
         render()
     }
+
+    /** The popup card of [m], over whatever screen is shown. */
+    private fun newSpotCard(m: StepChecklist): SpotCard = SpotCard(this, onClose = { closeSpotCard() }, onReady = { tappedReady() }) { askStop() }.also {
+        it.levelSource = { measureTab.liveLevel() }
+        it.update(m, instruction)
+        it.showIn(findViewById(android.R.id.content))
+    }
+
+    /** Ready on the card: the repeat that waits starts. The engine takes one tap per wait. */
+    private fun tappedReady() {
+        readyTapped++
+        if (engine?.ready() == true) log.add("Ready tapped: the repeat starts")
+    }
+
+    /** How many times Ready on the card was tapped (the tests read it; the engine is not running in them). */
+    internal var readyTapped = 0
 
     /** Screenshot and unit tests: the card of a spot that runs now, without a job behind it. */
     internal fun previewSpotCard(m: StepChecklist, instruction: String?): SpotCard {
         spotCard?.close()
-        steps = m
-        return SpotCard(this, ui.pal, onClose = { closeSpotCard() }) { askStop() }.also { it.update(m, instruction); spotCard = it; previewBusy = true; render() }
+        steps = m; this.instruction = instruction
+        return newSpotCard(m).also { spotCard = it; previewBusy = true; render() }
     }
     internal val spotCardView: SpotCard? get() = spotCard
     /** Tests: the spot ends (kept, dropped or stopped): the card goes by itself. */
     internal fun previewSpotEnds() { previewBusy = false; endProgress() }
 
     /** A spot card that is not on the screen (the screenshot tests draw its [SpotCard.root] directly). */
-    internal fun previewSteps(m: StepChecklist, instruction: String?): SpotCard = SpotCard(this, ui.pal) { askStop() }.also { it.update(m, instruction) }
+    internal fun previewSteps(m: StepChecklist, instruction: String?): SpotCard = SpotCard(this) { askStop() }.also { it.update(m, instruction) }
 
     private fun positionName(s: SessionSettings) = "${if (s.mode == MeasureMode.SWEEP_SPOTS) "Spot" else "Moving mic"} ${positions.size + 1}${if (nextIsMlp && positions.none { it.isMlp }) SpotNames.MAIN_SUFFIX else ""}"
 
@@ -1570,6 +1619,8 @@ class SessionActivity : Activity() {
     internal fun startRefine(curveId: String, choice: app.roomeq.android.ui.RefineChoice) { refineChoice = choice; refineCurve(curveId) }
 
     private fun refineCurve(curveId: String, replaces: String? = null) {
+        // a failed spot's card goes when the user starts again (Retry, or a new refine), as in measure()
+        if (spotCard?.failedShown == true) closeSpotCard()
         val s = session ?: return
         if (ui.busy) { ui.toast("Still working on the previous step."); return }
         if (s.rootIsLegacyRefine) { ui.toast(app.roomeq.android.engine.SessionTree.LEGACY_REFINE_MESSAGE); return }
@@ -1637,7 +1688,7 @@ class SessionActivity : Activity() {
         val name = s.curve(curveId)?.name ?: curveId
         refineReplaces = replaces
         instr.reset()
-        // the spot card is on the Measure screen: the pass runs there and goes back to where it was started when it ends
+        // the spots so far are on the Measure screen: the pass runs there and goes back to where it was started when it ends
         if (screen != "measure") { refineReturn = screen; screen = "measure" }
         ui.run("Measuring with $name on", {
             val spots = s.positions.map { it.name to it.isMlp }.distinct().let { all -> if (refineChoice?.mainSeatOnly == true) all.filter { it.second }.ifEmpty { all } else all }
@@ -1657,7 +1708,7 @@ class SessionActivity : Activity() {
         }, failed = { e ->
             dismissStopAsk()
             steps?.let { m -> if (e is MeasurementCancelled) m.stopped() else m.failed(PlainError.say(e).plain); spotCard?.update(m, instruction) }
-            endProgress(); leaveMeasureScreen(); render()
+            endProgress(keepCard = e !is MeasurementCancelled); leaveMeasureScreen(); render()
         }) { out ->
             dismissStopAsk(); endProgress(); leaveMeasureScreen()
             when (out) {
@@ -2028,6 +2079,8 @@ class SessionActivity : Activity() {
     companion object {
         /** A progress line that starts like this is engine detail (sample counts): the event log keeps it, the status banner does not show it. */
         internal const val ENGINE_DETAIL_PREFIX = "Capture check:"
+        /** What Stop costs: the first sentence of the Stop question. */
+        private const val STOP_LOSES = "This spot's sweeps are thrown away, including the compression check if it has run."
         /** Advice, not a rule. The line quotes the Audyssey guidance only (later positions at ear height, within about 2 ft (60 cm) of the first); the back-wall part is general placement advice. Dirac's own rule (at least 30 cm between positions) is not quoted in it. */
         internal val NEXT_SPOT_ADVICE = "Next spot: put the mic at ear height, within about ${Fmt.withUnit("2", "ft")} (${Fmt.withUnit("60", "cm")}) of the main spot, and away from the back wall."
         internal const val HEAP_LOG_MS = 10_000L; internal const val RIGHT = ":R"; const val REQ_EXPORT = 13; const val REQ_CAL = 12; const val REQ_CURVE = 11; const val NOT_PLAYED = "(no test sound played yet in this session)"

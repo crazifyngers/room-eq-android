@@ -215,6 +215,26 @@ class StimulusHost(
         return once { synchronized(this) { if (--measurements == 0 && server == null) stopService() } }
     }
 
+    override fun <T> idle(reason: String, wait: () -> T): T {
+        // not synchronized as a whole: the wait is long and the host must stay usable (stop, status) meanwhile
+        val held = synchronized(this) {
+            val h = measurements
+            measurements = 0
+            stop(reason)
+            if (server == null) stopService()   // also when the server had closed by itself already
+            h
+        }
+        var back = false
+        try {
+            return wait().also { back = true }
+        } finally {
+            synchronized(this) {
+                measurements += held
+                if (back && held > 0) startService()
+            }
+        }
+    }
+
     @Synchronized override fun abandon(reason: String) { if (sounds == 0) stop(reason) }
 
     @Synchronized override fun ownBaseUrl(): String? = server?.takeIf { it.isRunning }?.baseUrl()

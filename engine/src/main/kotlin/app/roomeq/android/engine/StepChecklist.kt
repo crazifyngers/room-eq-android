@@ -56,8 +56,6 @@ class StepLine(
     val note: Boolean = false,
     /** The kind of a step (depth 0); null on sub-steps and notes. */
     val kind: StepKind? = null,
-    /** A short name for the card's small line (the step's own title can be a whole sentence, as for the speaker set-up); null: [title]. */
-    val shortTitle: String? = null,
 ) {
     fun countdownSec(nowMs: Long): Int? = endsAtMs?.takeIf { state == StepState.RUNNING }?.let { maxOf(0, ceil((it - nowMs) / 1000.0).toInt()) }
     override fun toString() = "${"  ".repeat(depth)}${state.name} $title${detail?.let { " — $it" } ?: ""}"
@@ -130,8 +128,28 @@ internal object SweepSteps {
     )
 }
 
+/** A row of the checklist without its texts, for [SpotSteps]. */
+internal class StepFact(
+    val kind: StepKind, label: String?, val state: StepState, val detail: String?, val endsAtMs: Long?, val subs: List<Part>,
+    /** Why the analysis of this sweep failed; null: it did not. */
+    val analysisFailure: String?,
+    /** The same as the engine said it, an exception's name in front when it is technical text. */
+    val analysisRaw: String?,
+    /** The engine said it does this capture once more. */
+    val repeatComing: Boolean,
+) {
+    class Part(val id: String, val state: StepState, val endsAtMs: Long?)
+    /** The sweep this row is a try of: "2" for sweep 2 and for its redo. */
+    val base: String = label.orEmpty().removeSuffix(StepChecklist.REDO_SUFFIX)
+    /** The first spot's two extra sweeps (compression check only). */
+    val extra: Boolean get() = base == "1b" || base == "1c"
+}
+
 class StepChecklist(val plan: StepPlan) {
-    private class Sub(val id: String, var title: String, var state: StepState = StepState.PENDING, var detail: String? = null, var endsAtMs: Long? = null)
+    private class Sub(val id: String, var title: String, var state: StepState = StepState.PENDING, var detail: String? = null, var endsAtMs: Long? = null) {
+        /** What the engine said when it failed, before the exception's name was taken off [detail]. */
+        var raw: String? = null
+    }
 
     private class Row(val kind: StepKind, var title: String, val label: String? = null, var state: StepState = StepState.PENDING) {
         var detail: String? = null
@@ -142,6 +160,8 @@ class StepChecklist(val plan: StepPlan) {
         /** "found at 1234 ms, clock offset +42.3 ppm (corrected)", reported by the analysis. */
         var timing: String? = null
         val notes = ArrayList<String>()
+        /** The engine said it does this (discarded) capture once more. */
+        var repeatComing = false
     }
 
     private val rows = ArrayList<Row>()
@@ -149,6 +169,15 @@ class StepChecklist(val plan: StepPlan) {
     private var redoNext: Row? = null       // a "redo sweep k" row waiting for its "sweep k of n" message
     private var failReason: String? = null  // why the capture just discarded was discarded: the reason on its line
     var ended = false; private set
+    /** Why the spot did not finish ([failed], [stopped]); null while it runs and after [finish]. */
+    var failure: String? = null; private set
+    /** The next sweep waits until the analysis of the earlier ones has caught up. */
+    internal var catchingUp = false; private set
+    /** A repeat at the end of the spot waits for the user's tap; [settling]: tapped, the short pause before it records. */
+    internal var waitingForReady = false; private set
+    internal var settling = false; private set
+    /** The name without its side: the engine's moving-mic messages leave the side out. */
+    private val spotName = Side.entries.fold(plan.name) { n, s -> n.removeSuffix(" \u00B7 ${s.word}") }
 
     private val subDefs get() = if (plan.mode == MeasureMode.SWEEP_SPOTS) SweepSteps.subs else SweepSteps.movingSubs
     private val subRules get() = if (plan.mode == MeasureMode.SWEEP_SPOTS) SweepSteps.rules else SweepSteps.movingRules
@@ -200,8 +229,8 @@ class StepChecklist(val plan: StepPlan) {
     fun onProgress(raw: String, nowMs: Long) {
         if (ended) return
         val msg = raw.replace('\u00A0', ' ')
-        val own = "${plan.name}: "
-        if (msg.startsWith(own)) spotEvent(msg.removePrefix(own), nowMs) else plainEvent(msg, nowMs)
+        val own = listOf(plan.name, spotName).map { "$it: " }.firstOrNull { msg.startsWith(it) }
+        if (own != null) spotEvent(msg.removePrefix(own), nowMs) else plainEvent(msg, nowMs)
     }
 
     private fun spotEvent(m: String, now: Long) {
@@ -211,9 +240,14 @@ class StepChecklist(val plan: StepPlan) {
         if (m.startsWith("sweep 1c -")) { openSweep("1c", now); return }
         Regex("""^nudge the mic a few inches now \(next sweep in (\d+) s\)""").find(m)?.let { nudge(it.groupValues[1].toDouble(), now); return }
         Regex("""^redo sweep (\S+) of \d+$""").find(m)?.let { redo(it.groupValues[1]); return }
+        Regex("""^waiting for Ready before sweep (\S+) is measured again$""").find(m)?.let { waitForReady(it.groupValues[1]); return }
+        Regex("""^Ready tapped after (\d+) s; hold the mic still, sweep (\S+) is measured again in (\d+) s$""").find(m)?.let { x ->
+            readyTapped(x.groupValues[1].toLong(), x.groupValues[2], x.groupValues[3].toDouble(), now); return
+        }
+        if (m.startsWith("waiting for the analysis to catch up")) { catchingUp = true; return }
         if (m.startsWith("analyzing spot")) { closeCapture(); closePrep(); rows.first { it.kind == StepKind.ANALYSE }.apply { state = StepState.RUNNING; detail = "waiting for the last sweeps to finish analyzing" }; return }
         Regex("""^timing of sweep (.+?): (.*)$""").find(m)?.let { x -> timing(x.groupValues[1], x.groupValues[2]); return }
-        Regex("""^analyzing sweep (.+?) failed \((.*)\)$""").find(m)?.let { x -> background(x.groupValues[1], create = true) { it.state = StepState.FAILED; it.detail = plain(x.groupValues[2]) }; return }
+        Regex("""^analyzing sweep (.+?) failed \((.*)\)$""").find(m)?.let { x -> background(x.groupValues[1], create = true) { it.state = StepState.FAILED; it.detail = plain(x.groupValues[2]); it.raw = x.groupValues[2] }; return }
         Regex("""^analyzing sweep (.+)$""").find(m)?.let { x -> background(x.groupValues[1], create = true) { it.state = StepState.RUNNING; it.detail = null }; return }
         Regex("""^analyzed sweep (.+) in (.+)$""").find(m)?.let { x -> background(x.groupValues[1]) { it.state = StepState.DONE; it.detail = "analyzed in ${x.groupValues[2]}" }; return }
         Regex("""^compression check: (.*)$""").find(m)?.let { compression(it.groupValues[1].substringBefore(";").trim()); return }
@@ -238,8 +272,14 @@ class StepChecklist(val plan: StepPlan) {
         if (plan.prepares && prepEvent(m, now)) return
         // a capture that is discarded and done again, or whose connection failed
         Regex("""^Discarding this capture(?: again)?: (.*)$""").find(m)?.let { discard(it.groupValues[1]); return }
-        Regex("""^Connection to Music Assistant failed during (.*?): (.*)$""").find(m)?.let { discard("the connection to Music Assistant failed: ${it.groupValues[2]}"); return }
+        Regex("""^Connection to Music Assistant failed during (.*?): (.*)$""").find(m)?.let {
+            discard("the connection to Music Assistant failed: ${it.groupValues[2]}")
+            // the engine says this only when it reconnects and does the capture once more; its "once more" line comes after the reconnect
+            cur?.repeatComing = true
+            return
+        }
         if (m.startsWith("Mic started")) { micStarted(m, now); return }
+        if (ONCE_MORE.containsMatchIn(m)) cur?.repeatComing = true
         cur?.let { applyRules(it, m, now) }
     }
 
@@ -279,7 +319,7 @@ class StepChecklist(val plan: StepPlan) {
     private fun suffixIndex() = rows.indexOfFirst { it.kind == StepKind.ANALYSE }.let { if (it < 0) rows.size - 1 else it }
 
     private fun openSweep(label: String, now: Long) {
-        closeCapture(); closePrep(); closeNudges()
+        closeCapture(); closePrep(); closeNudges(); catchingUp = false
         val row = redoNext?.also { redoNext = null }
             ?: rows.firstOrNull { it.kind == StepKind.CAPTURE && it.label == label && it.state == StepState.PENDING }
             ?: captureRow(label).also { rows.add(suffixIndex(), it) }   // a sweep the plan did not have: shown, as it happened
@@ -293,9 +333,22 @@ class StepChecklist(val plan: StepPlan) {
         row.state = StepState.RUNNING; row.endsAtMs = now + (sec * 1000).toLong()
     }
 
+    private fun waitForReady(label: String) {
+        closeCapture(); closePrep(); closeNudges(); catchingUp = false
+        waitingForReady = true
+        rows.add(suffixIndex(), Row(StepKind.NUDGE, "Wait for Ready, then sweep $label again").also { it.state = StepState.RUNNING })
+    }
+
+    private fun readyTapped(waitedSec: Long, label: String, settleSec: Double, now: Long) {
+        rows.lastOrNull { it.kind == StepKind.NUDGE && it.state == StepState.RUNNING }?.detail = "Ready tapped after $waitedSec\u00A0s"
+        closeNudges()
+        waitingForReady = false; settling = true
+        rows.add(suffixIndex(), Row(StepKind.NUDGE, "Hold the mic still before sweep $label").also { it.state = StepState.RUNNING; it.endsAtMs = now + (settleSec * 1000).toLong() })
+    }
+
     private fun redo(label: String) {
-        closeCapture(); closeNudges()
-        val row = captureRow("$label (redo)", "Redo sweep $label of ${plan.sweeps}")
+        closeCapture(); closeNudges(); waitingForReady = false; settling = false
+        val row = captureRow("$label$REDO_SUFFIX", "Redo sweep $label of ${plan.sweeps}")
         rows.add(suffixIndex(), row); redoNext = row
     }
 
@@ -404,6 +457,7 @@ class StepChecklist(val plan: StepPlan) {
 
     private fun end(label: String, why: String) {
         if (ended) return
+        waitingForReady = false; settling = false
         // whatever was running is what stopped: it carries the reason; the rest never ran
         fun stopRow(r: Row) {
             val captured = r.kind == StepKind.CAPTURE && r.state == StepState.RUNNING && r.subs.none { it.state == StepState.RUNNING } && r.subs.any { it.id == "stop" && it.state == StepState.DONE }
@@ -419,6 +473,7 @@ class StepChecklist(val plan: StepPlan) {
             r.subs.forEach { s -> if (s.state == StepState.PENDING) { s.state = StepState.SKIPPED; s.detail = "not run" } }
         }
         rows.last().apply { state = StepState.FAILED; title = "Result: $label"; detail = why }
+        failure = why
         ended = true
     }
 
@@ -437,7 +492,7 @@ class StepChecklist(val plan: StepPlan) {
             // a failed sweep shows its reason on the failed sub-step; the sweep's own line repeats it only when no sub-step carries it
             val detail = if (r.kind == StepKind.CAPTURE && r.state == StepState.DONE) foldedDetail(r)
                 else if (r.subs.any { it.state == StepState.FAILED && it.detail == r.detail }) null else r.detail
-            out += StepLine(0, shown, nb(r.title), detail?.let { nb(it) }, r.endsAtMs.takeIf { r.state == StepState.RUNNING }, kind = r.kind, shortTitle = shortTitle(r))
+            out += StepLine(0, shown, nb(r.title), detail?.let { nb(it) }, r.endsAtMs.takeIf { r.state == StepState.RUNNING }, kind = r.kind)
             if (r.kind == StepKind.CAPTURE && open) {
                 r.subs.forEach { out += StepLine(1, it.state, nb(it.title), it.detail?.let { d -> nb(d) }, it.endsAtMs) }
             }
@@ -447,17 +502,6 @@ class StepChecklist(val plan: StepPlan) {
             r.notes.forEach { out += StepLine(1, StepState.WARN, nb(it), note = true) }
         }
         return out
-    }
-
-    /** The short name of a step for the card's small line: the sweeps keep their number, the long ones are cut to a few words. */
-    private fun shortTitle(r: Row): String? = when (r.kind) {
-        StepKind.EQ -> "Set up the speaker"
-        StepKind.CAPTURE -> when (r.label) {
-            "1b" -> "Sweep 1b (repeat at full level)"
-            "1c" -> "Sweep 1c (${nb("6 dB")} quieter)"
-            else -> null
-        }
-        else -> null
     }
 
     /** A done sweep as one line: the sound's time and where its analysis stands. */
@@ -473,10 +517,20 @@ class StepChecklist(val plan: StepPlan) {
         return listOfNotNull(move ?: detect, ref, bg).joinToString(" · ").ifEmpty { null }
     }
 
+    /** The rows as they stand, for the popup's plain steps ([SpotSteps]). */
+    internal fun facts(): List<StepFact> = rows.map { r ->
+        StepFact(r.kind, r.label, r.state, r.detail, r.endsAtMs, r.subs.map { StepFact.Part(it.id, it.state, it.endsAtMs) },
+            r.background?.takeIf { it.state == StepState.FAILED }?.let { it.detail ?: "" }, r.background?.raw, r.repeatComing)
+    }
+
     /** One text of the whole checklist, for the tests and the session log. */
     fun dump(): String = lines().joinToString("\n")
 
     companion object {
+        /** Ends the label of a sweep that is measured again after its analysis failed. */
+        internal const val REDO_SUFFIX = " (redo)"
+        /** "... letting the room go quiet for 3 s, then doing the sweep once more": the discarded capture is done again. */
+        private val ONCE_MORE = Regex("""\bthen doing .+ once more\b""")
         private val EXCEPTION = Regex("""^[A-Z][A-Za-z]*(Exception|Error): """)
         /** The reason without a leading exception class name ("NoSignalException: No sound ..." -> "No sound ..."): the sheet is for people. */
         fun plain(s: String) = s.replace(EXCEPTION, "").replaceFirstChar { it.uppercase() }

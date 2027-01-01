@@ -52,6 +52,7 @@ class TimingReferenceEngineTest {
         val events = java.util.Collections.synchronizedList(mutableListOf<String>())
         val room = FakeRoom(fake, pid, stimuli, seed = 5, clockPpm = ppm, latencyJitterSec = jitterSec).also { it.refsAudible = refs }
         val engine = MeasurementEngine(client, dsp, editor, room, stimuli, room, { RoomPlayer(MaStimulusPlayer(client, it), room) }, { events += it })
+        engine.onWaitingForReady = { engine.ready() }   // a failed analysis is repeated only after a tap: no test may hang on it
         engine.prepare(pid, MeasureKind.RAW, 0, otherEq = app.roomeq.android.ma.OtherEqMode.KEEP)
         return Rig(room, engine, events)
     }

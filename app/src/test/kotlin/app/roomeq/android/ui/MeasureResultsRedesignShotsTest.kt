@@ -246,7 +246,7 @@ class MeasureResultsRedesignShotsTest {
             shot(a, "measure", "10-during-spot-sweep", tag)
             val c = card(a, sweepPlan("Spot 3"), "Spot 3: sweep 1 of 3", *capture("Spot 3"), "Spot 3: nudge the mic a few inches now (next sweep in 4${NB}s)")
             shot(a, "measure", "11-during-spot-nudge", tag)
-            c.setDetailsOpen(true); a.render(); shot(a, "measure", "12-during-spot-details", tag); full(a, "measure", "12-during-spot-details", tag)
+            c.setDetailsOpen(true); a.render(); shot(a, "measure", "12-during-spot-details", tag)
             a.previewSpotEnds(); settle()
             val mv = StepPlan("Moving mic 3", MeasureMode.MOVING_MIC, MeasureKind.RAW, movingSeconds = 45.0, title = "Moving mic 3")
             card(a, mv, "Mic started (48${NB}kHz); recording 3${NB}s of room noise before the sound", "Starting the test sound: https://phone.example.invalid/pink.flac",
@@ -258,7 +258,7 @@ class MeasureResultsRedesignShotsTest {
         run {
             val a = live(); a.previewSession(stereo(1)); a.showScreen("measure")
             val c = card(a, sweepPlan("Spot 2 \u00B7 Right"), "Spot 2 \u00B7 Right: sweep 1 of 3", *capture("Spot 2"), "Spot 2 \u00B7 Right: nudge the mic a few inches now (next sweep in 4${NB}s)", "Spot 2 \u00B7 Right: sweep 2 of 3", *capture("Spot 2"))
-            assertTrue(c.progressLine, c.progressLine.startsWith("Right speaker playing"))
+            assertEquals("Right speaker \u00B7 Step 3 of 5", c.progressLine)
             shot(a, "measure", "14-during-spot-individual", tag)
             a.previewSpotEnds(); settle()
         }
@@ -348,15 +348,15 @@ class MeasureResultsRedesignShotsTest {
         assertEquals(60.0, a.mmSeconds, 0.0)
     }
 
-    @Test fun `while a spot runs the card fills the screen and the bar is one row of Stop and Details`() {
+    @Test fun `while a spot runs its card lies over the screen with Stop and Details in one row, and the screen has no bar`() {
         val a = live(); a.previewSession(example(2)); a.showScreen("measure")
         val c = card(a, sweepPlan("Spot 3"), "Spot 3: sweep 1 of 3", *capture("Spot 3"))
         val dm = a.resources.displayMetrics
         ShotKit.layout(a.findViewById<ViewGroup>(android.R.id.content), dm.widthPixels, dm.heightPixels)
-        val footer = a.shellView.footer
-        assertTrue("the bar is one row of buttons, not the screen: ${footer.height}", footer.height in 1 until a.dp(120))
+        assertEquals("no bar under the dimmed screen", View.GONE, a.shellView.footer.visibility)
         assertTrue("the card is drawn: ${c.root.height}", c.root.height > a.dp(200) && c.root.isShown)
-        val stop = ShotKit.tagged(footer, "stop"); val details = ShotKit.tagged(footer, "spot-card-details")
+        val stop = ShotKit.tagged(c.root, "stop"); val details = ShotKit.tagged(c.root, "spot-card-details")
+        assertTrue("one row of buttons: ${c.root.foot.height}", c.root.foot.height < a.dp(140))
         assertTrue("Stop at the start, Details at the end", stop.right < details.left)
         a.previewSpotEnds(); settle()
     }

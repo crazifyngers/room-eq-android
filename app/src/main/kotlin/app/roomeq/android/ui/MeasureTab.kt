@@ -41,7 +41,7 @@ import app.roomeq.android.ui.kit.switchRow
  *  - before the first spot: the "Before you measure" checklist (Microphone, Mic level, Volume with its inline stepper, High-pass, Other EQ on
  *    the speaker, Method; Speakers for a stereo pair; the speaker type while it is unknown; the sample rate while it needs confirming), each row
  *    with its value and an ok / warn / neutral state and its sheet, then the first-spot card and a filled "Measure main spot";
- *  - during a spot: the Measured with strip, the spot's card (SpotCard) and the spots so far; Stop (red outline, asks first) and Details in the bar;
+ *  - during a spot: the Measured with strip and the spots so far, dimmed under the spot's popup card (SpotCard: steps, Stop, Details);
  *  - between spots: the Measured with strip, one row per spot (verdict, lowest SNR, distortion, compression once), the advice card, the volume
  *    hint and the bar that follows the data (under 3 spots "Measure next spot" is filled, from 3 spots "Done → Results" is; it never blocks).
  * The measuring itself (the engine, the mic check, the volume writes) stays in SessionActivity; this file builds the tab and its sheets.
@@ -70,7 +70,7 @@ class MeasureState(
     val sideCheck: Pair<Tone, String>? = null,
     /** Its two buttons, the first keeps going ("Redo spot" / "Keep Individual"). */
     val sideActions: List<String> = emptyList(),
-    /** The spot that is being measured now (null: none): shown as one card, it goes away by itself when the spot ends. */
+    /** The spot that is being measured now (null: none): its popup card lies over the screen (the activity shows and drops it). */
     val card: SpotCard? = null,
     /** The advice card between spots (lead, note); null: none. */
     val advice: Pair<String, String>? = null,
@@ -303,12 +303,6 @@ class MeasureTab(private val s: SessionActivity) {
         }
         st.firstSpot?.let { (lead, note) -> ui.add(KitCard(a).lines("First spot", lead, note).apply { tag = "first-spot" }, top = 14) }
         val card = st.card
-        if (card != null) {
-            (card.root.parent as? ViewGroup)?.removeView(card.root)
-            if (card.levelSource == null) card.levelSource = { liveLevel() }
-            ui.add(card.root, top = 12)
-            card.refreshLevel()
-        }
         if (st.spots.isNotEmpty()) {
             ui.add(SectionLabel(a, if (card != null) "Spots so far" else "Spots"), top = 0)
             val g = ListGroup(a)
@@ -331,24 +325,16 @@ class MeasureTab(private val s: SessionActivity) {
         bar(st, act, card)
     }
 
-    /** The bar under the tab: Stop and Details while a spot runs; else the measure button and Done → Results, the filled one following the data. */
+    /** The bar under the tab: none while a spot's card is up, Stop while a job runs without one; else the measure button and Done → Results, the filled one following the data. */
     private fun bar(st: MeasureState, act: MeasureActions, card: SpotCard?) {
         val a = s; val shell = s.shellView
         val row = LinearLayout(a).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; tag = "measure-bar" }
         fun add(v: View, fill: Boolean) = row.addView(v, LinearLayout.LayoutParams(if (fill) 0 else ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, if (fill) 1f else 0f).apply { if (row.childCount > 0) marginStart = a.dp(10) })
         if (st.measuring) {
-            if (card != null && !card.failedShown) {
-                // the spot card's own Stop and Details (they live as long as the card)
-                (card.stopButton.parent as? ViewGroup)?.removeView(card.stopButton)
-                (card.detailsButton.parent as? ViewGroup)?.removeView(card.detailsButton)
-                // the gap between them is a zero-height spacer: a bare View with wrap_content would take the whole height of the screen
-                add(card.stopButton, false)
-                row.addView(View(a), LinearLayout.LayoutParams(0, 0, 1f))
-                add(card.detailsButton, false)
-            } else {
-                // a job without a card (a refine pass, the screenshot harness): one Stop
-                add(KitButton(a, "Stop measuring", KitButton.Kind.DESTRUCTIVE).apply { tag = "stop"; setOnClickListener { act.onStop() } }, true)
-            }
+            // a spot's card lies over the screen and has the Stop
+            if (card != null && !card.failedShown) { shell.footer(); return }
+            // a job whose card is not up yet (a refine pass that sets the speaker up): one Stop
+            add(KitButton(a, "Stop measuring", KitButton.Kind.DESTRUCTIVE).apply { tag = "stop"; setOnClickListener { act.onStop() } }, true)
             shell.footer(row); return
         }
         val hasSpots = st.spots.isNotEmpty()
@@ -435,7 +421,7 @@ class MeasureTab(private val s: SessionActivity) {
     }
 
     /** The live mic level for the spot card: the last block's peak and the room noise of the mic check; null while the mic is closed. */
-    private fun liveLevel(): SpotCard.LevelReading? = with(s) {
+    internal fun liveLevel(): SpotCard.LevelReading? = with(s) {
         if (!input.isOpen) return@with null
         SpotCard.LevelReading(SpotCard.peakDbfs(input.livePeak), level?.noiseRmsDbfs)
     }

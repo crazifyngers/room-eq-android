@@ -74,7 +74,7 @@ class SpotCardFixI1ShotsTest {
             val card = a.previewSpotCard(m, instr); settle(); a.showScreen("measure")
             ShotKit.screen(a, a.shellView, "spot-card-$name", tag)
             card.setDetailsOpen(true); settle(); a.showScreen("measure")
-            ShotKit.full(a, a.shellView, "spot-card-$name-details-open", tag)
+            ShotKit.screen(a, a.shellView, "spot-card-$name-details-open", tag)
             a.previewSpotEnds(); settle()
         }
     }

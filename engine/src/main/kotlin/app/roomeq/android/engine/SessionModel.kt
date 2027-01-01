@@ -200,9 +200,13 @@ class SweepTiming(
     val redoReason: String? = null,
     /** Set when the references' cross-correlation spacing was judged unreliable and the first arrivals' spacing was used (what was measured, what was used). */
     val timingNote: String? = null,
+    /** Set on a sweep repeated at the end of its spot: the app waited this long (ms) and the user's tap on Ready started it. */
+    val readyTapAfterMs: Long? = null,
 ) {
     fun withCapture(h: CaptureHealth, redo: String?) =
-        SweepTiming(sweep, method, atMs, scoreDb, ppm, corrected, endScoreDb, h.gapCount, h.samplesExpected, h.samplesGot, redo, timingNote)
+        SweepTiming(sweep, method, atMs, scoreDb, ppm, corrected, endScoreDb, h.gapCount, h.samplesExpected, h.samplesGot, redo, timingNote, readyTapAfterMs)
+    fun afterReadyTap(waitedMs: Long) =
+        SweepTiming(sweep, method, atMs, scoreDb, ppm, corrected, endScoreDb, captureGaps, samplesExpected, samplesGot, redoReason, timingNote, waitedMs)
     val found: Boolean get() = method == REFERENCE
 
     /** "found at 1234 ms, clock offset +42.3 ppm (corrected)", the row on the results screen (non-breaking spaces before units). */

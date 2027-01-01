@@ -66,9 +66,10 @@ class StepProgress(ctx: Context, steps: Int, done: Int, currentFraction: Float =
 
 /**
  * The live mic level: a 10 dp track, the level in teal, and a 2 dp ink marker where clipping starts. The level turns red at or past the
- * marker. A caption row above ([label], [value]) and below (\"room noise\" ... \"clip\") names both ends.
+ * marker. A caption row above ([label], [value]) and below (\"room noise\" ... \"clip\") names both ends
+ * (not with [ends] = false, where the room is short).
  */
-class LevelMeter(ctx: Context, private val label: String = "Mic level", low: String = "room noise", high: String = "clip") : LinearLayout(ctx) {
+class LevelMeter(ctx: Context, private val label: String = "Mic level", low: String = "room noise", high: String = "clip", ends: Boolean = true) : LinearLayout(ctx) {
     private val s = Tokens.of(ctx)
     private val valueView: TextView = Kit.text(ctx, "", Tokens.Type.CAPTION, s.muted)
     private val track = Track(ctx)
@@ -77,7 +78,7 @@ class LevelMeter(ctx: Context, private val label: String = "Mic level", low: Str
         orientation = VERTICAL
         addView(row(Kit.text(ctx, label, Tokens.Type.CAPTION, s.muted), valueView), LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         addView(track, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ctx.dp(16)).apply { topMargin = ctx.dp(3) })
-        addView(row(Kit.text(ctx, low, Tokens.Type.CAPTION, s.muted), Kit.text(ctx, high, Tokens.Type.CAPTION, s.muted)), LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = ctx.dp(1) })
+        if (ends) addView(row(Kit.text(ctx, low, Tokens.Type.CAPTION, s.muted), Kit.text(ctx, high, Tokens.Type.CAPTION, s.muted)), LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = ctx.dp(1) })
     }
 
     /** [level] and [clipAt] are fractions of the track (0 to 1); [value] is the reading in words (\"peak −38.1 dBFS\"). */

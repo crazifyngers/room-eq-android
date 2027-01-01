@@ -69,6 +69,7 @@ class RefineFlowTest {
         editor = DspEditor(InMemoryFingerprintStore())
         dsp = DspService(conn, editor, InMemorySnapshotStore(), onEvent = { progress += it })
         engine = MeasurementEngine(conn, dsp, editor, room, stimuli, room, { RoomPlayer(MaStimulusPlayer(conn, it), room) }, { progress += it })
+        engine.onWaitingForReady = { engine.ready() }   // a failed analysis is repeated only after a tap: no test may hang on it
         flow = RefineFlow(conn, engine, dsp, editor)
     }
 
@@ -106,6 +107,21 @@ class RefineFlowTest {
         val c = session.addCurve(s, at)
         val o = SessionMath.fit(SessionMath.combine(session.positions, s), s, null)
         return c to rec.addFit(FitParams(s, listOf(0, 1)), o, c.id)
+    }
+
+    @Test fun `a sweep of a refine pass that could not be analyzed is repeated only after the tap`(@TempDir dir: File) {
+        val (session, rec) = liveSession(FileSessionStore(dir))
+        val (c, _) = fitCurve(session, rec, settings(OtherEqMode.OFF), 2_000)
+        var failed = false
+        engine.beforeAnalysis = { _ -> if (!failed) { failed = true; throw IllegalStateException("no usable impulse response") } }
+        var waits = 0
+        engine.onWaitingForReady = { waits++; assertTrue(engine.ready()) }
+        val playsBefore = room.plays
+        val m = flow.measurePass(session, c.id, chainConfirmed = true, settleMs = 0, beforeSpot = { i, _ -> room.position = i })
+        assertEquals(1, waits)
+        assertEquals(3, room.plays - playsBefore, "one sweep per spot and one repeat")
+        assertEquals(2, m.positions.size)
+        assertEquals(1, m.positions.sumOf { p -> p.timing.count { it.readyTapAfterMs != null } })
     }
 
     @Test fun `a live refine adds a pass under the right curve of the same session, no REFINE session is made, the file round-trips`(@TempDir dir: File) {

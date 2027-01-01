@@ -1,11 +1,6 @@
 package app.roomeq.android.ui
 
 import android.app.Activity
-import android.content.Context
-import android.graphics.Canvas
-import android.graphics.Paint
-import android.graphics.Path
-import android.graphics.RectF
 import android.os.Handler
 import android.os.Looper
 import android.view.Gravity
@@ -15,31 +10,36 @@ import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
 import app.roomeq.android.engine.MeasureKind
-import app.roomeq.android.engine.MeasureMode
+import app.roomeq.android.engine.PlainKind
+import app.roomeq.android.engine.PlainState
+import app.roomeq.android.engine.PlainStep
 import app.roomeq.android.engine.Side
 import app.roomeq.android.engine.SpotNames
+import app.roomeq.android.engine.SpotSteps
 import app.roomeq.android.engine.StepChecklist
-import app.roomeq.android.engine.StepKind
 import app.roomeq.android.engine.StepLine
 import app.roomeq.android.engine.StepState
+import app.roomeq.android.engine.SweepPhase
 import app.roomeq.android.ui.kit.Badge
+import app.roomeq.android.ui.kit.CardButtons
 import app.roomeq.android.ui.kit.Kit
 import app.roomeq.android.ui.kit.KitButton
 import app.roomeq.android.ui.kit.LevelMeter
-import app.roomeq.android.ui.kit.StepProgress
+import app.roomeq.android.ui.kit.PopupCard
 import app.roomeq.android.ui.kit.Tokens
 import kotlin.math.log10
 
 /**
- * The spot that is being measured, as one card on the Measure tab (redesign 2026-12, mockup screen 5): the spot badge and its progress
- * ("Sweep 2 of 3"; the time left for a moving mic; which side plays for an Individual pair), the segmented step bar with its labels, ONE
- * large instruction for the hands, the status line, and the live mic level between the room noise and clipping. The step log of the spot
- * opens under Details. Stop and Details sit in the screen's bottom bar ([stopButton], [detailsButton]); the card has no Close while the
- * spot runs: the activity drops it when the spot ends and the spot appears as a row of the list. Only a spot that failed keeps its card
- * ([endedFailed]) so the step that failed can be read; that card gets a quiet Close.
- * The lines come from [StepChecklist] only (the engine's own progress messages); this class draws them.
+ * The spot that is being measured, as a popup card over the dimmed screen: the spot badge and "Step 3 of 5", ONE large instruction for the
+ * hands, what happens now with the time left, every step of the spot in plain words ([SpotSteps]), the live mic level, and Stop and
+ * Details. Only the list scrolls, when the screen is too low for all of it, and then it follows the step that runs. Details swaps the plain
+ * steps for the technical step log ([StepChecklist.lines]). While a sweep that is repeated after the others waits for the user to bring
+ * the mic back, the card has Ready as well ([onReady]) and no level meter: nothing is recorded until the tap.
+ * The activity opens it when a spot starts and drops it when the spot ends: nobody has to close it. A tap beside it does nothing and Back
+ * is the same question as Stop. Only a spot that failed keeps its card ([endedFailed]), with the step that failed and a Close.
+ * Everything comes from [StepChecklist] (the engine's own progress messages); this class draws it.
  */
-class SpotCard(private val a: Activity, private val pal: Pal, private val onClose: () -> Unit = {}, private val onStop: () -> Unit) {
+class SpotCard(private val a: Activity, private val onClose: () -> Unit = {}, private val onReady: () -> Unit = {}, private val onStop: () -> Unit) {
     private val s = Tokens.of(a)
 
     /** A live mic reading for the meter: the last block's peak and the room noise of the mic check (both dBFS; null: not known). */
@@ -49,54 +49,69 @@ class SpotCard(private val a: Activity, private val pal: Pal, private val onClos
     var levelSource: (() -> LevelReading?)? = null
 
     private val badge = Badge(a, "Spot", Badge.Kind.ACCENT).apply { tag = "spot-card-badge" }
-    private val progressText = Kit.text(a, "", Tokens.Type.VALUE, s.muted).apply { fontFeatureSettings = Tokens.Type.TABULAR; gravity = Gravity.END; tag = "spot-card-progress" }
+    private val progressText = Kit.text(a, "", Tokens.Type.VALUE, s.muted).apply { gravity = Gravity.END; tag = "spot-card-progress" }
     private val subtitle = Kit.text(a, "", Tokens.Type.VALUE, s.muted).apply { visibility = View.GONE }
-    private val barHolder = FrameLayout(a)
-    private var bar: StepProgress? = null
-    private var barKey: List<String> = emptyList()
-    private val instruction = Kit.text(a, "", Tokens.Type.INSTRUCTION, s.ink, medium = true).apply { tag = "spot-card-instruction"; setLineSpacing(0f, 1.1f) }
+    private val instruction = Kit.text(a, "", Tokens.Type.INSTRUCTION, s.ink, medium = true).apply { tag = "spot-card-instruction"; if (android.os.Build.VERSION.SDK_INT >= 28) isAccessibilityHeading = true }
     private val detail = Kit.text(a, "", Tokens.Type.BODY, s.muted).apply { tag = "spot-card-detail" }
-    private val meter = LevelMeter(a).apply { tag = "spot-card-meter" }
+    private val meter = LevelMeter(a, ends = false).apply { tag = "spot-card-meter" }
+    private val stepList = LinearLayout(a).apply { orientation = LinearLayout.VERTICAL; tag = "spot-card-steps" }
     private val list = LinearLayout(a).apply { orientation = LinearLayout.VERTICAL; visibility = View.GONE; tag = "spot-card-log" }
-    /** The quiet Close of a failed spot's card: on the card only once the spot failed (a running spot has no Close). */
-    private val close = KitButton(a, "Close", KitButton.Kind.TEXT, small = true).apply { tag = "close"; setOnClickListener { onClose() } }
 
-    /** Stop for the bottom bar: a red outline that asks first (the activity's stop question). */
-    val stopButton: KitButton = KitButton(a, "Stop", KitButton.Kind.DESTRUCTIVE, small = true).apply { tag = "stop"; setOnClickListener { onStop() } }
-    /** Details for the bottom bar: opens and closes the step log under the card. */
-    val detailsButton: KitButton = KitButton(a, "Details", KitButton.Kind.TEXT, small = true).apply { tag = "spot-card-details"; setOnClickListener { setDetailsOpen(!detailsOpen) } }
+    /** Stop: a red outline that asks first (the activity's stop question). Gone once the spot failed. */
+    private val stopButton = KitButton(a, "Stop", KitButton.Kind.DESTRUCTIVE, small = true).apply { tag = "stop"; setOnClickListener { onStop() } }
+    /** Swaps the plain steps for the technical step log and back. */
+    private val detailsButton = KitButton(a, "Details", KitButton.Kind.TEXT, small = true, onColor = s.muted).apply { tag = "spot-card-details"; setOnClickListener { setDetailsOpen(!detailsOpen) } }
+    /** On the card only once the spot failed (a running spot has no Close). */
+    private val close = KitButton(a, "Close", KitButton.Kind.FILLED, small = true).apply { tag = "close"; setOnClickListener { onClose() } }
+    /** On the card only while a repeat waits for the user: the mic is back, record. One tap: it goes at once. */
+    private val readyButton = KitButton(a, "Ready", KitButton.Kind.FILLED, small = true).apply {
+        tag = "spot-card-ready"; visibility = View.GONE
+        // a second tap that was already on its way finds it gone
+        setOnClickListener { if (visibility == View.VISIBLE) { visibility = View.GONE; onReady() } }
+    }
+    /** Stop and Details at the left; Ready has the right edge to itself, so no tap meant for another button ever meets it. */
+    private val buttons = CardButtons(a).apply {
+        addView(stopButton); addView(detailsButton); addView(readyButton)
+        end = readyButton
+    }
 
-    /** The whole card; the Measure tab adds it to its column and the screenshot tests draw it. */
-    val root = LinearLayout(a).apply {
-        orientation = LinearLayout.VERTICAL; tag = "spot-card"
-        background = Kit.shape(s.surface, a.dpF(Tokens.Radius.CARD), s.border, a.dp(1))
-        setPadding(a.dp(18), a.dp(18), a.dp(18), a.dp(16))
-        addView(LinearLayout(a).apply {
+    /** The card itself; [showIn] puts it over the screen, the screenshot tests can draw it alone. */
+    val root = PopupCard(a).apply {
+        tag = "spot-card"
+        head.addView(LinearLayout(a).apply {
             orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
             addView(badge, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
             addView(progressText, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginStart = a.dp(12) })
         })
-        addView(subtitle, lp(4))
-        addView(barHolder, lp(10))
-        addView(instruction, lp(18))
-        addView(detail, lp(2))
-        addView(meter, lp(20))
-        addView(list, lp(10))
+        head.addView(subtitle, lp(4))
+        head.addView(instruction, lp(8))
+        head.addView(detail, lp(0))
+        body.addView(stepList, lp(0))
+        body.addView(list, lp(0))
+        foot.addView(meter, lp(10))
+        foot.addView(buttons, lp(4))
+        onConfig = { sizeUp(); bindSteps() }
     }
 
     private fun lp(top: Int) = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = a.dp(top) }
 
     private var detailsOpen = false
-    private var lines: List<StepLine> = emptyList()
-    private var plan: app.roomeq.android.engine.StepPlan? = null
-    private var ended = false
+    private var checklist: StepChecklist? = null
+    private var view: SpotSteps? = null
     private val countdowns = ArrayList<Pair<TextView, StepLine>>()
     private val main = Handler(Looper.getMainLooper())
     private var ticking = false
+    /** The step the list was last scrolled to, and what TalkBack was last told. */
+    private var followed: String? = null
+    private var said = ""
+    /** A low screen (or large text): smaller gaps and texts, so that every step of a first spot fits a 360 x 640 dp phone. */
+    private var compact = false
     /** One chain, re-posted only by itself every 250 ms while the card shows; [start] and [close] remove it first. */
     private val tick = object : Runnable { override fun run() { if (ticking) { tickRuns++; refreshCountdowns(System.currentTimeMillis()); refreshLevel(); main.postDelayed(this, 250) } } }
 
-    /** Test hooks: how often the countdown tick ran, how many countdowns it updates, how many step rows are built. */
+    init { sizeUp() }
+
+    /** Test hooks: how often the countdown tick ran, how many countdowns it updates, how many rows the step log has. */
     internal var tickRuns = 0; private set
     internal val countdownRows: Int get() = countdowns.size
     internal val rowCount: Int get() = list.childCount
@@ -106,183 +121,126 @@ class SpotCard(private val a: Activity, private val pal: Pal, private val onClos
     internal val progressLine: String get() = progressText.text.toString()
     internal val badgeText: String get() = badge.text.toString()
     internal val running: Boolean get() = ticking
+    internal val shownSteps: List<PlainStep> get() = (0 until stepList.childCount).mapNotNull { (stepList.getChildAt(it) as? SpotStepRow)?.step }
+    /** Tells TalkBack a change (tests listen here). */
+    internal var say: (String) -> Unit = { root.announceForAccessibility(it) }
+    /** True while the card asks for Ready: a repeat waits for the user. */
+    internal val waiting: Boolean get() = !failedShown && view?.waitingForReady == true
 
     fun start() { main.removeCallbacks(tick); ticking = true; main.post(tick) }
 
-    /** The spot is over: the tick stops and the card is dropped by its owner (with its bar buttons). Safe to call twice. */
-    fun close() {
-        ticking = false; main.removeCallbacks(tick)
-        (root.parent as? ViewGroup)?.removeView(root)
-        (stopButton.parent as? ViewGroup)?.removeView(stopButton)
-        (detailsButton.parent as? ViewGroup)?.removeView(detailsButton)
+    /** Puts the card over [host] (the activity's content view). */
+    fun showIn(host: FrameLayout) {
+        if (root.isShowing) return
+        root.showIn(host, "Measuring ${badge.text}") { back() }
+        // TalkBack starts on the instruction, which it then reads (so nothing is announced here); without TalkBack this does nothing
+        instruction.post { instruction.performAccessibilityAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS, null) }
     }
 
-    /** The spot failed: the tick stops, a quiet Close appears, and the step log opens so the step that failed is on the screen. */
+    /** Back: the stop question while the spot runs; a failed spot's card is closed. */
+    fun back() { if (failedShown) onClose() else onStop() }
+
+    /** The spot is over: the tick stops and the card leaves the screen. Safe to call twice. */
+    fun close() {
+        ticking = false; main.removeCallbacks(tick)
+        root.hide()
+    }
+
+    /** The spot failed: the tick stops, and Close takes the place of Stop and the meter. The failed step and its reason stay on the card. */
     fun endedFailed() {
         ticking = false; main.removeCallbacks(tick)
         failedShown = true
-        if (close.parent == null) root.addView(close, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = a.dp(6); gravity = Gravity.END })
+        buttons.removeView(stopButton); buttons.removeView(readyButton)
+        if (close.parent == null) buttons.addView(close, 0)
         meter.visibility = View.GONE
-        setDetailsOpen(true)
     }
 
-    /** True while the spot is a moving-mic capture (no sweeps, no nudges): the analysis line then says what is true of that capture. */
-    private var movingMic = false
-
-    /** True once [endedFailed] ran: the card stays on the Measure screen after its job is over. */
+    /** True once [endedFailed] ran: the card stays after its job is over. */
     var failedShown = false; private set
 
     fun setDetailsOpen(open: Boolean) {
         detailsOpen = open
         detailsButton.text = if (open) "Hide details" else "Details"
         list.visibility = if (open) View.VISIBLE else View.GONE
-        if (open) rebuild(System.currentTimeMillis())
+        stepList.visibility = if (open) View.GONE else View.VISIBLE
+        if (open) rebuild(System.currentTimeMillis()) else { list.removeAllViews(); countdowns.clear(); followed = null; bindSteps() }
     }
 
-    /** Redraws from [m]; [instr] is the one instruction (the engine's messages decide it; null: the step says what is going on). */
+    /** Redraws from [m]; [instr] is the last instruction made from the engine's messages (it says when a moving mic starts to move). */
     fun update(m: StepChecklist, instr: String?, nowMs: Long = System.currentTimeMillis()) {
-        ended = m.ended
-        plan = m.plan
-        movingMic = m.plan.mode == MeasureMode.MOVING_MIC
+        checklist = m
+        val v = SpotSteps.of(m); view = v
         val (name, side) = badgeName(m.plan.name)
-        badge.text = name
+        put(badge, name)
         subtitle.text = if (m.plan.kind == MeasureKind.REFINE) "Measured with the curve's fit on" else ""
         subtitle.visibility = if (subtitle.text.isEmpty()) View.GONE else View.VISIBLE
-        lines = m.lines()
-        sideWord = side
-        instruction.text = instructionFor(topLine(), instr)
-        refreshBar()
-        val left = secondsLeft(nowMs)
-        refreshDetail(left)
-        refreshProgress(left)
+        put(progressText, listOfNotNull(side?.let { "$it speaker" }, "Step ${v.number} of ${v.total}").joinToString(" \u00B7 "))
+        put(instruction, instructionFor(v, instr, rightNext = side == Side.L.word))
+        // while a repeat waits: Ready beside Stop, and no meter (the mic is closed)
+        if (!failedShown) {
+            readyButton.visibility = if (v.waitingForReady) View.VISIBLE else View.GONE
+            meter.visibility = if (v.waitingForReady) View.GONE else View.VISIBLE
+        }
+        refreshDetail(nowMs)
         refreshLevel()
+        bindSteps()
         if (detailsOpen) rebuild(nowMs)
+        announce(v)
     }
 
-    private var sideWord: String? = null
-
-    /** "Main spot" / "Spot 3" for the badge, and the side of an Individual capture (\"Left\" / \"Right\") from the capture's name. */
+    /** "Main spot" / "Spot 3" for the badge, and the side of an Individual capture ("Left" / "Right") from the capture's name. */
     private fun badgeName(raw: String): Pair<String, String?> {
         val side = Side.entries.firstOrNull { raw.endsWith(" \u00B7 ${it.word}") }
         val base = SpotNames.plain(side?.let { raw.removeSuffix(" \u00B7 ${it.word}") } ?: raw)
         return (if (SpotNames.isMain(raw)) "Main spot" else base) to side?.word
     }
 
-    /** The step that is running now (or the one that failed). */
-    private fun topLine(): StepLine? = lines.firstOrNull { it.depth == 0 && it.state == StepState.RUNNING } ?: lines.lastOrNull { it.depth == 0 && it.state == StepState.FAILED }
-
     /**
-     * The large line. Only a sweep or a pause asks something of the hands, and then it is the engine's instruction ("Hold the mic still").
-     * Every other step (the speaker set-up, the checks, the analysis, the result) is a short status that says the user can wait: its own
-     * title can be a whole sentence, and that sentence belongs once, in its row under Details.
+     * The large line: always what the hands do now. [rightNext]: this is the left side of an Individual spot, whose right side follows at
+     * the same place, so its end does not free the mic.
      */
-    private fun instructionFor(top: StepLine?, instr: String?): String = when {
-        top?.state == StepState.FAILED -> "This spot did not finish"
-        top?.kind == StepKind.SPEAKER -> "Checking the speaker"
-        top?.kind == StepKind.EQ -> "Setting up the speaker"
-        top?.kind == StepKind.ANALYSE -> "Analyzing this spot"
-        top?.kind == StepKind.COMPRESSION -> "Checking for compression"
-        top?.kind == StepKind.RESULT || ended -> "Spot finished"
-        !instr.isNullOrEmpty() -> instr
-        top != null -> "Measuring"
-        else -> "Getting ready"
+    private fun instructionFor(v: SpotSteps, instr: String?, rightNext: Boolean): String = when {
+        v.failure != null -> "This spot did not finish"
+        v.ended || v.current?.kind == PlainKind.RESULT -> if (rightNext) MeasureInstruction.HOLD_STILL else DONE_TEXT
+        v.current?.pause == true -> if (v.current?.repeating != null) MeasureInstruction.BACK_TEXT else MeasureInstruction.NUDGE_TEXT
+        // moving mic: from the moment the noise is heard until it ends
+        v.current?.phase == SweepPhase.PLAYING && instr == MeasureInstruction.MOVE_TEXT -> MeasureInstruction.MOVE_TEXT
+        else -> MeasureInstruction.HOLD_STILL
     }
 
-    /** The sweep number of a capture line (\"Sweep 2 of 3\", \"Sweep 1b: ...\", \"Redo sweep 2 of 3\" give 2, 1, 2), or null. */
-    private fun sweepNo(l: StepLine): Int? = SWEEP_NO.find(l.title)?.groupValues?.get(1)?.toIntOrNull()
-
-    /**
-     * The segmented bar: Setup, one segment per sweep of the spot (sweeps per spot is a setting, so the count is known; the compression
-     * repeats of the first spot belong to sweep 1), then Check. A moving mic: Setup, Move, Check.
-     */
-    private fun refreshBar() {
-        val p = plan ?: return
-        val n = p.sweeps.coerceAtLeast(1)
-        val labels = if (movingMic) listOf("Setup", "Move", "Check") else listOf("Setup") + (1..n).map { if (n <= 3) "Sweep $it" else "$it" } + listOf("Check")
-        if (labels != barKey) {
-            barKey = labels
-            barHolder.removeAllViews()
-            bar = StepProgress(a, labels.size, 0, 0f, labels).also { barHolder.addView(it, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)) }
-        }
-        val checkAt = labels.size - 1
-        val top = lines.firstOrNull { it.depth == 0 && it.state == StepState.RUNNING }
-        val (done, fraction) = when {
-            ended -> labels.size to 0f
-            top == null -> 0 to 0f
-            top.kind == StepKind.SPEAKER || top.kind == StepKind.EQ -> 0 to 0.5f
-            top.kind == StepKind.ANALYSE || top.kind == StepKind.COMPRESSION || top.kind == StepKind.RESULT -> checkAt to 0.5f
-            movingMic -> 1 to subFraction(top)
-            top.kind == StepKind.CAPTURE -> (sweepNo(top) ?: 1).coerceIn(1, n) to subFraction(top)
-            top.kind == StepKind.NUDGE -> {
-                val last = lines.lastOrNull { it.depth == 0 && it.kind == StepKind.CAPTURE && it.state != StepState.PENDING }?.let { sweepNo(it) } ?: 1
-                (last + 1).coerceAtMost(checkAt) to 0f
-            }
-            else -> 0 to 0.5f
-        }
-        bar?.set(done, fraction)
+    /** Tells TalkBack once when the instruction or the step changes (not the countdown, nor the phases of a sweep). */
+    private fun announce(v: SpotSteps) {
+        // the repeat is known a moment before the wait begins: said once, with Ready, when it does
+        if (v.failure == null && v.current?.pause == true && v.current?.repeating != null && !v.waitingForReady) return
+        val t = listOfNotNull(instruction.text.toString(), if (v.failure != null) v.failure else v.current?.title, "Tap Ready when the mic is back".takeIf { v.waitingForReady }).joinToString(". ")
+        if (t == said) return
+        said = t
+        if (root.isShowing) say(t)
     }
 
-    /** How far the running capture is: its finished sub-steps over all of them. */
-    private fun subFraction(top: StepLine): Float {
-        val i = lines.indexOf(top)
-        val subs = lines.drop(i + 1).takeWhile { it.depth > 0 }.filter { !it.note }
-        if (subs.isEmpty()) return 0.5f
-        return (subs.count { it.state == StepState.DONE || it.state == StepState.WARN || it.state == StepState.SKIPPED } + 0.5f) / subs.size
+    /** The rows are kept and changed in place, so a screen reader does not lose its line with every message. */
+    private fun bindSteps() {
+        val v = view ?: return
+        while (stepList.childCount > v.steps.size) stepList.removeViewAt(stepList.childCount - 1)
+        while (stepList.childCount < v.steps.size) stepList.addView(SpotStepRow(a), LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        v.steps.forEachIndexed { i, p -> (stepList.getChildAt(i) as SpotStepRow).bind(p, compact) }
+        val at = v.steps.indexOfFirst { it === v.current }
+        val key = "$at ${v.current?.title}"
+        if (at >= 0 && key != followed && !detailsOpen) { followed = key; root.scroll.follow(stepList.getChildAt(at)) }
     }
 
-    /** The longest countdown of the running steps (s), once per tick for the status line and the first line; null when none counts down. */
-    private fun secondsLeft(nowMs: Long): Int? {
-        var best: Int? = null
-        for (i in lines.indices) {
-            val l = lines[i]
-            if (l.state != StepState.RUNNING) continue
-            val c = l.countdownSec(nowMs) ?: continue
-            if (best == null || c > best) best = c
-        }
-        return best
+    private fun sizeUp() {
+        val c = a.resources.configuration
+        compact = c.screenHeightDp / c.fontScale < LOW_SCREEN_DP
+        root.setPadding(a.dp(20), a.dp(if (compact) 14 else 20), a.dp(20), a.dp(if (compact) 4 else 8))
+        (root.scroll.layoutParams as LinearLayout.LayoutParams).topMargin = a.dp(if (compact) 6 else 12)
+        followed = null
     }
 
-    /** \"Left playing · Sweep 2 of 3\" / \"38 s left\": the right end of the card's first line. Never a planned number of spots. */
-    private fun refreshProgress(left: Int?) {
-        val p = plan ?: return
-        val top = lines.firstOrNull { it.depth == 0 && it.state == StepState.RUNNING }
-        val what = if (movingMic) {
-            when {
-                ended -> null
-                top?.kind == StepKind.CAPTURE && left != null && left > 0 -> "${Fmt.withUnit(left.toString(), "s")} left"
-                else -> "Moving mic \u00B7 ${Fmt.withUnit(p.movingSeconds.toInt().toString(), "s")}"
-            }
-        } else {
-            val cur = (top?.takeIf { it.kind == StepKind.CAPTURE } ?: lines.lastOrNull { it.depth == 0 && it.kind == StepKind.CAPTURE && it.state != StepState.PENDING })?.let { sweepNo(it) }
-            "Sweep ${(cur ?: 1).coerceIn(1, p.sweeps.coerceAtLeast(1))} of ${p.sweeps}"
-        }
-        val t = listOfNotNull(sideWord?.let { "$it speaker playing" }, what).joinToString(" \u00B7 ")
-        if (!android.text.TextUtils.equals(progressText.text, t)) progressText.text = t
-    }
+    private fun refreshDetail(nowMs: Long) { view?.let { put(detail, it.status(nowMs)) } }
 
-    /**
-     * The status line under the instruction: what the running step does now and the time left (\"Record the sweep · about 8 s left\").
-     * Never a copy of the large line, and the sweep's number is not repeated (it is in the card's first line).
-     */
-    private fun refreshDetail(left: Int?) {
-        val top = topLine()
-        val name = when {
-            top?.kind == StepKind.ANALYSE -> if (movingMic) "Recording done" else "Sweeps done, you can move the mic"
-            top != null && top.kind == StepKind.CAPTURE && top.state == StepState.RUNNING -> runningSub(top)?.takeIf { !movingMic || !it.contains("weep", true) } ?: top.shortTitle ?: top.title
-            else -> top?.let { it.shortTitle ?: it.title }
-        }
-        val t = listOfNotNull(
-            name?.takeIf { it != instruction.text.toString() },
-            left?.takeIf { it > 0 }?.let { "about ${Fmt.withUnit(it.toString(), "s")} left" },
-        ).joinToString(" \u00B7 ")
-        if (!android.text.TextUtils.equals(detail.text, t)) detail.text = t
-    }
-
-    /** The running sub-step's own title (\"Record the sweep\"), when it is short. */
-    private fun runningSub(top: StepLine): String? {
-        val i = lines.indexOf(top)
-        return lines.drop(i + 1).takeWhile { it.depth > 0 }.firstOrNull { it.state == StepState.RUNNING && !it.note }?.title?.takeIf { it.split(' ').size <= 6 }
-    }
+    /** A text is set only when it changes (no relayout four times a second). */
+    private fun put(v: TextView, t: String) { if (!android.text.TextUtils.equals(v.text, t)) v.text = t }
 
     /** The live meter: the left end is the room noise of the mic check (or -90 dBFS), the mark is clipping (0 dBFS). */
     internal fun refreshLevel() {
@@ -297,18 +255,14 @@ class SpotCard(private val a: Activity, private val pal: Pal, private val onClos
 
     private fun rebuild(nowMs: Long) {
         list.removeAllViews(); countdowns.clear()
-        for (l in lines) list.addView(row(l, nowMs), LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        for (l in checklist?.lines().orEmpty()) list.addView(row(l, nowMs), LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
     }
 
-    /** no iterator or pair per tick, and a text is set only when it changes (no relayout four times a second). */
     private fun refreshCountdowns(nowMs: Long) {
-        val left = secondsLeft(nowMs)
-        refreshDetail(left)
-        refreshProgress(left)
+        refreshDetail(nowMs)
         for (i in 0 until countdowns.size) {
             val (tv, l) = countdowns[i]
-            val t = countdownText(l, nowMs)
-            if (!android.text.TextUtils.equals(tv.text, t)) tv.text = t
+            put(tv, countdownText(l, nowMs))
         }
     }
 
@@ -316,7 +270,7 @@ class SpotCard(private val a: Activity, private val pal: Pal, private val onClos
 
     private fun row(l: StepLine, nowMs: Long): View {
         val sub = l.depth > 0
-        val icon = StateIcon(a, pal, l.state, if (sub) 20 else 24)
+        val icon = StepDot(a).apply { set(dotState(l.state)) }
         val color = when (l.state) {
             StepState.FAILED -> s.danger
             StepState.WARN -> s.warn
@@ -346,11 +300,18 @@ class SpotCard(private val a: Activity, private val pal: Pal, private val onClos
     }
 
     companion object {
-        /** The sweep number in a capture line's title (made once, not on every tick). */
-        private val SWEEP_NO = Regex("""(?i)sweep (\d+)""")
+        /** Below this height (dp, less with large text) the card is drawn smaller. */
+        private const val LOW_SCREEN_DP = 700
+        private const val DONE_TEXT = "Done, you can move the mic"
 
         /** Where clipping sits on the meter's track (the rest of the track is the headroom above it). */
         const val CLIP_MARK = 0.88f
+
+        /** The mark of a line of the step log: the same marks as the plain steps have. */
+        private fun dotState(s: StepState) = when (s) {
+            StepState.PENDING -> PlainState.WAITING; StepState.RUNNING -> PlainState.RUNNING; StepState.DONE -> PlainState.DONE
+            StepState.FAILED -> PlainState.FAILED; StepState.WARN -> PlainState.NOT_USED; StepState.SKIPPED -> PlainState.NOT_RUN
+        }
 
         fun stateWord(s: StepState) = when (s) {
             StepState.PENDING -> "To do"; StepState.RUNNING -> "Running"; StepState.DONE -> "Done"
@@ -359,42 +320,5 @@ class SpotCard(private val a: Activity, private val pal: Pal, private val onClos
 
         /** A linear sample peak (0 to 1) as dBFS; -inf for silence. */
         fun peakDbfs(linear: Double): Double = if (linear > 0.0) 20.0 * log10(linear) else Double.NEGATIVE_INFINITY
-    }
-}
-
-/** A step's state icon, drawn (no font glyphs): pending ring, running half-filled ring, done tick, failed cross, warning mark, skipped dash. */
-class StateIcon(ctx: Context, private val pal: Pal, private val state: StepState, private val sizeDp: Int) : View(ctx) {
-    private val p = Paint(Paint.ANTI_ALIAS_FLAG)
-    private val k = Tokens.of(ctx)
-
-    override fun onDraw(c: Canvas) {
-        val w = width.toFloat(); val h = height.toFloat(); val s = minOf(w, h)
-        val sw = s * 0.11f
-        val r = RectF(sw, sw, s - sw, s - sw)
-        p.strokeWidth = sw; p.strokeCap = Paint.Cap.ROUND; p.strokeJoin = Paint.Join.ROUND
-        fun ring(color: Int) { p.style = Paint.Style.STROKE; p.color = color; c.drawOval(r, p) }
-        fun disc(color: Int) { p.style = Paint.Style.FILL; p.color = color; c.drawOval(r, p) }
-        fun mark(color: Int, path: Path) { p.style = Paint.Style.STROKE; p.color = color; c.drawPath(path, p) }
-        when (state) {
-            StepState.PENDING -> ring(k.faint)
-            StepState.RUNNING -> { ring(k.accent); p.style = Paint.Style.FILL; p.color = k.accent; c.drawArc(r, 90f, 180f, true, p) }   // left half filled
-            StepState.DONE -> {
-                disc(k.accent)
-                mark(k.onAccent, Path().apply { moveTo(s * 0.28f, s * 0.52f); lineTo(s * 0.44f, s * 0.67f); lineTo(s * 0.73f, s * 0.35f) })
-            }
-            StepState.FAILED -> {
-                disc(k.danger)
-                mark(k.onDanger, Path().apply { moveTo(s * 0.34f, s * 0.34f); lineTo(s * 0.66f, s * 0.66f); moveTo(s * 0.66f, s * 0.34f); lineTo(s * 0.34f, s * 0.66f) })
-            }
-            StepState.WARN -> {
-                disc(k.warn)
-                mark(k.surface, Path().apply { moveTo(s * 0.5f, s * 0.28f); lineTo(s * 0.5f, s * 0.58f) })
-                p.style = Paint.Style.FILL; p.color = k.surface; c.drawCircle(s * 0.5f, s * 0.72f, sw * 0.8f, p)
-            }
-            StepState.SKIPPED -> {
-                ring(k.faint)
-                mark(k.faint, Path().apply { moveTo(s * 0.3f, s * 0.5f); lineTo(s * 0.7f, s * 0.5f) })
-            }
-        }
     }
 }

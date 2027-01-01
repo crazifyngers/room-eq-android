@@ -156,7 +156,8 @@ class RefineFlow(
      * The engine may be the live session's (same instance; the volume the test sounds were confirmed at stays the reference) or a fresh one for a
      * saved session (then the volume now, which [check] matched with the session's, becomes the reference).
      * [chainConfirmed]: the user saw the chain prompt ([HighPassChainNeedsConfirmException] says when it is needed). [onSpot] is called after each spot
-     * is kept (so a stopped pass can still keep what it has); [beforeSpot] (index, name) before each, e.g. to wait for the user to move the mic.
+     * is kept (so a stopped pass can still keep what it has); [beforeSpot] (index, name) before each, e.g. to wait
+     * for the user to move the mic; in an Individual session before each side, with the side in the name.
      */
     fun measurePass(
         session: SavedSession, curveId: String, chainConfirmed: Boolean = false, settleMs: Long = 2_000,
@@ -180,10 +181,10 @@ class RefineFlow(
         val cal: MicCal? = session.micCal
         val out = ArrayList<PositionResult>()
         for ((i, sp) in spots.withIndex()) {
-            beforeSpot(i, sp.first)
             // an Individual session refines each side: every spot measures the left side, then the right (no compression check)
             if (session.channelMode == ChannelMode.INDIVIDUAL) {
                 for (side in Side.entries) {
+                    beforeSpot(i, "${sp.first} \u00B7 ${side.word}")   // the name the engine puts in front of this side's messages
                     val p = if (s.mode == MeasureMode.SWEEP_SPOTS)
                         engine.measureSpot(playerId, sp.first, sp.second, s.sweepsPerSpot, cal, s.nudgePauseMs, compressionCheck = false, fitRangeHz = SessionMath.rangeHz(cal), side = side)
                     else engine.measureMovingMic(playerId, sp.first, sp.second, s.movingMicSeconds, cal, side = side)
@@ -192,6 +193,7 @@ class RefineFlow(
                 }
                 continue
             }
+            beforeSpot(i, sp.first)
             val p = if (s.mode == MeasureMode.SWEEP_SPOTS)
                 engine.measureSpot(playerId, sp.first, sp.second, s.sweepsPerSpot, cal, s.nudgePauseMs, compressionCheck = false, fitRangeHz = SessionMath.rangeHz(cal))
             else engine.measureMovingMic(playerId, sp.first, sp.second, s.movingMicSeconds, cal)

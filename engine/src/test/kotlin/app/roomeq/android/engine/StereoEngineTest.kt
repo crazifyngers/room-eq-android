@@ -81,6 +81,7 @@ class StereoEngineTest {
         room = FakeRoom(fake, pid, stimuli)
         room.sideRoom = { side -> if (side == "R") rightRoom else null }
         engine = MeasurementEngine(client, dsp, editor, room, stimuli, room, { RoomPlayer(MaStimulusPlayer(client, it), room) }, { events += it })
+        engine.onWaitingForReady = { engine.ready() }   // a failed analysis is repeated only after a tap: no test may hang on it
     }
 
     @AfterAll

@@ -38,6 +38,35 @@ class StimulusHostTest {
     }
     @AfterEach fun tearDown() { host?.stop("test end") }
 
+    @Test fun `a wait for the user holds no server and no service, and both come back for the next sound`() {
+        val h = host()
+        h.beginMeasurement().use { _ ->
+            h.beginSound().use { _ -> h.urls(48_000) }
+            assertTrue(h.isServing); assertEquals(1 to 0, started to stopped)
+            h.idle("waiting for Ready") {
+                assertFalse(h.isServing, "closed at once, not after the 30 s")
+                assertEquals(1 to 1, started to stopped, "the service is let go for the wait")
+            }
+            assertEquals(2 to 1, started to stopped)
+            h.beginSound().use { _ -> h.urls(48_000); assertTrue(h.isServing) }
+        }
+        h.stop("end")
+        assertEquals(2 to 2, started to stopped)
+    }
+
+    @Test fun `a wait that begins after the server closed by itself lets the service go too, and a stop in it starts nothing`() {
+        val h = host()
+        assertThrows(IllegalStateException::class.java) {
+            h.beginMeasurement().use { _ ->
+                h.beginSound().use { _ -> h.urls(48_000) }
+                clock += 30_000; h.check(); assertFalse(h.isServing); assertEquals(0, stopped)
+                h.idle("waiting for Ready") { assertEquals(1, stopped); throw IllegalStateException("stopped") }
+            }
+        }
+        assertEquals(1 to 1, started to stopped)
+    }
+
+
     private fun listening(url: String): Boolean {
         val u = URI(url)
         return try { Socket().use { it.connect(InetSocketAddress(u.host, u.port), 800) }; true } catch (e: IOException) { false }

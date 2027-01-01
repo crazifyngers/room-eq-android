@@ -90,7 +90,7 @@ class FmtTest {
     }
 
     @Test fun `the measuring instruction is built from the engine's messages`() {
-        val hold = "Hold the mic still"; val nudge = "Nudge the mic a few inches"
+        val hold = "Hold the mic still"; val nudge = "Move the mic a few inches"
         val m = MeasureInstruction()
         assertEquals(hold, m.from("Spot 2: sweep 1 of 3"))
         assertEquals(nudge, m.from("Spot 2: nudge the mic a few inches now (next sweep in 4 s)"))
@@ -120,7 +120,7 @@ class FmtTest {
     @Test fun `each instruction is one sentence and the sweep words are said only once per spot`() {
         val m = MeasureInstruction()
         val said = listOf("Spot 3: sweep 1 of 3", "Spot 3: nudge the mic a few inches now (next sweep in 4 s)", "Spot 3: sweep 2 of 3").mapNotNull { m.from(it) }
-        assertEquals(1, said.count { it.contains("nudge", true) }, said.toString())
+        assertEquals(1, said.count { it == "Move the mic a few inches" }, said.toString())
         assertEquals(2, said.count { it.startsWith("Hold the mic still") }, "once per sweep, never twice in one line")
         for (t in said) assertEquals(false, t.contains("keep the mic still", true) || t.contains("MLP") || t.contains("Spot"), t)
     }

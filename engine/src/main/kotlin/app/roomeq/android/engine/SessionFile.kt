@@ -636,6 +636,7 @@ object SessionFile {
             if (x.captureGaps != null) put("chirp_ppm", x.ppm?.let { Math.round(it * 1000) / 1000.0 })   // null: the end reference was not found
             x.redoReason?.let { put("redo_reason", it) }
             x.timingNote?.let { put("timing_note", it) }
+            x.readyTapAfterMs?.let { put("ready_tap_after_ms", it) }   // a repeat that waited for the user and was started by Ready
         })
     }
 
@@ -644,7 +645,7 @@ object SessionFile {
         SweepTiming(
             o.str("sweep") ?: "", o.str("method") ?: SweepTiming.LEVEL, o.optDbl("at_ms") ?: Double.NaN, o.optDbl("ref_db"),
             o.optDbl("ppm"), o.optBool("corrected") ?: false, o.optDbl("end_ref_db"),
-            o.optDbl("capture_gaps")?.toInt(), o.optDbl("samples_expected")?.toLong(), o.optDbl("samples_got")?.toLong(), o.str("redo_reason"), o.str("timing_note"),
+            o.optDbl("capture_gaps")?.toInt(), o.optDbl("samples_expected")?.toLong(), o.optDbl("samples_got")?.toLong(), o.str("redo_reason"), o.str("timing_note"), o.optDbl("ready_tap_after_ms")?.toLong(),
         )
     }
 

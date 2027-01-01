@@ -43,12 +43,14 @@ import kotlinx.serialization.json.doubleOrNull
 import java.util.concurrent.Callable
 import java.util.concurrent.CancellationException
 import java.util.concurrent.CompletableFuture
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.Executors
 import java.util.concurrent.Future
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.math.log10
 
 class NoSignalException(msg: String) : Exception(msg)
@@ -132,6 +134,12 @@ class HighPassChainNeedsConfirmException(val plan: app.roomeq.android.ma.SetupPl
 
 /** The volume or mute is not what the user confirmed for this session: nothing is played, nothing is redone; the user sets it back or starts a new session. */
 class SessionVolumeChangedException(message: String) : MaException(message)
+
+/** The speaker's DSP config is not what the spot's sweeps were played with: a repeat after a wait would not match them. */
+class SessionDspChangedException(message: String) : MaException(message)
+
+/** The microphone could not be opened again the way it was after a wait ([AudioInput.reopen]). */
+class MicReopenException(message: String) : IllegalStateException(message)
 
 /**
  * The speaker as it was before a capture, and what changed under it. Fed from reads before, during and after the capture and from
@@ -366,6 +374,57 @@ class MeasurementEngine(
 
     fun cancel() { current.cancelled = true }
     private fun checkCancel() { if (token().cancelled) throw MeasurementCancelled() }
+
+    // ---------------------------------------------------------------- the wait before a repeat at the end of a spot
+
+    private val readyGate = AtomicReference<CountDownLatch?>(null)
+
+    /** Test hook: called on the measuring thread once a wait has begun; a test taps [ready] from here. */
+    @Volatile internal var onWaitingForReady: () -> Unit = {}
+
+    /** True while a repeat at the end of a spot waits for [ready] (the tests read it; the screen goes by the progress messages). */
+    internal val waitingForReady: Boolean get() = readyGate.get() != null
+
+    /** The user's tap: starts the repeat that waits. False, and nothing happens, when none waits (a second tap, a late one). */
+    fun ready(): Boolean {
+        val tap = readyGate.getAndSet(null) ?: return false
+        tap.countDown()
+        return true
+    }
+
+    /**
+     * A sweep that is repeated after all the others: the user may have left the spot, so it waits, with no time limit, for [ready].
+     * Meanwhile nothing is held: the test-sound server is closed and the foreground service let go ([SoundServing.idle]) and the
+     * microphone is closed ([AudioInput.release]). The mic is open again when this returns; the server opens itself for the repeat.
+     * Returns how long the tap took (ms).
+     */
+    private fun awaitReady(name: String, sweep: String): Long {
+        val tap = CountDownLatch(1)
+        val t0 = System.nanoTime()
+        var tapped = false
+        try {
+            input.release()
+            stimuli.idle("waiting for Ready") {
+                readyGate.set(tap)   // before the line below: the screen offers Ready from it on
+                progress("$name: waiting for Ready before sweep $sweep is measured again")
+                onWaitingForReady()
+                while (!tap.await(100, TimeUnit.MILLISECONDS)) checkCancel()
+                checkCancel()
+            }
+            tapped = true
+        } finally {
+            readyGate.set(null)
+            // stopped: the mic goes back to how it was, for the next spot. Best effort, the stop is what is reported
+            if (!tapped) runCatching { input.reopen() }.onFailure { progress("$name: the microphone was not opened again: ${it.message}") }
+        }
+        input.reopen()
+        return (System.nanoTime() - t0) / 1_000_000
+    }
+
+    /** What the DSP config of the last capture read as (preset id aside). */
+    @Volatile private var captureDspKey: String? = null
+
+    private fun dspKey(config: JsonObject) = JsonCanon.digest(config, setOf("preset_id"))
 
     // ---------------------------------------------------------------- preflight (before the confirmation dialog)
 
@@ -732,7 +791,12 @@ class MeasurementEngine(
         val analysisMs: Long = 0,
         /** How the sweep was placed (timing reference and clock offset, or sound level). */
         val timing: SweepTiming? = null,
-    )
+    ) {
+        /** This capture as a repeat that waited [waitedMs] and was started by the user's tap. */
+        fun afterReadyTap(waitedMs: Long) = SweepCapture(
+            result, noiseRmsDbfs, signalRmsDbfs, latencyMs, cleanupWarning, distortion, silence, analysisMs, timing?.afterReadyTap(waitedMs),
+        )
+    }
 
     /**
      * What one capture leaves behind for the analysis: the recording, the pre-roll and the figures that are cheap to read off the
@@ -1103,7 +1167,8 @@ class MeasurementEngine(
      * Each capture is analyzed on a background worker, one at a time, while the nudge countdown and the next sweep go on. Only
      * the checks that decide a redo run before that (speaker volume and mute, queue, sound found, all inside the capture; clipping is
      * counted by the analysis and only warns). The spot's results are gathered when its last sweep is done ("analyzing spot" is logged only
-     * if the worker is still busy then). A sweep whose analysis fails is measured once more, as one more step at the end of the spot.
+     * if the worker is still busy then). A sweep whose analysis fails is measured once more, as one more step at the end of the spot; the
+     * user may have left the spot by then, so that repeat waits, with no time limit, for [ready].
      * [pipeline] false analyses on this thread right after each capture (tests and timing).
      * The per-frequency SNR takes the place of a broadband "only X dB above room noise" warning (see SpotQuality); the broadband
      * figures stay in the export.
@@ -1178,13 +1243,20 @@ class MeasurementEngine(
                 val s = job.step
                 progress("$name: analyzing sweep ${s.label} failed (${whyShown[j]})")
                 if (s.role != Role.NORMAL) continue   // 1b / 1c: the compression check is not judged; the spot does not need them
-                nudgePause(name, nudgePauseMs)
+                val waitedMs = awaitReady(name, s.label)
+                progress("$name: Ready tapped after ${waitedMs / 1000}\u00A0s; hold the mic still, sweep ${s.label} is measured again in ${READY_SETTLE_MS / 1000}\u00A0s")
+                sleepCancellable(READY_SETTLE_MS)   // the tap itself must not be recorded
+                // the capture checks volume, mute, repeat and high-pass and reconnects like any other; the rest of the DSP config is compared here
+                val earlier = captureDspKey
+                if (earlier != null && dspKey(conn.getDsp(playerId)) != earlier) throw SessionDspChangedException(
+                    "The EQ or DSP settings of ${playerName ?: playerId} were changed in Music Assistant while the app waited for Ready, so the repeat would not match the other sweeps. Put them back and measure the spot again.",
+                )
                 progress("$name: redo sweep ${s.label} of $n")
                 redoReason = why[j]
                 val rs = Step("${s.label} (redo)", Role.NORMAL)
                 val again = submit(rs, capture(Step(s.label, Role.NORMAL)))
                 val r = await(again.future).getOrElse { throw IllegalStateException("Sweep ${s.label} could not be analyzed, twice: ${it.javaClass.simpleName}: ${it.message}", it) }
-                results[j] = r; extra[rs.label] = r.analysisMs; redone += s.label
+                results[j] = r.afterReadyTap(waitedMs); extra[rs.label] = r.analysisMs; redone += s.label
             }
             return assemble(name, isMlp, n, compressionCheck, check, jobs, results, redone, extra, fitRangeHz).let { if (side == null) it else it.copy(name = name0, side = side) }
         } catch (e: MeasurementCancelled) {
@@ -1484,6 +1556,7 @@ class MeasurementEngine(
         requireRepeatOff(before.name, queue0)
         val dspNow = conn.getDsp(playerId)
         requireSessionHighPass(before.name, playerId, dspNow)
+        captureDspKey = dspKey(dspNow)
         val guard = CaptureGuard(before, dspNow, StreamCheck.currentItemId(queue0))
         progress("Before the capture: volume ${DisplayFmt.volume(before.volumeText)}${if (before.volumeMuted == true) " (muted)" else ""}, ${before.playbackState ?: "state unknown"}")
         val listener: (JsonObject) -> Unit = { o ->
@@ -1744,6 +1817,8 @@ class MeasurementEngine(
         const val STATE_END_MARGIN_SEC = 3.0
         /** How far beside its place the closing reference is still looked for, on top of the largest clock offset. */
         const val CLOSING_WINDOW_SEC = 0.05
+        /** After the tap on Ready, before the repeat records. */
+        const val READY_SETTLE_MS = 2_000L
         /** How long after play_media Music Assistant may take to report the player playing (play_media itself waits up to 5 s). */
         const val PLAYING_TIMEOUT_MS = 6_000L
         /** How long the stream check waits for streamdetails.audio_processing to attach while the sound plays (the sweep is 6.5 s long). */
