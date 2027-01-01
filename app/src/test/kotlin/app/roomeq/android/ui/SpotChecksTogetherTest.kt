@@ -4,6 +4,7 @@ import android.app.AlertDialog
 import android.content.Intent
 import android.os.Looper
 import android.widget.Button
+import app.roomeq.android.AppState
 import app.roomeq.android.HomeActivity
 import app.roomeq.android.SessionActivity
 import app.roomeq.android.engine.AudioInput
@@ -146,6 +147,9 @@ class SpotChecksTogetherTest {
         private val conn: MaConnection
         val dsp: DspService
         val a: SessionActivity
+        // the screen reads the speaker through the app's own connection before it sets up: the same fake server as its engine's
+        private val appConnection = AppState::class.java.getDeclaredField("connection").apply { isAccessible = true }
+        private val connectionBefore: Any?
 
         fun plays() = fake.commandsReceived("player_queues/play_media").size
 
@@ -157,6 +161,8 @@ class SpotChecksTogetherTest {
             val editor = DspEditor(InMemoryFingerprintStore())
             dsp = DspService(conn, editor, InMemorySnapshotStore())
             a = screen()
+            connectionBefore = appConnection.get(AppState)
+            appConnection.set(AppState, conn)
             val settings = Fake.settings.copy(playerId = PID, speakerName = NAME, mode = MeasureMode.MOVING_MIC, movingMicSeconds = 12.0)
             val s = SavedSession("rig1", 1_000L, 1_000L, "v-test", 1, PID, NAME, "40", MeasureKind.RAW, SessionStatus.IN_PROGRESS, settings)
             s.positions += Fake.positions.take(2)
@@ -182,7 +188,7 @@ class SpotChecksTogetherTest {
             return latest()!!
         }
 
-        fun close() { conn.close(); fake.stop() }
+        fun close() { appConnection.set(AppState, connectionBefore); conn.close(); fake.stop() }
     }
 
     private fun newRig() = Rig().also { rig = it }
