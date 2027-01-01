@@ -529,10 +529,12 @@ class SpotEditTest {
     @Test fun `the first spot measured again - not judged, kept when that spot is left out, gone when it is deleted`(@TempDir dir: File) {
         val s = checked()
         val rec = SessionRecorder(FileSessionStore(dir), s)
+        assertFalse(s.compressionCheckGone())
         rec.replaceSpot(main, listOf(again(1)))
         assertEquals(listOf(4, 2, 3), s.positions.map { it.spotId })
         for (x in listOf(s, reloaded(s))) {
             assertNotJudged(x)
+            assertTrue(x.compressionCheckGone(), "what the user answered about the old check no longer applies")
             assertTrue(x.holdsCompressionCheck(4)); assertFalse(x.holdsCompressionCheck(2))
             assertFalse(x.compressionCheckDeleted)
         }

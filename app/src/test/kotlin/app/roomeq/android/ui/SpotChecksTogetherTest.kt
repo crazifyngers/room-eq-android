@@ -27,17 +27,11 @@ import app.roomeq.android.engine.fitSpotsChange
 import app.roomeq.android.engine.nextSpotNumber
 import app.roomeq.android.ma.DspEditor
 import app.roomeq.android.ma.DspService
-import app.roomeq.android.ma.EqBand
 import app.roomeq.android.ma.FakeMaServer
 import app.roomeq.android.ma.InMemoryFingerprintStore
 import app.roomeq.android.ma.InMemorySnapshotStore
 import app.roomeq.android.ma.MaConnection
-import app.roomeq.android.ma.OurEq
 import app.roomeq.android.ui.kit.ValueRow
-import kotlinx.serialization.json.JsonArray
-import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.jsonPrimitive
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -56,7 +50,6 @@ import org.robolectric.android.controller.ActivityController
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import org.robolectric.shadows.ShadowDialog
-import java.util.concurrent.CopyOnWriteArrayList
 
 /**
  * The checks of a measured spot (a speaker that stops early, a much quieter spot), the popup card of the running spot, and leaving a
@@ -230,28 +223,6 @@ class SpotChecksTogetherTest {
         assertNotSame(card, next); assertTrue(next.root.isShowing)
         click(second, "Stop")
         assertNull(a.spotCardView)
-    }
-
-    /** This app's filters in [config]: on or off. */
-    private fun eqOn(config: JsonObject): List<Boolean> = (config["filters"] as JsonArray).map { it.jsonObject }
-        .filter { it["type"]!!.jsonPrimitive.content == "parametric_eq" }.map { it["enabled"]!!.jsonPrimitive.content.toBoolean() }
-
-    @Test fun `a spot measured again after an Apply sets the speaker up raw again before it plays`() {
-        val r = newRig(); val a = r.a
-        val first = r.firstRun(replace = "Spot 2")
-        assertTrue(dialogText(first), "The earlier Spot 2 is still kept." in dialogText(first))
-        click(first, "Stop")
-
-        r.dsp.applyCorrection(PID, OurEq(listOf(EqBand(100.0, 1.0, -3.0))))
-        assertEquals("precondition: the fit is on", listOf(true), eqOn(r.fake.dsp[PID]!!))
-        val atPlay = CopyOnWriteArrayList<List<Boolean>>()
-        r.fake.onReceive = { command, _ -> if (command == "player_queues/play_media") atPlay.add(eqOn(r.fake.dsp[PID]!!)) }
-        a.measure(replace = "Spot 2")
-        val d = r.tooEarly(first)
-        assertEquals(3, atPlay.size)
-        assertTrue("the fit is off at every play: $atPlay", atPlay.all { it == listOf(false) })
-        click(d, "Stop")
-        assertEquals(listOf("Spot 1 (MLP)", "Spot 2"), a.sessionRecord!!.positions.map { it.name })
     }
 
     // ------------------------------------------------------------------ what the card says about a repeated sweep

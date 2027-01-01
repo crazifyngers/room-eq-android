@@ -53,18 +53,6 @@ class RepeatDialogsTest {
 
     private val curvesStay = "Your curves and the speaker's EQ stay as they are until you fit and apply again."
 
-    @Test fun `after an Apply the dialog says the EQ is switched off for the new recording`() {
-        val a = activity()
-        val s = Fake.savedSession().first
-        s.positions[1] = s.positions[1].copy(signalRmsDbfs = s.positions[1].signalRmsDbfs - 20)
-        a.previewSession(s); settle()
-        SessionActivity::class.java.getDeclaredField("applied").apply { isAccessible = true }.setBoolean(a, true)
-        a.spotKept(null); settle()
-        val d = dialog()
-        assertTrue(text(d), "The speaker's EQ is switched off while it is measured" in text(d))
-        assertFalse(text(d), curvesStay in text(d))
-    }
-
     @Test fun `a much quieter spot can be measured again while no curve is fitted`() {
         val d = quietDialog(Fake.liveSession(oneQuiet))
         assertTrue(buttons(d).toString(), "Measure again" in buttons(d) && "Keep" in buttons(d))

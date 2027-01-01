@@ -86,6 +86,10 @@ fun SavedSession.holdsCompressionCheck(spotId: Int): Boolean =
     (compressionCheck != null || compressionBySide.isNotEmpty() || positions.any { it.compression != null }) &&
         (positions.firstOrNull { it.compression != null } ?: positions.firstOrNull())?.spotId == spotId
 
+/** The compression check was deleted with its spot, or that spot was measured again: what the user answered about it no longer applies. */
+fun SavedSession.compressionCheckGone(): Boolean = compressionCheckDeleted ||
+    (listOfNotNull(compressionCheck) + compressionBySide.values).any { it.result.note == FIRST_SPOT_AGAIN_NOTE }
+
 /**
  * The refine passes that measured only spot [spotId]: deleting it leaves those measurements where they are, because a pass without a
  * measurement would have nothing behind its curve. They stay marked as left out.
