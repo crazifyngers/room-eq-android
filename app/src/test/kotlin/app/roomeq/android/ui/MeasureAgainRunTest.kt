@@ -5,6 +5,7 @@ import android.content.Intent
 import android.os.Looper
 import android.view.View
 import android.widget.Button
+import android.widget.TextView
 import app.roomeq.android.HomeActivity
 import app.roomeq.android.SessionActivity
 import app.roomeq.android.engine.MeasurementEngine
@@ -66,7 +67,14 @@ class MeasureAgainRunTest {
     private fun until(what: String, ms: Long = 180_000, cond: () -> Boolean) {
         val end = System.currentTimeMillis() + ms
         while (!cond() && System.currentTimeMillis() < end) { settle(); Thread.sleep(25) }
-        settle(); assertTrue(what, cond())
+        settle(); assertTrue("$what\n${onScreen()}", cond())
+    }
+
+    /** What the screen shows and logged, for a failure message: the CI log holds nothing else of a run. */
+    private fun onScreen(): String {
+        val a = controllers.lastOrNull()?.get() ?: return ""
+        val asked = latest()?.takeIf { it.isShowing }?.let { d -> ShotKit.findAll(d.window!!.decorView, { it is TextView }).joinToString(" | ") { (it as TextView).text } }
+        return "busy=${a.uiView.busy} banner=${a.uiView.banner.text}\ndialog=$asked\nlog=${a.log.lines.takeLast(8)}"
     }
 
     private fun screen(playerId: String, name: String): SessionActivity {

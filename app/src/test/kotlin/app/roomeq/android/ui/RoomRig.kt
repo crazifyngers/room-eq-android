@@ -41,7 +41,8 @@ internal class RoomRig(val a: SessionActivity, session: SavedSession, outcomes: 
     init {
         forget()
         fake.players[pid] = FakeMaServer.player(pid, session.speakerName, volume = session.volumeText.removeSuffix("%").trim().toInt(), powered = true)
-        fake.dsp[pid] = FakeMaServer.obj(FakeMaServer.EMPTY_DSP)
+        // Music Assistant's DSP is on, with nothing in it: with it off, Apply and a refine pass first ask whether to turn it on
+        fake.dsp[pid] = FakeMaServer.obj(FakeMaServer.EMPTY_DSP.replace("\"enabled\":false", "\"enabled\":true"))
         fake.start()
         conn = MaConnection({ fake.url }, { fake.adminToken }, fake.httpClient, timeoutMs = 3_000)
         connectionBefore = appConnection.get(AppState)
