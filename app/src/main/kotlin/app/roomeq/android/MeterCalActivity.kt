@@ -6,6 +6,7 @@ import android.app.AlertDialog
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.media.AudioDeviceCallback
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
 import android.os.Bundle
@@ -21,6 +22,8 @@ import app.roomeq.android.core.analysis.MicCal
 import app.roomeq.android.core.analysis.SplCalibration
 import app.roomeq.android.core.analysis.SplScale
 import app.roomeq.android.engine.EventLog
+import app.roomeq.android.engine.InputDeviceId
+import app.roomeq.android.engine.LevelNoiseSource
 import app.roomeq.android.engine.MaStimulusPlayer
 import app.roomeq.android.engine.MeterCalCancelled
 import app.roomeq.android.engine.MeterCalFlow
@@ -33,6 +36,7 @@ import app.roomeq.android.ui.DialogRole
 import app.roomeq.android.ui.Fmt
 import app.roomeq.android.ui.MicPermission
 import app.roomeq.android.ui.PlainError
+import app.roomeq.android.ui.SettingsText
 import app.roomeq.android.ui.Ui
 import app.roomeq.android.ui.dp
 import app.roomeq.android.ui.kit.AppScreen
@@ -54,7 +58,7 @@ import java.util.concurrent.Executors
  * Optional meter calibration ("Calibrate dB SPL"): the phone plays its band-limited pink noise on the chosen speaker at the volume
  * the user confirmed, records it with the mic, and the user types what an SPL meter read (C- or Z-weighted, slow). The offset (reading minus
  * the dBFS the mic recorded) is stored for that mic and replaces the estimate from the Sens Factor. The noise plays only after the Start
- * button is pressed. Every ending is a dialog that says finished, failed or stopped, with the next step as a button.
+ * button is pressed. The mic shown is the only one recorded from and stored under: when it is gone, no other takes its place. Every ending is a dialog that says finished, failed or stopped, with the next step as a button.
  * Built from the redesign kit ([AppScreen]): the facts, what you need, the confirm switch, and a bottom bar with the filled Start.
  */
 class MeterCalActivity : Activity() {
@@ -68,6 +72,8 @@ class MeterCalActivity : Activity() {
     private val log: EventLog get() = AppState.sessionLog ?: AppState.connLog
     internal var exec: Executor = Executors.newSingleThreadExecutor { r -> Thread(r, "metercal-worker").apply { isDaemon = true } }
     private var flow: MeterCalFlow? = null
+    /** Where the noise comes from; null: the phone's own server (the tests give a fixed address). */
+    internal var noise: LevelNoiseSource? = null
     @Volatile private var running = false
     private var runningDialog: AlertDialog? = null
     internal var dialog: AlertDialog? = null; private set
@@ -79,6 +85,8 @@ class MeterCalActivity : Activity() {
     private var volumeValue: Double? = null
     private var micName = "No input found"
     private var micId: String? = null
+    /** The mic this screen is for is not connected (the screen says so and Start is off). */
+    private var micGone = false
     private var sens: Double? = null
     private var stored: SplCalibration? = null
     /** The "I am ready for the noise" switch. Cleared when a run ends, so the next one is confirmed again. */
@@ -93,7 +101,7 @@ class MeterCalActivity : Activity() {
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)   // the mic stops when the screen sleeps
         playerId = intent.getStringExtra(EXTRA_PLAYER) ?: ""
         speaker = intent.getStringExtra(EXTRA_NAME) ?: "Speaker 1"
-        inputKey = intent.getStringExtra(EXTRA_INPUT_KEY)
+        inputKey = savedInstanceState?.getString(EXTRA_INPUT_KEY) ?: intent.getStringExtra(EXTRA_INPUT_KEY)
         am = getSystemService(AUDIO_SERVICE) as AudioManager
         input = SessionAudioInput(this)
         ui = Ui(this, AppState.connLog)
@@ -111,26 +119,63 @@ class MeterCalActivity : Activity() {
     }
 
     override fun onDestroy() { flow?.cancel(); runningDialog?.dismiss(); input.close(); ui.shutdown(); super.onDestroy() }
-    override fun onStop() { if (running) flow?.cancel(); super.onStop() }
+    override fun onStart() { super.onStart(); if (!preview) am.registerAudioDeviceCallback(deviceCallback, ui.main) }
+    override fun onStop() { if (!preview) am.unregisterAudioDeviceCallback(deviceCallback); if (running) flow?.cancel(); super.onStop() }
+    override fun onSaveInstanceState(outState: Bundle) { super.onSaveInstanceState(outState); outState.putString(EXTRA_INPUT_KEY, inputKey) }
 
     /** A short note at the bottom of the screen, above the Start bar. */
     private fun note(text: String) = Snackbar.show(screen.root, Snackbar(this, text), dp(84))
 
     // ---------------------------------------------------------------- the mic
 
-    private fun device(): AudioDeviceInfo? {
-        val list = AudioInputs.list(am)
-        return inputKey?.let { k -> list.firstOrNull { AudioInputs.key(it) == k } } ?: list.firstOrNull { AudioInputs.isUsb(it) } ?: list.firstOrNull()
+    /** A mic plugged in or out while the screen is open; a run in progress watches its own mic ([checkRecordsFrom]). */
+    private val deviceCallback = object : AudioDeviceCallback() {
+        override fun onAudioDevicesAdded(added: Array<out AudioDeviceInfo>) = devicesChanged()
+        override fun onAudioDevicesRemoved(removed: Array<out AudioDeviceInfo>) = devicesChanged()
     }
 
-    private fun readMic() {
-        val d = device()
-        micName = d?.let { app.roomeq.android.ui.SettingsText.micName(it) } ?: "No input found"
-        val cal = d?.let { dev -> getSharedPreferences("cal", MODE_PRIVATE).getString("text.${AudioInputs.key(dev)}", null) }?.let { runCatching { MicCal.parse(it) }.getOrNull() }
-        sens = cal?.sensFactorDb
-        micId = micIdOf(cal, d)
-        stored = micId?.let { AppState.splCalibrations.get(it) }
+    private fun devicesChanged() { if (!running) { readMic(); render() } }
+
+    /** The screen's mic as the phone lists it now (a new id after plugging in again); null when it is not there. Before one is known: USB first. */
+    private fun device(): AudioDeviceInfo? {
+        val list = AudioInputs.list(am)
+        val key = inputKey ?: return list.firstOrNull { AudioInputs.isUsb(it) } ?: list.firstOrNull()
+        return list.firstOrNull { AudioInputs.key(it) == key }
     }
+
+    /** Reads what the screen shows about its mic; returns the mic when it is connected. */
+    private fun readMic(): AudioDeviceInfo? {
+        val d = device()
+        // opened without a chosen mic: the default picked here stays the one, so the mic shown is the mic recorded and stored
+        if (inputKey == null) inputKey = d?.let { AudioInputs.key(it) }
+        val key = inputKey
+        micGone = key != null && d == null
+        micName = d?.let { SettingsText.micName(it) } ?: key?.let { goneName(it) } ?: "No input found"
+        val cal = key?.let { getSharedPreferences("cal", MODE_PRIVATE).getString("text.$it", null) }?.let { runCatching { MicCal.parse(it) }.getOrNull() }
+        sens = cal?.sensFactorDb
+        micId = micIdOfKey(cal, key)
+        stored = micId?.let { AppState.splCalibrations.get(it) }
+        return d
+    }
+
+    /** The name of a mic that is not listed, from its key ("name|type"). */
+    private fun goneName(key: String): String {
+        val type = key.substringAfterLast('|')
+        return InputDeviceId(0, key.substringBeforeLast('|'), type, type.startsWith("USB")).shortName + ", not connected"
+    }
+
+    /** Throws unless the recording comes from [mic]: it may be unplugged during the run, and the phone may record from another input. */
+    private fun checkRecordsFrom(mic: AudioDeviceInfo) {
+        if (AudioInputs.list(am).none { it.id == mic.id }) throw WrongMicException(SettingsText.MIC_NOT_CONNECTED, "not listed: ${AudioInputs.label(mic)}")
+        val from = input.device
+        if (from?.id != mic.id) throw WrongMicException(
+            "The phone did not record from the chosen microphone. Plug it in again, or choose another input under Microphone.",
+            "chosen: ${AudioInputs.label(mic)}; recording from: ${from?.text ?: "the phone did not say"}",
+        )
+    }
+
+    /** The run would not be, or was not, recorded from the screen's mic: [plain] is for the user, the message for Details. */
+    private class WrongMicException(val plain: String, raw: String) : IllegalStateException(raw)
 
     // ---------------------------------------------------------------- the screen
 
@@ -145,6 +190,7 @@ class MeterCalActivity : Activity() {
         // what it does, in one short paragraph (dB SPL is an estimate; this is the optional way to set it against a real reading)
         screen.add(Kit.text(this, "Optional. dB SPL is an estimate from the mic file's Sens Factor. With an SPL meter you can set it against a real reading.", Tokens.Type.VALUE, s.muted).apply { tag = "spl-intro" }, 4)
         if (micDenied) screen.add(MicPermission.card(this) { micDenied = false; render(); requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 1) }, 12)
+        else if (micGone) screen.add(AttentionCard(this, "Microphone not connected", SettingsText.MIC_NOT_CONNECTED).apply { tag = "mic-gone" }, 12)
         else if (!preview && micId == null) screen.add(AttentionCard(this, "No microphone found", "No microphone input was found. Plug in the mic.").apply { tag = "no-mic" }, 12)
 
         screen.label("Current setting")
@@ -181,7 +227,7 @@ class MeterCalActivity : Activity() {
     }
 
     /** Start is on only when the box is ticked, nothing is running and the speaker's volume and the mic are known. */
-    private fun syncStart() { startButton?.isEnabled = confirmed && !running && (preview || (volumeValue != null && micId != null)) }
+    private fun syncStart() { startButton?.isEnabled = confirmed && !running && (preview || (volumeValue != null && micId != null && !micGone)) }
 
     private fun askClear() {
         // clearing throws a stored calibration away: red, not filled, next to a quiet Keep it (no button is the filled default)
@@ -200,19 +246,28 @@ class MeterCalActivity : Activity() {
             note("Allow the microphone, then press Start again."); return
         }
         val vol = volumeValue ?: run { note("Music Assistant did not report the speaker's volume, so it cannot be confirmed."); return }
+        // looked up again now: what the screen read earlier may be old, and no other mic takes this one's place
+        val mic = if (preview) null else readMic() ?: run {
+            confirmed = false; render()
+            showFailed(if (micGone) SettingsText.MIC_NOT_CONNECTED else "No microphone input was found. Plug in the mic.")
+            return
+        }
         running = true
         syncStart()
         runningDialog = ui.runningDialog("Calibrating", "Playing the noise on $speaker and listening for about 15 seconds. Keep the room quiet and the mic and meter still.") { flow?.cancel() }
         exec.execute {
             try {
-                val dev = device()
-                if (!input.isOpen && !input.open(dev)) throw IllegalStateException(input.error ?: "The microphone could not be opened.")
-                val f = MeterCalFlow(input, MaStimulusPlayer(AppState.connection, playerId, AppState.stimulusHost::ownBaseUrl), AppState.stimulusHost, SystemClock, VolumeReader.of(AppState.connection, playerId), progress = { log.add(it) })
+                if (!input.isOpen && !input.open(mic)) throw IllegalStateException(input.error ?: "The microphone could not be opened.")
+                val f = MeterCalFlow(input, MaStimulusPlayer(AppState.connection, playerId, AppState.stimulusHost::ownBaseUrl), noise ?: AppState.stimulusHost, SystemClock, VolumeReader.of(AppState.connection, playerId),
+                    progress = { log.add(it) }, checkMic = { if (mic != null) checkRecordsFrom(mic) })
                 flow = f
                 val m = f.run(MeterCalRequest(playerId, speaker, vol, AppState.lastStimulusRate))
                 ui.main.post { ended(); askReading(m) }
             } catch (e: MeterCalCancelled) {
                 ui.main.post { ended(); showStopped() }
+            } catch (e: WrongMicException) {
+                log.error("Meter calibration", e)
+                ui.main.post { ended(); showFailed(e.plain, "${EventLog.className(e)}: ${e.message}") }
             } catch (e: Exception) {
                 log.error("Meter calibration", e)
                 val say = PlainError.say(e)
@@ -228,7 +283,7 @@ class MeterCalActivity : Activity() {
         if (!micDenied) note("The microphone is allowed. Press Start when you are ready.")
     }
 
-    private fun ended() { running = false; confirmed = false; runningDialog?.dismiss(); runningDialog = null; input.close(); render() }
+    private fun ended() { running = false; confirmed = false; runningDialog?.dismiss(); runningDialog = null; input.close(); if (!preview) readMic(); render() }
 
     /** The noise has stopped: ask for the number on the meter. Save is the filled button; Discard stores nothing. */
     internal fun askReading(m: MeterCalMeasurement, error: String? = null) {

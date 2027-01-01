@@ -22,6 +22,9 @@ import app.roomeq.android.ui.kit.Tokens
  * file, the test-sound check).
  */
 object SettingsText {
+    /** The chosen mic is not there: the mic check and the dB SPL calibration say it the same way. */
+    const val MIC_NOT_CONNECTED = "The chosen microphone is not connected. Plug it in, or choose another input under Microphone."
+
     /** A microphone as the user knows it: "Phone microphone", "UMM-6 (USB)"; the input's technical name stays in the mic sheet and the mic check. */
     fun micName(d: android.media.AudioDeviceInfo): String = when {
         d.type == android.media.AudioDeviceInfo.TYPE_BUILTIN_MIC -> "Phone microphone"

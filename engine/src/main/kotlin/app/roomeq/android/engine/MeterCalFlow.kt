@@ -32,6 +32,8 @@ class MeterCalFlow(
     private val clock: Clock,
     private val volume: VolumeReader,
     private val progress: (String) -> Unit = {},
+    /** Throws when [input] does not record from the microphone this run is for; asked while it records, and before the noise. */
+    private val checkMic: () -> Unit = {},
 ) {
     @Volatile private var cancelled = false
     fun cancel() { cancelled = true }
@@ -45,6 +47,7 @@ class MeterCalFlow(
     private fun capture(req: MeterCalRequest): MeterCalMeasurement {
         val spec = LevelNoiseSpec(req.rate, req.loHz, req.hiHz)
         checkVolume(req, "before the noise started")
+        checkMic()   // refused here, the speaker is not touched at all
         val url = noise.levelNoiseUrl(spec)
         val fs = input.sampleRate
         check(fs > 0) { "The microphone is not open (no sample rate)." }
@@ -98,6 +101,7 @@ class MeterCalFlow(
         var last = buf.size; var lastChange = t0
         while (buf.size < n) {
             checkCancel()
+            checkMic()
             clock.sleep(20)
             val t = clock.nowMs()
             if (buf.size != last) { last = buf.size; lastChange = t }
@@ -105,6 +109,7 @@ class MeterCalFlow(
             if (t - t0 > 120_000) throw NoSignalException("Timed out waiting for audio.")
         }
         checkCancel()
+        checkMic()
     }
 
     companion object {

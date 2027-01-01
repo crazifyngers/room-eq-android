@@ -793,7 +793,7 @@ class SessionActivity : Activity() {
         measureTab.closeMicSheet()
         micResult = when {
             e is MeasurementCancelled -> micResultStopped()
-            e is MicGoneException -> micResultFailed("The chosen microphone is not connected. Plug it in, or choose another input under Microphone.", "${EventLog.className(e)}: ${e.message}")
+            e is MicGoneException -> micResultFailed(app.roomeq.android.ui.SettingsText.MIC_NOT_CONNECTED, "${EventLog.className(e)}: ${e.message}")
             e is MicOpenException -> micResultFailed("The microphone could not be opened. Check that it is plugged in and that no other app is using it.", "${EventLog.className(e)}: ${e.message}")
             else -> PlainError.say(e).let { micResultFailed(it.plain, it.details) }
         }
