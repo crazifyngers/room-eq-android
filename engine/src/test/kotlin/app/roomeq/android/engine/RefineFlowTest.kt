@@ -184,6 +184,31 @@ class RefineFlowTest {
         assertTrue(bandsEquivalent(back.passesOf(c.id).single().appliedBands, quiet.appliedBands))
     }
 
+    @Test fun `a quiet pass fitted since Measure again is not replaced - the next pass plays with its fit and goes on top`(@TempDir dir: File) {
+        val store = FileSessionStore(dir)
+        val (session, rec) = liveSession(store)
+        val s = settings(OtherEqMode.OFF)
+        val (c, _) = fitCurve(session, rec, s, 2_000)
+        room.behaviours += FakeRoom.Behaviour(4, FakeRoom.Act.QUIET, 2.2, forSec = 4.0, db = 15.0)
+        val m = flow.measurePass(session, c.id, chainConfirmed = true, settleMs = 0, beforeSpot = { i, _ -> room.position = i })
+        applyEvent(session, m.put, 5_000)
+        val quiet = flow.recordPass(session, c.id, m.positions, 6_000, m.appliedBands, rec, appliedEq = m.appliedEq)
+        // the repeat did not start; the user fitted the quiet pass instead, and the repeat's id is still around
+        val fit = flow.refitPass(session, quiet, s, 7_000, recorder = rec)
+
+        val again = flow.measurePass(session, c.id, chainConfirmed = true, settleMs = 0, beforeSpot = { i, _ -> room.position = i }, replaces = quiet.id)
+        assertEquals(quiet.id, again.put.nodeId)
+        assertEquals(fit.id, again.put.fitId)
+
+        applyEvent(session, again.put, 8_000)
+        val pass = flow.recordPass(session, c.id, again.positions, 9_000, again.appliedBands, rec, appliedEq = again.appliedEq, replaces = quiet.id)
+        assertEquals(listOf(quiet.id, pass.id), session.passesOf(c.id).map { it.id })
+        assertEquals(listOf(fit.id), session.fitsOf(quiet.id).map { it.id })
+        val back = store.load(session.id)!!
+        assertEquals(2, back.passesOf(c.id).size)
+        assertEquals(listOf(fit.id), back.fitsOf(quiet.id).map { it.id })
+    }
+
     // ------------------------------------------------------------------ a saved session (synthetic root, read from a file)
 
     private val grid = LogGrid.forSampleRate(48_000)

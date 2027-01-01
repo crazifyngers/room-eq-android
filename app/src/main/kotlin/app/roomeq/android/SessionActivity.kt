@@ -1686,8 +1686,10 @@ class SessionActivity : Activity() {
         // the curve's EQ was written for the pass: that is an Apply of its node (so the tree says what is on the speaker)
         if (m.put.written) { rec.update { it.events += m.put.event(now) }; applied = true }
         // the quiet pass that was measured again goes only now that the new one exists
+        val old = replaces?.let { s.pass(it) }
         val pass = flow.recordPass(s, curveId, m.positions, now, m.appliedBands, rec, appliedEq = m.appliedEq, replaces = replaces)
-        if (replaces != null) log.add("Level check: refine pass $replaces replaced")
+        // a replacement takes the old pass's id, so look for the old pass itself
+        if (old != null && s.passes.none { it === old }) log.add("Level check: refine pass $replaces replaced")
         // the refine sheet's "max new filters" is the pass's fit setting (shown, editable, before Fit this pass)
         refineChoice?.let { c -> curves.drafts[pass.id] = (s.curve(curveId)?.settings ?: s.settings).copy(refineMaxNewFilters = c.maxNewFilters) }
         log.add("refine pass ${pass.id} added under ${s.curve(curveId)?.name}: ${m.positions.size} spot(s)")
