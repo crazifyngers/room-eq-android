@@ -46,6 +46,11 @@ class LongSessionMemoryTest {
         val rt = Runtime.getRuntime(); return (rt.totalMemory() - rt.freeMemory()) / 1048576.0
     }
 
+    /** The simulated mic, with [beforeStart] run on the capture thread as each recording opens, outside the engine's progress lock. */
+    private class HookedInput(private val room: FakeRoom, private val beforeStart: () -> Unit) : AudioInput by room {
+        override fun start(sink: (FloatArray, Int) -> Unit) { beforeStart(); room.start(sink) }
+    }
+
     @Test fun `a long session with a slow analysis holds a bounded backlog and keeps nothing from spot to spot`() {
         val rate = 48_000
         val stimuli = StimulusSet(rate, { r -> StimulusSpec.pinkPeriod(r) }, object : UrlSource {
@@ -58,17 +63,34 @@ class LongSessionMemoryTest {
         val capture = Regex("^.*: sweep (\\d+|1b|1c)( of |\\s-).*")
         val captures = java.util.concurrent.atomic.AtomicInteger()
         val analysesStarted = java.util.concurrent.atomic.AtomicInteger()
+        val analysesDone = java.util.concurrent.atomic.AtomicInteger()
+        val analysed = Regex("^perf: .*sweep \\S+ analysis \\d+ ms on .*")
+        var sampleAs: String? = null
         var maxWaiting = 0
         val waits = java.util.concurrent.CopyOnWriteArrayList<String>()
         val atCapture = java.util.Collections.synchronizedList(ArrayList<Pair<String, Double>>())
         var spot = 0
-        val engine = MeasurementEngine(client, dsp, editor, room, stimuli, room, { RoomPlayer(MaStimulusPlayer(client, it), room) }, { ev ->
+        // The heap is read only when the analysis worker has finished everything handed to it. Mid-analysis it also holds that
+        // sweep's work arrays (16 MB and more), so a reading taken then depends on how fast the machine is, not on what is kept.
+        val mic = HookedInput(room) {
+            sampleAs?.let { label ->
+                sampleAs = null
+                val deadline = System.nanoTime() + 120_000_000_000L
+                while (analysesDone.get() < captures.get() - 1) {   // all but the recording that is about to start
+                    check(System.nanoTime() < deadline) { "$label: the earlier analyses did not finish" }
+                    Thread.sleep(20)
+                }
+                atCapture += label to liveMb()
+            }
+        }
+        val engine = MeasurementEngine(client, dsp, editor, mic, stimuli, room, { RoomPlayer(MaStimulusPlayer(client, it), room) }, { ev ->
             if (capture.matches(ev)) {
                 // recordings handed over whose analysis has not started, not counting the one about to be captured
                 maxWaiting = maxOf(maxWaiting, captures.get() - analysesStarted.get())
                 captures.incrementAndGet()
-                if (spot >= 2) atCapture += "spot $spot ${ev.substringAfter(": ").take(8)}" to liveMb()
+                if (spot >= 2) sampleAs = "spot $spot ${ev.substringAfter(": ").take(8)}"
             }
+            if (analysed.matches(ev)) analysesDone.incrementAndGet()
             if (ev.contains("waiting for the analysis to catch up")) waits += ev
         })
         // slower than a capture: the analysis falls behind as it did on the phone
@@ -77,7 +99,7 @@ class LongSessionMemoryTest {
         val after = ArrayList<Double>()
         for (s in 1..3) {
             spot = s
-            captures.set(0); analysesStarted.set(0)
+            captures.set(0); analysesStarted.set(0); analysesDone.set(0)
             engine.measureSpot(pid, "Spot $s", s == 1, 3, null, 200, compressionCheck = s == 1, pipeline = true)
             assertEquals(0L, Fft.cachedBytes(), "the FFT tables and spectra are dropped when spot $s ends")
             after += liveMb()
@@ -88,7 +110,8 @@ class LongSessionMemoryTest {
         assertTrue(waits.isNotEmpty(), "with an analysis this slow the next sweep waits for it at least once")
         assertTrue(after[2] - after[0] < 4.0, "the live heap does not grow from spot to spot: $after MB")
         // per sweep: the same sweep of spot 3 holds no more than in spot 2
+        assertEquals(6, atCapture.size, "a reading for each sweep of spots 2 and 3: $atCapture")
         val byLabel = atCapture.groupBy { it.first.substringAfter(' ').substringAfter(' ') }
-        for ((label, v) in byLabel) if (v.size == 2) assertTrue(v[1].second - v[0].second < 4.0, "sweep $label: ${v.map { it.second }} MB")
+        for ((label, v) in byLabel) if (v.size == 2) assertTrue(v[1].second - v[0].second < 4.0, "$label: ${v.map { it.second }} MB")
     }
 }
