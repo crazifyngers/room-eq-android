@@ -12,6 +12,7 @@ import app.roomeq.android.SessionActivity
 import app.roomeq.android.engine.CaptureCutShortException
 import app.roomeq.android.engine.PositionResult
 import app.roomeq.android.engine.SavedSession
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -50,17 +51,20 @@ class RepeatDialogsTest {
         return dialog()
     }
 
+    private val curvesStay = "Your curves and the speaker's EQ stay as they are until you fit and apply again."
+
     @Test fun `a much quieter spot can be measured again while no curve is fitted`() {
         val d = quietDialog(Fake.liveSession(oneQuiet))
         assertTrue(buttons(d).toString(), "Measure again" in buttons(d) && "Keep" in buttons(d))
+        assertFalse(text(d), curvesStay in text(d))
     }
 
-    @Test fun `with a curve fitted it can still be measured again, and the dialog says the curves stay as they are`() {
+    @Test fun `with a curve fitted it can be measured again too, and the dialog says the curves and EQ stay`() {
         val s = Fake.savedSession().first
         s.positions[1] = s.positions[1].copy(signalRmsDbfs = s.positions[1].signalRmsDbfs - 20)
         val d = quietDialog(s)
         assertTrue(buttons(d).toString(), "Measure again" in buttons(d) && "Keep" in buttons(d))
-        assertTrue(text(d), "Your curves and the speaker's EQ stay as they are until you fit and apply again." in text(d))
+        assertTrue(text(d), curvesStay in text(d))
     }
 
     private fun cutShort(earlier: String?): String {
