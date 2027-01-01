@@ -329,10 +329,11 @@ class MaClient(
         val first: Boolean
         synchronized(closeLock) { first = closedReason == null; if (first) closedReason = t }
         val reason = closedReason ?: t
+        // the listeners first: a caller woken by a failed request reconnects at once, and the loss of this socket would then go unrecorded
+        if (first) closeListeners.forEach { l -> runCatching { l(t.message ?: t.javaClass.simpleName) } }
         serverInfoFuture.completeExceptionally(reason)
         pending.values.forEach { it.future.completeExceptionally(reason) }
         pending.clear()
-        if (first) closeListeners.forEach { l -> runCatching { l(t.message ?: t.javaClass.simpleName) } }
     }
 
     private inner class Listener : MaSocket.Listener {
