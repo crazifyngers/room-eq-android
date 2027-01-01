@@ -227,4 +227,89 @@ class RepeatReadyTest {
         assertNotNull(back.single { it.sweep.startsWith("2") }.readyTapAfterMs)
         assertNull(back.first { it.sweep == "1" }.readyTapAfterMs)
     }
+
+    // ---------------------------------------------------------------- with a speaker that stops before the sweep ends
+
+    /** The speaker pauses, for good, after the first timing reference of play number [onPlay]: that capture is cut short. */
+    private fun cutShort(vararg onPlay: Int) { room.behaviours += onPlay.map { FakeRoom.Behaviour(it, FakeRoom.Act.PAUSE, 2.2) } }
+
+    /** The popup after the engine's lines so far, as the app builds it; [failure] ends the spot, else it is measured. */
+    private fun popup(failure: Throwable? = null): SpotSteps {
+        val c = StepChecklist(StepPlan("Spot 2", MeasureMode.SWEEP_SPOTS, MeasureKind.RAW, 3)).also { it.speakerChecked("32\u00A0%") }
+        var t = 0L
+        for (m in events.toList()) {
+            t += 500
+            c.onProgress(m, t)
+            val now = SpotSteps.of(c).steps
+            assertTrue(now.count { it.state == PlainState.RUNNING } <= 1, "after \"$m\": $now")
+        }
+        if (failure == null) c.finish(emptyList()) else c.failed(failure.message!!)
+        val v = SpotSteps.of(c)
+        for (s in v.steps) assertFalse("Exception" in s.toString() || "Error" in s.toString(), s.toString())
+        return v
+    }
+
+    private fun lines(v: SpotSteps) = v.steps.map { "${it.state} ${it.title}" }
+    private val stopped = "The speaker stopped before the sweep ended. Not used."
+
+    @Test fun `a sweep cut short in the middle of a spot is repeated without a tap, and the popup says why in plain words`() {
+        cutShort(2)
+        engine.onWaitingForReady = { throw AssertionError("a capture that was cut short is repeated at once") }
+        events.clear()
+        val p = spot()
+        assertEquals(4, room.plays); assertEquals(0, waits()); assertEquals(0, room.releases)
+        assertTrue(p.timing.all { it.readyTapAfterMs == null })
+        assertEquals(CaptureCutShortException.SWEEP, p.timing.single { it.sweep == "2" }.redoReason)
+        val v = popup()
+        assertEquals(listOf("DONE Check the speaker", "DONE Sweep 1 of 3", "REPEATED Sweep 2 of 3", "DONE Sweep 2 again", "DONE Sweep 3 of 3", "DONE Check the result"), lines(v))
+        assertEquals(stopped, v.steps[2].note)
+        assertEquals(5, v.total)
+    }
+
+    @Test fun `in a spot with both, only the end-of-spot repeat waits for Ready`() {
+        cutShort(1)
+        failing += "2"
+        val waitedAt = mutableListOf<Int>()
+        engine.onWaitingForReady = { waitedAt += room.plays; assertTrue(engine.ready()) }
+        spot()
+        assertEquals(listOf(4), waitedAt, "after the cut sweep and its repeat, sweep 2 and sweep 3")
+        assertEquals(5, room.plays); assertEquals(1, room.releases); assertEquals(1, room.reopens)
+    }
+
+    @Test fun `an end-of-spot repeat cut short after the tap is repeated without another one`() {
+        cutShort(4)
+        failing += "2"
+        tapAfter()
+        events.clear()
+        val p = spot()
+        assertEquals(5, room.plays); assertEquals(1, waits()); assertEquals(1, room.releases); assertEquals(1, room.reopens)
+        assertEquals(3, p.sweeps.size)
+        val redone = p.timing.single { it.readyTapAfterMs != null }
+        assertEquals("2", redone.sweep.substringBefore(' '))
+        assertEquals(CaptureCutShortException.SWEEP, redone.redoReason)
+        assertTrue(events.indexOfFirst { "Ready tapped after" in it } < events.indexOfFirst { "Discarding this capture" in it }, events.toString())
+        val v = popup()
+        assertEquals(listOf("DONE Check the speaker", "DONE Sweep 1 of 3", "REPEATED Sweep 2 of 3", "DONE Sweep 3 of 3", "REPEATED Sweep 2 again",
+            "DONE Sweep 2 again (try 3)", "DONE Check the result"), lines(v))
+        assertEquals("The recording could not be used.", v.steps[2].note)
+        assertEquals(stopped, v.steps[4].note)
+        assertEquals(5, v.total)
+    }
+
+    @Test fun `an end-of-spot repeat cut short three times ends the spot after one wait`() {
+        cutShort(4, 5, 6)
+        failing += "2"
+        tapAfter()
+        events.clear()
+        val e = assertThrows(CaptureCutShortException::class.java) { spot() }
+        assertEquals(CaptureCutShortException.SWEEP, e.message)
+        assertEquals(3 + 1 + MeasurementEngine.MAX_CUT_SHORT_REPEATS, room.plays)
+        assertEquals(1, waits()); assertEquals(1, room.releases); assertEquals(1, room.reopens); assertFalse(engine.waitingForReady)
+        val v = popup(e)
+        assertEquals(listOf("DONE Check the speaker", "DONE Sweep 1 of 3", "REPEATED Sweep 2 of 3", "DONE Sweep 3 of 3", "REPEATED Sweep 2 again",
+            "REPEATED Sweep 2 again (try 3)", "FAILED Sweep 2 again (try 4)", "NOT_RUN Check the result"), lines(v))
+        assertEquals(listOf(stopped, stopped, "Stopped here"), v.steps.subList(4, 7).map { it.note })
+        assertEquals(CaptureCutShortException.SWEEP, v.status(0L))
+        assertEquals(5, v.total)
+    }
 }

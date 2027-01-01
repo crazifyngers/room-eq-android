@@ -13,15 +13,19 @@ import kotlinx.serialization.json.int
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotNull
+import org.junit.jupiter.api.Assertions.assertNotSame
 import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.io.File
+import kotlin.math.abs
 import kotlin.math.log10
 import kotlin.math.pow
 import kotlin.math.sqrt
@@ -329,5 +333,230 @@ class SpotEditTest {
         assertNull(s.compressionCheck)
         assertTrue(s.compressionCheckDeleted)
         assertTrue(SessionFile.decode(SessionFile.encode(s)).compressionCheckDeleted)
+    }
+
+    // ---------------------------------------------------------------- a spot measured again, with curves, passes and the side check
+
+    /** The spot named like spot [of], measured again: another room response (that of [from]), not yet numbered. */
+    private fun again(of: Int, side: Side? = null, from: Int = 7) = spot(of, side).let { old -> spot(from, side).copy(name = old.name, isMlp = old.isMlp) }
+
+    private fun pairs() = (1..3).flatMap { listOf(spot(it, Side.L), spot(it, Side.R)) }
+    private fun pairAgain(of: Int) = listOf(again(of, Side.L), again(of, Side.R))
+    private fun pair(n: Int) = MeasurementEngine.SidePair(spot(n, Side.L), spot(n, Side.R))
+    private fun reloaded(s: SavedSession) = SessionFile.decode(SessionFile.encode(s))
+
+    /** The average of the spots in use, of [side] in an Individual session. */
+    private fun average(s: SavedSession, side: Side? = null) =
+        Retune.combine(s, FitParams(flat, s.usedIndices().filter { side == null || s.positions[it].side == side })).levelDb
+
+    private fun assertNewRecordingUsed(s: SavedSession, side: Side?, before: DoubleArray) {
+        val now = average(s, side)
+        val want = SessionMath.combine(listOf(spot(1, side), again(2, side), spot(3, side)), flat).levelDb
+        // the saved file may round the responses
+        assertArrayEquals(want, now, 0.11)
+        assertTrue(before.indices.maxOf { abs(before[it] - now[it]) } > 1.0, "the old recording is still in the average")
+    }
+
+    @Test fun `a spot measured again leaves the fitted curve's filters, the curve says its spots changed, and a new fit uses the new recording`(@TempDir dir: File) {
+        val s = session(3)
+        val c = s.addCurve(flat, 10L)
+        val old = fit(s, flat, c.id)
+        val bands = old.bands.toList()
+        val before = average(s)
+        SessionRecorder(FileSessionStore(dir), s).replaceSpot("Spot 2", listOf(again(2)))
+        for (x in listOf(s, reloaded(s), FileSessionStore(dir).load(s.id)!!)) {
+            val stored = x.fits.single()
+            assertEquals(bands, stored.bands)
+            assertEquals(listOf(1, 4, 3), x.positions.map { it.spotId })
+            assertEquals(listOf(main, "Spot 2", "Spot 3"), x.positions.map { it.name })
+            assertEquals(listOf(1, 2, 3), stored.params.spotIds)
+            assertEquals(listOf(0, 2), stored.params.includedPositions, "the curve's measured line has no old recording to draw")
+            assertTrue(x.fitSpotsChange(stored)!!.deleted); assertFalse(x.fitSpotsChange(stored)!!.noneUsed)
+            assertEquals(listOf(c.id), x.nodesWithChangedSpots())
+            Retune.show(x, stored)
+            assertEquals(listOf(0, 1, 2), x.usedIndices())
+            assertNewRecordingUsed(x, null, before)
+            val new = fit(x, flat, c.id)
+            assertEquals(listOf(1, 4, 3), new.params.spotIds)
+            assertNull(x.fitSpotsChange(new))
+            assertTrue(x.nodesWithChangedSpots().isEmpty())
+        }
+    }
+
+    @Test fun `a left out spot measured again stays left out, and a curve fitted without it has not changed`(@TempDir dir: File) {
+        val s = session(3)
+        val c = s.addCurve(flat, 10L)
+        s.setSpotLeftOut(2, true)
+        val f = fit(s, flat, c.id)
+        SessionRecorder(FileSessionStore(dir), s).replaceSpot("Spot 2", listOf(again(2)))
+        for (x in listOf(s, reloaded(s))) {
+            assertEquals(listOf(false, true, false), x.positions.map { it.leftOut })
+            assertEquals(listOf(1, 4, 3), x.positions.map { it.spotId })
+            assertTrue(x.nodesWithChangedSpots().isEmpty())
+        }
+        s.setSpotLeftOut(4, false)
+        assertEquals(listOf(c.id), s.nodesWithChangedSpots())
+        assertFalse(s.fitSpotsChange(f)!!.deleted, "spots 1 and 3 are both there, one more is in use")
+    }
+
+    @Test fun `a spot measured again with a refine pass not fitted - the curve changed, the pass keeps its recording under the new number`(@TempDir dir: File) {
+        val s = session(3)
+        val c = s.addCurve(flat, 10L)
+        fit(s, flat, c.id)
+        val pass = s.addRefinePass(c.id, 20L, (1..3).map { spot(it) })
+        assertEquals(listOf(1, 2, 3), pass.positions.map { it.spotId })
+        SessionRecorder(FileSessionStore(dir), s).replaceSpot("Spot 2", listOf(again(2)))
+        assertEquals(spot(2).response.levelDb.toList(), s.pass(pass.id)!!.positions[1].response.levelDb.toList(), "the pass measured on its own")
+        for (x in listOf(s, reloaded(s))) {
+            assertEquals(listOf(1, 4, 3), x.pass(pass.id)!!.positions.map { it.spotId })
+            assertEquals(listOf(c.id), x.nodesWithChangedSpots())
+            val pf = fit(x, flat, passId = pass.id)
+            assertEquals(listOf(1, 4, 3), pf.params.spotIds)
+            assertNull(x.fitSpotsChange(pf))
+            assertEquals(listOf(c.id), x.nodesWithChangedSpots(), "the curve still holds the old recording")
+            fit(x, flat, c.id)
+            assertTrue(x.nodesWithChangedSpots().isEmpty())
+        }
+    }
+
+    @Test fun `a spot measured again with a fitted refine pass - only the curve changed, the pass fit follows and still opens`(@TempDir dir: File) {
+        val s = session(3)
+        val c = s.addCurve(flat, 10L)
+        fit(s, flat, c.id)
+        val pass = s.addRefinePass(c.id, 20L, (1..3).map { spot(it) })
+        val bands = fit(s, flat, passId = pass.id).bands.toList()
+        SessionRecorder(FileSessionStore(dir), s).replaceSpot("Spot 2", listOf(again(2)))
+        for (x in listOf(s, reloaded(s))) {
+            val pf = x.fits.single { it.params.passId == pass.id }
+            assertEquals(bands, pf.bands)
+            assertEquals(listOf(1, 4, 3), pf.params.spotIds)
+            assertTrue(pf.alternatives.all { it.params.spotIds == listOf(1, 4, 3) })
+            assertEquals(listOf(0, 1, 2), pf.params.includedPositions)
+            assertNull(x.fitSpotsChange(pf))
+            assertEquals(listOf(c.id), x.nodesWithChangedSpots())
+            Retune.show(x, pf)
+            Retune.fit(x, FitParams(flat, x.usedIndices(pass.id), pass.id))
+        }
+    }
+
+    @Test fun `stereo - a spot measured again with a curve and a fitted refine pass, both sides follow`(@TempDir dir: File) {
+        val s = session(pos = pairs()).also { it.channelMode = ChannelMode.INDIVIDUAL }
+        val c = s.addCurve(flat, 10L)
+        s.addFit(Retune.toStoredStereo("fit-1", 2_000L, Retune.fitSides(s, FitParams(flat, s.usedIndices()))), c.id)
+        val pass = s.addRefinePass(c.id, 20L, pairs())
+        s.addFit(Retune.toStoredStereo("fit-2", 3_000L, Retune.fitSides(s, FitParams(flat, s.usedIndices(pass.id), pass.id))))
+        val before = Side.entries.associateWith { average(s, it) }
+        SessionRecorder(FileSessionStore(dir), s).replaceSpot("Spot 2", pairAgain(2))
+        for (x in listOf(s, reloaded(s))) {
+            assertEquals(listOf(1, 1, 4, 4, 3, 3), x.positions.map { it.spotId })
+            assertEquals(listOf(1, 1, 4, 4, 3, 3), x.pass(pass.id)!!.positions.map { it.spotId })
+            val root = x.fits.single { it.params.passId == null }
+            assertEquals(listOf(listOf(1, 2, 3), listOf(1, 2, 3)), listOf(root.params.spotIds, root.right!!.params.spotIds))
+            assertEquals(listOf(listOf(0, 4), listOf(1, 5)), listOf(root.params.includedPositions, root.right!!.params.includedPositions))
+            val pf = x.fits.single { it.params.passId == pass.id }
+            assertEquals(listOf(listOf(1, 4, 3), listOf(1, 4, 3)), listOf(pf.params.spotIds, pf.right!!.params.spotIds))
+            assertEquals(listOf(listOf(0, 2, 4), listOf(1, 3, 5)), listOf(pf.params.includedPositions, pf.right!!.params.includedPositions))
+            assertNull(x.fitSpotsChange(pf))
+            assertEquals(listOf(c.id), x.nodesWithChangedSpots())
+            Retune.show(x, root); Retune.show(x, root.right!!); Retune.show(x, pf); Retune.show(x, pf.right!!)
+            for (side in Side.entries) assertNewRecordingUsed(x, side, before.getValue(side))
+            x.addFit(Retune.toStoredStereo("fit-3", 4_000L, Retune.fitSides(x, FitParams(flat, x.usedIndices()))), c.id)
+            assertTrue(x.nodesWithChangedSpots().isEmpty())
+        }
+    }
+
+    private val sideCheck = SideCheck(SideCheck.Kind.SILENT_SIDE, Side.R, 0.0, 0.0, 0.0, 200.0, 5_000.0)
+
+    @Test fun `stereo - the side check's spot measured again makes a new check, which goes when that spot is deleted`(@TempDir dir: File) {
+        val s = session(pos = pairs()).also { it.channelMode = ChannelMode.INDIVIDUAL }
+        s.sideCheck = sideCheck; s.ensureSpotIds()
+        assertEquals(1, s.sideCheckSpot)
+        val rec = SessionRecorder(FileSessionStore(dir), s)
+        rec.replaceSpot(main, pairAgain(1))
+        assertNotSame(sideCheck, s.sideCheck)
+        assertNotNull(s.sideCheck); assertEquals(4, s.sideCheckSpot)
+        assertEquals(4, reloaded(s).sideCheckSpot); assertNotNull(reloaded(s).sideCheck)
+        rec.deleteSpot(4)
+        for (x in listOf(s, reloaded(s))) { assertNull(x.sideCheck); assertEquals(0, x.sideCheckSpot) }
+    }
+
+    @Test fun `stereo - another spot measured again leaves the side check alone`(@TempDir dir: File) {
+        val s = session(pos = pairs()).also { it.channelMode = ChannelMode.INDIVIDUAL }
+        s.sideCheck = sideCheck; s.ensureSpotIds()
+        SessionRecorder(FileSessionStore(dir), s).replaceSpot("Spot 2", pairAgain(2))
+        assertSame(sideCheck, s.sideCheck)
+        assertEquals(1, s.sideCheckSpot)
+        assertEquals(1, reloaded(s).sideCheckSpot)
+    }
+
+    @Test fun `stereo - a side check made with a later spot follows that spot, not the first in the list`(@TempDir dir: File) {
+        val s = session(pos = emptyList()).also { it.channelMode = ChannelMode.INDIVIDUAL }
+        val rec = SessionRecorder(FileSessionStore(dir), s)
+        rec.addSidePair(pair(1)); rec.addSidePair(pair(2))
+        rec.deleteSpot(1)
+        assertNull(s.sideCheck)
+        rec.addSidePair(pair(3))
+        val made = s.sideCheck
+        assertNotNull(made); assertEquals(3, s.sideCheckSpot)
+        assertEquals(listOf(2, 2, 3, 3), s.positions.map { it.spotId })
+        rec.replaceSpot("Spot 2", pairAgain(2))
+        assertSame(made, s.sideCheck); assertEquals(3, s.sideCheckSpot)
+        rec.replaceSpot("Spot 3", pairAgain(3))
+        assertNotSame(made, s.sideCheck)
+        assertEquals(listOf(4, 4, 5, 5), s.positions.map { it.spotId })
+        assertEquals(5, s.sideCheckSpot)
+        rec.deleteSpot(5)
+        assertNull(s.sideCheck); assertEquals(0, s.sideCheckSpot)
+    }
+
+    // ---------------------------------------------------------------- the first spot measured again while others are kept
+
+    private fun checkResult() = CompressionResult(grid, DoubleArray(grid.size), 0.3, 45.0, 300, 6.0, 0.5, status = CompressionStatus.OK)
+
+    /** Three spots, the compression check made with the first. */
+    private fun checked() = session(3).also { s ->
+        val r = checkResult()
+        s.positions[0] = s.positions[0].copy(compression = r)
+        s.compressionCheck = CompressionCheck(r, null, null)
+    }
+
+    private fun assertNotJudged(s: SavedSession) {
+        assertEquals(CompressionStatus.NOT_JUDGED, s.compressionCheck!!.result.status)
+        assertEquals(FIRST_SPOT_AGAIN_NOTE, s.compressionCheck!!.result.note)
+        assertEquals(CompressionStatus.NOT_JUDGED, s.positions[0].compression!!.status)
+    }
+
+    @Test fun `the first spot measured again - not judged, kept when that spot is left out, gone when it is deleted`(@TempDir dir: File) {
+        val s = checked()
+        val rec = SessionRecorder(FileSessionStore(dir), s)
+        rec.replaceSpot(main, listOf(again(1)))
+        assertEquals(listOf(4, 2, 3), s.positions.map { it.spotId })
+        for (x in listOf(s, reloaded(s))) {
+            assertNotJudged(x)
+            assertTrue(x.holdsCompressionCheck(4)); assertFalse(x.holdsCompressionCheck(2))
+            assertFalse(x.compressionCheckDeleted)
+        }
+        rec.setSpotLeftOut(4, true)
+        for (x in listOf(s, reloaded(s))) { assertNotJudged(x); assertTrue(x.positions[0].leftOut) }
+        rec.setSpotLeftOut(4, false)
+        rec.deleteSpot(4)
+        for (x in listOf(s, reloaded(s))) {
+            assertNull(x.compressionCheck)
+            assertTrue(x.positions.none { it.compression != null })
+            assertTrue(x.compressionCheckDeleted)
+        }
+    }
+
+    @Test fun `once the check was deleted with its spot, measuring the new first spot again makes none`(@TempDir dir: File) {
+        val s = checked()
+        val rec = SessionRecorder(FileSessionStore(dir), s)
+        rec.deleteSpot(1)
+        rec.replaceSpot("Spot 2", listOf(again(2)))
+        for (x in listOf(s, reloaded(s))) {
+            assertNull(x.compressionCheck)
+            assertTrue(x.positions.none { it.compression != null })
+            assertTrue(x.compressionCheckDeleted)
+            assertFalse(x.holdsCompressionCheck(x.positions[0].spotId))
+        }
     }
 }

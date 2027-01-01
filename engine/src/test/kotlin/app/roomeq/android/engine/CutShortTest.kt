@@ -230,12 +230,32 @@ class CutShortTest {
         }
     }
 
-    @Test fun `a spot is not replaced once a curve is fitted`() {
+    @Test fun `a spot is replaced although a curve is fitted - the curve keeps its filters and says its spots changed`(@TempDir dir: File) {
         val session = emptySession()
-        session.positions += listOf(flat("Spot 1", -20.0, -50.0), flat("Spot 2", -20.0, -50.0))
-        assertNull(session.replaceRefusal())
+        val rec = SessionRecorder(FileSessionStore(dir), session, { 5_000L })
+        for (i in 1..2) rec.addPosition(flat("Spot $i", -20.0, -50.0))
         val o = SessionMath.fit(SessionMath.combine(session.positions, session.settings), session.settings, null)
-        session.addFit(Retune.toStored("fit-1", 2_000L, FitParams(session.settings, listOf(0, 1)), o))
-        assertTrue("delete that curve" in session.replaceRefusal()!!)
+        val f = Retune.toStored("fit-1", 2_000L, FitParams(session.settings, listOf(0, 1)), o)
+        session.addFit(f)
+        rec.replaceSpot("Spot 2", listOf(flat("Spot 2", -20.0, -41.0)))
+        assertEquals(o.bands, f.bands)
+        assertEquals(listOf(-50.0, -41.0), session.positions.map { it.signalRmsDbfs })
+        assertEquals(listOf(f.nodeId), session.nodesWithChangedSpots())
+    }
+
+    @Test fun `a left out spot is neither reported as quiet nor compared with`() {
+        fun out(p: PositionResult) = p.copy(leftOut = true)
+        fun names(vararg p: PositionResult) = SpotLevels.quiet(p.toList()).map { it.name }
+        val kept = arrayOf(flat("Spot 1", -20.0, -50.0), flat("Spot 2", -20.0, -50.0))
+        // left out and quiet: not reported
+        assertEquals(emptyList<String>(), names(*kept, out(flat("Spot 3", -40.0, -70.0))))
+        // left out and loud: the kept ones are not held against it
+        assertEquals(emptyList<String>(), names(*kept, out(flat("Spot 3", 0.0, -30.0))))
+        // two left-out spots that would pull the median down to where the quiet one no longer shows
+        val quiet = SpotLevels.quiet(listOf(*kept, flat("Spot 3", -20.0, -58.0), out(flat("Spot 4", -20.0, -70.0)), out(flat("Spot 5", -20.0, -70.0))))
+        assertEquals(listOf("Spot 3"), quiet.map { it.name })
+        assertEquals(8.0, quiet.single().belowDb, 1e-9)
+        // one spot kept: nothing to compare it with
+        assertEquals(emptyList<String>(), names(flat("Spot 1", -20.0, -60.0), out(flat("Spot 2", -20.0, -40.0))))
     }
 }
