@@ -39,7 +39,10 @@ fun SavedSession.nextSpotNumber(): Int {
 fun SavedSession.spotIds(): List<Int> = positions.map { it.spotId }.distinct()
 
 /** The spots in use, and all of the session's spots: left and right of an Individual spot count once. */
-fun SavedSession.spotCount(): Pair<Int, Int> = positions.filter { !it.leftOut }.map { it.spotId }.distinct().size to spotIds().size
+fun SavedSession.spotCount(): Pair<Int, Int> {
+    ensureSpotIds()   // unnumbered positions would all count as one
+    return positions.filter { !it.leftOut }.map { it.spotId }.distinct().size to spotIds().size
+}
 
 /** Forgets the side check when spot [spotId], the one it was made with, goes. */
 internal fun SavedSession.dropSideCheckOf(spotId: Int) {

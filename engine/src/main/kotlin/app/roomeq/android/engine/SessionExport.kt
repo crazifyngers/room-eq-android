@@ -164,7 +164,8 @@ object SessionExport {
             }
             val individual = session?.channelMode == ChannelMode.INDIVIDUAL
             // a fit made from other spots than the ones in use would bring those back into the judged range
-            val asFitted = session == null || (positions.none { it.leftOut } && session.fits.none { session.fitSpotsChange(it) != null })
+            // only the chosen fits: an earlier one that a later fit replaced stays made from the old spots
+            val asFitted = session == null || (positions.none { it.leftOut } && session.nodesWithChangedSpots().isEmpty())
             if (!individual) judgedRangeJson(positions.filter { !it.leftOut }, fit.takeIf { asFitted }, s)?.let { put("judged_range", it) }
             // session level, not per spot
             if (!individual) (session?.compressionCheck?.result ?: positions.firstNotNullOfOrNull { it.compression })?.let { compressionCheck(this, it, ctx) }
