@@ -338,6 +338,16 @@ class MeasureResultsRedesignShotsTest {
     private fun spotShots(tag: String) {
         fun id(a: SessionActivity, i: Int) = a.sessionRecord!!.positions[i].spotId
         fun screen(a: SessionActivity) = ShotKit.text(a.shellView.root)
+        // one spot recorded far below the others: its row says so, and its menu offers to leave it out or delete it
+        run {
+            val q = live(); val s = example(5)
+            s.positions[2] = s.positions[2].copy(signalRmsDbfs = s.positions[2].signalRmsDbfs - 20)
+            q.previewSession(s); q.showScreen("measure"); settle()
+            assertTrue(screen(q), "quieter than the other spots" in screen(q))
+            shot(q, "spots", "00-measure-quiet-spot", tag); full(q, "spots", "00-measure-quiet-spot", tag)
+            ShotKit.tagged(q.shellView.root, "spot-2-more").performClick(); settle()
+            shot(q, "spots", "00-quiet-spot-menu", tag); closeSheet(q)
+        }
         // five spots, no curve yet
         val a = live(); a.previewSession(example(5)); a.showScreen("measure"); settle()
         ShotKit.tagged(a.shellView.root, "spot-2-more").performClick(); settle()
