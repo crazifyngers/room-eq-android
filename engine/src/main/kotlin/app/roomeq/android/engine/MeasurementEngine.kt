@@ -170,7 +170,7 @@ private class CaptureGuard(val before: MaPlayer, val dspConfig: JsonObject, val 
 /** What [MeasurementEngine.prepare] did to the speaker, so the session can put it back. */
 class PrepareResult(
     val kind: MeasureKind,
-    /** True when RAW prep switched our existing filter off; [MeasurementEngine.restoreAfterRaw] turns it back on. */
+    /** True when RAW prep switched our existing filter off. */
     val disabledOurs: Boolean,
     /** True when REFINE prep had to switch our filter back on. */
     val reenabledOurs: Boolean,
@@ -756,9 +756,6 @@ class MeasurementEngine(
             ).also { it.addSuppressed(u) }
         }
     }
-
-    /** After a RAW session that was not applied: undo the 'disable ours' write (restores the exact previous config). */
-    fun restoreAfterRaw(playerId: String): Boolean = dsp.undo(playerId) != null
 
     // ---------------------------------------------------------------- level check (silent)
 

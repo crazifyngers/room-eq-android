@@ -100,6 +100,7 @@ import app.roomeq.android.engine.syncTree
 import app.roomeq.android.engine.usedIndices
 import app.roomeq.android.engine.usedPositions
 import app.roomeq.android.ma.DspEditor
+import app.roomeq.android.ma.DspSetup
 import app.roomeq.android.ma.HighPass
 import app.roomeq.android.ma.OtherEqMode
 import app.roomeq.android.ui.ApplyFacts
@@ -255,7 +256,12 @@ class SessionActivity : Activity() {
     @Volatile private var prep: PrepareResult? = null
     private var settingsUsed: SessionSettings? = null
     private val choiceState by lazy { FitChoiceState(PrefsChoiceStore(AppState.prefs)) }
-    @Volatile private var applied = false   // also written by a measurement that sets the speaker up again
+    /**
+     * The speaker's DSP as it was before this session's first write for a measurement ([keepingSetup]); null before that, and again once a
+     * fit the user keeps is on (an Apply, a completed refine pass, an Undo back to the fit). Leaving puts it back as a whole when this app's
+     * fit ran in it and does not any more ([needsRestore]).
+     */
+    @Volatile private var setupBefore: DspSetup? = null
     /**
      * This screen has set the speaker up raw, and nothing it did since has written the DSP: the next spot is measured as the speaker is.
      * Cleared before every such write and before a set-up, so one that fails or is stopped leaves it cleared and the next spot sets up again.
@@ -1248,14 +1254,22 @@ class SessionActivity : Activity() {
 
     private fun recordedOtherEq() = engine?.sessionOtherEq ?: session?.otherEqState
 
+    /** Runs [write], which sets the speaker up for a measurement, and keeps how it was before the first such write ([setupBefore]). Worker thread. */
+    private fun <T> keepingSetup(write: () -> T): T {
+        val dsp = AppState.dspService()
+        if (setupBefore == null) setupBefore = dsp.currentSetup(playerId)
+        try { return write() }
+        finally { setupBefore?.let { if (!dsp.writtenSince(it)) setupBefore = null } }   // nothing was written: the next write reads the speaker again
+    }
+
     /** Sets the speaker up for a raw measurement, unless it still is ([rawReady]). */
     private fun setUpRaw(s: SessionSettings) {
         if (rawReady) return
         val before = prep
-        val p = engine().prepare(playerId, MeasureKind.RAW, highPass = s.highPass, chainConfirmed = chainConfirmed, otherEq = s.otherEq, adoptHighPass = s.adoptUserHighPass, recordedOtherEq = recordedOtherEq())
-        // it switched an applied fit off: leaving then asks to turn it back on
-        if (p.disabledOurs) applied = false
-        // switched off by an earlier set-up and still off: that is still to be turned back on
+        val p = keepingSetup {
+            engine().prepare(playerId, MeasureKind.RAW, highPass = s.highPass, chainConfirmed = chainConfirmed, otherEq = s.otherEq, adoptHighPass = s.adoptUserHighPass, recordedOtherEq = recordedOtherEq())
+        }
+        // switched off by an earlier set-up and still off: the session record still says so
         prep = if (before?.disabledOurs == true && !p.disabledOurs) PrepareResult(p.kind, true, p.reenabledOurs, p.dspDuring, p.stoppedPlayback) else p
         rawReady = true
     }
@@ -1582,8 +1596,8 @@ class SessionActivity : Activity() {
             staleNote?.let { recorder?.event(SavedSession.EVENT_STALE, f.id, it) }
             ApplyFlow.apply(AppState.connection, AppState.dspService(), AppState.editor, playerId, speaker, eq, "apply $curveName (${if (fromSaved) "saved session" else sf.kind.name.lowercase()})", f.params.settings.eqRateHz, conditions,
                 remove = remainingOff(), presetCurve = curveName)
-        }, failed = { e -> if (e !is MeasurementCancelled && e !is app.roomeq.android.engine.ApplyRefused) settleAfterFailedApply(eq) }) { rb ->
-            applied = true
+        }, failed = { e -> if (e !is MeasurementCancelled && e !is app.roomeq.android.engine.ApplyRefused) settleAfterFailedApply(eq)        }) { rb ->
+            setupBefore = null
             rb.ratesNote?.let { log.add("Apply: $it"); recorder?.event(SavedSession.EVENT_APPLY, f.id, it) }
             val optKey = SessionMath.appliedOption(sf.kind, sf.option)
             val detail = SessionMath.appliedDetail(SessionMath.appliedLabel(sf.kind, optionName(sf)), rb.stored.size, rb.filterIndex + 1, rb.maxSummedDb, s.isReapply(f.id, optKey))
@@ -1605,7 +1619,9 @@ class SessionActivity : Activity() {
         AppState.background.execute {
             val r = runCatching { ApplyFlow.settle(AppState.connection, AppState.editor, pid, name, eq) }.getOrElse { log.error("Reading the speaker again after the failed apply", it); ApplyFlow.SettleResult(ApplyFlow.Settled.UNREADABLE, "The speaker could not be read again.") }
             log.add("apply interrupted: ${r.text}")
-            ui.post { ui.status(r.text, if (r.state == ApplyFlow.Settled.LANDED) Tone.OK else Tone.WARN); render() }
+            ui.post {
+                if (r.state == ApplyFlow.Settled.LANDED) setupBefore = null
+                ui.status(r.text, if (r.state == ApplyFlow.Settled.LANDED) Tone.OK else Tone.WARN); render() }
         }
     }
 
@@ -1661,7 +1677,7 @@ class SessionActivity : Activity() {
                 ui.status("Restored the setup from before \"${snap.label}\".", Tone.OK)
                 log.add("undo ${snap.label}" + if (force) " (after later changes in Music Assistant, confirmed)" else "")
                 recorder?.event(SavedSession.EVENT_UNDO, null, "undo of \"${snap.label}\"")
-                if (snap.label.startsWith("apply")) applied = false
+                setupBefore?.let { if (!AppState.dspService().fitReplaced(it)) setupBefore = null }   // the undo brought the fit back
                 readLiveDsp(force = true)
                 if (snap.label.startsWith("disable ours")) prep = prep?.let { PrepareResult(it.kind, false, it.reenabledOurs, it.dspDuring, it.stoppedPlayback) }
                 render()
@@ -1693,18 +1709,19 @@ class SessionActivity : Activity() {
         reenableDialog(list)
     }
 
-    private fun needsRestore() = prep?.disabledOurs == true && !applied
-    private fun restoreText() = "This app's previous fit on $speaker was switched off for the new measurement and nothing new was applied. Turn it back on?"
+    private fun needsRestore() = setupBefore?.let { AppState.dspService().fitReplaced(it) } == true
+    private fun restoreText() = "This app's previous fit on $speaker was switched off or replaced for a measurement and nothing new was applied. Turn it back on? " +
+        "All of the speaker's sound settings go back to how they were before this session measured, over any changes made since."
 
     private fun endSession(then: (() -> Unit)? = null) {
         engine?.cancel()
         val leave = { recorder?.end(log.lines); input.close(); if (then != null) then() else finish() }
-        if (needsRestore()) {
+        val before = setupBefore
+        if (before != null && needsRestore()) {
             rawReady = false
-            ui.run("Turning this app's previous fit back on", { engine().restoreAfterRaw(playerId) }, retry = { endSession(then) }) { restored ->
-                prep = null
-                if (restored) leave()
-                else fail("End session", "This app's fit may still be off: no saved config was left to restore on $speaker. Check this app's fit in the speaker's DSP settings in Music Assistant, or use Undo on the speaker's page. Press back again to leave.")
+            ui.run("Turning this app's previous fit back on", { AppState.dspService().restoreSetup(before) }, retry = { endSession(then) }) {
+                setupBefore = null
+                leave()
             }
         } else leave()
     }
@@ -1756,7 +1773,7 @@ class SessionActivity : Activity() {
         val flow = RefineFlow(AppState.connection, engine(), AppState.dspService(), AppState.editor)
         ui.confirm("Restore the session's conditions?", "${m.text}\n\n${restoreLabel(m)}. Nothing plays.", "Restore") {
             rawReady = false
-            ui.run("Restoring", { flow.restore(playerId, m) }, retry = { restoreCondition(kind) }) { r ->
+            ui.run("Restoring", { keepingSetup { flow.restore(playerId, m) } }, retry = { restoreCondition(kind) }) { r ->
                 log.add("refine condition restored: ${r.log}")
                 refineCurve(curveId, refineReplaces)
             }
@@ -1790,10 +1807,10 @@ class SessionActivity : Activity() {
         if (screen != "measure") { refineReturn = screen; screen = "measure" }
         ui.run("Measuring with $name on", {
             val spots = s.usedPositions().map { it.name to it.isMlp }.distinct().let { all -> if (refineChoice?.mainSeatOnly == true) all.filter { it.second }.ifEmpty { all } else all }
-            try { PassOutcome.Done(flow.measurePass(s, curveId, chainConfirmed = chainConfirmed, spots = spots,
+            try { PassOutcome.Done(keepingSetup { flow.measurePass(s, curveId, chainConfirmed = chainConfirmed, spots = spots,
                 replaces = replaces,
                 beforeSpot = { i, spot -> ui.post { instr.reset(); openSteps(s.settings, spot, MeasureKind.REFINE, firstSpot = false, prepares = i == 0) } },
-                onSpot = { _, p -> ui.post { steps?.let { m -> m.finish(p.warnings, p.analysisMs.values.sum()); spotCard?.update(m, instruction) } } })) }
+                onSpot = { _, p -> ui.post { steps?.let { m -> m.finish(p.warnings, p.analysisMs.values.sum()); spotCard?.update(m, instruction) } } }) }) }
             catch (e: app.roomeq.android.engine.HighPassChainNeedsConfirmException) { PassOutcome.NeedsChain(e) }
             catch (e: StreamUnconfirmedException) { PassOutcome.Unconfirmed(e) }
             catch (e: RefineFlow.ConditionsDifferException) { PassOutcome.Differs(e) }
@@ -1833,7 +1850,8 @@ class SessionActivity : Activity() {
         val s = rec.session
         val now = System.currentTimeMillis()
         // the curve's EQ was written for the pass: that is an Apply of its node (so the tree says what is on the speaker)
-        if (m.put.written) { rec.update { it.events += m.put.event(now) }; applied = true }
+        if (m.put.written) rec.update { it.events += m.put.event(now) }
+        setupBefore = null   // a completed pass: the curve's EQ stays on
         // the quiet pass that was measured again goes only now that the new one exists
         val old = replaces?.let { s.pass(it) }
         val pass = flow.recordPass(s, curveId, m.positions, now, m.appliedBands, rec, appliedEq = m.appliedEq, replaces = replaces)
@@ -2036,7 +2054,7 @@ class SessionActivity : Activity() {
         }
     }
 
-    /** The header's ‹ on a tab: back to the speaker's page (asks first when this app's EQ was switched off for the measurement and nothing was applied). */
+    /** The header's ‹ on a tab: back to the speaker's page (asks first when this app's fit was taken off for a measurement and nothing was applied). */
     private fun leaveSession() {
         if (needsRestore()) ui.confirm("Leave the session?", restoreText(), "Turn it back on and leave") { endSession() }
         else { input.close(); finish() }

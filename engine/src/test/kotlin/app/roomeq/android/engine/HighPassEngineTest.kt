@@ -76,11 +76,11 @@ class HighPassEngineTest {
         assertEquals(hpBefore, hpJson().toString())
     }
 
-    @Test fun restoreAfterRawPutsTheWholePreviousChainBack() {
+    @Test fun undoAfterRawPrepPutsTheWholePreviousChainBack() {
         dsp.applyCorrection(pid, eq)
         val before = fake.dsp.getValue(pid).toString()
         engine.prepare(pid, MeasureKind.RAW, 0, highPass = hp, otherEq = app.roomeq.android.ma.OtherEqMode.KEEP)
-        assertTrue(engine.restoreAfterRaw(pid))
+        assertNotNull(dsp.undo(pid))
         assertEquals(before, fake.dsp.getValue(pid).toString())
         assertNull(editor.ourHighPass(pid, fake.dsp.getValue(pid)))
     }
@@ -108,7 +108,7 @@ class HighPassEngineTest {
         // confirmed: written; undo puts the enabled flag and the chain back exactly
         engine.prepare(pid, MeasureKind.RAW, 0, highPass = hp, chainConfirmed = true, otherEq = app.roomeq.android.ma.OtherEqMode.KEEP)
         assertEquals(true, fake.dsp.getValue(pid)["enabled"]!!.jsonPrimitive.booleanOrNull)
-        assertTrue(engine.restoreAfterRaw(pid))
+        assertNotNull(dsp.undo(pid))
         assertEquals(off, fake.dsp.getValue(pid).toString())
     }
 

@@ -2,6 +2,8 @@ package app.roomeq.android.ma
 
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
 import java.util.concurrent.ConcurrentHashMap
 
 /**
@@ -92,6 +94,9 @@ data class PresetSetEntry(val name: String, val presetId: String, val gainDb: Do
 }
 
 data class ApplyResult(val edit: DspEdit, val saved: JsonObject, val snapshot: DspSnapshot?)
+
+/** A speaker's DSP as [DspService.currentSetup] found it: the config with its ownership records, and the newest undo entry of that moment. */
+class DspSetup(val snapshot: DspSnapshot, val undoTop: DspSnapshot?)
 
 /**
  * Glue between [MaConnection] and [DspEditor]: every write is preceded by a read and a snapshot, followed by a read-back that
@@ -261,6 +266,57 @@ class DspService(
             return UndoResult.LiveChanged(d)
         }
         return UndoResult.Restored(undoNow(playerId, snap, before))
+    }
+
+    /** The speaker as it is now, to be put back by [restoreSetup]. Read-only: no write, no undo entry. */
+    fun currentSetup(playerId: String): DspSetup {
+        val live = conn.getDsp(playerId)
+        editor.resolvePending(playerId, live)   // an unconfirmed save is settled first, or this app's fit would not be recorded as its own
+        val now = DspSnapshot(playerId, "before this session", clock(), live, editor.ownedIn(playerId, live), ownershipKnown = true, hpFingerprint = editor.ownedHpIn(playerId, live))
+        return DspSetup(now, snapshots.last(playerId))
+    }
+
+    /** True when a write of this app since [setup] was read still has its undo entry (or an entry from before it was undone). */
+    fun writtenSince(setup: DspSetup): Boolean = !sameEntry(snapshots.last(setup.snapshot.playerId), setup.undoTop)
+
+    /**
+     * True when this app's fit ran in [setup] and, by the record of this app's last write since, no longer does (switched off, or another
+     * EQ of this app is in its place). Reads nothing from the speaker.
+     */
+    fun fitReplaced(setup: DspSetup): Boolean {
+        val fit = setup.snapshot.fingerprint ?: return false
+        if (!runs(setup.snapshot.config, fit.hash) || !writtenSince(setup)) return false
+        val written = snapshots.last(setup.snapshot.playerId)?.written ?: return true
+        return !runs(written, fit.hash)
+    }
+
+    /** DSP on in [config], with a filter of this app with [hash] switched on. */
+    private fun runs(config: JsonObject, hash: String): Boolean =
+        (config["enabled"] as? JsonPrimitive)?.booleanOrNull == true && editor.filters(config).any {
+            it is JsonObject && (it["enabled"] as? JsonPrimitive)?.booleanOrNull != false && DspEditor.matchesAny(it, listOf(hash))
+        }
+
+    private fun sameEntry(a: DspSnapshot?, b: DspSnapshot?): Boolean =
+        if (a == null || b == null) a == null && b == null else a.takenAtMillis == b.takenAtMillis && a.label == b.label && same(a.config, b.config)
+
+    /**
+     * Puts [setup] back as a whole: its config in one save (none when the speaker already holds it), read back, with the record of which
+     * filters in it are this app's. The undo entries pushed since it was read are dropped. Whatever changed the speaker's DSP since, also
+     * by hand in Music Assistant, is overwritten.
+     */
+    fun restoreSetup(setup: DspSetup): JsonObject {
+        val snap = setup.snapshot
+        val playerId = snap.playerId
+        val live = conn.getDsp(playerId)
+        val back = if (same(snap.config, live)) live else {
+            saveChecked(playerId, snap.config, live, snap.label)
+            conn.getDsp(playerId).also { verifySame(snap.config, it, snap.label) }
+        }
+        while (snapshots.last(playerId) != null && writtenSince(setup)) snapshots.pop(playerId)
+        onEvent("DSP: the setup from before this session is back on $playerId")
+        onEvent("DSP: " + editor.restoreOwnership(playerId, snap, back))
+        editor.settleGainOwnership(playerId, back)
+        return back
     }
 
     private fun describeChange(written: JsonObject, live: JsonObject): String {

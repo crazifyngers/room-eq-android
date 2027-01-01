@@ -191,7 +191,7 @@ class DryRunTest {
         // a sweep now runs WITHOUT our EQ
         engine.measureSweep(pid, null)
         assertTrue(room.dspAtPlay.last().contains("\"enabled\":false"))
-        assertTrue(engine.restoreAfterRaw(pid))
+        assertNotNull(dsp.undo(pid))
         assertEquals(live.toString().replace("\"preset_id\":null", ""), fake.dsp[pid]!!.toString().replace("\"preset_id\":null", ""))
         // undo refine-apply -> first apply; undo first apply -> the original chain
         dsp.undo(pid); assertEquals(filters(appliedConfig), filters(fake.dsp[pid]!!))

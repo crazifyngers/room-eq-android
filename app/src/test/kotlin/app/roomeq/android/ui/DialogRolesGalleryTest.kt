@@ -15,6 +15,7 @@ import android.view.View.MeasureSpec
 import android.view.ViewGroup
 import android.widget.Button
 import android.widget.TextView
+import app.roomeq.android.AppState
 import app.roomeq.android.CompareActivity
 import app.roomeq.android.HomeActivity
 import app.roomeq.android.MeterCalActivity
@@ -33,7 +34,6 @@ import app.roomeq.android.engine.LevelMatchUntrustworthyException
 import app.roomeq.android.engine.MeasureKind
 import app.roomeq.android.engine.MeterCalMeasurement
 import app.roomeq.android.engine.PlayConfirm
-import app.roomeq.android.engine.PrepareResult
 import app.roomeq.android.engine.PreflightResult
 import app.roomeq.android.engine.QuietSpot
 import app.roomeq.android.engine.RateCheck
@@ -47,13 +47,19 @@ import app.roomeq.android.engine.addRefinePass
 import app.roomeq.android.engine.passesOf
 import app.roomeq.android.engine.syncTree
 import app.roomeq.android.ma.DspEditor
+import app.roomeq.android.ma.DspSetup
+import app.roomeq.android.ma.DspSnapshot
 import app.roomeq.android.ma.NativeRate
+import app.roomeq.android.ma.OurFingerprint
 import app.roomeq.android.ma.SetupPlan
 import app.roomeq.android.ma.UndoResult
 import app.roomeq.android.ui.DialogRole.ALTERNATIVE
 import app.roomeq.android.ui.DialogRole.CANCEL
 import app.roomeq.android.ui.DialogRole.DESTRUCTIVE
 import app.roomeq.android.ui.DialogRole.EXPECTED
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -591,7 +597,16 @@ class DialogRolesGalleryTest {
             setField(a, "refineCurve", "curve-1")
             opened { call(a, "restoreCondition", "VOLUME") }
         }
-        fun needsRestore(a: Activity) = setField(a, "prep", PrepareResult(MeasureKind.RAW, true, false, Fake.dsp(), false))
+        // the speaker had this app's fit on, and a write since then switched it off
+        fun needsRestore(a: Activity) {
+            val pid = "up_living"
+            val on = Fake.dsp()
+            val fit = (on["filters"] as JsonArray)[0] as JsonObject
+            val was = DspSnapshot(pid, "before this session", 1L, on, OurFingerprint(pid, 0, DspEditor.hashOf(fit)), ownershipKnown = true)
+            while (AppState.snapshots.pop(pid) != null) { }
+            AppState.snapshots.push(DspSnapshot(pid, "disable ours", 2L, on, written = JsonObject(on + ("enabled" to JsonPrimitive(false)))))
+            setField(a, "setupBefore", DspSetup(was, null))
+        }
         g.step("leave-the-session", Expect("Leave the session?", positive = "Turn it back on and leave" to EXPECTED, negative = "Cancel" to CANCEL), make = ::session, via = "app: SessionActivity.onBackPressed") { a ->
             needsRestore(a)
             opened { a.onBackPressed() }
