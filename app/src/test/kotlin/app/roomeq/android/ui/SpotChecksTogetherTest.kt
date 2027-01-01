@@ -168,8 +168,8 @@ class SpotChecksTogetherTest {
         }
 
         /** Starts the session's first measurement, answers the play question, and returns the dialog that ends it. */
-        fun firstRun(replace: String?): AlertDialog {
-            a.measure(replace = replace)
+        fun firstRun(): AlertDialog {
+            a.measure()
             until("the play question did not open") { latest()?.let { d -> buttons(d).any { it.text.toString() == "Play test sounds" } } == true }
             val ask = latest()!!
             click(ask, "Play test sounds")
@@ -189,7 +189,7 @@ class SpotChecksTogetherTest {
 
     @Test fun `after three cut-short tries the failed card stays under the dialog, and Stop closes it`() {
         val r = newRig(); val a = r.a
-        val d = r.firstRun(replace = null)
+        val d = r.firstRun()
         assertEquals("tried three times", 3, r.plays())
         assertTrue(dialogText(d), "so Moving mic 3 was not kept." in dialogText(d))
         val card = a.spotCardView!!
@@ -210,7 +210,7 @@ class SpotChecksTogetherTest {
 
     @Test fun `Try again closes the failed card and the new measurement has its own`() {
         val r = newRig(); val a = r.a
-        val d = r.firstRun(replace = null)
+        val d = r.firstRun()
         val card = a.spotCardView!!
         assertTrue(card.failedShown)
 

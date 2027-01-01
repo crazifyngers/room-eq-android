@@ -8,22 +8,25 @@ import android.widget.Button
 import android.widget.TextView
 import app.roomeq.android.HomeActivity
 import app.roomeq.android.SessionActivity
+import app.roomeq.android.engine.CaptureCutShortException
+import app.roomeq.android.engine.FakeRoom
 import app.roomeq.android.engine.MeasurementEngine
 import app.roomeq.android.engine.PositionResult
 import app.roomeq.android.engine.SavedSession
-import app.roomeq.android.engine.SessionStatus
 import app.roomeq.android.engine.Side
 import app.roomeq.android.engine.SpotLevels
 import app.roomeq.android.engine.SpotNames
 import app.roomeq.android.engine.chosenFit
 import app.roomeq.android.engine.eqOf
 import app.roomeq.android.engine.fitSpotsChange
+import app.roomeq.android.engine.syncFitSpots
 import app.roomeq.android.ma.FakeMaServer
 import app.roomeq.android.ma.HighPass
 import app.roomeq.android.ui.kit.ValueRow
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.double
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.After
@@ -241,13 +244,16 @@ class MeasureAgainRunTest {
         assertEquals(3, a.sessionRecord!!.positions.size)
     }
 
-    private fun recordings(a: SessionActivity) = a.sessionRecord!!.positions.map { Triple(it.name, it.spotId, it.signalRmsDbfs) }
+    private fun recordings(a: SessionActivity) = a.sessionRecord!!.positions.map { listOf(it.name, it.spotId, it.signalRmsDbfs, it.leftOut) }
     private fun fits(a: SessionActivity) = a.sessionRecord!!.fits.map { Triple(it.id, it.params.spotIds, it.bands) }
 
     /** A repeat of spot 2 that does not finish ([run]) leaves the recordings, their numbers and the curves as they were. */
     private fun leavesAllAsItWas(run: (RoomRig) -> Unit) {
         val (s, outcomes) = savedWithCurves()
         val r = rigFor(s, outcomes); val a = r.a
+        // the fixture's fits carry no spot numbers, and without them no curve could ever say "Spots changed"
+        a.sessionRecord!!.syncFitSpots()
+        assertTrue("precondition: ${fits(a)}", a.sessionRecord!!.fits.isNotEmpty() && a.sessionRecord!!.fits.all { it.params.spotIds.isNotEmpty() })
         val recordings = recordings(a)
         val fits = fits(a)
         run(r)
@@ -269,6 +275,68 @@ class MeasureAgainRunTest {
 
     @Test fun `a repeat that is stopped after a recorded sweep changes nothing`() = leavesAllAsItWas { r ->
         assertEquals(2, stopAtSound(r, 2) { r.a.measure(replace = "Spot 2") }.size)
+    }
+
+    @Test fun `a repeat the speaker cuts short every time says the earlier recording is still kept`() {
+        val (s, outcomes) = savedWithCurves()
+        val r = rigFor(s, outcomes); val a = r.a
+        val before = recordings(a)
+        r.room.behaviours += FakeRoom.Behaviour(0, FakeRoom.Act.PAUSE, 2.2, report = "idle")
+        fun asked() = latest()?.takeIf { it.isShowing }?.let { ShotKit.text(it.window!!.decorView) }?.takeIf { "The speaker stopped too early" in it }
+        play(r, { a.measure(replace = "Spot 2") }) { asked() != null }
+        until("no question about the cut-short repeat: ${r.said.takeLast(5)}") { asked() != null }
+        val text = asked()!!
+        assertTrue(text, "The earlier Spot 2 is still kept." in text)
+        assertTrue(text, CaptureCutShortException.SWEEP in text)
+        assertEquals(before, recordings(a))
+        button(latest(), "Stop")!!.performClick(); settle()
+    }
+
+    // ------------------------------------------------------------------------------- an Undo and "Re-enable other EQ" write the speaker too
+
+    @Test fun `after an Undo the next spot sets the speaker up again before it plays`() {
+        val (s, outcomes) = savedWithCurves()
+        val r = rigFor(s, outcomes); val a = r.a
+        stopAtSound(r) { a.measure() }
+        applyFit(r)
+        stopAtSound(r) { a.measure() }
+        assertFalse("precondition: the spot's set-up switched the fit off", r.fitOn())
+
+        a.undo(); settle()
+        until("the undo did not put the fit back") { !a.uiView.busy && r.fitOn() }
+        val at = stopAtSound(r) { a.measure() }.first()
+        assertFalse("the fit is off: $at", r.fitOn(at))
+    }
+
+    private fun toneOn(config: JsonObject) = config["enabled"]!!.jsonPrimitive.content.toBoolean() &&
+        (config["filters"] as JsonArray).map { it.jsonObject }.single { it["type"]!!.jsonPrimitive.content == "tone_control" }["enabled"]!!.jsonPrimitive.content.toBoolean()
+
+    /** As [stopAtSound] for a speaker with other EQ: the session first asks whether to switch it off. */
+    private fun stopAtFirstSound(r: RoomRig, start: () -> Unit): JsonObject {
+        val seen = CopyOnWriteArrayList<JsonObject>()
+        r.fake.onReceive = { command, _ -> if (command == "player_queues/play_media") { seen.add(r.fake.dsp[r.pid]!!); r.engine.cancel() } }
+        start(); settle()
+        until("the measurement did not stop at its first sound: ${r.said.takeLast(5)}") {
+            (button(latest(), "Play test sounds") ?: button(latest(), "Switch off and measure"))?.let { it.performClick(); settle() }
+            seen.isNotEmpty() && !r.a.uiView.busy
+        }
+        r.fake.onReceive = null
+        return seen.first()
+    }
+
+    @Test fun `after other EQ is switched back on the next spot sets the speaker up again before it plays`() {
+        val (s, outcomes) = savedWithCurves()
+        val r = rigFor(s, outcomes); val a = r.a
+        r.fake.dsp[r.pid] = FakeMaServer.obj(
+            """{"enabled":true,"filters":[{"enabled":true,"type":"tone_control","bass_level":2.0,"mid_level":0.0,"treble_level":-1.0}],"input_gain":0.0,"output_gain":0.0,"preset_id":null}""",
+        )
+        assertFalse("precondition: the other EQ is off for the measurement", toneOn(stopAtFirstSound(r) { a.measure() }))
+
+        a.reenableOtherEq(); settle()
+        button(latest(), "Switch on")!!.performClick(); settle()
+        until("the other EQ did not come back on") { !a.uiView.busy && toneOn(r.fake.dsp[r.pid]!!) }
+        val at = stopAtFirstSound(r) { a.measure() }
+        assertFalse("the other EQ is off: $at", toneOn(at))
     }
 
     // ------------------------------------------------------------------------------- what is drawn and exported after a replace
@@ -297,7 +365,11 @@ class MeasureAgainRunTest {
         ShotKit.tagged(a.shellView.root, "spots-fit-again").performClick(); settle()
         until("the fit did not end") { !a.uiView.busy && a.sessionRecord!!.fits.size > fitsBefore }
         assertTrue("the new fit uses the new recording: ${used(a)}", "Spot 2" in used(a))
-        assertEquals(a.sessionRecord!!.eqOf(node)!!.bands.size, (result(a)["bands"] as JsonArray).size)
+        val drawn = a.sessionRecord!!.eqOf(node)!!.bands.sortedBy { it.frequency }.map { Triple(it.frequency, it.gain, it.q) }
+        val exported = (result(a)["bands"] as JsonArray).map { it.jsonObject }
+            .map { b -> Triple(b["f"]!!.jsonPrimitive.double, b["gain"]!!.jsonPrimitive.double, b["q"]!!.jsonPrimitive.double) }
+        assertTrue("precondition", drawn.isNotEmpty())
+        assertEquals(drawn, exported)
     }
 
     @Test fun `the compression answer goes with the first spot's old recording`() {
