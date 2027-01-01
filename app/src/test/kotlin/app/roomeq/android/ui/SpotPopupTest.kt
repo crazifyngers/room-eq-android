@@ -354,6 +354,35 @@ class SpotPopupTest {
         assertNull("nor ask to stop", ShadowDialog.getLatestDialog()); assertTrue(r.card.root.isShowing)
     }
 
+    /**
+     * The step log opened and closed while a repeat waits: Ready stays where it is and never lies over Details, and a double tap on the
+     * right end of Hide details only closes and opens the log. [stacked]: at this text size Ready has a line of its own.
+     */
+    private fun detailsNeverMovesReady(stacked: Boolean) {
+        val a = live(); val r = Run(a, plan("Spot 3"))
+        r.ev(repeatedAtTheEnd("Spot 3").takeWhile { !it.contains("Ready tapped") }); layout(a)
+        fun readyNow() = bounds(a, button(r.card, "spot-card-ready"))
+        fun detailsNow() = bounds(a, button(r.card, "spot-card-details"))
+        val readyAt = readyNow(); val detailsAt = detailsNow()
+        for (open in listOf(true, false, true)) {
+            r.card.setDetailsOpen(open); layout(a)
+            val what = if (open) "with Hide details" else "with Details"
+            assertEquals("$what: Ready", readyAt, readyNow())
+            assertEquals("$what: Details", detailsAt, detailsNow())
+            assertFalse("$what: Details ${detailsNow()} under Ready ${readyNow()}", Rect.intersects(readyNow(), detailsNow()))
+            if (stacked) assertTrue("$what: Ready ${readyNow()} is above Details ${detailsNow()}", readyNow().bottom <= detailsNow().top)
+        }
+        val x = detailsNow().right - a.dp(4); val y = detailsNow().centerY()
+        touch(a, x, y)
+        assertFalse("the first tap is Hide details", r.card.detailsShown); assertEquals(0, a.readyTapped)
+        layout(a); touch(a, x, y)
+        assertEquals("the second tap did not meet Ready", 0, a.readyTapped); assertTrue("it is Details again", r.card.detailsShown)
+        assertNotNull("the repeat still waits", ready(r.card))
+    }
+
+    @Test @Config(qualifiers = SMALL, fontScale = 1.5f) fun `with large text the step log does not move Ready, and a double tap on Hide details is not Ready`() = detailsNeverMovesReady(stacked = false)
+    @Test @Config(qualifiers = SMALL, fontScale = 2f) fun `with very large text the step log does not move Ready, and a double tap on Hide details is not Ready`() = detailsNeverMovesReady(stacked = true)
+
     @Test fun `Ready on the card reaches the engine that waits`() {
         val a = live(); val r = Run(a, plan("Spot 3"))
         r.ev(repeatedAtTheEnd("Spot 3").takeWhile { !it.contains("Ready tapped") }); layout(a)
@@ -399,8 +428,8 @@ class SpotPopupTest {
     @Test @Config(qualifiers = "w360dp-h640dp-night-xhdpi", fontScale = 1.5f) fun `with large text the three buttons still fit, dark`() = waitingInLargeText("dark", "15-waiting-large-text")
 
     /**
-     * No button is cut off or lies over another, with Details and with Hide details. With Hide details, the wider word, the three do not
-     * fit on one line and Ready is above the others; that is the state left for the picture.
+     * No button is cut off or lies over another, with Details and with Hide details. Details is as wide as the longer label, so the three do
+     * not fit on one line and Ready is above the others with either; Hide details is the state left for the picture.
      */
     private fun stacked(a: SessionActivity, card: SpotCard) {
         for (open in listOf(false, true)) {
@@ -408,7 +437,7 @@ class SpotPopupTest {
             val what = if (open) "with Hide details" else "with Details"
             val all = listOf("stop", "spot-card-details", "spot-card-ready").map { it to button(card, it) }
             val ready = bounds(a, all.last().second)
-            if (open) for ((tag, v) in all.dropLast(1)) assertTrue("$what: Ready is above $tag ($ready, ${bounds(a, v)})", ready.bottom <= bounds(a, v).top)
+            for ((tag, v) in all.dropLast(1)) assertTrue("$what: Ready is above $tag ($ready, ${bounds(a, v)})", ready.bottom <= bounds(a, v).top)
             for ((i, one) in all.withIndex()) {
                 val (tag, v) = one
                 val shown = Rect(); assertTrue("$what: $tag", v.getGlobalVisibleRect(shown))

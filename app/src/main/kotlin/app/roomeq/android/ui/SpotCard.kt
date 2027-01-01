@@ -60,7 +60,7 @@ class SpotCard(private val a: Activity, private val onClose: () -> Unit = {}, pr
     /** Stop: a red outline that asks first (the activity's stop question). Gone once the spot failed. */
     private val stopButton = KitButton(a, "Stop", KitButton.Kind.DESTRUCTIVE, small = true).apply { tag = "stop"; setOnClickListener { onStop() } }
     /** Swaps the plain steps for the technical step log and back. */
-    private val detailsButton = KitButton(a, "Details", KitButton.Kind.TEXT, small = true, onColor = s.muted).apply { tag = "spot-card-details"; setOnClickListener { setDetailsOpen(!detailsOpen) } }
+    private val detailsButton = KitButton(a, DETAILS, KitButton.Kind.TEXT, small = true, onColor = s.muted).apply { tag = "spot-card-details"; setOnClickListener { setDetailsOpen(!detailsOpen) } }
     /** On the card only once the spot failed (a running spot has no Close). */
     private val close = KitButton(a, "Close", KitButton.Kind.FILLED, small = true).apply { tag = "close"; setOnClickListener { onClose() } }
     /** On the card only while a repeat waits for the user: the mic is back, record. One tap: it goes at once. */
@@ -160,7 +160,7 @@ class SpotCard(private val a: Activity, private val onClose: () -> Unit = {}, pr
 
     fun setDetailsOpen(open: Boolean) {
         detailsOpen = open
-        detailsButton.text = if (open) "Hide details" else "Details"
+        detailsButton.text = if (open) HIDE_DETAILS else DETAILS
         list.visibility = if (open) View.VISIBLE else View.GONE
         stepList.visibility = if (open) View.GONE else View.VISIBLE
         if (open) rebuild(System.currentTimeMillis()) else { list.removeAllViews(); countdowns.clear(); followed = null; bindSteps() }
@@ -235,6 +235,17 @@ class SpotCard(private val a: Activity, private val onClose: () -> Unit = {}, pr
         root.setPadding(a.dp(20), a.dp(if (compact) 14 else 20), a.dp(20), a.dp(if (compact) 4 else 8))
         (root.scroll.layoutParams as LinearLayout.LayoutParams).topMargin = a.dp(if (compact) 6 else 12)
         followed = null
+        holdDetailsWidth()
+    }
+
+    /**
+     * Details is as wide as its longer label whichever it shows. If the width followed the label, Ready could move between its own line
+     * and the row of the others at very large text, and the second tap of a double tap on Hide details would meet it.
+     */
+    private fun holdDetailsWidth() {
+        val label = maxOf(android.text.Layout.getDesiredWidth(DETAILS, detailsButton.paint), android.text.Layout.getDesiredWidth(HIDE_DETAILS, detailsButton.paint))
+        val width = kotlin.math.ceil(label).toInt() + detailsButton.compoundPaddingLeft + detailsButton.compoundPaddingRight
+        detailsButton.minWidth = width; detailsButton.minimumWidth = width
     }
 
     private fun refreshDetail(nowMs: Long) { view?.let { put(detail, it.status(nowMs)) } }
@@ -303,6 +314,8 @@ class SpotCard(private val a: Activity, private val onClose: () -> Unit = {}, pr
         /** Below this height (dp, less with large text) the card is drawn smaller. */
         private const val LOW_SCREEN_DP = 700
         private const val DONE_TEXT = "Done, you can move the mic"
+        private const val DETAILS = "Details"
+        private const val HIDE_DETAILS = "Hide details"
 
         /** Where clipping sits on the meter's track (the rest of the track is the headroom above it). */
         const val CLIP_MARK = 0.88f
