@@ -398,14 +398,17 @@ class SpotPopupTest {
     @Test @Config(qualifiers = SMALL, fontScale = 1.5f) fun `with large text the three buttons still fit`() = waitingInLargeText("light", "15-waiting-large-text")
     @Test @Config(qualifiers = "w360dp-h640dp-night-xhdpi", fontScale = 1.5f) fun `with large text the three buttons still fit, dark`() = waitingInLargeText("dark", "15-waiting-large-text")
 
-    /** Ready is above the others, and no button is cut off or lies over another, with Details and with Hide details. */
+    /**
+     * No button is cut off or lies over another, with Details and with Hide details. With Hide details, the wider word, the three do not
+     * fit on one line and Ready is above the others; that is the state left for the picture.
+     */
     private fun stacked(a: SessionActivity, card: SpotCard) {
-        for (open in listOf(true, false)) {
+        for (open in listOf(false, true)) {
             card.setDetailsOpen(open); layout(a)
             val what = if (open) "with Hide details" else "with Details"
             val all = listOf("stop", "spot-card-details", "spot-card-ready").map { it to button(card, it) }
             val ready = bounds(a, all.last().second)
-            for ((tag, v) in all.dropLast(1)) assertTrue("$what: Ready is above $tag ($ready, ${bounds(a, v)})", ready.bottom <= bounds(a, v).top)
+            if (open) for ((tag, v) in all.dropLast(1)) assertTrue("$what: Ready is above $tag ($ready, ${bounds(a, v)})", ready.bottom <= bounds(a, v).top)
             for ((i, one) in all.withIndex()) {
                 val (tag, v) = one
                 val shown = Rect(); assertTrue("$what: $tag", v.getGlobalVisibleRect(shown))
