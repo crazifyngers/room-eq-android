@@ -598,15 +598,23 @@ class SessionActivity : Activity() {
     internal fun askStop(): AlertDialog? {
         if (!((ui.busy && !settingVolume) || previewBusy)) return null
         stopDialog?.let { if (it.isShowing) return it }
-        stopDialog = ui.confirmDestructive(
-            "Stop measuring?",
-            "This spot's sweeps are thrown away, including the compression check if it has run. Measuring keeps going while you decide.",
-            ok = "Stop", cancel = "Keep measuring",
-        ) {
+        stopDialog = ui.confirmDestructive("Stop measuring?", stopQuestion(), ok = "Stop", cancel = "Keep measuring") {
             stopConfirmed++
             if (ui.busy) { log.add("Stop pressed and confirmed"); engine?.cancel() }
         }
         return stopDialog
+    }
+
+    /** While a repeat waits for Ready nothing goes on, so the question does not say that it does. */
+    private fun stopQuestion() = "$STOP_LOSES " +
+        (if (spotCard?.waiting == true) "Nothing is recorded until you tap Ready." else "Measuring keeps going while you decide.") + " This cannot be undone."
+
+    /** The wait may begin, or end, behind the open Stop question: its words follow. */
+    private fun retellStopQuestion() {
+        val d = stopDialog?.takeIf { it.isShowing } ?: return
+        fun find(v: View): TextView? = (v as? TextView)?.takeIf { it.text.startsWith(STOP_LOSES) }
+            ?: (v as? ViewGroup)?.let { g -> (0 until g.childCount).firstNotNullOfOrNull { find(g.getChildAt(it)) } }
+        d.window?.decorView?.let(::find)?.text = stopQuestion()
     }
 
     /** How many times the Stop question was answered Stop (the tests read it; the engine is not running in them). */
@@ -649,6 +657,21 @@ class SessionActivity : Activity() {
 
     internal fun device() = devices.getOrNull(deviceIdx)
 
+    /**
+     * The chosen mic as the phone lists it now: unplugged and plugged in again it is the same mic with a new id, and the old entry
+     * would record from whatever the phone picks. False when it is not there; no other input is taken in its place.
+     */
+    private fun findMicAgain(): Boolean {
+        val want = device() ?: return true
+        val key = AudioInputs.key(want)
+        val now = AudioInputs.list(am)
+        val same = now.indexOfFirst { it.id == want.id && AudioInputs.key(it) == key }
+        val i = if (same >= 0) same else now.indexOfFirst { AudioInputs.key(it) == key }
+        if (i < 0) return false
+        devices = now; deviceIdx = i
+        return true
+    }
+
     internal fun loadCal() {
         val d = device()
         val t = d?.let { calPrefs.getString("text." + AudioInputs.key(it), null) }
@@ -662,8 +685,11 @@ class SessionActivity : Activity() {
             requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 1); return
         }
         measureTab.closeMicSheet()   // the picker closes when the check starts; whatever the ending, only its result dialog is left on screen
+        // looked up on this thread, before the check: it changes what the screen holds
+        val micThere = input.isOpen || findMicAgain()
         micRunning = ui.runningDialog("Checking the mic", "Listening for ${Fmt.withUnit("3", "s")}. Stay quiet until this finishes.") { engine?.cancel() }
         ui.run("Checking the mic", {
+            if (!micThere) throw MicGoneException("not listed: ${device()?.let { AudioInputs.label(it) }}")
             if (!input.isOpen && !input.open(device())) throw MicOpenException(input.error ?: "could not open the mic")
             engine().levelCheck(3.0)
         }, retry = { levelCheck() }, always = { micRunning?.dismiss(); micRunning = null; measureTab.closeMicSheet() }, handled = { e -> micCheckFailed(e); true }) { l -> micCheckDone(l) }
@@ -699,6 +725,7 @@ class SessionActivity : Activity() {
         measureTab.closeMicSheet()
         micResult = when {
             e is MeasurementCancelled -> micResultStopped()
+            e is MicGoneException -> micResultFailed("The chosen microphone is not connected. Plug it in, or choose another input under Microphone.", "${EventLog.className(e)}: ${e.message}")
             e is MicOpenException -> micResultFailed("The microphone could not be opened. Check that it is plugged in and that no other app is using it.", "${EventLog.className(e)}: ${e.message}")
             else -> PlainError.say(e).let { micResultFailed(it.plain, it.details) }
         }
@@ -706,6 +733,7 @@ class SessionActivity : Activity() {
 
     /** The mic could not be opened (the input said why in its own words, kept as the raw text for Details). */
     private class MicOpenException(raw: String) : IllegalStateException(raw)
+    private class MicGoneException(raw: String) : IllegalStateException(raw)
 
     private var micRunning: AlertDialog? = null
     /** The mic check's ending dialog (passed, problems found, stopped, failed to run; screenshots and tests read it). */
@@ -773,6 +801,7 @@ class SessionActivity : Activity() {
         val next = instr.from(plain)
         if (next != null) instruction = next
         steps?.let { m -> m.onProgress(msg, System.currentTimeMillis()); spotCard?.update(m, instruction) }
+        retellStopQuestion()
         // the capture check's own sentence (sample counts) is engine detail: it stays in the event log, and a real capture gap reaches the user through PlainError
         // ... and why an analysis failed is said by the card in plain words
         val technical = msg.startsWith(ENGINE_DETAIL_PREFIX) || (": analyzing sweep " in msg && " failed (" in msg)
@@ -1977,6 +2006,8 @@ class SessionActivity : Activity() {
     companion object {
         /** A progress line that starts like this is engine detail (sample counts): the event log keeps it, the status banner does not show it. */
         internal const val ENGINE_DETAIL_PREFIX = "Capture check:"
+        /** What Stop costs: the first sentence of the Stop question. */
+        private const val STOP_LOSES = "This spot's sweeps are thrown away, including the compression check if it has run."
         /** Advice, not a rule. The line quotes the Audyssey guidance only (later positions at ear height, within about 2 ft (60 cm) of the first); the back-wall part is general placement advice. Dirac's own rule (at least 30 cm between positions) is not quoted in it. */
         internal val NEXT_SPOT_ADVICE = "Next spot: put the mic at ear height, within about ${Fmt.withUnit("2", "ft")} (${Fmt.withUnit("60", "cm")}) of the main spot, and away from the back wall."
         internal const val HEAP_LOG_MS = 10_000L; internal const val RIGHT = ":R"; const val REQ_EXPORT = 13; const val REQ_CAL = 12; const val REQ_CURVE = 11; const val NOT_PLAYED = "(no test sound played yet in this session)"

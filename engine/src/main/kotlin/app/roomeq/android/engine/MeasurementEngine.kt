@@ -367,8 +367,8 @@ class MeasurementEngine(
     /** Test hook: called on the measuring thread once a wait has begun; a test taps [ready] from here. */
     @Volatile internal var onWaitingForReady: () -> Unit = {}
 
-    /** True while a repeat at the end of a spot waits for [ready]. */
-    val waitingForReady: Boolean get() = readyGate.get() != null
+    /** True while a repeat at the end of a spot waits for [ready] (the tests read it; the screen goes by the progress messages). */
+    internal val waitingForReady: Boolean get() = readyGate.get() != null
 
     /** The user's tap: starts the repeat that waits. False, and nothing happens, when none waits (a second tap, a late one). */
     fun ready(): Boolean {
@@ -1103,7 +1103,8 @@ class MeasurementEngine(
      * Each capture is analyzed on a background worker, one at a time, while the nudge countdown and the next sweep go on. Only
      * the checks that decide a redo run before that (speaker volume and mute, queue, sound found, all inside the capture; clipping is
      * counted by the analysis and only warns). The spot's results are gathered when its last sweep is done ("analyzing spot" is logged only
-     * if the worker is still busy then). A sweep whose analysis fails is measured once more, as one more step at the end of the spot.
+     * if the worker is still busy then). A sweep whose analysis fails is measured once more, as one more step at the end of the spot; the
+     * user may have left the spot by then, so that repeat waits, with no time limit, for [ready].
      * [pipeline] false analyses on this thread right after each capture (tests and timing).
      * The per-frequency SNR takes the place of a broadband "only X dB above room noise" warning (see SpotQuality); the broadband
      * figures stay in the export.

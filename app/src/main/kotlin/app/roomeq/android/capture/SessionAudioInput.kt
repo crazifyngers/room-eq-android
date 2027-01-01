@@ -53,6 +53,8 @@ class SessionAudioInput(ctx: Context) : AudioInput {
         }
     }
     val info: CaptureInfo? get() = capture.info
+    /** The id of the input that was asked for at the last open (the tests read it). */
+    internal val requestedDeviceId: Int? get() = capture.requestedDevice?.id
     val error: String? get() = capture.error
     val isOpen: Boolean get() = capture.isRunning
     val liveRmsDb: Double get() = capture.rmsDb

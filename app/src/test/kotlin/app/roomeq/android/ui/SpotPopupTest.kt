@@ -304,15 +304,121 @@ class SpotPopupTest {
         fixedPartsShow(a, r.card, "first spot, waiting"); inView(a, r.card, "first spot, waiting"); runningRowShows(r.card, "first spot, waiting")
     }
 
-    @Test @Config(qualifiers = SMALL, fontScale = 1.5f) fun `with large text the three buttons still fit, Ready on a line of its own if it must`() {
-        val a = live(); val r = Run(a, plan("Spot 3")); r.ev(repeatedAtTheEnd("Spot 3").takeWhile { !it.contains("Ready tapped") }); layout(a)
-        inView(a, r.card, "large text")
-        for (tag in listOf("stop", "spot-card-ready")) {
-            val v = ShotKit.find(r.card.root) { it.tag == tag && it.isShown } as TextView
-            assertEquals("$tag on one line", 1, v.lineCount)
+    /** Where [v] is on the screen (the buttons are in nothing that scrolls). */
+    private fun bounds(a: SessionActivity, v: View) = Rect(0, 0, v.width, v.height).also { content(a).offsetDescendantRectToMyCoords(v, it) }
+    private fun button(card: SpotCard, tag: String): View = ShotKit.find(card.root) { it.tag == tag && it.isShown }!!
+
+    /** A finger down and up at a point of the window. */
+    private fun touch(a: SessionActivity, x: Int, y: Int) {
+        val t = android.os.SystemClock.uptimeMillis()
+        for (action in listOf(android.view.MotionEvent.ACTION_DOWN, android.view.MotionEvent.ACTION_UP)) {
+            val e = android.view.MotionEvent.obtain(t, t, action, x.toFloat(), y.toFloat(), 0)
+            content(a).dispatchTouchEvent(e); e.recycle()
         }
-        ShotKit.screen(a, a.shellView, "small-15-waiting-large-text", "popup-light"); a.previewSpotEnds(); settle()
+        settle()
     }
+
+    @Test fun `Ready has its place to itself, Stop and Details do not move when it comes or goes`() {
+        for (open in listOf(false, true)) {
+            val what = if (open) "with Hide details" else "with Details"
+            val a = live(); val r = Run(a, plan("Spot 3")); r.card.setDetailsOpen(open)
+            val msgs = repeatedAtTheEnd("Spot 3"); val at = msgs.indexOf(waiting("Spot 3"))
+            r.ev(msgs.take(at)); layout(a)
+            val stopAt = bounds(a, button(r.card, "stop")); val detailsAt = bounds(a, button(r.card, "spot-card-details"))
+            fun unmoved(whenSo: String) {
+                layout(a)
+                assertEquals("$what, $whenSo: Stop", stopAt, bounds(a, button(r.card, "stop")))
+                assertEquals("$what, $whenSo: Details", detailsAt, bounds(a, button(r.card, "spot-card-details")))
+            }
+            r.ev(listOf(msgs[at])); unmoved("waiting")
+            val readyAt = bounds(a, button(r.card, "spot-card-ready"))
+            assertFalse("$what: Details under Ready", Rect.intersects(readyAt, detailsAt))
+            assertFalse("$what: Stop under Ready", Rect.intersects(readyAt, stopAt))
+            r.ev(listOf(msgs[at + 1])); unmoved("tapped")
+            assertNull(ready(r.card))
+            // and when the spot fails right after the tap, Close does not turn up under the finger
+            r.fail("The microphone is not there any more after the wait"); layout(a)
+            assertFalse("$what: Close where Ready was", Rect.intersects(readyAt, bounds(a, button(r.card, "close"))))
+            assertFalse("$what: Details where Ready was", Rect.intersects(readyAt, bounds(a, button(r.card, "spot-card-details"))))
+        }
+    }
+
+    @Test fun `a double tap on the spot where Ready is taps Ready once and opens nothing`() {
+        val a = live(); val r = Run(a, plan("Spot 3"))
+        r.ev(repeatedAtTheEnd("Spot 3").takeWhile { !it.contains("Ready tapped") }); layout(a)
+        val at = bounds(a, button(r.card, "spot-card-ready"))
+        touch(a, at.centerX(), at.centerY())
+        assertEquals("the first tap is Ready", 1, a.readyTapped); assertNull(ready(r.card))
+        layout(a); touch(a, at.centerX(), at.centerY())
+        assertEquals(1, a.readyTapped); assertFalse("the second tap did not open the step log", r.card.detailsShown)
+        assertNull("nor ask to stop", ShadowDialog.getLatestDialog()); assertTrue(r.card.root.isShowing)
+    }
+
+    @Test fun `Ready on the card reaches the engine that waits`() {
+        val a = live(); val r = Run(a, plan("Spot 3"))
+        r.ev(repeatedAtTheEnd("Spot 3").takeWhile { !it.contains("Ready tapped") }); layout(a)
+        val wait = EngineWait(object : app.roomeq.android.engine.AudioInput { override val sampleRate = 48_000; override fun start(sink: (FloatArray, Int) -> Unit) {}; override fun stop() {} })
+        try {
+            a.engine = wait.engine
+            wait.begin()
+            assertTrue(wait.waits)
+            button(r.card, "spot-card-ready").performClick(); settle()
+            assertTrue("the tap did not reach the engine", wait.ends())
+            assertNull(wait.outcome!!.exceptionOrNull())
+        } finally { wait.close() }
+    }
+
+    @Test fun `the Stop question does not say that measuring goes on while a repeat waits`() {
+        val a = live(); Run(a, plan("Spot 3"))
+        val msgs = repeatedAtTheEnd("Spot 3"); val at = msgs.indexOf(waiting("Spot 3"))
+        msgs.take(at).forEach { a.progress(it) }; settle()
+        fun ask() = a.askStop()!!.also { settle() }
+        fun words(d: AlertDialog) = ShotKit.text(d.window!!.decorView)
+        val open = ask()
+        assertTrue(words(open), words(open).contains("Measuring keeps going while you decide."))
+        a.progress(msgs[at]); settle()   // the wait begins behind the question
+        assertFalse(words(open), words(open).contains("keeps going")); assertTrue(words(open), words(open).contains("Nothing is recorded until you tap Ready."))
+        open.getButton(AlertDialog.BUTTON_NEGATIVE).performClick(); settle()
+        val inWait = ask()
+        assertFalse(words(inWait), words(inWait).contains("keeps going")); assertTrue(words(inWait), words(inWait).contains("This cannot be undone."))
+        a.progress(msgs[at + 1]); settle()   // tapped
+        assertTrue(words(inWait), words(inWait).contains("Measuring keeps going while you decide."))
+        inWait.dismiss(); a.previewSpotEnds(); settle()
+    }
+
+    /** The card as it waits, with the three buttons whole, and the picture of it. */
+    private fun waitingInLargeText(theme: String, name: String, onTheCard: (SessionActivity, SpotCard) -> Unit = { _, _ -> }) {
+        val a = live(); val r = Run(a, plan("Spot 3")); r.ev(repeatedAtTheEnd("Spot 3").takeWhile { !it.contains("Ready tapped") }); layout(a)
+        inView(a, r.card, name)
+        for (tag in listOf("stop", "spot-card-details", "spot-card-ready")) assertEquals("$tag on one line", 1, (button(r.card, tag) as TextView).lineCount)
+        onTheCard(a, r.card)
+        ShotKit.screen(a, a.shellView, "small-$name", "popup-$theme"); a.previewSpotEnds(); settle()
+    }
+
+    @Test @Config(qualifiers = SMALL, fontScale = 1.5f) fun `with large text the three buttons still fit`() = waitingInLargeText("light", "15-waiting-large-text")
+    @Test @Config(qualifiers = "w360dp-h640dp-night-xhdpi", fontScale = 1.5f) fun `with large text the three buttons still fit, dark`() = waitingInLargeText("dark", "15-waiting-large-text")
+
+    /** Ready is above the others, and no button is cut off or lies over another, with Details and with Hide details. */
+    private fun stacked(a: SessionActivity, card: SpotCard) {
+        for (open in listOf(true, false)) {
+            card.setDetailsOpen(open); layout(a)
+            val what = if (open) "with Hide details" else "with Details"
+            val all = listOf("stop", "spot-card-details", "spot-card-ready").map { it to button(card, it) }
+            val ready = bounds(a, all.last().second)
+            for ((tag, v) in all.dropLast(1)) assertTrue("$what: Ready is above $tag ($ready, ${bounds(a, v)})", ready.bottom <= bounds(a, v).top)
+            for ((i, one) in all.withIndex()) {
+                val (tag, v) = one
+                val shown = Rect(); assertTrue("$what: $tag", v.getGlobalVisibleRect(shown))
+                assertEquals("$what: $tag cut in width", v.width, shown.width()); assertEquals("$what: $tag cut in height", v.height, shown.height())
+                val b = v as TextView
+                assertTrue("$what: $tag's words are cut", b.layout.getLineWidth(0) <= b.width - b.paddingLeft - b.paddingRight)
+                for ((other, w) in all.drop(i + 1)) assertFalse("$what: $tag over $other", Rect.intersects(bounds(a, v), bounds(a, w)))
+            }
+        }
+    }
+
+    @Test @Config(qualifiers = SMALL, fontScale = 2f) fun `with very large text Ready takes a line of its own`() = waitingInLargeText("light", "17-waiting-very-large-text", ::stacked)
+    @Test @Config(qualifiers = "w360dp-h640dp-night-xhdpi", fontScale = 2f) fun `with very large text Ready takes a line of its own, dark`() = waitingInLargeText("dark", "17-waiting-very-large-text", ::stacked)
 
     @Test fun `the left side of a pair does not free the mic, the right side does`() {
         val a = live()

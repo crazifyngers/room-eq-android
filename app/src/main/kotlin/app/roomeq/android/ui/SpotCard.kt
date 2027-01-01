@@ -33,7 +33,8 @@ import kotlin.math.log10
  * The spot that is being measured, as a popup card over the dimmed screen: the spot badge and "Step 3 of 5", ONE large instruction for the
  * hands, what happens now with the time left, every step of the spot in plain words ([SpotSteps]), the live mic level, and Stop and
  * Details. Only the list scrolls, when the screen is too low for all of it, and then it follows the step that runs. Details swaps the plain
- * steps for the technical step log ([StepChecklist.lines]).
+ * steps for the technical step log ([StepChecklist.lines]). While a sweep that is repeated after the others waits for the user to bring
+ * the mic back, the card has Ready as well ([onReady]) and no level meter: nothing is recorded until the tap.
  * The activity opens it when a spot starts and drops it when the spot ends: nobody has to close it. A tap beside it does nothing and Back
  * is the same question as Stop. Only a spot that failed keeps its card ([endedFailed]), with the step that failed and a Close.
  * Everything comes from [StepChecklist] (the engine's own progress messages); this class draws it.
@@ -68,9 +69,10 @@ class SpotCard(private val a: Activity, private val onClose: () -> Unit = {}, pr
         // a second tap that was already on its way finds it gone
         setOnClickListener { if (visibility == View.VISIBLE) { visibility = View.GONE; onReady() } }
     }
+    /** Stop and Details at the left; Ready has the right edge to itself, so no tap meant for another button ever meets it. */
     private val buttons = CardButtons(a).apply {
         addView(stopButton); addView(detailsButton); addView(readyButton)
-        start = stopButton
+        end = readyButton
     }
 
     /** The card itself; [showIn] puts it over the screen, the screenshot tests can draw it alone. */
@@ -122,6 +124,8 @@ class SpotCard(private val a: Activity, private val onClose: () -> Unit = {}, pr
     internal val shownSteps: List<PlainStep> get() = (0 until stepList.childCount).mapNotNull { (stepList.getChildAt(it) as? SpotStepRow)?.step }
     /** Tells TalkBack a change (tests listen here). */
     internal var say: (String) -> Unit = { root.announceForAccessibility(it) }
+    /** True while the card asks for Ready: a repeat waits for the user. */
+    internal val waiting: Boolean get() = !failedShown && view?.waitingForReady == true
 
     fun start() { main.removeCallbacks(tick); ticking = true; main.post(tick) }
 
@@ -147,7 +151,7 @@ class SpotCard(private val a: Activity, private val onClose: () -> Unit = {}, pr
         ticking = false; main.removeCallbacks(tick)
         failedShown = true
         buttons.removeView(stopButton); buttons.removeView(readyButton)
-        if (close.parent == null) buttons.addView(close)
+        if (close.parent == null) buttons.addView(close, 0)
         meter.visibility = View.GONE
     }
 

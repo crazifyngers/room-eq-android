@@ -85,6 +85,17 @@ class RepeatReadyTest {
         assertEquals(listOf("2"), p.timing.filter { it.readyTapAfterMs != null }.map { it.sweep.substringBefore(' ') })
     }
 
+    @Test fun `at least 2 s pass between the tap and the next recording, so the tap is not in it`() {
+        failing += "2"
+        var tappedAt = 0L
+        var recordings = 0
+        tapAfter { tappedAt = room.nowMs(); recordings = room.starts.size }
+        spot()
+        assertEquals(recordings + 1, room.starts.size, "the repeat is the one recording after the tap")
+        val gap = room.starts.last() - tappedAt
+        assertTrue(gap >= 2_000, "recorded $gap ms after the tap")
+    }
+
     @Test fun `two sweeps that failed are two waits and two taps`() {
         failing += listOf("1", "3")
         tapAfter()

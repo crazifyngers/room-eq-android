@@ -179,7 +179,9 @@ class FakeRoom(
         }
     }
 
-    override fun start(sink: (FloatArray, Int) -> Unit) { this.sink = sink }
+    /** The virtual time each recording started at. */
+    val starts = mutableListOf<Long>()
+    override fun start(sink: (FloatArray, Int) -> Unit) { this.sink = sink; starts += now }
     override fun stop() { sink = null }
     /** The wait before a repeat at the end of a spot closes the mic and opens it again. */
     var releases = 0; private set
