@@ -23,8 +23,8 @@ android {
         applicationId = "app.roomeq.android"
         minSdk = 26
         targetSdk = 35
-        versionCode = 42
-        versionName = "0.4.2"
+        versionCode = 43
+        versionName = "0.5.0"
     }
 
     if (releaseSigningProblem == null) {
