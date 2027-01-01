@@ -98,12 +98,14 @@ class MeterCalFlow(
 
     private fun waitSamples(buf: CaptureBuffer, n: Int) {
         val t0 = clock.nowMs()
-        var last = buf.size; var lastChange = t0
+        var last = buf.size; var lastChange = t0; var micSeen = t0
+        checkMic()
         while (buf.size < n) {
             checkCancel()
-            checkMic()
             clock.sleep(20)
             val t = clock.nowMs()
+            // listing the phone's inputs costs more than a sample count: a few times a second is enough
+            if (t - micSeen >= 250) { checkMic(); micSeen = t }
             if (buf.size != last) { last = buf.size; lastChange = t }
             if (t - lastChange > 3_000) throw NoSignalException("The microphone stopped delivering audio.")
             if (t - t0 > 120_000) throw NoSignalException("Timed out waiting for audio.")
