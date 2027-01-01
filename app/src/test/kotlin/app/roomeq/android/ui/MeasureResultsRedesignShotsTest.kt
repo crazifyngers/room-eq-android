@@ -38,6 +38,8 @@ import app.roomeq.android.engine.positionsOf
 import app.roomeq.android.ma.HighPass
 import app.roomeq.android.ui.kit.KitButton
 import org.junit.After
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -275,6 +277,58 @@ class MeasureResultsRedesignShotsTest {
             val c = live(); c.previewSession(stereo(3)); c.showScreen("measure")
             shot(c, "measure", "25-between-individual", tag)
         }
+    }
+
+    /** The saved example session with its curve, on Measure, and the fit's spot numbers. */
+    private fun saved(): SessionActivity {
+        val s = example(3)
+        val a = live(); a.previewSaved(s, outcomes(s)); settle()
+        a.showScreen("measure"); settle()
+        return a
+    }
+
+    private fun waitFor(cond: () -> Boolean): Boolean {
+        val end = System.currentTimeMillis() + 120_000
+        while (!cond()) {
+            if (System.currentTimeMillis() > end) return false
+            Thread.sleep(25); settle()
+        }
+        return true
+    }
+
+    private fun exported(a: SessionActivity) = Json.parseToJsonElement(a.exportText()!!).jsonObject
+
+    @Test fun `Fit again right after a delete fits the spots that are left, and an export before it has the curve`() {
+        val a = saved()
+        val rec = a.sessionRecord!!
+        val deleted = rec.positions[1].spotId
+        a.deleteSpot(deleted); settle()
+        assertTrue("the export has the fit at once", "result" in exported(a))
+        ShotKit.tagged(a.shellView.root, "fit-again").performClick(); settle()
+        assertTrue("the fit ran", waitFor { rec.fits.size == 2 })
+        assertEquals(rec.positions.map { it.spotId }, rec.fits.last().params.spotIds)
+        assertFalse(deleted in rec.fits.last().params.spotIds)
+    }
+
+    @Test fun `deleting an ordinary spot keeps the user's main spot switch off, deleting the main spot turns it on`() {
+        val a = saved()
+        val positions = a.sessionRecord!!.positions
+        a.nextIsMlp = false
+        a.deleteSpot(positions[1].spotId); settle()
+        assertFalse(a.nextSpotIsMainSpot)
+        a.deleteSpot(positions.first { it.isMlp }.spotId); settle()
+        assertTrue(a.nextSpotIsMainSpot)
+    }
+
+    @Test fun `an Individual session counts each spot once on the EQ tree and in the details`() {
+        val a = live(); a.previewSession(stereo(3)); a.showScreen("measure"); settle()
+        a.setSpotLeftOut(a.sessionRecord!!.positions.last().spotId, true); settle()
+        a.showScreen("eq"); settle()
+        val tree = ShotKit.text(a.shellView.root)
+        assertTrue(tree, "2 of 3 spots used" in tree)
+        a.setSpotLeftOut(a.sessionRecord!!.positions.last().spotId, false); settle()
+        val back = ShotKit.text(a.shellView.root)
+        assertTrue(back, "3 spots" in back && "6 spots" !in back)
     }
 
     @Test fun `spots light`() = spotShots("light")

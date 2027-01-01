@@ -24,6 +24,7 @@ import app.roomeq.android.engine.nodesWithChangedSpots
 import app.roomeq.android.engine.pass
 import app.roomeq.android.engine.passesOf
 import app.roomeq.android.engine.rootIsLegacyRefine
+import app.roomeq.android.engine.spotCount
 import app.roomeq.android.ma.OtherEqMode
 import app.roomeq.android.ui.kit.Badge
 import app.roomeq.android.ui.kit.Icon
@@ -125,14 +126,28 @@ class EqTab(private val s: SessionActivity) {
         if (computingOutcomes || ses.fits.all { (it.id in outcomes && (it.right == null || it.id + SessionActivity.RIGHT in outcomes)) || it.id in failedOutcomes }) return
         computingOutcomes = true
         ui.run("Showing the fits", {
-            ses.fits.toList().forEach { f ->
-                if (f.id !in outcomes) runCatching { Retune.show(ses, f) }.onSuccess { outcomes[f.id] = it }.onFailure { failedOutcomes += f.id; log.error("Showing ${f.id}", it) }
-                // the right side of an Individual fit
-                f.right?.let { r -> if (f.id + SessionActivity.RIGHT !in outcomes) runCatching { Retune.show(ses, r) }.onSuccess { outcomes[f.id + SessionActivity.RIGHT] = it }.onFailure { failedOutcomes += f.id; log.error("Showing ${f.id} (right)", it) } }
-            }
+            ses.fits.toList().forEach { f -> showStored(ses, f) }
             true
         }, always = { computingOutcomes = false }) { if (screenKey == "eq") bind() }
     } }
+
+    /** Draws the curves of [f] (both sides of an Individual fit) from what is stored, without fitting; one that fails is logged. */
+    private fun showStored(ses: SavedSession, f: StoredFit) { with(s) {
+        fun one(key: String, side: StoredFit) {
+            if (key !in outcomes) runCatching { Retune.show(ses, side) }.onSuccess { outcomes[key] = it }.onFailure { failedOutcomes += f.id; log.error("Showing $key", it) }
+        }
+        one(f.id, f)
+        f.right?.let { one(f.id + SessionActivity.RIGHT, it) }
+    } }
+
+    /**
+     * After a spot was deleted: the curves of the fits [ids] still draw its sweeps, so they are drawn again without them. At once, not as a
+     * job: a job would keep the screen busy when "Fit again" is tapped, and an export or the Target line would find no curve meanwhile.
+     */
+    fun redraw(ses: SavedSession, ids: List<String>) {
+        ids.forEach { s.outcomes.remove(it); s.outcomes.remove(it + SessionActivity.RIGHT); failedOutcomes.remove(it) }
+        ses.fits.forEach { showStored(ses, it) }
+    }
 
     private fun actions() = CurvesActions(
         addCurve = { name, text -> s.addCurve(name, text) },
@@ -166,21 +181,21 @@ internal fun CurvesScreen.drawTree() {
     onSpeakerCard()
     ui.add(SectionLabel(a, "Curves from this measurement"), top = 0)
     // the measurement at the root: spots, sweeps and what was on during them
-    val sweeps = s.positions.sumOf { it.sweeps.size }
+    val sweeps = s.positions.filter { !it.leftOut }.sumOf { it.sweeps.size }
     val during = when {
         s.rootIsLegacyRefine -> "measured with an earlier fit on"
         s.settings.otherEq == OtherEqMode.KEEP -> "other EQ kept on"
         else -> "no EQ"
     }
-    val total = s.positions.map { it.spotId }.distinct().size
-    val used = s.positions.filter { !it.leftOut }.map { it.spotId }.distinct().size
-    val spotsUsed = if (used < total) "$used of $total spots used" else Fmt.count(s.positions.size, "spot")
+    val (used, total) = s.spotCount()
+    val spotsUsed = if (used < total) "$used of $total spots used" else Fmt.count(total, "spot")
     val changed = s.nodesWithChangedSpots()
     ui.add(TreeNode(a, 0, "Measurement", listOf(spotsUsed, Fmt.count(sweeps, "sweep"), during).joinToString(" · "), icon = Icon.BARS).apply { tag = "root" }, top = 0)
     val on = s.appliedNodeId
     s.curves.forEach { c ->
         val applied = on == c.id
-        val line = treeLine(c.id) + if (changed.any { s.curveOf(it)?.id == c.id }) " \u00B7 spots changed" else ""
+        fun marked(id: String) = treeLine(id) + if (id in changed) " \u00B7 spots changed" else ""
+        val line = marked(c.id)
         ui.add(TreeNode(a, 1, curveName(c), line, badge = if (applied) Badge(a, "Applied", Badge.Kind.ACCENT) else null, highlighted = applied, chevron = true) { openNode(c.id) }
             .apply { tag = "node-${c.id}" }, top = 0)
         // earlier fits of the curve (the one shown is its node), newest first; information only
@@ -192,7 +207,7 @@ internal fun CurvesScreen.drawTree() {
         }
         s.passesOf(c.id).forEach { p ->
             val pApplied = on == p.id
-            ui.add(TreeNode(a, 2, "Refine pass ${passNo(p)}", "with this fit on · ${treeLine(p.id)}", badge = if (pApplied) Badge(a, "Applied", Badge.Kind.ACCENT) else null,
+            ui.add(TreeNode(a, 2, "Refine pass ${passNo(p)}", "with this fit on · ${marked(p.id)}", badge = if (pApplied) Badge(a, "Applied", Badge.Kind.ACCENT) else null,
                 highlighted = pApplied, chevron = true) { openNode(p.id) }.apply { tag = "node-${p.id}" }, top = 0)
         }
     }

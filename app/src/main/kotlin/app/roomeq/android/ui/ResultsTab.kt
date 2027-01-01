@@ -50,7 +50,8 @@ class ResultsTab(private val s: SessionActivity) {
         onVolume = if (s.conditionsEditable()) { { s.showScreen("measure") } } else { { s.startNewSession() } },
         volumeText = if (s.conditionsEditable()) ResultsActions.VOLUME_GO else ResultsActions.VOLUME_NEW_SESSION,
         onSide = { i -> s.resultsSide = i; s.render() }, onFitCurve = { s.fitACurve() }, onLimits = { lim -> s.saveSessionLimits(lim) },
-        onSpotMenu = { id -> s.measureTab.openSpotMenu(id) })
+        // no menu while a step runs: its actions would only answer "wait" (the Measure list hides its own the same way)
+        onSpotMenu = if (s.ui.busy || s.previewBusy) null else { id -> s.measureTab.openSpotMenu(id) })
 
     private fun streamNotes(): List<Pair<Tone, String>> = with(s) {
         buildList {

@@ -184,6 +184,8 @@ class SavedSession(
 ) {
     /** The number the next new spot gets ([PositionResult.spotId]); saved, so a deleted spot's number is never used again. */
     var nextSpotId: Int = 1
+    /** The spot [sideCheck] was made with ([PositionResult.spotId]); 0 with no side check. */
+    var sideCheckSpot: Int = 0
     /** The spot the compression check was made with has been deleted, and the check with it. */
     var compressionCheckDeleted: Boolean = false
 
@@ -345,12 +347,14 @@ object Retune {
 
     /**
      * The curves of a stored fit, without fitting again. A spot left out since is still drawn (the curve is what was fitted); a deleted one
-     * has no sweeps any more, and when all of the fit's spots are gone the spots in use stand in (the screen says so, [fitSpotsChange]).
+     * has no sweeps any more, and when all of the fit's spots are gone the spots in use stand in, or, with none in use (a refine pass), the
+     * ones it still has (the screen says so, [fitSpotsChange]).
      */
     fun show(s: SavedSession, f: StoredFit): FitOutcome {
         val p = if (f.params.includedPositions.isNotEmpty()) f.params else {
             val from = s.positionsOf(f.params)
-            FitParams(f.params.settings, s.usedIndices(f.params.passId).filter { f.side == null || from[it].side == f.side }, f.params.passId)
+            val ofSide = from.indices.filter { f.side == null || from[it].side == f.side }
+            FitParams(f.params.settings, ofSide.filter { !from[it].leftOut }.ifEmpty { ofSide }, f.params.passId)
         }
         return SessionMath.rebuild(f.kind, combine(s, p), f.params.settings, s.micCal, f.previousBands, f.stats())
     }

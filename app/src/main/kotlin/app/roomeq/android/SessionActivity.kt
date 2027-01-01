@@ -91,6 +91,7 @@ import app.roomeq.android.engine.node
 import app.roomeq.android.engine.pass
 import app.roomeq.android.engine.passesOf
 import app.roomeq.android.engine.rootIsLegacyRefine
+import app.roomeq.android.engine.spotCount
 import app.roomeq.android.engine.spotIds
 import app.roomeq.android.engine.syncTree
 import app.roomeq.android.engine.usedIndices
@@ -342,6 +343,7 @@ class SessionActivity : Activity() {
     /** A session of this screen with [s] as its saved record (spots and fits as given), still a new session (not a saved one opened from the list). */
     internal fun previewSession(s: SavedSession, precomputed: Map<String, FitOutcome> = emptyMap()) {
         outcomes.putAll(precomputed)
+        s.ensureSpotIds()
         playerId = s.playerId; speaker = s.speakerName
         recorder = SessionRecorder(AppState.sessionStore, s, onError = {}, onSaved = { CompareBridge.commit(s.id) })
         cal = s.micCal ?: cal; calName = s.cal?.name ?: calName; level = s.levelCheck ?: level; volume = s.volumeText; volumeNow = s.volumeText.trim().removeSuffix("%").trim().toDoubleOrNull()
@@ -356,7 +358,6 @@ class SessionActivity : Activity() {
     /** Redraws the header, the bar and the tab that is shown (the pushed curve, when one is open on the EQ tab). */
     internal fun render() {
         if (!::shell.isInitialized) return
-        session?.ensureSpotIds()
         // Results and EQ are greyed until a spot is kept: a tab that has nothing yet falls back to Measure
         if (positions.isEmpty() && screen != "measure") screen = "measure"
         refreshHeader()
@@ -526,11 +527,14 @@ class SessionActivity : Activity() {
         // the cached curves of fits made with this spot still draw its sweeps: they are worked out again without them
         val had = rec.session.fits.filter { f -> spotId in f.params.spotIds || f.right?.params?.spotIds?.contains(spotId) == true }.map { it.id }
         val checked = rec.session.holdsCompressionCheck(spotId)
+        val wasMain = positions.any { it.spotId == spotId && it.isMlp }
         runCatching { rec.deleteSpot(spotId) }.getOrElse { PlainError.say(it).let { e -> ui.showError("Delete spot", e.plain, details = e.details) }; return }
-        had.forEach { outcomes.remove(it); outcomes.remove(it + RIGHT) }
+        eqTab.redraw(rec.session, had)
+        if (rec.session.sideCheck == null) sideCheckAck = false
         results.spot = 0   // the chosen chip was an index: after a delete it would be another spot
         if (checked) compressionChoice = null
-        if (positions.none { it.isMlp }) nextIsMlp = true   // the main spot is gone: the next spot is the main spot again
+        // the main spot is gone, or nothing is left: the next spot is the main spot again. Another spot's delete keeps the user's choice.
+        if (positions.isEmpty() || (wasMain && positions.none { it.isMlp })) nextIsMlp = true
         if (positions.isEmpty()) { session?.compressionCheck = null; settingsUsed = null }
         log.add("$name deleted")
         resultsTab.invalidate()
@@ -546,8 +550,9 @@ class SessionActivity : Activity() {
 
     internal fun removeLastSpot() {
         if (ui.busy || positions.isEmpty()) return
+        val wasMain = positions.lastOrNull()?.isMlp == true
         recorder?.removeLastSpot()
-        if (positions.none { it.isMlp }) nextIsMlp = true   // the main spot is gone: the next spot is the main spot again
+        if (positions.isEmpty() || (wasMain && positions.none { it.isMlp })) nextIsMlp = true   // see deleteSpot
         if (positions.isEmpty()) { session?.compressionCheck = null; settingsUsed = null }
         resultsTab.invalidate()
         render()
@@ -1244,7 +1249,7 @@ class SessionActivity : Activity() {
     }
 
     /** Screenshot tests: opens [s] as a saved session without the phone's store. */
-    internal fun previewSaved(s: SavedSession, precomputed: Map<String, FitOutcome> = emptyMap()) { outcomes.putAll(precomputed); adopt(s) }
+    internal fun previewSaved(s: SavedSession, precomputed: Map<String, FitOutcome> = emptyMap()) { outcomes.putAll(precomputed); s.ensureSpotIds(); adopt(s) }
 
     private fun adopt(s: SavedSession) {
         playerId = s.playerId; speaker = s.speakerName
@@ -1842,7 +1847,7 @@ class SessionActivity : Activity() {
         facts += "Calibration file" to (cal?.let { c -> CalNames.shown(calName, c.headerLines.firstOrNull()) } ?: "None")
         val st = s?.settings
         facts += "Method" to if ((st?.mode ?: if (modeMoving) MeasureMode.MOVING_MIC else MeasureMode.SWEEP_SPOTS) == MeasureMode.MOVING_MIC) "Moving mic" else "Spots, ${st?.sweepsPerSpot ?: sweeps} sweeps each"
-        facts += "Spots" to positions.count { !it.leftOut }.let { u -> if (u == positions.size) "$u" else "$u of ${positions.size} used" }
+        facts += "Spots" to (s?.spotCount()?.let { (used, total) -> if (used == total) "$total" else "$used of $total used" } ?: "0")
         facts += "Curves" to (s?.curves?.size ?: 0).toString()
         if (s != null && s.positions.isNotEmpty()) facts += measuredFacts(s)
         s?.appVersion?.let { facts += "Measured with the app" to it }
@@ -1913,7 +1918,8 @@ class SessionActivity : Activity() {
         val node = curves.openNodeId?.let { id -> session?.node(id) }
         val f0 = node?.let { session?.chosenFit(it.id) } ?: session?.fits?.lastOrNull()
         val key = node?.chosenOption ?: f0?.option ?: ""
-        val shown = f0?.let { outcomes[it.id] }?.let { o -> o.choice(key) ?: o }
+        // a curve not drawn yet (the screen has not shown it) is worked out here, so the export always carries the fit
+        val shown = f0?.let { f -> outcomes[f.id] ?: runCatching { Retune.show(session!!, f) }.onFailure { log.error("Showing ${f.id} for the export", it) }.getOrNull() }?.let { o -> o.choice(key) ?: o }
         val sideFits = f0?.right?.let { r -> runCatching { mapOf(Side.L to (shown ?: Retune.show(session!!, f0)), Side.R to Retune.show(session!!, r.optionFit(key))) }.getOrNull() }
         // level-match attempts of the Compare screen that no session holds yet are exported too: a failed attempt is never "nothing to export"
         return SessionExport.build(ctx, s, level, prep, positions, shown, events, session, sideFits, pendingLevelMatches = CompareBridge.pendingFor(playerId))

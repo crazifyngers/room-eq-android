@@ -274,12 +274,9 @@ fun SavedSession.addFit(fit: StoredFit, curveId: String? = null): TreeNode {
         else -> curveForSettings(fit.params.settings, fit.atMs)
     }
     fit.nodeId = n.id
-    ensureSpotIds()
-    val from = positionsOf(fit.params)
-    for (f in listOfNotNull(fit, fit.right) + fit.alternatives + (fit.right?.alternatives ?: emptyList()))
-        if (f.params.spotIds.isEmpty()) f.params.spotIds = f.params.includedPositions.mapNotNull { from.getOrNull(it)?.spotId }.distinct()
     fit.alternatives.forEach { it.nodeId = n.id }
     fits += fit
+    syncFitSpots()
     if (n is Curve) n.settings = fit.params.settings
     settings = fit.params.settings
     return n

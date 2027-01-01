@@ -12,6 +12,10 @@ import app.roomeq.android.capture.AudioInputs
 import app.roomeq.android.core.DisplayFmt
 import app.roomeq.android.engine.ChannelMode
 import app.roomeq.android.engine.MeasureMode
+import app.roomeq.android.engine.SavedSession
+import app.roomeq.android.engine.chosenFit
+import app.roomeq.android.engine.curveOf
+import app.roomeq.android.engine.fitSpotsChange
 import app.roomeq.android.engine.SessionMath
 import app.roomeq.android.engine.Side
 import app.roomeq.android.engine.SpotNames
@@ -97,6 +101,8 @@ class MeasureState(
     val enough: Boolean = false,
     /** The curves whose fit was made from other spots than the ones in use now (node ids); empty: none. */
     val changedCurves: List<String> = emptyList(),
+    /** The curve or refine pass "Fit again" fits now; null: several changed (or it cannot be fitted), so the button opens the EQ tab. */
+    val refitNode: String? = null,
 )
 
 class MeasureActions(
@@ -159,6 +165,7 @@ class MeasureTab(private val s: SessionActivity) {
         val list = if (editable) checklist() else emptyList()
         val mw = if (editable || ses == null) emptyList() else measuredFactsShort()
         val n = rows.count { !it.leftOut }
+        val changed = if (ses == null || measuring) emptyList() else ses.nodesWithChangedSpots()
         val word = if (modeMoving && first || ses?.positions?.lastOrNull()?.mode == MeasureMode.MOVING_MIC) "moving mic" else "spot"
         val label = when {
             !canAdd -> ""
@@ -175,7 +182,7 @@ class MeasureTab(private val s: SessionActivity) {
             firstSpot = if (first && canAdd && !measuring) firstSpotText() else null,
             volumeHint = vh?.let { "$it Volume is fixed for this session, so start a new session to change it." },
             enough = n >= FEW_SPOTS,
-            changedCurves = if (ses == null || measuring) emptyList() else ses.nodesWithChangedSpots())
+            changedCurves = changed.mapNotNull { ses?.curveOf(it)?.id }.distinct(), refitNode = refitNode(ses, changed))
     }
 
     /** The first-spot card: where the mic goes, and whether this spot becomes the main spot. */
@@ -337,9 +344,8 @@ class MeasureTab(private val s: SessionActivity) {
         }
         if (st.changedCurves.isNotEmpty() && !st.busy) {
             val one = st.changedCurves.size == 1
-            ui.add(AttentionCard(a, "Spots changed", if (one) "Your curve still uses the old set of spots." else "Your curves still use the old set of spots.").apply { tag = "spots-changed" }, top = 12)
-            val go = ui.add(KitButton(a, if (one) "Fit again" else "Open EQ", KitButton.Kind.TONAL, small = true).apply { tag = "fit-again"; setOnClickListener { act.onFitAgain() } }, top = 8)
-            (go.layoutParams as LinearLayout.LayoutParams).width = ViewGroup.LayoutParams.WRAP_CONTENT
+            val changedCard = ui.add(AttentionCard(a, "Spots changed", if (one) "Your curve still uses the old set of spots." else "Your curves still use the old set of spots.").apply { tag = "spots-changed" }, top = 12)
+            changedCard.action(KitButton(a, if (st.refitNode != null) "Fit again" else "Open EQ", KitButton.Kind.TONAL, small = true).apply { tag = "fit-again"; setOnClickListener { act.onFitAgain() } })
         }
         st.advice?.let { (lead, note) -> ui.add(KitCard(a).lines(null, lead, note).apply { tag = "advice" }, top = 12) }
         st.volumeHint?.let { ui.add(AttentionCard(a, "Volume hint", it).apply { tag = "volume-hint" }, top = 12) }
@@ -653,11 +659,10 @@ class MeasureTab(private val s: SessionActivity) {
     // ------------------------------------------------------------------------------------------------ the spots' menu
 
     /**
-     * The last spot's ⋯ menu: Remove (red), which asks before anything is deleted (the recorder cannot bring a removed spot back, so no Undo).
-     * \"Make main spot\" is not here: the main spot is part of each spot's stored name and of the spot lists the fits keep, so it is chosen
-     * before a spot is measured (Method, \"The next spot is the main spot\").
+     * The ⋯ menu of spot [spotId] (from its row here, or from Results): leave it out of the curve or use it again, and delete it.
+     * "Make main spot" is not here: the main spot is part of each spot's stored name, so it is chosen before a spot is measured (Method,
+     * "The next spot is the main spot").
      */
-    /** The ⋯ menu of spot [spotId] (from its row here, or from Results): leave it out of the curve or use it again, and delete it. */
     internal fun openSpotMenu(spotId: Int): BottomSheetView? = with(s) {
         val ses = session ?: return null
         val i = positions.indexOfFirst { it.spotId == spotId }
@@ -691,10 +696,18 @@ class MeasureTab(private val s: SessionActivity) {
         ui.confirmDestructive("Delete $name?", msg, ok = "Delete", cancel = "Keep") { deleteSpot(spotId) }
     }
 
-    /** \"Fit again\" of the Spots changed card: the one curve that changed is fitted now; several are chosen on the EQ tab. */
+    /** The one changed curve or pass that can be fitted again; null when there are several, or none of its spots is in use. */
+    private fun refitNode(ses: SavedSession?, changed: List<String>): String? {
+        val id = changed.singleOrNull() ?: return null
+        val change = ses?.chosenFit(id)?.let { ses.fitSpotsChange(it) } ?: return null
+        return id.takeIf { !change.noneUsed }
+    }
+
+    /** "Fit again" of the Spots changed card: the one that changed is fitted now; several are chosen on the EQ tab. */
     private fun fitAgain() {
-        val changed = s.sessionRecord?.nodesWithChangedSpots().orEmpty()
-        if (changed.size == 1) s.fitAgainFromSpots(changed[0]) else s.showScreen("eq")
+        val ses = s.sessionRecord
+        val node = refitNode(ses, ses?.nodesWithChangedSpots().orEmpty())
+        if (node != null) s.fitAgainFromSpots(node) else s.showScreen("eq")
     }
 
     companion object {

@@ -150,6 +150,7 @@ object SessionExport {
                 for (p in positions) add(buildJsonObject {
                     put("name", p.name); put("mlp", p.isMlp); put("mode", p.mode.name)
                     p.side?.let { put("side", it.key) }
+                    if (p.spotId != 0) put("spot_id", p.spotId)
                     if (p.leftOut) put("left_out", true)
                     put("peak_dbfs", r1(p.peakDbfs)); put("clipped", p.clippedSamples)
                     put("noise_rms_dbfs", r1(p.noiseRmsDbfs)); put("signal_rms_dbfs", r1(p.signalRmsDbfs))
@@ -162,7 +163,9 @@ object SessionExport {
                 })
             }
             val individual = session?.channelMode == ChannelMode.INDIVIDUAL
-            if (!individual) judgedRangeJson(positions.filter { !it.leftOut }, fit, s)?.let { put("judged_range", it) }
+            // a fit made from other spots than the ones in use would bring those back into the judged range
+            val asFitted = session == null || (positions.none { it.leftOut } && session.fits.none { session.fitSpotsChange(it) != null })
+            if (!individual) judgedRangeJson(positions.filter { !it.leftOut }, fit.takeIf { asFitted }, s)?.let { put("judged_range", it) }
             // session level, not per spot
             if (!individual) (session?.compressionCheck?.result ?: positions.firstNotNullOfOrNull { it.compression })?.let { compressionCheck(this, it, ctx) }
             // Individual: usable range and compression per side
@@ -170,7 +173,7 @@ object SessionExport {
                 for (side in Side.entries) putJsonObject(side.key) {
                     val ps = positions.filter { it.side == side }
                     put("spots", ps.size)
-                    judgedRangeJson(ps.filter { !it.leftOut }, sideFits?.get(side), s)?.let { put("judged_range", it) }
+                    judgedRangeJson(ps.filter { !it.leftOut }, sideFits?.get(side).takeIf { asFitted }, s)?.let { put("judged_range", it) }
                     (session!!.compressionBySide[side]?.result ?: ps.firstNotNullOfOrNull { it.compression })?.let { compressionCheck(this, it, ctx) }
                 }
             }
@@ -378,7 +381,7 @@ object SessionExport {
         fun oneFit(f: StoredFit) = buildJsonObject {
             put("id", f.id); put("option", f.option); put("filters", f.bands.size); put("max_boost_db", f.params.settings.maxBoostDb); put("max_cut_db", f.params.settings.maxCutDb)
             put("summed_eq_max_db", round(f.summedEqMaxDb * 10000) / 10000); put("rms_db", r2(f.residualRmsDb)); put("max_db", r2(f.residualMaxDb))
-            put("spots", JsonArray(f.params.includedPositions.map { JsonPrimitive(it + 1) })); put("bands", bands(f.bands))
+            put("spot_ids", JsonArray(f.params.spotIds.map { JsonPrimitive(it) })); put("bands", bands(f.bands))
         }
         /** [StoredFit.option]/bands are the fit's first choice (fewest filters, peaks within the first limit); the node's chosen choice is
          *  written next to it with exactly the bands Apply writes for it ([StoredFit.eqFor]); an Individual fit has both sides. */
@@ -403,7 +406,7 @@ object SessionExport {
         }
         return buildJsonObject {
             putJsonObject("root") {
-                put("spots", s.positions.size); put("kind", if (s.rootIsLegacyRefine) "legacy_refine" else "raw")
+                put("spots", s.spotIds().size); put("kind", if (s.rootIsLegacyRefine) "legacy_refine" else "raw")
                 put("measured_with", buildJsonObject {
                     put("volume", s.volumeText); put("mode", s.settings.mode.name)
                     put("highpass", s.settings.highPass?.let { SessionFile.highPassJson(it, s.settings.eqRateHz) } ?: JsonPrimitive("off"))
@@ -424,7 +427,7 @@ object SessionExport {
                     appliedJ(c, this)
                     putJsonArray("fits") { s.fitsOf(c.id).forEach { add(fitJ(it, c)) } }
                     putJsonArray("passes") { for (p in s.passesOf(c.id)) add(buildJsonObject {
-                        put("id", p.id); put("spots", p.positions.size); put("applied_bands", bands(p.appliedBands))
+                        put("id", p.id); put("spots", p.positions.map { it.spotId }.distinct().size); put("applied_bands", bands(p.appliedBands))
                         p.appliedRight?.let { put("applied_right", bands(it)) }
                         put("measured_with", buildJsonObject { put("volume", p.conditions.volumeText); put("other_eq", p.conditions.otherEq.key) })
                         p.chosenFitId?.let { put("chosen_fit", it) }; p.chosenOption?.let { put("chosen_option", it) }

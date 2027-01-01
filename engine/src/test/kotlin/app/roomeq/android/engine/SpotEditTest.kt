@@ -9,7 +9,10 @@ import app.roomeq.android.core.analysis.SpotAverage
 import app.roomeq.android.core.analysis.SweepResult
 import app.roomeq.android.core.target.BuiltInTargets
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.int
+import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotNull
@@ -40,10 +43,10 @@ class SpotEditTest {
     }
 
     /** Spot number [n] (1: the main spot): every spot has its own resonance, so the fits of different sets differ. */
-    private fun spot(n: Int, side: Side? = null): PositionResult {
+    private fun spot(n: Int, side: Side? = null, lowCutHz: Double = 30.0): PositionResult {
         val base = DoubleArray(grid.size) { i ->
             val f = grid[i]
-            -30.0 + resonance(f, 40.0 + 9.0 * n, 9.0, 6.0) + resonance(f, 100.0 + 40.0 * n, 5.0, 4.0) + resonance(f, 2400.0, -4.0, 3.0) - 10 * log10(1 + (30.0 / f).pow(4))
+            -30.0 + resonance(f, 40.0 + 9.0 * n, 9.0, 6.0) + resonance(f, 100.0 + 40.0 * n, 5.0, 4.0) + resonance(f, 2400.0, -4.0, 3.0) - 10 * log10(1 + (lowCutHz / f).pow(4))
         }
         val sweeps = (0 until 3).map { SweepResult(FrequencyResponse(grid, base.copyOf(), DoubleArray(grid.size) { 40.0 }), 48_000, 0, 0.3, 100) }
         val sp = SpotAverage.average(sweeps)
@@ -135,6 +138,105 @@ class SpotEditTest {
         val back = SessionFile.decode(SessionFile.encode(s))
         assertEquals(listOf(listOf(0, 1), listOf(0, 1), listOf(0, 1)), back.fits.map { it.params.includedPositions })
         assertEquals(listOf(listOf(1, 2, 3), listOf(1, 3), listOf(1, 2, 3)), back.fits.map { it.params.spotIds })
+    }
+
+    @Test fun `the readable part of an export names a fit's spots by their numbers after a delete`() {
+        val s = session(3)
+        s.addCurve(flat, 10L)
+        val f = fit(s)
+        s.deleteSpot(2)
+        val o = Json.parseToJsonElement(SessionExport.build(ctx, s.settings, null, null, s.positions, Retune.show(s, f), emptyList(), s)).jsonObject
+        assertEquals(listOf(1, 3), o["positions"]!!.jsonArray.map { it.jsonObject["spot_id"]!!.jsonPrimitive.int })
+        val exported = o["tree"]!!.jsonObject["curves"]!!.jsonArray.single().jsonObject["fits"]!!.jsonArray.single().jsonObject
+        assertEquals(listOf(1, 2, 3), exported["spot_ids"]!!.jsonArray.map { it.jsonPrimitive.int }, "spot 2 is named, and is not among the positions")
+        assertNull(exported["spots"], "no list positions")
+    }
+
+    @Test fun `a changed curve says so although a newer refine pass did not change`() {
+        // (a) a pass measured but not fitted
+        val s = session(3)
+        val c = s.addCurve(flat, 10L)
+        fit(s, flat, c.id)
+        val pass = s.addRefinePass(c.id, 20L, (1..3).map { spot(it) })
+        s.setSpotLeftOut(2, true)
+        assertEquals(listOf(c.id), s.nodesWithChangedSpots())
+        s.setSpotLeftOut(2, false)
+        assertTrue(s.nodesWithChangedSpots().isEmpty())
+        // (b) a fitted pass of the main spot only, which leaving spot 2 out does not touch
+        val t = session(3)
+        val d = t.addCurve(flat, 10L)
+        fit(t, flat, d.id)
+        val mainOnly = t.addRefinePass(d.id, 20L, listOf(spot(1)))
+        fit(t, flat, passId = mainOnly.id)
+        t.setSpotLeftOut(2, true)
+        assertEquals(listOf(d.id), t.nodesWithChangedSpots())
+        t.setSpotLeftOut(2, false); t.setSpotLeftOut(1, true)
+        assertEquals(listOf(d.id, mainOnly.id), t.nodesWithChangedSpots())
+        assertTrue(pass.positions.isNotEmpty())
+    }
+
+    @Test fun `a refine pass fit still opens when its spot is deleted and the rest of the pass is left out`() {
+        val s = session(3)
+        val c = s.addCurve(flat, 10L)
+        fit(s, flat, c.id)
+        val pass = s.addRefinePass(c.id, 20L, listOf(spot(2), spot(3)))
+        val pf = fit(s, flat, passId = pass.id, spots = listOf(0))
+        s.setSpotLeftOut(3, true)
+        s.deleteSpot(2)
+        assertTrue(pf.params.includedPositions.isEmpty())
+        Retune.show(s, pf)
+    }
+
+    @Test fun `a fit made from other spots than the ones in use does not set the exported judged range`() {
+        // spot 2 has much less bass, so a curve that still holds it is judged from higher up
+        val s = session(pos = listOf(spot(1), spot(2, lowCutHz = 150.0), spot(3)))
+        s.addCurve(flat, 10L)
+        val out = Retune.show(s, fit(s))
+        s.setSpotLeftOut(2, true)
+        fun judged(shown: FitOutcome?) = Json.parseToJsonElement(SessionExport.build(ctx, s.settings, null, null, s.positions, shown, emptyList(), s)).jsonObject["judged_range"].toString()
+        assertEquals(judged(null), judged(out))
+    }
+
+    @Test fun `stereo - the spots are counted once each, and a fit keeps both sides on its spots after a middle delete`() {
+        val pos = (1..3).flatMap { listOf(spot(it, Side.L), spot(it, Side.R)) }
+        val s = session(pos = pos).also { it.channelMode = ChannelMode.INDIVIDUAL }
+        s.addCurve(flat, 10L)
+        val params = FitParams(flat, s.usedIndices())
+        val o = Retune.fitSides(s, params)
+        val f = Retune.toStoredStereo("fit-1", 2_000L, o)
+        s.addFit(f)
+        assertEquals(3 to 3, s.spotCount())
+        s.setSpotLeftOut(2, true)
+        assertEquals(2 to 3, s.spotCount())
+        s.setSpotLeftOut(2, false)
+        assertEquals(listOf(listOf(0, 2, 4), listOf(1, 3, 5)), listOf(f.params.includedPositions, f.right!!.params.includedPositions))
+        s.deleteSpot(2)
+        val back = SessionFile.decode(SessionFile.encode(s))
+        for (x in listOf(s, back)) {
+            val stored = x.fits.single()
+            assertEquals(listOf(listOf(0, 2), listOf(1, 3)), listOf(stored.params.includedPositions, stored.right!!.params.includedPositions))
+            assertEquals(listOf(listOf(1, 2, 3), listOf(1, 2, 3)), listOf(stored.params.spotIds, stored.right!!.params.spotIds))
+            assertEquals(listOf(Side.L, Side.L), stored.params.includedPositions.map { x.positions[it].side })
+            assertEquals(listOf(Side.R, Side.R), stored.right!!.params.includedPositions.map { x.positions[it].side })
+            assertTrue(x.fitSpotsChange(stored)!!.deleted)
+            assertEquals(2 to 2, x.spotCount())
+        }
+    }
+
+    @Test fun `a side check goes only with the spot it was made with`() {
+        val check = SideCheck(SideCheck.Kind.SILENT_SIDE, Side.R, 0.0, 0.0, 0.0, 200.0, 5_000.0)
+        val s = session(pos = (1..2).flatMap { listOf(spot(it, Side.L), spot(it, Side.R)) }).also { it.channelMode = ChannelMode.INDIVIDUAL }
+        s.sideCheck = check; s.ensureSpotIds()
+        s.deleteSpot(1)
+        assertNull(s.sideCheck, "made with the first pair")
+        // the next pair measured writes a new one (as SessionRecorder.addSidePair does), then another spot goes
+        s.positions += listOf(spot(3, Side.L), spot(3, Side.R)); s.ensureSpotIds()
+        s.sideCheck = check; s.sideCheckSpot = 3
+        assertEquals(3, SessionFile.decode(SessionFile.encode(s)).sideCheckSpot)
+        s.deleteSpot(2)
+        assertNotNull(s.sideCheck, "spot 2 did not make it")
+        s.deleteSpot(3)
+        assertNull(s.sideCheck)
     }
 
     @Test fun `a fit whose spots are all deleted still opens`() {

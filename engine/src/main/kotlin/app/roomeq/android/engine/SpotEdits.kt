@@ -25,6 +25,8 @@ fun SavedSession.ensureSpotIds() {
         pass.positions[i] = p.copy(spotId = root?.spotId ?: next++, leftOut = root?.leftOut ?: p.leftOut)
     }
     nextSpotId = next
+    // a side check with no spot number (an older file) was made with the first pair
+    if (sideCheck != null && sideCheckSpot == 0) sideCheckSpot = positions.firstOrNull()?.spotId ?: 0
 }
 
 /** The number of a new spot's name: one past the highest number still in the session, so no two spots ever share a name. */
@@ -35,6 +37,15 @@ fun SavedSession.nextSpotNumber(): Int {
 
 /** The session's spots as their numbers, in the order measured. */
 fun SavedSession.spotIds(): List<Int> = positions.map { it.spotId }.distinct()
+
+/** The spots in use, and all of the session's spots: left and right of an Individual spot count once. */
+fun SavedSession.spotCount(): Pair<Int, Int> = positions.filter { !it.leftOut }.map { it.spotId }.distinct().size to spotIds().size
+
+/** Forgets the side check when spot [spotId], the one it was made with, goes. */
+internal fun SavedSession.dropSideCheckOf(spotId: Int) {
+    if (sideCheckSpot != spotId) return
+    sideCheck = null; sideCheckSpot = 0
+}
 
 /** The indices of the positions in use: in the root, or in the refine pass [passId]. */
 fun SavedSession.usedIndices(passId: String? = null): List<Int> {
@@ -88,7 +99,7 @@ fun SavedSession.deleteSpot(spotId: Int) {
     deleteRefusal(spotId)?.let { throw IllegalStateException(it) }
     val check = holdsCompressionCheck(spotId)
     val only = passesOnlyOf(spotId).map { it.id }
-    if (positions.firstOrNull()?.spotId == spotId) sideCheck = null   // it was made with the first pair measured
+    dropSideCheckOf(spotId)
     positions.removeAll { it.spotId == spotId }
     for (p in passes) {
         if (p.id in only) for (i in p.positions.indices) p.positions[i] = p.positions[i].copy(leftOut = true)
@@ -116,9 +127,9 @@ private fun SavedSession.syncFit(f: StoredFit, side: Side?) {
     f.alternatives.forEach { syncFit(it, it.side ?: side) }
 }
 
-/** The newest node of each curve whose chosen fit was made from other spots than the ones in use now. */
+/** The curves and refine passes whose chosen fit was made from other spots than the ones in use now, each curve before its passes. */
 fun SavedSession.nodesWithChangedSpots(): List<String> =
-    curves.mapNotNull { c -> latestNode(c.id)?.id?.takeIf { id -> chosenFit(id)?.let { fitSpotsChange(it) } != null } }
+    curves.flatMap { c -> listOf(c.id) + passesOf(c.id).map { it.id } }.filter { id -> chosenFit(id)?.let { fitSpotsChange(it) } != null }
 
 /** How the spots a fit would use now differ from the spots it was made from. */
 class FitSpotsChange(

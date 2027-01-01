@@ -101,13 +101,10 @@ class CurveScreen(private val c: CurvesScreen) {
             val text = "This curve was fitted from another set of spots than the ones in use now. The EQ on the speaker stays as it is until you apply a new fit." +
                 (if (change.deleted) " A spot it was made from is deleted, so the measured line is drawn without it." else "") +
                 (if (change.noneUsed) " No spot of this refine pass is in use, so it cannot be fitted again." else "")
-            ui.add(AttentionCard(a, "Spots changed", text).apply { tag = "spots-changed" }, top = 10)
-            if (!change.noneUsed && !fitting) {
-                val go = ui.add(KitButton(a, "Fit again", KitButton.Kind.TONAL, small = true).apply {
-                    tag = "spots-fit-again"; isEnabled = !state.busy; setOnClickListener { act.fitAgain(id, settingsOf(id)) }
-                }, top = 8)
-                (go.layoutParams as LinearLayout.LayoutParams).width = ViewGroup.LayoutParams.WRAP_CONTENT
-            }
+            val card = ui.add(AttentionCard(a, "Spots changed", text).apply { tag = "spots-changed" }, top = 10)
+            if (!change.noneUsed && !fitting) card.action(KitButton(a, "Fit again", KitButton.Kind.TONAL, small = true).apply {
+                tag = "spots-fit-again"; isEnabled = !state.busy; setOnClickListener { act.fitAgain(id, settingsOf(id)) }
+            })
         }
         if (settingsOf(id).combineMode != CombineMode.SEAT) return
         // what the shown fit was made from while nothing changed, else what a new fit would use

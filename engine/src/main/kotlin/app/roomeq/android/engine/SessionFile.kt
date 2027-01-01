@@ -113,10 +113,10 @@ object SessionFile {
         put("channel_mode", s.channelMode.key)
         s.outputChannels?.let { put("output_channels", it) }
         s.speakerLayout?.let { put("speaker_layout", it) }
-        s.sideCheck?.let { put("side_check", sideCheckJson(it)) }
+        s.sideCheck?.let { put("side_check", sideCheckJson(it)); put("side_check_spot", s.sideCheckSpot) }
         // a header for the Sessions list: readable without decoding a curve
         put("summary", buildJsonObject {
-            put("positions", s.positions.size); put("fits", s.fits.size); put("applied", s.applied)
+            put("positions", s.spotIds().size); put("fits", s.fits.size); put("applied", s.applied)
             // for the list card: which option the last Apply wrote (key and words); absent in older files
             if (s.applied) s.events.lastOrNull { it.type == SavedSession.EVENT_APPLY }?.let { e ->
                 e.option?.let { put("applied_option", it) }
@@ -492,6 +492,7 @@ object SessionFile {
         s.channelMode = ChannelMode.of(o.str("channel_mode")) ?: ChannelMode.forOldFile(s.outputChannels)
         s.speakerLayout = o.str("speaker_layout")
         s.sideCheck = readSideCheck(o["side_check"] as? JsonObject)
+        s.sideCheckSpot = (o["side_check_spot"] as? JsonPrimitive)?.intOrNull ?: 0
         if (fmt == FORMAT) readTree(o, s) else readFlat(o, s)
         // number the spots of an older file and give its fits their spots' numbers
         s.syncFitSpots()

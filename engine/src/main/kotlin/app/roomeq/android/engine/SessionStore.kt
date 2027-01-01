@@ -105,15 +105,17 @@ class SessionRecorder(
             val side = p.side ?: continue
             if (session.compressionBySide[side] == null) p.compression?.let { session.compressionBySide[side] = CompressionCheck(it, p.quietSweep, p.repeatSweep) }
         }
-        if (first || session.sideCheck == null) session.sideCheck = pair.sideCheck()
         session.ensureSpotIds()
+        if (first || session.sideCheck == null) { session.sideCheck = pair.sideCheck(); session.sideCheckSpot = session.positions.last().spotId }
         save()
     }
 
     /** Drops the last spot: its left and right blocks in an Individual session, else the last position. */
     @Synchronized fun removeLastSpot() {
         if (session.channelMode != ChannelMode.INDIVIDUAL) { removeLastPosition(); return }
+        val last = session.positions.lastOrNull()?.spotId
         repeat(2) { if (session.positions.lastOrNull()?.side != null) session.positions.removeLastOrNull() }
+        last?.let { session.dropSideCheckOf(it) }
         if (session.positions.isEmpty()) { session.compressionBySide.clear(); session.sideCheck = null; store.delete(session.id) } else save()
     }
 
