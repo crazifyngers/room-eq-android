@@ -206,8 +206,8 @@ class SpotPopupTest {
 
     @Test fun `Retry or a new Refine takes the failed card of the last Refine away at once`() {
         val a = live(); val (s, out) = Fake.savedSession(); a.previewSession(s, out); settle()
-        val retry = SessionActivity::class.java.declaredMethods.first { it.name == "refineCurve" && it.parameterCount == 1 }.apply { isAccessible = true }   // what Retry calls
-        val starts = listOf<Pair<String, () -> Unit>>("a new Refine" to { a.startRefine("curve-1", RefineChoice(3, false)) }, "Retry" to { retry.invoke(a, "curve-1") })
+        val retry = SessionActivity::class.java.declaredMethods.first { it.name == "refineCurve" && it.parameterCount == 2 }.apply { isAccessible = true }   // what Retry calls
+        val starts = listOf<Pair<String, () -> Unit>>("a new Refine" to { a.startRefine("curve-1", RefineChoice(3, false)) }, "Retry" to { retry.invoke(a, "curve-1", null) })
         for ((what, start) in starts) {
             val r = Run(a, plan("Spot 2", kind = MeasureKind.REFINE)).ev(later("Spot 2")); r.fail("The microphone stopped delivering sound")
             assertTrue(what, r.card.root.isShowing && r.card.failedShown)
