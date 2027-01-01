@@ -110,11 +110,16 @@ class RefineFlow(
      * ([HighPassChainNeedsConfirmException], nothing written) unless [chainConfirmed].
      * @throws IllegalStateException "no fit" when the curve has no EQ; the [ApplyFlow.check] refusal (summed EQ above 0 dB) or a read-back failure.
      */
-    fun putCurveOnSpeaker(session: SavedSession, curveId: String, chainConfirmed: Boolean = false): PutResult {
+    fun putCurveOnSpeaker(
+        session: SavedSession, curveId: String, chainConfirmed: Boolean = false,
+        /** The newest pass, when it is measured again: the EQ is then the one it was measured with, from the node before it. */
+        replaces: String? = null,
+    ): PutResult {
         session.syncTree()
         val curve = session.curve(curveId) ?: throw IllegalArgumentException("no curve $curveId in this session")
-        val node = session.latestNode(curveId)!!
-        val eq = session.currentEqOf(curveId)
+        val old = session.replaceable(curveId, replaces)
+        val node: TreeNode = if (old == null) session.latestNode(curveId)!! else session.passesOf(curveId).takeWhile { it.id != old }.lastOrNull() ?: curve
+        val eq = session.eqOf(node.id)
             ?: throw IllegalStateException("Curve \"${curve.name}\" has no fit yet, so there is no fit to put on the speaker.")
         val bands = eq.bands
         val fit = session.chosenFit(node.id)
@@ -125,6 +130,13 @@ class RefineFlow(
         val rb = ApplyFlow.apply(conn, dsp, editor, session.playerId, session.speakerName, eq, "refine ${curve.name}: fit on for the measurement", session.settings.eqRateHz)
         return PutResult(curveId, node.id, fit?.id, option, bands, true, rb, eq)
     }
+
+    /**
+     * [passId] while it can still be measured again in its place: the curve's newest pass, not fitted yet. A pass that was fitted (or deleted,
+     * or has a newer one on it) since "Measure again" was chosen stays, and the next pass is a plain one.
+     */
+    private fun SavedSession.replaceable(curveId: String, passId: String?): String? =
+        passId?.takeIf { passesOf(curveId).lastOrNull()?.id == it && fitsOf(it).isEmpty() }
 
     /** The app's own filter is in the chain, on, DSP on, and holds [eq] (both sides). */
     private fun speakerHolds(playerId: String, eq: AppEq): Boolean = try {
@@ -150,12 +162,14 @@ class RefineFlow(
         session: SavedSession, curveId: String, chainConfirmed: Boolean = false, settleMs: Long = 2_000,
         spots: List<Pair<String, Boolean>> = session.positions.map { it.name to it.isMlp }.distinct(),
         beforeSpot: (Int, String) -> Unit = { _, _ -> }, onSpot: (Int, PositionResult) -> Unit = { _, _ -> },
+        /** The newest pass, measured again ([putCurveOnSpeaker]); it stays until [recordPass] replaces it with the new one. */
+        replaces: String? = null,
     ): PassMeasurement = engine.stimuli.measuring {
         val playerId = session.playerId
         val c = check(session, readLive(playerId))
         if (!c.ok) throw ConditionsDifferException(c)
         require(spots.isNotEmpty()) { "A refine pass needs at least one spot." }
-        val put = putCurveOnSpeaker(session, curveId, chainConfirmed)
+        val put = putCurveOnSpeaker(session, curveId, chainConfirmed, replaces)
         val s = session.settings
         // the same checks as before the first spot of a session: playable, ungrouped, repeat off; the first confirmed volume stays the reference
         val pf = engine.preflight(playerId)
@@ -197,9 +211,14 @@ class RefineFlow(
         session: SavedSession, curveId: String, positions: List<PositionResult>, nowMs: Long, appliedBands: List<Band>? = null, recorder: SessionRecorder? = null,
         /** Both sides of the EQ that was on ([PassMeasurement.appliedEq]); wins over [appliedBands]. */
         appliedEq: AppEq? = null,
+        /** The curve's newest pass that this one takes the place of; it goes only now that the new one exists. */
+        replaces: String? = null,
     ): RefinePass {
         var pass: RefinePass? = null
-        val add = { s: SavedSession -> pass = s.addRefinePass(curveId, nowMs, positions, null, s.conditions, appliedEq ?: appliedBands?.let { AppEq(it) } ?: s.currentEqOf(curveId)) }
+        val add = { s: SavedSession ->
+            if (s.replaceable(curveId, replaces) != null) s.removeLastPass(curveId)
+            pass = s.addRefinePass(curveId, nowMs, positions, null, s.conditions, appliedEq ?: appliedBands?.let { AppEq(it) } ?: s.currentEqOf(curveId))
+        }
         if (recorder != null) recorder.update(add) else add(session)
         return pass!!
     }

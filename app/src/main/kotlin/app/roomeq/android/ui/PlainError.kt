@@ -3,6 +3,7 @@ package app.roomeq.android.ui
 import app.roomeq.android.HeapEvidence
 import app.roomeq.android.core.fit.FitCancelled
 import app.roomeq.android.engine.ApplyRefused
+import app.roomeq.android.engine.CaptureCutShortException
 import app.roomeq.android.engine.CaptureDisturbedException
 import app.roomeq.android.core.DisplayFmt
 import app.roomeq.android.engine.CaptureGapException
@@ -123,6 +124,7 @@ object PlainError {
             is CaptureRateTooLowException -> authored(msg, "The microphone's sample rate is too low for the test sound. Use a microphone that records at the speaker's sample rate or higher, or choose a lower sample rate for the test sounds.")
             is NoSignalException -> authored(msg, "No usable sound came in from the microphone. Check that the speaker is playing, the microphone faces it and the volume is up, then try again.")
             is CaptureGapException -> gapPlain(e.facts) ?: "The recording lost part of the sound. $RETRY_HINT"
+            is CaptureCutShortException -> "${msg}. ${CaptureCutShortException.HINT}"
             is CaptureDisturbedException -> "The speaker's volume or mute changed while the phone was recording, so that recording was thrown away. Leave the volume and mute alone while it measures, then try again."
 
             // ---- level match, comparison, apply

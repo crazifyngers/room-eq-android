@@ -1,5 +1,7 @@
 package app.roomeq.android.engine
 
+import app.roomeq.android.core.analysis.CompressionResult
+import app.roomeq.android.core.analysis.CompressionStatus
 import java.io.File
 import java.security.SecureRandom
 
@@ -62,6 +64,13 @@ class FileSessionStore(private val dir: File) {
     }
 }
 
+/** Why a kept spot cannot be measured again in its place, in words for the screen; null when it can. A fitted curve would be left behind it. */
+fun SavedSession.replaceRefusal(): String? =
+    if (fits.isEmpty()) null else "A curve has already been fitted from this spot. To measure it again, delete that curve first, then remove the spot and measure a new one."
+
+/** The note on the compression check after the first spot was measured again. */
+const val FIRST_SPOT_AGAIN_NOTE = "The first spot was measured again, so compression was not judged"
+
 /**
  * Keeps the saved record of one live session up to date: written after every position, fit, apply, undo, preset and when the
  * session ends, so a session that stops partway (app closed, killed, error) is still there. Nothing is written before the first
@@ -106,6 +115,31 @@ class SessionRecorder(
             if (session.compressionBySide[side] == null) p.compression?.let { session.compressionBySide[side] = CompressionCheck(it, p.quietSweep, p.repeatSweep) }
         }
         if (first || session.sideCheck == null) session.sideCheck = pair.sideCheck()
+        save()
+    }
+
+    /**
+     * A spot measured again: [fresh] (one position, or the left and right blocks) takes the place of the positions named [name], so
+     * names and order stay. A new first spot replaces the side check that came from the old one, and its compression check: a spot
+     * measured again while others are kept makes none, so the old one is then marked not judged. Not for a session with a fitted
+     * curve ([replaceRefusal]).
+     */
+    @Synchronized fun replaceSpot(name: String, fresh: List<PositionResult>) {
+        val at = session.positions.indexOfFirst { it.name == name }.let { if (it < 0) session.positions.size else it }
+        session.positions.removeAll { it.name == name }
+        session.positions.addAll(at, fresh)
+        if (at == 0) {
+            for ((i, p) in fresh.withIndex()) {
+                val side = p.side
+                val old = if (side == null) session.compressionCheck else session.compressionBySide[side]
+                val c = p.compression ?: if (old == null) continue else CompressionResult.notRun(CompressionStatus.NOT_JUDGED, FIRST_SPOT_AGAIN_NOTE)
+                val check = CompressionCheck(c, p.quietSweep, p.repeatSweep)
+                if (side == null) session.compressionCheck = check else session.compressionBySide[side] = check
+                // as a reload would read it: the check travels with the first spot
+                session.positions[at + i] = p.copy(compression = c)
+            }
+            if (fresh.size == 2) session.sideCheck = MeasurementEngine.SidePair(fresh[0], fresh[1]).sideCheck()
+        }
         save()
     }
 

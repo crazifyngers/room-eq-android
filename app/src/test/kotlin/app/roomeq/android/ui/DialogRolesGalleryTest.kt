@@ -24,6 +24,7 @@ import app.roomeq.android.SettingsActivity
 import app.roomeq.android.SpeakerActivity
 import app.roomeq.android.core.DisplayFmt
 import app.roomeq.android.core.loudness.LevelMatch
+import app.roomeq.android.engine.CaptureCutShortException
 import app.roomeq.android.engine.ConditionCheck
 import app.roomeq.android.engine.ConditionMismatch
 import app.roomeq.android.engine.HighPassChainNeedsConfirmException
@@ -34,6 +35,7 @@ import app.roomeq.android.engine.MeterCalMeasurement
 import app.roomeq.android.engine.PlayConfirm
 import app.roomeq.android.engine.PrepareResult
 import app.roomeq.android.engine.PreflightResult
+import app.roomeq.android.engine.QuietSpot
 import app.roomeq.android.engine.RateCheck
 import app.roomeq.android.engine.SafetyResult
 import app.roomeq.android.engine.StreamCheck
@@ -678,6 +680,12 @@ class DialogRolesGalleryTest {
         val noRate = StreamResampledException("resampled", StreamCheckResult.unread("test://sound", "resampled"), RateCheck(48000, 44100, null, null, null, null))
         g.step("resampled-test-sound-no-rate", Expect("Music Assistant resampled the test sound", positive = "Stop" to EXPECTED, negative = "Measure anyway" to ALTERNATIVE), make = ::session, via = "app: SessionActivity.askResampled (no rate to offer: Stop is the safe default)") { a ->
             opened { call(a, "askResampled", "Spot 1 (MLP)", noRate, noop) }
+        }
+        g.step("spot-cut-short", Expect("The speaker stopped too early", positive = "Try again" to ALTERNATIVE, negative = "Stop" to CANCEL), make = ::session, via = "app: SessionActivity.askCutShort") { a ->
+            opened { call(a, "askCutShort", "Spot 2", CaptureCutShortException(), null, noop) }
+        }
+        g.step("spot-much-quieter", Expect("A spot is much quieter", positive = "Measure again" to ALTERNATIVE, negative = "Keep" to CANCEL), make = ::session, via = "app: SessionActivity.askQuiet") { a ->
+            opened { call(a, "askQuiet", QuietSpot("Spot 2", null, 12.0), "To measure it again, put the mic back where it was for this spot.", noop, noop) }
         }
         g.step("compression-found", Expect("$speaker compresses at this volume", positive = "Drop this spot" to EXPECTED, negative = "Turn down 6\u00A0dB and measure again" to ALTERNATIVE, neutral = "Keep anyway" to ALTERNATIVE), make = ::session, via = "app: SessionActivity.askCompression (volume known: three actions)") { a ->
             (a as SessionActivity).previewVolume(40.0); settle()

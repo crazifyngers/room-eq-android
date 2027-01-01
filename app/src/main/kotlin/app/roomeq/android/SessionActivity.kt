@@ -63,6 +63,10 @@ import app.roomeq.android.engine.SessionRecorder
 import app.roomeq.android.engine.SessionSettings
 import app.roomeq.android.engine.SessionStatus
 import app.roomeq.android.engine.SetSnapshot
+import app.roomeq.android.engine.CaptureCutShortException
+import app.roomeq.android.engine.QuietSpot
+import app.roomeq.android.engine.SpotLevels
+import app.roomeq.android.engine.replaceRefusal
 import app.roomeq.android.engine.SpotNames
 import app.roomeq.android.engine.SpotQuality
 import app.roomeq.android.engine.StaleGuard
@@ -85,7 +89,6 @@ import app.roomeq.android.engine.curve
 import app.roomeq.android.engine.curveOf
 import app.roomeq.android.engine.node
 import app.roomeq.android.engine.pass
-import app.roomeq.android.engine.passesOf
 import app.roomeq.android.engine.rootIsLegacyRefine
 import app.roomeq.android.engine.syncTree
 import app.roomeq.android.ma.DspEditor
@@ -265,6 +268,8 @@ class SessionActivity : Activity() {
     internal var refineBlock: RefineBlock? = null
     private var refineCheck: ConditionCheck? = null
     private var refineCurve: String? = null
+    /** The quiet pass the running refine measures again, for the way back from the condition check ([restoreCondition]). */
+    private var refineReplaces: String? = null
 
     private val calPrefs by lazy { getSharedPreferences("cal", MODE_PRIVATE) }
     private val dateFmt get() = SimpleDateFormat("h:mm a", Locale.US)
@@ -490,6 +495,7 @@ class SessionActivity : Activity() {
     internal fun removeLastSpot() {
         if (ui.busy || positions.isEmpty()) return
         recorder?.removeLastSpot()
+        keptQuiet.retainAll(positions.map { it.name }.toSet())   // the name is used again by the next spot
         if (positions.none { it.isMlp }) nextIsMlp = true   // the main spot is gone: the next spot is the main spot again
         if (positions.isEmpty()) { session?.compressionCheck = null; settingsUsed = null }
         resultsTab.invalidate()
@@ -874,7 +880,7 @@ class SessionActivity : Activity() {
     // ---------------------------------------------------------------- measure
 
     /** [dropped]: the spot dropped for "Turn down 6 dB and measure again", compared with the new one; it lives in this one run and nowhere else. */
-    internal fun measure(dropped: DroppedSpot? = null) {
+    internal fun measure(dropped: DroppedSpot? = null, replace: String? = null) {
         if (fromSaved) return
         // a failed spot's card stays until the user acts; starting the next spot is that act (else it would sit there with no Stop, and its text could be read for the new run)
         if (spotCard?.failedShown == true) closeSpotCard()
@@ -886,21 +892,21 @@ class SessionActivity : Activity() {
         if (first != null && (first.mode != s.mode || first.sweepsPerSpot != s.sweepsPerSpot)) {
             ui.toast("Mode and sweeps per spot are fixed once the first spot is measured."); return
         }
-        preflightThenMeasure(s, dropped)
+        preflightThenMeasure(s, dropped, replace)
     }
 
-    private fun preflightThenMeasure(s: SessionSettings, dropped: DroppedSpot? = null) {
-        ui.run("Checking $speaker", { engine().preflight(playerId) }, retry = { preflightThenMeasure(s) }) { pf ->
+    private fun preflightThenMeasure(s: SessionSettings, dropped: DroppedSpot? = null, replace: String? = null) {
+        ui.run("Checking $speaker", { engine().preflight(playerId) }, retry = { preflightThenMeasure(s, replace = replace) }) { pf ->
             volume = pf.volumeText; volumeNow = pf.player.volumeLevel
             refreshVolume(force = true)
             ui.status("${pf.summary}.")
-            if (confirmed) { runPosition(s, dropped); return@run }
+            if (confirmed) { runPosition(s, dropped, replace); return@run }
             val what = if (s.mode == MeasureMode.SWEEP_SPOTS) "${s.sweepsPerSpot} sweeps of about ${Fmt.withUnit("7", "s")} per spot (each after ${Fmt.withUnit("3", "s")} of listening to the room), with a ${Fmt.withUnit((s.nudgePauseMs / 1000).toString(), "s")} pause between them; " +
                 "the first spot starts with three sweeps in a row (the second the same again, the third ${Fmt.dbU(6.0)} quieter, same volume setting: compression check)"
                 else "pink noise for about ${Fmt.withUnit((s.movingMicSeconds.toInt() + 6).toString(), "s")} per run"
             ui.confirm(PlayConfirm.title(speaker), PlayConfirm.message(speaker, pf, what, true), "Play test sounds") {
                 engine().confirmSession(pf)
-                confirmed = true; log.add("Test sounds confirmed at volume ${DisplayFmt.volume(pf.volumeText)}"); runPosition(s, dropped)
+                confirmed = true; log.add("Test sounds confirmed at volume ${DisplayFmt.volume(pf.volumeText)}"); runPosition(s, dropped, replace)
             }
         }
         render()
@@ -934,8 +940,9 @@ class SessionActivity : Activity() {
 
     private fun positionName(s: SessionSettings) = "${if (s.mode == MeasureMode.SWEEP_SPOTS) "Spot" else "Moving mic"} ${positions.size + 1}${if (nextIsMlp && positions.none { it.isMlp }) SpotNames.MAIN_SUFFIX else ""}"
 
-    private fun runPosition(s: SessionSettings, dropped: DroppedSpot? = null) {
-        val name = positionName(s)
+    /** [replace]: the name of a kept spot that is measured again and takes its place when the new one is done. */
+    private fun runPosition(s: SessionSettings, dropped: DroppedSpot? = null, replace: String? = null) {
+        val name = replace ?: positionName(s)
         val isMlp = SpotNames.isMain(name)
         instr.reset()
         val individual = planMode() == ChannelMode.INDIVIDUAL
@@ -945,7 +952,13 @@ class SessionActivity : Activity() {
             catch (e: app.roomeq.android.engine.StreamResampledException) { PositionOutcome.Resampled(e) }
             catch (e: StreamUnconfirmedException) { PositionOutcome.Unconfirmed(e) }
             catch (e: app.roomeq.android.engine.HighPassChainNeedsConfirmException) { PositionOutcome.NeedsChain(e) }
-        }, retry = { measure() }, failed = { e ->
+        }, retry = { measure(replace = replace) }, handled = { e ->
+            if (e !is CaptureCutShortException) false else {
+                ui.status("Measuring $name: ${e.message}. ${if (replace == null) "$name was not kept" else "The earlier $name is still kept"}.", Tone.ERROR)
+                askCutShort(name, e, earlier = replace) { measure(dropped, replace) }
+                true
+            }
+        }, failed = { e ->
             dismissStopAsk()
             val stoppedByUser = e is MeasurementCancelled
             steps?.let { m -> if (stoppedByUser) m.stopped() else m.failed(PlainError.say(e).plain); spotCard?.update(m, instruction) }
@@ -956,30 +969,30 @@ class SessionActivity : Activity() {
             endProgress()
             if (outcome is PositionOutcome.Resampled) {
                 steps?.let { m -> m.failed("Music Assistant changed the test sound's sample rate; asked what to do"); spotCard?.update(m, instruction) }
-                askResampled(name, outcome.e) { runPosition(s) }; return@run
+                askResampled(name, outcome.e) { runPosition(s, replace = replace) }; return@run
             }
             if (outcome is PositionOutcome.Pair) {
                 val pr = outcome.pair
                 steps?.let { m -> m.finish(pr.right.warnings, pr.right.analysisMs.values.sum()); spotCard?.update(m, instruction) }
                 log.add("$name done: left signal ${Fmt.dbfsU(pr.left.signalRmsDbfs)}, right signal ${Fmt.dbfsU(pr.right.signalRmsDbfs)}")
                 val fired = listOf(pr.left, pr.right).firstOrNull { it.compression?.fired == true }
-                if (fired != null) { askCompression(s, name, isMlp, fired) { keepPair(s, name, isMlp, pr, dropped) }; return@run }
-                keepPair(s, name, isMlp, pr, dropped); return@run
+                if (fired != null) { askCompression(s, name, isMlp, fired) { keepPair(s, name, isMlp, pr, dropped, replace) }; return@run }
+                keepPair(s, name, isMlp, pr, dropped, replace); return@run
             }
             if (outcome is PositionOutcome.Unconfirmed) {
                 steps?.let { m -> m.failed("Music Assistant did not say how it plays the test sound; asked what to do"); spotCard?.update(m, instruction) }
-                askMeasureAnyway(name, outcome.e) { runPosition(s) }; return@run
+                askMeasureAnyway(name, outcome.e) { runPosition(s, replace = replace) }; return@run
             }
             if (outcome is PositionOutcome.NeedsChain) {
                 steps?.let { m -> m.failed("The speaker's DSP is off; asked what to do before anything was written"); spotCard?.update(m, instruction) }
-                askChain(outcome.e) { runPosition(s) }; return@run
+                askChain(outcome.e) { runPosition(s, replace = replace) }; return@run
             }
             val p = (outcome as PositionOutcome.Done).position
             steps?.let { m -> m.finish(p.warnings, p.analysisMs.values.sum()); spotCard?.update(m, instruction) }
             log.add("$name done: signal ${Fmt.dbfsU(p.signalRmsDbfs)}, noise ${Fmt.dbfsU(p.noiseRmsDbfs)}, peak ${Fmt.dbfsU(p.peakDbfs)}, ${p.clippedSamples} clipped samples")
             val comp = p.compression
-            if (comp != null && comp.fired) { askCompression(s, name, isMlp, p) { keepPosition(s, name, isMlp, p, dropped) }; return@run }
-            keepPosition(s, name, isMlp, p, dropped)
+            if (comp != null && comp.fired) { askCompression(s, name, isMlp, p) { keepPosition(s, name, isMlp, p, dropped, replace) }; return@run }
+            keepPosition(s, name, isMlp, p, dropped, replace)
         }
         render()
     }
@@ -1029,13 +1042,52 @@ class SessionActivity : Activity() {
         ui.roleDialog("$speaker compresses at this volume", listOf(ui.dialogText(body).apply { setTextIsSelectable(true) }), buttons)
     }
 
-    private fun keepPosition(s: SessionSettings, name: String, isMlp: Boolean, p: PositionResult, dropped: DroppedSpot?) {
+    private fun keepPosition(s: SessionSettings, name: String, isMlp: Boolean, p: PositionResult, dropped: DroppedSpot?, replace: String? = null) {
         settingsUsed = settingsUsed ?: s
-        recordPosition(s, p)
+        recordPosition(s, p, replace)
         if (isMlp) nextIsMlp = false
         resultsTab.invalidate()
         ui.status("$name done. ${droppedNote(dropped, p.signalRmsDbfs, null)}".trimEnd())
         render()
+        spotKept(replace)
+    }
+
+    // ---------------------------------------------------------------- a spot cut short, a spot much quieter than the others
+
+    /** Spots the user chose to keep although they are much quieter than the others: not asked about again. */
+    private val keptQuiet = HashSet<String>()
+
+    internal fun spotKept(replaced: String?) {
+        if (replaced != null) keptQuiet.remove(replaced)
+        SpotLevels.quiet(positions).firstOrNull { it.name !in keptQuiet }?.let { q ->
+            log.add("Level check: ${quietText(q)}")
+            // with a curve already fitted the spot is not replaced: the curve would still hold what was fitted to the old one
+            val refusal = session?.replaceRefusal()
+            askQuiet(q, refusal ?: "To measure it again, put the mic back where it was for this spot.", keep = { keptQuiet += q.name; spotKept(null) },
+                again = if (refusal != null) null else ({ measure(replace = q.name) }))
+        }
+    }
+
+    private fun quietText(q: QuietSpot) = "${spotName(q.name)}${q.side?.let { " (${it.word})" } ?: ""} is ${Fmt.dbU(q.belowDb)} quieter than the other spots"
+
+    /** After a kept spot (or refine pass): [again] (null: not offered) measures it once more, [keep] leaves it; [note] says what measuring again does, or why not. */
+    private fun askQuiet(q: QuietSpot, note: String, keep: () -> Unit, again: (() -> Unit)?) {
+        if (isFinishing || isDestroyed) return
+        val body = "${quietText(q)}. The speaker may have turned itself down while it was measured, or the mic was much farther from it.\n\n${CaptureCutShortException.HINT}\n\n$note"
+        ui.roleDialog("A spot is much quieter", listOf(ui.dialogText(body).apply { setTextIsSelectable(true) }), listOfNotNull(
+            DialogButton("Keep", DialogRole.CANCEL) { log.add("Level check: ${q.name} kept"); keep() },
+            again?.let { DialogButton("Measure again", DialogRole.ALTERNATIVE) { log.add("Level check: ${q.name} measured again"); it() } },
+        ))
+    }
+
+    /** The speaker cut the test sound short on every try: nothing of [what] was kept; [earlier]: what it was to replace, still there. */
+    private fun askCutShort(what: String, e: CaptureCutShortException, earlier: String? = null, again: () -> Unit) {
+        if (isFinishing || isDestroyed) return
+        val body = "${e.message}. It was tried ${MeasurementEngine.MAX_CUT_SHORT_REPEATS + 1} times, so ${if (earlier == null) "$what was not kept." else "the new measurement was not kept. The earlier $earlier is still kept."}\n\n${CaptureCutShortException.HINT}"
+        ui.roleDialog("The speaker stopped too early", listOf(ui.dialogText(body).apply { setTextIsSelectable(true) }), listOf(
+            DialogButton("Stop", DialogRole.CANCEL) { closeSpotCard() },
+            DialogButton("Try again", DialogRole.ALTERNATIVE) { again() },
+        ))
     }
 
     /** After "Turn down 6 dB and measure again": how much quieter the new spot really is than the one that was dropped (measured, not assumed). */
@@ -1080,37 +1132,40 @@ class SessionActivity : Activity() {
     private fun recordedOtherEq() = engine?.sessionOtherEq ?: session?.otherEqState
 
     private fun measurePosition(s: SessionSettings, name: String, isMlp: Boolean): PositionResult {
+        // no other spot kept: only then the compression check, "turn down 6 dB" would leave the others at another volume
+        val first = positions.isEmpty()
         val e = engine()
         if (prep == null) prep = e.prepare(playerId, MeasureKind.RAW, highPass = s.highPass, chainConfirmed = chainConfirmed, otherEq = s.otherEq, adoptHighPass = s.adoptUserHighPass, recordedOtherEq = recordedOtherEq())
         return if (s.mode == MeasureMode.SWEEP_SPOTS) e.measureSpot(playerId, name, isMlp, s.sweepsPerSpot, cal, s.nudgePauseMs,
-            compressionCheck = positions.isEmpty(), fitRangeHz = SessionMath.rangeHz(cal))
+            compressionCheck = first, fitRangeHz = SessionMath.rangeHz(cal))
         else e.measureMovingMic(playerId, name, isMlp, s.movingMicSeconds, cal) { sec -> ui.post { progress("$name: %.0f of %.0f s integrated".format(sec, s.movingMicSeconds)) } }
     }
 
     /** Creates the saved record when the first position is done (what the measurement ran through is known by then) and adds [p]. */
-    private fun recordPosition(s: SessionSettings, p: PositionResult) {
+    private fun recordPosition(s: SessionSettings, p: PositionResult, replace: String? = null) {
         val rec = ensureRecorder(s)
         SpotQuality.rangesLine(p.name, SpotQuality.ranges(p, s.distortionLimits, s.highPass, includeNotes = true))?.let { log.add(it) }
-        rec.addPosition(p)
+        if (replace == null) rec.addPosition(p) else rec.replaceSpot(replace, listOf(p))
         // the compression check belongs to the session (the first spot's sweeps 1, 1b, 1c), not to the spot
         if (rec.session.compressionCheck == null) p.compression?.let { c -> rec.update { it.compressionCheck = CompressionCheck(c, p.quietSweep, p.repeatSweep) } }
     }
 
     /** An Individual spot (left then right), with the side check after the first one. */
-    private fun recordPair(s: SessionSettings, pr: MeasurementEngine.SidePair) {
+    private fun recordPair(s: SessionSettings, pr: MeasurementEngine.SidePair, replace: String? = null) {
         val rec = ensureRecorder(s)
         for (p in listOf(pr.left, pr.right)) SpotQuality.rangesLine("${p.name} ${p.side?.word ?: ""}".trim(), SpotQuality.ranges(p, s.distortionLimits, s.highPass, includeNotes = true))?.let { log.add(it) }
-        rec.addSidePair(pr)
+        if (replace == null) rec.addSidePair(pr) else rec.replaceSpot(replace, listOf(pr.left, pr.right))
         rec.session.sideCheck?.takeIf { rec.session.positions.size == 2 }?.let { c -> log.add("Side check: ${c.kind.key}${c.text()?.let { t -> ": $t" } ?: ""}") }
     }
 
-    private fun keepPair(s: SessionSettings, name: String, isMlp: Boolean, pr: MeasurementEngine.SidePair, dropped: DroppedSpot?) {
+    private fun keepPair(s: SessionSettings, name: String, isMlp: Boolean, pr: MeasurementEngine.SidePair, dropped: DroppedSpot?, replace: String? = null) {
         settingsUsed = settingsUsed ?: s
-        recordPair(s, pr)
+        recordPair(s, pr, replace)
         if (isMlp) nextIsMlp = false
         resultsTab.invalidate()
         ui.status("$name done (left and right). ${droppedNote(dropped, pr.left.signalRmsDbfs, pr.right.signalRmsDbfs)}".trimEnd())
         render()
+        spotKept(replace)
     }
 
     /** Individual: one spot = the left block, then the right block, mic held still between them. */
@@ -1514,19 +1569,20 @@ class SessionActivity : Activity() {
     /** "Start refine" in the curve's Refine sheet: with its settings ([choice]). */
     internal fun startRefine(curveId: String, choice: app.roomeq.android.ui.RefineChoice) { refineChoice = choice; refineCurve(curveId) }
 
-    private fun refineCurve(curveId: String) {
+    private fun refineCurve(curveId: String, replaces: String? = null) {
         val s = session ?: return
         if (ui.busy) { ui.toast("Still working on the previous step."); return }
         if (s.rootIsLegacyRefine) { ui.toast(app.roomeq.android.engine.SessionTree.LEGACY_REFINE_MESSAGE); return }
         refineCurve = curveId
+        refineReplaces = replaces
         if (!micReady()) {
             ui.toast("Check the mic first: the refine measures with it.")
-            pendingAfterMic = { refineCurve(curveId) }
+            pendingAfterMic = { refineCurve(curveId, replaces) }
             if (devices.isEmpty()) reloadDevices()
             measureTab.micSheet(); return
         }
         val flow = RefineFlow(AppState.connection, engine(), AppState.dspService(), AppState.editor)
-        ui.run("Reading $speaker", { flow.readLive(playerId) }, retry = { refineCurve(curveId) }) { live ->
+        ui.run("Reading $speaker", { flow.readLive(playerId) }, retry = { refineCurve(curveId, replaces) }) { live ->
             val check = flow.check(s, live)
             refineCheck = check
             if (!check.ok) {
@@ -1535,7 +1591,7 @@ class SessionActivity : Activity() {
                 return@run
             }
             refineBlock = null; eqTab.bind()
-            preflightThenRefine(flow, curveId)
+            preflightThenRefine(flow, curveId, replaces)
         }
         render()
     }
@@ -1554,52 +1610,61 @@ class SessionActivity : Activity() {
         ui.confirm("Restore the session's conditions?", "${m.text}\n\n${restoreLabel(m)}. Nothing plays.", "Restore") {
             ui.run("Restoring", { flow.restore(playerId, m) }, retry = { restoreCondition(kind) }) { r ->
                 log.add("refine condition restored: ${r.log}")
-                refineCurve(curveId)
+                refineCurve(curveId, refineReplaces)
             }
         }
     }
 
-    private fun preflightThenRefine(flow: RefineFlow, curveId: String) {
+    private fun preflightThenRefine(flow: RefineFlow, curveId: String, replaces: String? = null) {
         val s = session ?: return
-        ui.run("Checking $speaker", { engine().preflight(playerId) }, retry = { preflightThenRefine(flow, curveId) }) { pf ->
+        ui.run("Checking $speaker", { engine().preflight(playerId) }, retry = { preflightThenRefine(flow, curveId, replaces) }) { pf ->
             volume = pf.volumeText; volumeNow = pf.player.volumeLevel
             val name = s.curve(curveId)?.name ?: curveId
             val what = "this curve's fit ($name) is put on $speaker first, then every spot is measured again with it on: ${if (s.settings.mode == MeasureMode.SWEEP_SPOTS) "${s.settings.sweepsPerSpot} sweeps per spot" else "pink noise"}, no compression check"
             ui.confirm(PlayConfirm.title(speaker), PlayConfirm.message(speaker, pf, what, false), "Play test sounds") {
                 engine().confirmSession(pf); confirmed = true
                 log.add("Test sounds confirmed at volume ${DisplayFmt.volume(pf.volumeText)} (refine of $name${refineChoice?.let { c -> ", up to ${c.maxNewFilters} new filters, " + if (c.mainSeatOnly) "main spot only" else "all spots" } ?: ""})")
-                runPass(flow, curveId)
+                runPass(flow, curveId, replaces)
             }
         }
         render()
     }
 
-    private fun runPass(flow: RefineFlow, curveId: String) {
+    /** [replaces]: a quiet pass that is measured again; it is deleted only once the new one is done. */
+    private fun runPass(flow: RefineFlow, curveId: String, replaces: String? = null) {
         val rec = recorder ?: return
         val s = rec.session
         val name = s.curve(curveId)?.name ?: curveId
+        refineReplaces = replaces
         instr.reset()
         // the spot card is on the Measure screen: the pass runs there and goes back to where it was started when it ends
         if (screen != "measure") { refineReturn = screen; screen = "measure" }
         ui.run("Measuring with $name on", {
             val spots = s.positions.map { it.name to it.isMlp }.distinct().let { all -> if (refineChoice?.mainSeatOnly == true) all.filter { it.second }.ifEmpty { all } else all }
             try { PassOutcome.Done(flow.measurePass(s, curveId, chainConfirmed = chainConfirmed, spots = spots,
+                replaces = replaces,
                 beforeSpot = { i, spot -> ui.post { instr.reset(); openSteps(s.settings, spot, MeasureKind.REFINE, firstSpot = false, prepares = i == 0) } },
                 onSpot = { _, p -> ui.post { steps?.let { m -> m.finish(p.warnings, p.analysisMs.values.sum()); spotCard?.update(m, instruction) } } })) }
             catch (e: app.roomeq.android.engine.HighPassChainNeedsConfirmException) { PassOutcome.NeedsChain(e) }
             catch (e: StreamUnconfirmedException) { PassOutcome.Unconfirmed(e) }
             catch (e: RefineFlow.ConditionsDifferException) { PassOutcome.Differs(e) }
-        }, retry = { refineCurve(curveId) }, failed = { e ->
+        }, retry = { refineCurve(curveId, replaces) }, handled = { e ->
+            if (e !is CaptureCutShortException) false else {
+                ui.status("Measuring with $name on: ${e.message}. ${if (replaces == null) "The pass was not kept" else "The earlier refine pass is still kept"}.", Tone.ERROR)
+                askCutShort("this refine pass", e, earlier = replaces?.let { "refine pass" }) { runPass(flow, curveId, replaces) }
+                true
+            }
+        }, failed = { e ->
             dismissStopAsk()
             steps?.let { m -> if (e is MeasurementCancelled) m.stopped() else m.failed(PlainError.say(e).plain); spotCard?.update(m, instruction) }
             endProgress(); leaveMeasureScreen(); render()
         }) { out ->
             dismissStopAsk(); endProgress(); leaveMeasureScreen()
             when (out) {
-                is PassOutcome.NeedsChain -> { steps?.let { m -> m.failed("The speaker's DSP is off; asked what to do before anything was written"); spotCard?.update(m, instruction) }; askChain(out.e) { runPass(flow, curveId) } }
-                is PassOutcome.Unconfirmed -> { steps?.let { m -> m.failed("Music Assistant did not say how it plays the test sound; asked what to do"); spotCard?.update(m, instruction) }; askMeasureAnyway(name, out.e) { runPass(flow, curveId) } }
+                is PassOutcome.NeedsChain -> { steps?.let { m -> m.failed("The speaker's DSP is off; asked what to do before anything was written"); spotCard?.update(m, instruction) }; askChain(out.e) { runPass(flow, curveId, replaces) } }
+                is PassOutcome.Unconfirmed -> { steps?.let { m -> m.failed("Music Assistant did not say how it plays the test sound; asked what to do"); spotCard?.update(m, instruction) }; askMeasureAnyway(name, out.e) { runPass(flow, curveId, replaces) } }
                 is PassOutcome.Differs -> { refineCheck = out.e.check; refineBlock = RefineBlock(out.e.check.message() ?: "The speaker is not as it was measured.", out.e.check.mismatches.map { RestoreAction(it.what.name, restoreLabel(it)) }); showScreen("eq"); curves.showRefine(curveId) }
-                is PassOutcome.Done -> passMeasured(flow, curveId, out.m)
+                is PassOutcome.Done -> passMeasured(flow, curveId, out.m, replaces)
             }
         }
         render()
@@ -1614,13 +1679,17 @@ class SessionActivity : Activity() {
         class Differs(val e: RefineFlow.ConditionsDifferException) : PassOutcome()
     }
 
-    private fun passMeasured(flow: RefineFlow, curveId: String, m: RefineFlow.PassMeasurement) {
+    private fun passMeasured(flow: RefineFlow, curveId: String, m: RefineFlow.PassMeasurement, replaces: String? = null) {
         val rec = recorder ?: return
         val s = rec.session
         val now = System.currentTimeMillis()
         // the curve's EQ was written for the pass: that is an Apply of its node (so the tree says what is on the speaker)
         if (m.put.written) { rec.update { it.events += m.put.event(now) }; applied = true }
-        val pass = flow.recordPass(s, curveId, m.positions, now, m.appliedBands, rec, appliedEq = m.appliedEq)
+        // the quiet pass that was measured again goes only now that the new one exists
+        val old = replaces?.let { s.pass(it) }
+        val pass = flow.recordPass(s, curveId, m.positions, now, m.appliedBands, rec, appliedEq = m.appliedEq, replaces = replaces)
+        // a replacement takes the old pass's id, so look for the old pass itself
+        if (old != null && s.passes.none { it === old }) log.add("Level check: refine pass $replaces replaced")
         // the refine sheet's "max new filters" is the pass's fit setting (shown, editable, before Fit this pass)
         refineChoice?.let { c -> curves.drafts[pass.id] = (s.curve(curveId)?.settings ?: s.settings).copy(refineMaxNewFilters = c.maxNewFilters) }
         log.add("refine pass ${pass.id} added under ${s.curve(curveId)?.name}: ${m.positions.size} spot(s)")
@@ -1629,6 +1698,10 @@ class SessionActivity : Activity() {
         showScreen("eq"); curves.openNode(pass.id)
         ui.status("Refine pass measured: check its fit settings, then tap Fit this refine pass.")
         render()
+        SpotLevels.quiet(m.positions).firstOrNull()?.let { q ->
+            log.add("Level check: ${quietText(q)} (refine pass ${pass.id})")
+            askQuiet(q, "Measure again repeats the whole refine pass. The new one takes this one's place when it is done.", keep = {}) { runPass(flow, curveId, pass.id) }
+        }
     }
 
     /** "Measured with": volume, high-pass, other EQ, the channel facts and the sample rate. */

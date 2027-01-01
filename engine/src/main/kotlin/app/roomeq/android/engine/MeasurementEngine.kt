@@ -8,6 +8,7 @@ import app.roomeq.android.core.analysis.CompressionStatus
 import app.roomeq.android.core.analysis.Fft
 import app.roomeq.android.core.analysis.Deconvolve
 import app.roomeq.android.core.analysis.ReferenceHit
+import app.roomeq.android.core.analysis.ReferencedSweep
 import app.roomeq.android.core.analysis.TimingReference
 import app.roomeq.android.core.analysis.Distortion
 import app.roomeq.android.core.analysis.DistortionResult
@@ -61,6 +62,20 @@ class PlaybackNotStartedException(message: String) : MaException(message)
 
 /** The speaker's volume or mute changed under a capture: that capture is thrown away and done again, once. */
 class CaptureDisturbedException(message: String) : Exception(message)
+
+/**
+ * The speaker stopped before the test sound had ended: Music Assistant reported it paused, idle or stopped too early, the closing
+ * timing reference never came although the opening one did, or the pink noise went quiet. That capture is thrown away and done
+ * again ([MeasurementEngine.MAX_CUT_SHORT_REPEATS] times at most); then the measurement ends and the spot is not kept.
+ */
+class CaptureCutShortException(message: String = SWEEP) : Exception(message) {
+    companion object {
+        const val SWEEP = "The speaker stopped before the sweep ended"
+        const val NOISE = "The speaker stopped before the test sound ended"
+        /** One general hint for every speaker, shown with the stop and with a much quieter spot. */
+        const val HINT = "If this speaker has a voice assistant, it may be reacting to the test sound. Mute its microphone while you measure."
+    }
+}
 
 /**
  * A capture lost samples or got them late enough to lose them (the capture check, [CaptureHealth]: read errors, a step in the
@@ -801,6 +816,7 @@ class MeasurementEngine(
         var hit: ReferenceHit? = null
         var refNoise = 0.0
         var cleanupWarning: String? = null
+        var stoppedState: String? = null
         val served0 = stimuli.servedCount()
         // heavy work (the analysis of the last sweep) steps back only while a test sound is being sent (StimulusServer), not for
         // the whole capture: a whole-capture window would leave the analysis at background priority most of the time, recordings would queue
@@ -839,7 +855,19 @@ class MeasurementEngine(
                 )
                 onset + ((layout.durationSec + 1.0) * fs).toInt()
             }
-            waitSamples(buf, end)
+            hit?.let { h ->
+                // only while the closing reference is still well away: a normal end also reads paused, then idle, and Music
+                // Assistant may say so before the last of the sound has reached the mic
+                val watchUntil = minOf(end, (h.position + layout.spacing - STATE_END_MARGIN_SEC * fs).toInt())
+                val watch = PlaybackWatch(playerId)
+                // a first "not playing" just before that point still gets its second read: the stream check can leave little time
+                while (stoppedState == null && (buf.size < watchUntil || watch.unconfirmed)) {
+                    waitSamples(buf, minOf(buf.size + fs / 2, end))
+                    stoppedState = watch.stopped()
+                }
+                stoppedState?.let { progress("Music Assistant reports ${playerName ?: playerId} $it ${DisplayFmt.sec((buf.size - h.position) / fs)} after the first timing reference, before the sweep can have ended: stopping the recording") }
+            }
+            if (stoppedState == null) waitSamples(buf, end)
             progress("Capture done: ${DisplayFmt.sec(buf.size.toDouble() / fs)} recorded")
             guard.observe(conn.player(playerId), "after the capture")
         } finally {
@@ -856,6 +884,15 @@ class MeasurementEngine(
         val health = buf.health(fs).withReadErrors(input.readErrors - errors0)
         progress("Capture check: ${health.text(fs)}" + (if (health.maxStallMs > 250) "; longest wait for the mic ${DisplayFmt.ms(health.maxStallMs)}" else ""))
         if (!health.ok) throw health.toException(fs)
+        // The opening reference was heard and the closing one was not: the speaker stopped on the way. A speaker that plays neither
+        // (no highs) is placed by the sound level as before and is not judged here.
+        hit?.let { h ->
+            if (stoppedState != null) throw CaptureCutShortException()
+            if (!closingReferenceHeard(buf, h, layout, refNoise)) {
+                progress("Capture check: the first timing reference was heard and the closing one was not")
+                throw CaptureCutShortException()
+            }
+        }
         rateLocked = true   // a capture at this rate is kept: the session stays at it
         // one float copy (the pre-roll is its first preEnd samples); the analysis makes the doubles when it starts
         val rec = buf.copyFloats()
@@ -870,6 +907,33 @@ class MeasurementEngine(
             maxOf(0, end).toDouble() / fs, end >= fs / 4, h, refNoise, preEnd, (onset - preEnd) * 1000.0 / fs, an, health, redo,
         )
     } }
+
+    /**
+     * Whether the closing timing reference is where the file puts it after [first]. The window is wider than the clock estimate's
+     * (±[CLOSING_WINDOW_SEC] more): this only asks whether the speaker got to the end of the file, the analysis measures the spacing.
+     */
+    private fun closingReferenceHeard(buf: CaptureBuffer, first: ReferenceHit, layout: ReferencedSweep, noiseRms: Double): Boolean {
+        val margin = (layout.spacing * TimingReference.MAX_PPM * 1e-6 + CLOSING_WINDOW_SEC * layout.sampleRate).toInt()
+        val expected = first.position.toInt() + layout.spacing
+        val from = expected - margin
+        if (from < 0 || from >= buf.size) return false
+        val seg = buf.copy(from, expected + margin + layout.reference.size)
+        return TimingReference.detect(seg, 0, 2 * margin + 1, layout.reference, noiseRms) != null
+    }
+
+    /**
+     * Music Assistant's state of the speaker while a test sound should still be playing. Two reads in a row have to say it is not
+     * playing; [stopped] then gives that state.
+     */
+    private inner class PlaybackWatch(private val playerId: String) {
+        private var seen = 0
+        val unconfirmed: Boolean get() = seen == 1
+        fun stopped(): String? {
+            val state = conn.player(playerId).playbackState
+            seen = if (state == "paused" || state == "idle" || state == "stopped") seen + 1 else 0
+            return if (seen >= 2) state else null
+        }
+    }
 
     /** Why the next capture is a redo (set where a capture is thrown away, read by the capture that replaces it). */
     @Volatile private var redoReason: String? = null
@@ -1276,6 +1340,8 @@ class MeasurementEngine(
             // the test-sound server stays open for as long as this capture holds its sound.
             val startedAt = clock.nowMs()
             var lastNew = startedAt
+            val watch = PlaybackWatch(playerId)
+            var nextLook = fed + fs / 2
             while (acc.secondsIntegrated < seconds) {
                 checkCancel()
                 clock.sleep(100)
@@ -1288,7 +1354,16 @@ class MeasurementEngine(
                 if (fed >= deadline) { warnings += "Stopped at the end of the pink-noise file."; break }
                 // the noise must still be playing: last 0.5 s well above the room noise
                 if (fed - onset > fs * 2 && buf.rmsDb(fed - fs / 2, fed) < noise + 10) {
-                    throw NoSignalException("The test sound stopped after ${DisplayFmt.sec((fed - onset).toDouble() / fs)} (playback ended or the speaker went quiet).")
+                    progress("$name: the test sound stopped after ${DisplayFmt.sec((fed - onset).toDouble() / fs)} (playback ended or the speaker went quiet)")
+                    throw CaptureCutShortException(CaptureCutShortException.NOISE)
+                }
+                // the player's own report, well before the file can have ended
+                if (fed >= nextLook && fed < deadline - 2 * fs) {
+                    nextLook = fed + fs / 2
+                    watch.stopped()?.let { state ->
+                        progress("$name: Music Assistant reports ${playerName ?: playerId} $state ${DisplayFmt.sec((fed - onset).toDouble() / fs)} into the test sound")
+                        throw CaptureCutShortException(CaptureCutShortException.NOISE)
+                    }
                 }
                 // a volume change or a mute during the minute of noise is caught by the player_updated events (see guarded); stop
                 // integrating early rather than average a disturbed minute
@@ -1324,29 +1399,50 @@ class MeasurementEngine(
     private fun reasonForScreen(e: Exception): String? = if (e is CaptureGapException) e.plainReason else e.message
 
     /**
-     * Runs one capture with the two redo rules, each allowed once: a broken connection ([withConnectionRetry]) and a speaker that
-     * changed under the capture (volume, mute: [CaptureDisturbedException]). Anything else ends the measurement.
+     * Runs one capture with the redo rules: a broken connection ([withConnectionRetry]) once per try; a speaker that changed under the
+     * capture (volume, mute: [CaptureDisturbedException]) or a recording with lost samples ([CaptureGapException]) once; a speaker that
+     * stopped before the end ([CaptureCutShortException]) [MAX_CUT_SHORT_REPEATS] times. Anything else ends the measurement.
      */
     private fun <T> withRedo(playerId: String, what: String, capture: () -> T): T {
+        var redone = false
+        var cutShort = 0
         try {
-            return withConnectionRetry(playerId, what, capture)
-        } catch (e: Exception) {
-            if (e !is CaptureDisturbedException && e !is CaptureGapException) throw e
-            checkCancel()
-            progress("Discarding this capture: ${reasonForScreen(e)}")
-            progress("Redo: the queue was stopped and cleared; letting the room go quiet for ${REDO_SETTLE_MS / 1000}\u00A0s, then doing $what once more")
-            redoReason = e.message
-            sleepCancellable(REDO_SETTLE_MS)
-            try {
-                return withConnectionRetry(playerId, what, capture)
-            } catch (again: CaptureDisturbedException) {
-                progress("Discarding this capture again: ${again.message}")
-                throw CaptureDisturbedException("${again.message}. This happened on two tries in a row: leave the speaker's volume and mute alone while it measures.")
-            } catch (again: CaptureGapException) {
-                progress("Discarding this capture again: ${again.plainReason}")
-                throw CaptureGapException.twiceInARow(again)
-            } finally { redoReason = null }
-        }
+            while (true) {
+                try {
+                    return withConnectionRetry(playerId, what, capture)
+                } catch (e: CaptureCutShortException) {
+                    checkCancel()
+                    progress("Discarding this capture${if (cutShort > 0) " again" else ""}: ${e.message}")
+                    if (cutShort >= MAX_CUT_SHORT_REPEATS) throw e
+                    cutShort++
+                    progress("Redo: the queue was stopped and cleared; letting the room go quiet for ${REDO_SETTLE_MS / 1000}\u00A0s, then doing $what once more (repeat $cutShort of $MAX_CUT_SHORT_REPEATS)")
+                    redoReason = e.message
+                } catch (e: CaptureDisturbedException) {
+                    checkCancel()
+                    if (redone) {
+                        progress("Discarding this capture again: ${e.message}")
+                        throw CaptureDisturbedException("${e.message}. This happened on two tries in a row: leave the speaker's volume and mute alone while it measures.")
+                    }
+                    redone = true
+                    discardAndRedo(what, e)
+                } catch (e: CaptureGapException) {
+                    checkCancel()
+                    if (redone) {
+                        progress("Discarding this capture again: ${e.plainReason}")
+                        throw CaptureGapException.twiceInARow(e)
+                    }
+                    redone = true
+                    discardAndRedo(what, e)
+                }
+                sleepCancellable(REDO_SETTLE_MS)
+            }
+        } finally { redoReason = null }
+    }
+
+    private fun discardAndRedo(what: String, e: Exception) {
+        progress("Discarding this capture: ${reasonForScreen(e)}")
+        progress("Redo: the queue was stopped and cleared; letting the room go quiet for ${REDO_SETTLE_MS / 1000}\u00A0s, then doing $what once more")
+        redoReason = e.message
     }
 
     /**
@@ -1639,6 +1735,15 @@ class MeasurementEngine(
             return (l.spacing + l.reference.size).toDouble() / l.sampleRate + CAPTURE_TAIL_SEC - REF_WAIT_SEC
         }
         const val REDO_SETTLE_MS = 2_000L
+        /** How often a capture the speaker cut short is done again before the measurement stops. */
+        const val MAX_CUT_SHORT_REPEATS = 2
+        /**
+         * Music Assistant's "not playing" counts only when the closing reference is at least this far away (from the first reference
+         * as the mic heard it): a speaker with a long output buffer is reported finished before its sound is.
+         */
+        const val STATE_END_MARGIN_SEC = 3.0
+        /** How far beside its place the closing reference is still looked for, on top of the largest clock offset. */
+        const val CLOSING_WINDOW_SEC = 0.05
         /** How long after play_media Music Assistant may take to report the player playing (play_media itself waits up to 5 s). */
         const val PLAYING_TIMEOUT_MS = 6_000L
         /** How long the stream check waits for streamdetails.audio_processing to attach while the sound plays (the sweep is 6.5 s long). */
