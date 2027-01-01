@@ -68,6 +68,8 @@ class MeterCalMicTest {
 
     private val builtIn by lazy { input(AudioDeviceInfo.TYPE_BUILTIN_MIC, 1) }
     private val usb by lazy { input(AudioDeviceInfo.TYPE_USB_DEVICE, 5) }
+    // the name as the screen gives it: the faked inputs do not all carry their type
+    private val builtInName get() = SettingsText.micName(builtIn)
     private val usbKey get() = AudioInputs.key(usb)
     private val builtInKey get() = AudioInputs.key(builtIn)
     private fun stored(key: String) = AppState.splCalibrations.get("input:$key")
@@ -154,7 +156,7 @@ class MeterCalMicTest {
         phone().setInputDevices(listOf(builtIn))
         val a = screen(usbKey)
         assertTrue(text(a), has(a, "mic-gone") && text(a).contains(SettingsText.MIC_NOT_CONNECTED))
-        assertFalse("the phone's mic is not shown in its place", text(a).contains("Phone microphone"))
+        assertFalse("the phone's mic is not shown in its place", text(a).contains(builtInName))
         assertFalse(startButton(a).isEnabled)
         pressStart(a)
         assertRefused(a)
@@ -190,10 +192,10 @@ class MeterCalMicTest {
     @Test fun `opened without a chosen mic, the mic shown is the one recorded from and stored under`() {
         phone().setInputDevices(listOf(builtIn))
         val a = screen(null)
-        assertTrue(text(a), text(a).contains("Phone microphone"))
+        assertTrue(text(a), text(a).contains(builtInName))
         // a USB mic would have been the default had it been there at the start: it does not take over now
         phone().addInputDevice(usb, true); settle()
-        assertTrue(text(a), text(a).contains("Phone microphone"))
+        assertTrue(text(a), text(a).contains(builtInName))
         pressStart(a)
         saveReading(a)
         assertEquals(setOf(1), recordedFrom.toSet())
