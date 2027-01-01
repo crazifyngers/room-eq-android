@@ -64,10 +64,6 @@ class FileSessionStore(private val dir: File) {
     }
 }
 
-/** Why a kept spot cannot be measured again in its place, in words for the screen; null when it can. A fitted curve would be left behind it. */
-fun SavedSession.replaceRefusal(): String? =
-    if (fits.isEmpty()) null else "A curve has already been fitted from this spot. To measure it again, delete that curve first, then remove the spot and measure a new one."
-
 /** The note on the compression check after the first spot was measured again. */
 const val FIRST_SPOT_AGAIN_NOTE = "The first spot was measured again, so compression was not judged"
 
@@ -121,26 +117,41 @@ class SessionRecorder(
 
     /**
      * A spot measured again: [fresh] (one position, or the left and right blocks) takes the place of the positions named [name], so
-     * names and order stay. A new first spot replaces the side check that came from the old one, and its compression check: a spot
-     * measured again while others are kept makes none, so the old one is then marked not judged. Not for a session with a fitted
-     * curve ([replaceRefusal]).
+     * names, order and a left-out mark stay. The new recording gets a new spot number. A curve fitted from the old recording keeps
+     * the old number, so it counts as fitted from another set of spots until it is fitted again; its filters do not change. A refine
+     * pass holds recordings of its own of the same spot: those, and the pass's fits, follow the new number.
+     *
+     * A new first spot replaces the compression check that came from the old one: a spot measured again while others are kept makes
+     * none, so it is marked not judged. The side check is replaced when it was made with the replaced spot.
      */
     @Synchronized fun replaceSpot(name: String, fresh: List<PositionResult>) {
-        val at = session.positions.indexOfFirst { it.name == name }.let { if (it < 0) session.positions.size else it }
+        // fits and positions are numbered first: a fit still without numbers would otherwise take the new recording's
+        session.syncFitSpots()
+        val found = session.positions.indexOfFirst { it.name == name }
+        val old = session.positions.getOrNull(found)
+        val at = if (found < 0) session.positions.size else found
         session.positions.removeAll { it.name == name }
-        session.positions.addAll(at, fresh)
+        session.positions.addAll(at, fresh.map { it.copy(spotId = 0, leftOut = old?.leftOut == true) })
         if (at == 0) {
-            for ((i, p) in fresh.withIndex()) {
+            for (i in fresh.indices) {
+                val p = session.positions[i]
                 val side = p.side
-                val old = if (side == null) session.compressionCheck else session.compressionBySide[side]
-                val c = p.compression ?: if (old == null) continue else CompressionResult.notRun(CompressionStatus.NOT_JUDGED, FIRST_SPOT_AGAIN_NOTE)
+                val was = if (side == null) session.compressionCheck else session.compressionBySide[side]
+                val c = p.compression ?: if (was == null) continue else CompressionResult.notRun(CompressionStatus.NOT_JUDGED, FIRST_SPOT_AGAIN_NOTE)
                 val check = CompressionCheck(c, p.quietSweep, p.repeatSweep)
                 if (side == null) session.compressionCheck = check else session.compressionBySide[side] = check
                 // as a reload would read it: the check travels with the first spot
-                session.positions[at + i] = p.copy(compression = c)
+                session.positions[i] = p.copy(compression = c)
             }
-            if (fresh.size == 2) session.sideCheck = MeasurementEngine.SidePair(fresh[0], fresh[1]).sideCheck()
         }
+        session.ensureSpotIds()
+        val id = session.positions[at].spotId
+        if (old != null) session.renumberInPasses(old.spotId, id)
+        if (fresh.size == 2 && (session.sideCheck == null || session.sideCheckSpot == old?.spotId)) {
+            session.sideCheck = MeasurementEngine.SidePair(fresh[0], fresh[1]).sideCheck()
+            session.sideCheckSpot = id
+        }
+        session.syncFitSpots()
         save()
     }
 

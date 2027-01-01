@@ -115,6 +115,17 @@ fun SavedSession.deleteSpot(spotId: Int) {
     syncFitSpots()
 }
 
+/** The refine passes' recordings of spot [from] and the fits made from them go by [to]: the same spot, measured again at the root. */
+internal fun SavedSession.renumberInPasses(from: Int, to: Int) {
+    for (pass in passes) for (i in pass.positions.indices) if (pass.positions[i].spotId == from) pass.positions[i] = pass.positions[i].copy(spotId = to)
+    fun renumber(f: StoredFit) {
+        if (f.params.passId != null) f.params.spotIds = f.params.spotIds.map { if (it == from) to else it }
+        f.right?.let { renumber(it) }
+        f.alternatives.forEach { renumber(it) }
+    }
+    fits.forEach { renumber(it) }
+}
+
 /** Gives every recorded fit its spot numbers (once), and works out where those spots are now. */
 fun SavedSession.syncFitSpots() {
     ensureSpotIds()

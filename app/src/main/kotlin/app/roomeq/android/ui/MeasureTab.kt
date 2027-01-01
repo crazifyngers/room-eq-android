@@ -12,6 +12,8 @@ import app.roomeq.android.capture.AudioInputs
 import app.roomeq.android.core.DisplayFmt
 import app.roomeq.android.engine.ChannelMode
 import app.roomeq.android.engine.MeasureMode
+import app.roomeq.android.engine.QuietSpot
+import app.roomeq.android.engine.SpotLevels
 import app.roomeq.android.engine.SavedSession
 import app.roomeq.android.engine.chosenFit
 import app.roomeq.android.engine.curveOf
@@ -281,9 +283,12 @@ class MeasureTab(private val s: SessionActivity) {
     private fun spotRows(): List<SpotRow> = with(s) {
         val ses = session ?: return@with emptyList<SpotRow>()
         val w = ses.settings.mlpWeight
+        val quiet = SpotLevels.quiet(positions).associateBy { it.name }
         positions.mapIndexed { i, p ->
             val f = results.spotSummary(i)
-            SpotRow(spotTitle(p.name), f.second, f.first == Tone.OK, f.third,
+            val low = quiet[p.name]
+            // the level warning leads the row's line: it is the reason to leave the spot out or delete it
+            SpotRow(spotTitle(p.name), listOfNotNull(low?.let { quietLine(it) }, f.second.ifEmpty { null }).joinToString("\n"), f.first == Tone.OK && low == null, f.third,
                 badge = if (p.isMlp && !p.leftOut && ses.settings.combineMode == app.roomeq.android.core.analysis.CombineMode.SEAT && w > 1.0) "counts \u00D7${Fmt.plain(w)}" else null,
                 spotId = p.spotId, leftOut = p.leftOut)
         }
@@ -292,10 +297,15 @@ class MeasureTab(private val s: SessionActivity) {
     /** \"Main spot\" for the main spot, else the spot's own name (\"Spot 2\", \"Moving mic 3\"). */
     private fun spotTitle(name: String) = if (SpotNames.isMain(name)) "Main spot" else SpotNames.plain(name)
 
+    /** "14.0 dB quieter than the other spots", with the side in an Individual session: on the spot's row and in its menu. */
+    private fun quietLine(q: QuietSpot) = (q.side?.let { "${it.word}: " } ?: "") + "${Fmt.dbU(q.belowDb)} quieter than the other spots"
+
     /** Measure rows of an Individual session: one per spot, its left and right numbers on two lines. */
     private fun sideRows(): List<SpotRow> = with(s) {
         val ses = session ?: return@with emptyList<SpotRow>()
         val st = ses.settings
+        // the quietest first, so the first one kept for a name is its worse side
+        val quiet = SpotLevels.quiet(positions).reversed().associateBy { it.name }
         val bySide = Side.entries.associateWith { side ->
             val ps = ses.positionsOf(side)
             verdicts.setState(ResultsState(ps, st, SessionMath.rangeHz(cal), speaker, null, null, ses.compressionOf(side), null, emptyList(), spl = splScale()))
@@ -303,9 +313,10 @@ class MeasureTab(private val s: SessionActivity) {
         }
         ses.positionsOf(Side.L).mapIndexed { k, p ->
             val l = bySide[Side.L]!!.getOrNull(k); val r = bySide[Side.R]!!.getOrNull(k)
-            val ok = l?.first == Tone.OK && r?.first == Tone.OK
+            val low = quiet[p.name]
+            val ok = l?.first == Tone.OK && r?.first == Tone.OK && low == null
             val comp = listOfNotNull(l?.third?.let { "Left: ${it.replaceFirstChar { c -> c.lowercase() }}" }, r?.third?.let { "Right: ${it.replaceFirstChar { c -> c.lowercase() }}" }).joinToString("\n").ifEmpty { null }
-            SpotRow(spotTitle(p.name), "Left: ${l?.second ?: "-"}\nRight: ${r?.second ?: "-"}", ok, comp, spotId = p.spotId, leftOut = p.leftOut)
+            SpotRow(spotTitle(p.name), listOfNotNull(low?.let { quietLine(it) }, "Left: ${l?.second ?: "-"}", "Right: ${r?.second ?: "-"}").joinToString("\n"), ok, comp, spotId = p.spotId, leftOut = p.leftOut)
         }
     }
 
@@ -655,7 +666,9 @@ class MeasureTab(private val s: SessionActivity) {
         if (ui.busy || previewBusy || i < 0) return null
         val pos = positions[i]
         // the verdict under the name, as in the list (an Individual spot has two, one per side: the list shows them)
-        val sub = if (pos.leftOut) LEFT_OUT else if (ses.channelMode == ChannelMode.INDIVIDUAL) "Left and right go together." else results.verdict(i).second.ifEmpty { null }
+        val low = SpotLevels.quiet(positions).firstOrNull { it.name == pos.name }
+        val sub = if (pos.leftOut) LEFT_OUT else low?.let { quietLine(it) }
+            ?: if (ses.channelMode == ChannelMode.INDIVIDUAL) "Left and right go together." else results.verdict(i).second.ifEmpty { null }
         val sh = BottomSheetView(this, spotName(pos.name), sub)
         fun item(title: String, note: String, itemTag: String, refusal: String?, red: Boolean, onClick: () -> Unit) {
             val row = ValueRow(this, title, refusal ?: note, inSheet = true, onClick = if (refusal != null) null else ({ sh.dismiss(); onClick() }))

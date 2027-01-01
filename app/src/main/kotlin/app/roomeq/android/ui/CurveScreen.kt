@@ -99,7 +99,7 @@ class CurveScreen(private val c: CurvesScreen) {
         val change = stored?.let { session.fitSpotsChange(it) }
         if (change != null) {
             val text = "This curve was fitted from another set of spots than the ones in use now. The EQ on the speaker stays as it is until you apply a new fit." +
-                (if (change.deleted) " A spot it was made from is deleted, so the measured line is drawn without it." else "") +
+                (if (change.deleted) " A spot it was made from was deleted or measured again, so the measured line is drawn without it." else "") +
                 (if (change.noneUsed) " No spot of this refine pass is in use, so it cannot be fitted again." else "")
             val card = ui.add(AttentionCard(a, "Spots changed", text).apply { tag = "spots-changed" }, top = 10)
             if (!change.noneUsed && !fitting) card.action(KitButton(a, "Fit again", KitButton.Kind.TONAL, small = true).apply {

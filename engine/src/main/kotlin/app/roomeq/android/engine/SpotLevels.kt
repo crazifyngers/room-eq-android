@@ -28,24 +28,31 @@ object SpotLevels {
     /** Bands this far under the loudest one are left out: a speaker plays nothing to compare there (a subwoofer above its range). */
     private const val BANDS_WITHIN_DB = 20.0
 
-    /** The quiet spots among [positions] (compared within one mode and side), the quietest first. */
-    fun quiet(positions: List<PositionResult>): List<QuietSpot> = positions.mapNotNull { p ->
-        val others = positions.filter { it !== p && it.mode == p.mode && it.side == p.side }
-        if (others.isEmpty()) return@mapNotNull null
-        val broad = broadbandBelow(p.signalRmsDbfs, others.map { it.signalRmsDbfs })
-        val bands = bandsBelow(p.response, others.map { it.response })
-        val below = listOfNotNull(broad?.takeIf { it >= QUIET_DB }, bands?.takeIf { it >= QUIET_BANDS_DB }).maxOrNull()
-        below?.let { QuietSpot(p.name, p.side, it) }
-    }.sortedByDescending { it.belowDb }
+    /**
+     * The quiet spots among [positions] (compared within one mode and side), the quietest first. A spot left out of the curve is
+     * neither reported nor compared with: the others are held against the spots that are kept.
+     */
+    fun quiet(positions: List<PositionResult>): List<QuietSpot> {
+        val kept = positions.filter { !it.leftOut }
+        // worked out once per spot: the Measure list asks again at every redraw
+        val bandsOf = kept.map { thirdOctaves(it.response) }
+        return kept.indices.mapNotNull { i ->
+            val p = kept[i]
+            val others = kept.indices.filter { it != i && kept[it].mode == p.mode && kept[it].side == p.side }
+            if (others.isEmpty()) return@mapNotNull null
+            val broad = broadbandBelow(p.signalRmsDbfs, others.map { kept[it].signalRmsDbfs })
+            val bands = bandsBelow(bandsOf[i], others.map { bandsOf[it] })
+            val below = listOfNotNull(broad?.takeIf { it >= QUIET_DB }, bands?.takeIf { it >= QUIET_BANDS_DB }).maxOrNull()
+            below?.let { QuietSpot(p.name, p.side, it) }
+        }.sortedByDescending { it.belowDb }
+    }
 
     private fun broadbandBelow(level: Double, others: List<Double>): Double? {
         val o = others.filter { it.isFinite() }
         return if (o.isEmpty() || !level.isFinite()) null else median(o) - level
     }
 
-    private fun bandsBelow(spot: FrequencyResponse, others: List<FrequencyResponse>): Double? {
-        val own = thirdOctaves(spot)
-        val rest = others.map { thirdOctaves(it) }
+    private fun bandsBelow(own: List<Double?>, rest: List<List<Double?>>): Double? {
         val typical = own.indices.map { i -> rest.mapNotNull { it[i] }.takeIf { it.isNotEmpty() }?.let { median(it) } }
         val top = typical.filterNotNull().maxOrNull() ?: return null
         val diffs = own.indices.mapNotNull { i ->
