@@ -47,6 +47,8 @@ class SpotSteps private constructor(
     val failure: String?,
     private val moving: Boolean,
     private val catchingUp: Boolean,
+    /** A repeat waits for the user to tap Ready: nothing records and nothing is counted down. */
+    val waitingForReady: Boolean = false,
 ) {
     /** The step that runs now, or the one that failed; null before the first and after the last. */
     val current: PlainStep? = steps.firstOrNull { it.state == PlainState.RUNNING } ?: steps.firstOrNull { it.state == PlainState.FAILED }
@@ -64,9 +66,11 @@ class SpotSteps private constructor(
             c.kind == PlainKind.CHECK -> timed("Checking the speaker")
             c.kind == PlainKind.RESULT -> "Checking the result"
             catchingUp -> "Checking the last sweep first"
+            waitingForReady -> "Tap Ready when the mic is back"
             c.pause && c.repeating != null -> if (left == null) c.repeating else "${c.repeating} in $left"
             c.pause -> if (left == null) "The next sweep starts now" else "Next sweep in $left"
-            c.repeating != null -> c.phase?.let { p -> "${c.repeating} \u00B7 ${PHASE.getValue(p).lowercase()}" + (left?.let { ", $it" } ?: "") } ?: c.repeating
+            c.repeating != null -> c.phase?.let { p -> "${c.repeating} \u00B7 ${PHASE.getValue(p).lowercase()}" + (left?.let { ", $it" } ?: "") }
+                ?: if (left == null) c.repeating else "${c.repeating} in $left"
             else -> when (c.phase) {
                 SweepPhase.NOISE -> timed("Listening to the room")
                 SweepPhase.PLAYING -> timed(if (moving) "Playing the test sound" else "Playing the sweep")
@@ -124,7 +128,7 @@ class SpotSteps private constructor(
                     }
                 }
                 val note = when (state) {
-                    PlainState.REPEATED, PlainState.NOT_USED -> notUsed(if (r.state == StepState.FAILED) r.detail else r.analysisFailure)
+                    PlainState.REPEATED, PlainState.NOT_USED -> if (r.state == StepState.FAILED) notUsed(r.detail) else notAnalyzed(r.analysisRaw)
                     PlainState.FAILED -> STOPPED_HERE
                     PlainState.NOT_RUN -> NOT_RUN
                     else -> if (r.extra) STRAIN else null
@@ -144,8 +148,11 @@ class SpotSteps private constructor(
             if (next >= 0 && !m.ended) {
                 val p = out[next]
                 val sweepRuns = out.any { it.kind == PlainKind.SWEEP && it.state == PlainState.RUNNING }
-                if (p.repeating != null && !sweepRuns) {
-                    out[next] = p.with(PlainState.RUNNING, BACK_FIRST, pause = true, endsAtMs = pause?.endsAtMs)
+                if (p.repeating != null && !sweepRuns && m.settling) {
+                    // Ready was tapped: the mic is back, it only has to stay still until the repeat records
+                    out[next] = p.with(PlainState.RUNNING, null, endsAtMs = pause?.endsAtMs)
+                } else if (p.repeating != null && !sweepRuns) {
+                    out[next] = p.with(PlainState.RUNNING, BACK_FIRST, pause = true)
                 } else if (pause != null && !sweepRuns) {
                     out[next] = p.with(PlainState.RUNNING, if (m.catchingUp) null else MOVE_FIRST, pause = !m.catchingUp, endsAtMs = pause.endsAtMs)
                 } else if (p.note == null && p.repeating == null && next > 1) out[next] = p.with(p.state, MOVE_FIRST)
@@ -158,7 +165,7 @@ class SpotSteps private constructor(
                 val i = out.indexOfFirst { it.state == PlainState.NOT_RUN }.let { if (it < 0) out.lastIndex else it }
                 out[i] = out[i].with(PlainState.FAILED, STOPPED_HERE)
             }
-            return SpotSteps(out, total, m.ended, m.failure, moving, m.catchingUp)
+            return SpotSteps(out, total, m.ended, m.failure, moving, m.catchingUp, m.waitingForReady)
         }
 
         private const val STOPPED_HERE = "Stopped here"
@@ -229,6 +236,23 @@ class SpotSteps private constructor(
         /** When something was noticed ("(after the capture)"): of no use to the reader; the whole reason stays in Details. */
         private val WHEN = Regex("""\s*\((?:before|after|during|while|reported by)\b[^)]*\)$""")
         private const val REASON_MAX = 90
+
+        private val TECHNICAL = Regex("""^\s*[A-Za-z0-9_.]*(?:Exception|Error)\b:?\s*""")
+
+        /**
+         * Why a recorded sweep could not be analyzed, in plain words. A capture gap comes from the engine as a plain sentence already;
+         * anything with an exception's name in front is technical text, which stays in Details, the log and the export.
+         */
+        internal fun notAnalyzed(raw: String?): String {
+            val t = raw.orEmpty().trim()
+            val tech = TECHNICAL.find(t) ?: return notUsed(t)
+            val why = t.substring(tech.range.last + 1)
+            return when {
+                "recording too short" in why -> "The recording was too short. Not used."
+                "pre-roll shorter" in why -> "Too little room noise was recorded first. Not used."
+                else -> "The recording could not be used."
+            }
+        }
 
         /** Why a try was thrown away, as one short sentence. A reason this app does not know is shown as the engine said it, its first sentence, shortened. */
         internal fun notUsed(raw: String?): String {

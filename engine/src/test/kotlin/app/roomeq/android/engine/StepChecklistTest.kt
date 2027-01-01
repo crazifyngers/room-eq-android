@@ -203,12 +203,18 @@ class StepChecklistTest {
         assertEquals("No usable impulse response", failedLine.detail)
         assertEquals("sound detected after 1.2${NB}s · timing reference found", c.row("Sweep 2 of 3").detail, "the reason is on the analysis line only")
         assertTrue(c.lines().none { it.title.startsWith("Redo") }, "no redo line before the engine says redo")
-        c.ev("Spot 2: nudge the mic a few inches now (next sweep in 4${NB}s)")
+        c.ev("Spot 2: waiting for Ready before sweep 2 is measured again")
+        val wait = c.row("Wait for Ready, then sweep 2 again")
+        assertEquals(StepState.RUNNING, wait.state); assertNull(wait.countdownSec(t + 3_600_000))
+        c.ev("Spot 2: Ready tapped after 41${NB}s; hold the mic still, sweep 2 is measured again in 2${NB}s")
+        assertEquals(StepState.DONE, c.row("Wait for Ready, then sweep 2 again").state)
+        assertEquals("Ready tapped after 41${NB}s", c.row("Wait for Ready, then sweep 2 again").detail)
+        assertEquals(StepState.RUNNING, c.row("Hold the mic still before sweep 2").state)
         c.ev("Spot 2: redo sweep 2 of 3")
         val titles = c.lines().filter { it.depth == 0 }.map { it.title }
         assertEquals(
             listOf("Check the speaker and volume", "Sweep 1 of 3", "Pause between sweeps", "Sweep 2 of 3", "Pause between sweeps", "Sweep 3 of 3",
-                "Pause between sweeps", "Redo sweep 2 of 3", "Analyze the spot (response, noise, distortion)", "Result"), titles,
+                "Wait for Ready, then sweep 2 again", "Hold the mic still before sweep 2", "Redo sweep 2 of 3", "Analyze the spot (response, noise, distortion)", "Result"), titles,
         )
         c.ev("Spot 2: sweep 2 of 3"); capture(c)
         assertEquals(StepState.RUNNING, c.row("Redo sweep 2 of 3").state)
@@ -434,6 +440,7 @@ class StepChecklistTest {
         val eng = MeasurementEngine(client, ds, ed, room, stimuli, room, { RoomPlayer(MaStimulusPlayer(client, it), room) }, { msg ->
             synchronized(log) { log += msg; c.onProgress(msg, 1_000_000L + log.size * 250L); onEvent(msg) }
         })
+        eng.onWaitingForReady = { eng.ready() }
         return eng to room
     }
 

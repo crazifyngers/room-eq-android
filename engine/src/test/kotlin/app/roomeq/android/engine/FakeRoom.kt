@@ -181,6 +181,12 @@ class FakeRoom(
 
     override fun start(sink: (FloatArray, Int) -> Unit) { this.sink = sink }
     override fun stop() { sink = null }
+    /** The wait before a repeat at the end of a spot closes the mic and opens it again. */
+    var releases = 0; private set
+    var reopens = 0; private set
+    var reopenFails: Exception? = null
+    override fun release() { releases++ }
+    override fun reopen() { reopenFails?.let { throw it }; reopens++ }
     override fun nowMs() = now
 
     override fun sleep(ms: Long) {

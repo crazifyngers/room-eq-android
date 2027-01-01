@@ -774,7 +774,9 @@ class SessionActivity : Activity() {
         if (next != null) instruction = next
         steps?.let { m -> m.onProgress(msg, System.currentTimeMillis()); spotCard?.update(m, instruction) }
         // the capture check's own sentence (sample counts) is engine detail: it stays in the event log, and a real capture gap reaches the user through PlainError
-        if (next == null && !msg.startsWith(ENGINE_DETAIL_PREFIX)) ui.status(EventLog.plain(msg))
+        // ... and why an analysis failed is said by the card in plain words
+        val technical = msg.startsWith(ENGINE_DETAIL_PREFIX) || (": analyzing sweep " in msg && " failed (" in msg)
+        if (next == null && !technical) ui.status(EventLog.plain(msg))
     }
 
     /**
@@ -922,11 +924,20 @@ class SessionActivity : Activity() {
     }
 
     /** The popup card of [m], over whatever screen is shown. */
-    private fun newSpotCard(m: StepChecklist): SpotCard = SpotCard(this, onClose = { closeSpotCard() }) { askStop() }.also {
+    private fun newSpotCard(m: StepChecklist): SpotCard = SpotCard(this, onClose = { closeSpotCard() }, onReady = { tappedReady() }) { askStop() }.also {
         it.levelSource = { measureTab.liveLevel() }
         it.update(m, instruction)
         it.showIn(findViewById(android.R.id.content))
     }
+
+    /** Ready on the card: the repeat that waits starts. The engine takes one tap per wait. */
+    private fun tappedReady() {
+        readyTapped++
+        if (engine?.ready() == true) log.add("Ready tapped: the repeat starts")
+    }
+
+    /** How many times Ready on the card was tapped (the tests read it; the engine is not running in them). */
+    internal var readyTapped = 0
 
     /** Screenshot and unit tests: the card of a spot that runs now, without a job behind it. */
     internal fun previewSpotCard(m: StepChecklist, instruction: String?): SpotCard {

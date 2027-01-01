@@ -69,6 +69,7 @@ class RefineFlowTest {
         editor = DspEditor(InMemoryFingerprintStore())
         dsp = DspService(conn, editor, InMemorySnapshotStore(), onEvent = { progress += it })
         engine = MeasurementEngine(conn, dsp, editor, room, stimuli, room, { RoomPlayer(MaStimulusPlayer(conn, it), room) }, { progress += it })
+        engine.onWaitingForReady = { engine.ready() }   // a failed analysis is repeated only after a tap: no test may hang on it
         flow = RefineFlow(conn, engine, dsp, editor)
     }
 

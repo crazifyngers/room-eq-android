@@ -10,6 +10,14 @@ interface AudioInput {
     fun start(sink: (FloatArray, Int) -> Unit)
     fun stop()
 
+    /** Closes the microphone for a wait of unknown length (between two captures). [reopen] brings it back. */
+    fun release() {}
+    /**
+     * Opens the microphone again after [release], as it was. Does nothing when nothing was released or the input was closed since.
+     * @throws MicReopenException when it cannot be opened the same way.
+     */
+    fun reopen() {}
+
     /**
      * Monotonic time (ns) at which the block now being delivered to the sink was read from the microphone; called on the capture
      * thread from inside the sink. The capture-gap check ([CaptureHealth]) compares it with the sample count. A simulated input returns

@@ -95,6 +95,7 @@ class CaptureGapTest {
         val room = FakeRoom(fake, pid, stimuli, seed = 5, clockPpm = 12.0)
         room.faults += faults
         val engine = MeasurementEngine(client, dsp, editor, room, stimuli, room, { RoomPlayer(MaStimulusPlayer(client, it), room) }, { events += it })
+        engine.onWaitingForReady = { engine.ready() }   // a repeat at the end of a spot: tapped at once, as by a user who never left
         engine.prepare(pid, MeasureKind.RAW, 0, otherEq = app.roomeq.android.ma.OtherEqMode.KEEP)
         return Rig(room, engine, events)
     }

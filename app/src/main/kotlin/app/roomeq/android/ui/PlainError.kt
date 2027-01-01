@@ -23,7 +23,9 @@ import app.roomeq.android.engine.MeterCalCancelled
 import app.roomeq.android.engine.MusicNotPlayingException
 import app.roomeq.android.engine.NoMusicException
 import app.roomeq.android.engine.serve.NoPrivateAddressException
+import app.roomeq.android.engine.MicReopenException
 import app.roomeq.android.engine.NoSignalException
+import app.roomeq.android.engine.SessionDspChangedException
 import app.roomeq.android.engine.PlaybackNotStartedException
 import app.roomeq.android.engine.PreflightBlockedException
 import app.roomeq.android.engine.PresetNotConfirmedException
@@ -99,6 +101,8 @@ object PlainError {
             // ---- volume, speaker state
             is VolumeNotAppliedException -> volumeNotApplied(e)
             is PreflightBlockedException -> authored(msg, "The speaker cannot play a test sound right now. Check that it is on, not muted and not at volume 0 in Music Assistant, then check again.")
+            is SessionDspChangedException -> authored(msg, "The speaker's EQ or DSP settings changed while the app waited for Ready. Put them back and measure the spot again.")
+            is MicReopenException -> authored(msg, "The microphone could not be opened again after the wait. Check that it is plugged in, then measure the spot again.")
             is SessionVolumeChangedException -> authored(msg, "The speaker's volume or mute is not what you confirmed for this session. Set it back, or start a new session.")
             is VolumeNotLowerException -> authored(msg, "The speaker could not be turned down 6 dB from where it is now. Nothing was changed and nothing was played. Set the volume in Before you measure, Volume (the Measure tab), and measure again.")
             is SessionHighPassChangedException -> "The speaker's high-pass filter is not the one this session was measured with. Set it back in Music Assistant, or start a new session. Nothing was played."
@@ -184,6 +188,7 @@ object PlainError {
 
     private val MIC_OPEN = Regex("""(?i)could not open the mic|microphone could not be opened|microphone is not open|mic is not open|no capture configuration worked|not open \(no sample rate\)""")
     private val MIC_READ = Regex("""(?i)^read error -?\d+|^capture thread:""")
+    private val TWICE = Regex("""^Sweep \S+ could not be analyzed, twice""")
     private val NO_TOKEN = Regex("""(?i)no music assistant token""")
     private val TOKEN_UNREADABLE = Regex("""(?i)token could not be decrypted""")
     private val NOT_CONNECTED = Regex("""(?i)^not connected$|^this client already authenticated|^already connected$""")
@@ -199,6 +204,7 @@ object PlainError {
         NO_TOKEN.containsMatchIn(msg) -> "No Music Assistant token is saved on this phone. Enter one on the start screen, then connect again."
         NOT_CONNECTED.containsMatchIn(msg) -> "The app is not connected to Music Assistant. Connect first, then try again."
         GONE_SESSION.containsMatchIn(msg) -> "That session is no longer saved on this phone."
+        TWICE.containsMatchIn(msg) -> "A sweep could not be used, even after it was recorded again. Measure the spot again; if it keeps happening, the event log has the technical text."
         STORE_FAILED.containsMatchIn(msg) -> "The phone could not save what it needs to keep. Nothing was written to the speaker. Free some storage on the phone, then try again."
         else -> null
     }

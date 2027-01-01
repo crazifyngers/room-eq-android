@@ -29,6 +29,8 @@ class SpotStepsTest {
     private val stop = arrayOf("Capture done: 9.5${NB}s recorded", "Stopping playback and clearing the queue", "Queue stopped and cleared")
     private val capture = arrayOf(listen, *play, *stop)
     private fun nudge(s: String) = "$s: nudge the mic a few inches now (next sweep in 4${NB}s)"
+    private fun waiting(s: String, k: Int) = "$s: waiting for Ready before sweep $k is measured again"
+    private fun tapped(s: String, k: Int) = "$s: Ready tapped after 41${NB}s; hold the mic still, sweep $k is measured again in 2${NB}s"
     private val redo = "Redo: the queue was stopped and cleared; letting the room go quiet for 3${NB}s, then doing the sweep once more"
 
     @Test fun `the first spot lists every step from the start, with the two extra sweeps and why they are there`() {
@@ -86,15 +88,21 @@ class SpotStepsTest {
     private fun allSwept(s: String = "Spot 2") = spot(s).ev("$s: sweep 1 of 3", *capture, "$s: analyzing sweep 1", nudge(s), "$s: sweep 2 of 3", *capture, "$s: analyzing sweep 2", nudge(s),
         "$s: sweep 3 of 3", *capture, "$s: analyzing sweep 3", "$s: analyzing spot\u2026")
 
-    @Test fun `a sweep whose analysis failed is repeated at the end of the spot, and the mic goes back for it before anything records`() {
+    @Test fun `a sweep whose analysis failed is repeated at the end of the spot, and the app waits for Ready before anything records`() {
         val c = allSwept()
         assertEquals("Check the result", c.view().current!!.title)
-        fun want(repeat: String) = listOf("DONE Check the speaker", "REPEATED Sweep 1 of 3 (No usable impulse response. Not used.)", "DONE Sweep 2 of 3", "DONE Sweep 3 of 3", repeat, "WAITING Check the result")
+        fun want(repeat: String) = listOf("DONE Check the speaker", "REPEATED Sweep 1 of 3 (The recording could not be used.)", "DONE Sweep 2 of 3", "DONE Sweep 3 of 3", repeat, "WAITING Check the result")
         val back = "RUNNING Sweep 1 again (Move the mic back to this spot first)"
         c.ev("Spot 2: analyzing sweep 1 failed (IllegalStateException: no usable impulse response)")
         assertEquals(want(back), c.shown()); assertTrue(c.view().current!!.pause); assertEquals("Repeating sweep 1", c.view().status(t))
-        c.ev(nudge("Spot 2"))
-        assertEquals(want(back), c.shown()); assertTrue(c.view().current!!.pause); assertEquals("Repeating sweep 1 in 4${NB}s", c.view().status(t))
+        assertFalse(c.view().waitingForReady)
+        c.ev(waiting("Spot 2", 1))
+        assertEquals(want(back), c.shown()); assertTrue(c.view().current!!.pause); assertTrue(c.view().waitingForReady)
+        // no countdown, however long it takes
+        for (later in listOf(t, t + 3_600_000)) assertEquals("Tap Ready when the mic is back", c.view().status(later))
+        c.ev(tapped("Spot 2", 1))
+        assertEquals(want("RUNNING Sweep 1 again"), c.shown()); assertFalse(c.view().current!!.pause); assertFalse(c.view().waitingForReady)
+        assertEquals("Repeating sweep 1 in 2${NB}s", c.view().status(t))
         for (m in listOf("Spot 2: redo sweep 1 of 3", "Spot 2: sweep 1 of 3")) {
             c.ev(m); assertEquals(want("RUNNING Sweep 1 again"), c.shown(), m); assertFalse(c.view().current!!.pause, m); assertEquals("Repeating sweep 1", c.view().status(t), m)
         }
@@ -106,10 +114,12 @@ class SpotStepsTest {
     }
 
     @Test fun `two sweeps whose analysis failed are repeated one after the other`() {
-        val c = allSwept().ev("Spot 2: analyzing sweep 1 failed (x: no usable impulse response)", nudge("Spot 2"), "Spot 2: redo sweep 1 of 3", "Spot 2: sweep 1 of 3", *capture, "Spot 2: analyzing sweep 1 (redo)",
-            "Spot 2: analyzing sweep 3 failed (x: no usable impulse response)", nudge("Spot 2"))
+        val c = allSwept().ev("Spot 2: analyzing sweep 1 failed (IllegalStateException: no usable impulse response)", waiting("Spot 2", 1), tapped("Spot 2", 1), "Spot 2: redo sweep 1 of 3", "Spot 2: sweep 1 of 3", *capture, "Spot 2: analyzing sweep 1 (redo)",
+            "Spot 2: analyzing sweep 3 failed (IllegalStateException: no usable impulse response)", waiting("Spot 2", 3))
         assertEquals(listOf("DONE Sweep 1 again", "RUNNING Sweep 3 again (Move the mic back to this spot first)", "WAITING Check the result"), c.shown().takeLast(3))
-        c.ev("Spot 2: redo sweep 3 of 3")
+        assertTrue(c.view().waitingForReady, "the second repeat waits again")
+        c.ev(tapped("Spot 2", 3), "Spot 2: redo sweep 3 of 3")
+        assertFalse(c.view().waitingForReady)
         assertEquals(listOf("DONE Sweep 1 again", "RUNNING Sweep 3 again", "WAITING Check the result"), c.shown().takeLast(3))
     }
 
@@ -147,6 +157,14 @@ class SpotStepsTest {
         assertEquals("The connection to Music Assistant broke. Not used.", SpotSteps.notUsed("the connection to Music Assistant failed: SocketException: reset"))
         val long = SpotSteps.notUsed("a reason " + "that goes on ".repeat(20))
         assertTrue(long.length < 110 && long.endsWith("\u2026 Not used."), long)
+    }
+
+    @Test fun `why a sweep could not be analyzed is said in plain words, the technical text stays out`() {
+        for (raw in listOf("IllegalStateException: no usable impulse response", "ArrayIndexOutOfBoundsException: Index 4 out of bounds", "OutOfMemoryError"))
+            assertEquals("The recording could not be used.", SpotSteps.notAnalyzed(raw), raw)
+        assertEquals("The recording was too short. Not used.", SpotSteps.notAnalyzed("IllegalArgumentException: recording too short: 4096 samples"))
+        assertEquals("Too little room noise was recorded first. Not used.", SpotSteps.notAnalyzed("IllegalArgumentException: pre-roll shorter than 0.5 s"))
+        assertEquals("The microphone lost some samples. Not used.", SpotSteps.notAnalyzed("the microphone lost some samples"))
     }
 
     @Test fun `a failed spot shows where it stopped and why, the rest is not run`() {

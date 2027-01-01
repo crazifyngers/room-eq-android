@@ -139,6 +139,11 @@ interface SoundServing {
     fun beginSound(): Closeable = Closeable {}
     /** For one whole measurement: keeps the app able to serve with the screen locked. The listening socket still opens only for sounds. */
     fun beginMeasurement(): Closeable = Closeable {}
+    /**
+     * Runs [wait], a wait for the user of unknown length inside a measurement with no sound playing: nothing is held for serving
+     * meanwhile (server closed, foreground service let go). The service is back when [wait] returns; the server opens at the next URL.
+     */
+    fun <T> idle(reason: String, wait: () -> T): T = wait()
     /** A measurement was cancelled or failed: close the server at once (unless another sound is playing). */
     fun abandon(reason: String) {}
     /** The base URL of the app's own running server, the only plain-http address a test sound may have; null when none runs. */

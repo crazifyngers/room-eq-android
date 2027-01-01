@@ -21,6 +21,7 @@ import app.roomeq.android.engine.StepLine
 import app.roomeq.android.engine.StepState
 import app.roomeq.android.engine.SweepPhase
 import app.roomeq.android.ui.kit.Badge
+import app.roomeq.android.ui.kit.CardButtons
 import app.roomeq.android.ui.kit.Kit
 import app.roomeq.android.ui.kit.KitButton
 import app.roomeq.android.ui.kit.LevelMeter
@@ -37,7 +38,7 @@ import kotlin.math.log10
  * is the same question as Stop. Only a spot that failed keeps its card ([endedFailed]), with the step that failed and a Close.
  * Everything comes from [StepChecklist] (the engine's own progress messages); this class draws it.
  */
-class SpotCard(private val a: Activity, private val onClose: () -> Unit = {}, private val onStop: () -> Unit) {
+class SpotCard(private val a: Activity, private val onClose: () -> Unit = {}, private val onReady: () -> Unit = {}, private val onStop: () -> Unit) {
     private val s = Tokens.of(a)
 
     /** A live mic reading for the meter: the last block's peak and the room noise of the mic check (both dBFS; null: not known). */
@@ -61,12 +62,15 @@ class SpotCard(private val a: Activity, private val onClose: () -> Unit = {}, pr
     private val detailsButton = KitButton(a, "Details", KitButton.Kind.TEXT, small = true, onColor = s.muted).apply { tag = "spot-card-details"; setOnClickListener { setDetailsOpen(!detailsOpen) } }
     /** On the card only once the spot failed (a running spot has no Close). */
     private val close = KitButton(a, "Close", KitButton.Kind.FILLED, small = true).apply { tag = "close"; setOnClickListener { onClose() } }
-    private val buttons = LinearLayout(a).apply {
-        orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
-        fun wrap() = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)
-        addView(stopButton, wrap())
-        addView(View(a), LinearLayout.LayoutParams(0, 0, 1f))   // a zero-height spacer: a bare View with wrap_content would take the whole height
-        addView(detailsButton, wrap())
+    /** On the card only while a repeat waits for the user: the mic is back, record. One tap: it goes at once. */
+    private val readyButton = KitButton(a, "Ready", KitButton.Kind.FILLED, small = true).apply {
+        tag = "spot-card-ready"; visibility = View.GONE
+        // a second tap that was already on its way finds it gone
+        setOnClickListener { if (visibility == View.VISIBLE) { visibility = View.GONE; onReady() } }
+    }
+    private val buttons = CardButtons(a).apply {
+        addView(stopButton); addView(detailsButton); addView(readyButton)
+        start = stopButton
     }
 
     /** The card itself; [showIn] puts it over the screen, the screenshot tests can draw it alone. */
@@ -142,8 +146,8 @@ class SpotCard(private val a: Activity, private val onClose: () -> Unit = {}, pr
     fun endedFailed() {
         ticking = false; main.removeCallbacks(tick)
         failedShown = true
-        buttons.removeView(stopButton)
-        if (close.parent == null) buttons.addView(close, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginStart = a.dp(8) })
+        buttons.removeView(stopButton); buttons.removeView(readyButton)
+        if (close.parent == null) buttons.addView(close)
         meter.visibility = View.GONE
     }
 
@@ -168,6 +172,11 @@ class SpotCard(private val a: Activity, private val onClose: () -> Unit = {}, pr
         subtitle.visibility = if (subtitle.text.isEmpty()) View.GONE else View.VISIBLE
         put(progressText, listOfNotNull(side?.let { "$it speaker" }, "Step ${v.number} of ${v.total}").joinToString(" \u00B7 "))
         put(instruction, instructionFor(v, instr, rightNext = side == Side.L.word))
+        // while a repeat waits: Ready beside Stop, and no meter (the mic is closed)
+        if (!failedShown) {
+            readyButton.visibility = if (v.waitingForReady) View.VISIBLE else View.GONE
+            meter.visibility = if (v.waitingForReady) View.GONE else View.VISIBLE
+        }
         refreshDetail(nowMs)
         refreshLevel()
         bindSteps()
@@ -197,7 +206,9 @@ class SpotCard(private val a: Activity, private val onClose: () -> Unit = {}, pr
 
     /** Tells TalkBack once when the instruction or the step changes (not the countdown, nor the phases of a sweep). */
     private fun announce(v: SpotSteps) {
-        val t = listOfNotNull(instruction.text.toString(), if (v.failure != null) v.failure else v.current?.title).joinToString(". ")
+        // the repeat is known a moment before the wait begins: said once, with Ready, when it does
+        if (v.failure == null && v.current?.pause == true && v.current?.repeating != null && !v.waitingForReady) return
+        val t = listOfNotNull(instruction.text.toString(), if (v.failure != null) v.failure else v.current?.title, "Tap Ready when the mic is back".takeIf { v.waitingForReady }).joinToString(". ")
         if (t == said) return
         said = t
         if (root.isShowing) say(t)

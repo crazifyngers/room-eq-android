@@ -2,10 +2,12 @@ package app.roomeq.android.ui
 
 import android.app.AlertDialog
 import android.content.Intent
+import android.graphics.Rect
 import android.os.Looper
 import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup
+import android.widget.TextView
 import app.roomeq.android.HomeActivity
 import app.roomeq.android.SessionActivity
 import app.roomeq.android.engine.MeasureKind
@@ -79,9 +81,12 @@ class SpotPopupTest {
     private fun later(s: String) = listOf("$s: sweep 1 of 3") + capture + nudge(s) + "$s: sweep 2 of 3" + listen + play + ref
     private fun repeated(s: String) = later(s) + "Discarding this capture: the microphone lost some samples" + redo + listen
 
-    /** Sweep 1 could not be analyzed: the engine says so after the last sweep, then pauses and repeats it. */
+    private fun waiting(s: String) = "$s: waiting for Ready before sweep 1 is measured again"
+    private fun tapped(s: String) = "$s: Ready tapped after 41${NB}s; hold the mic still, sweep 1 is measured again in 2${NB}s"
+
+    /** Sweep 1 could not be analyzed: the engine says so after the last sweep, waits for Ready and repeats it. */
     private fun repeatedAtTheEnd(s: String) = listOf("$s: sweep 1 of 3") + capture + "$s: analyzing sweep 1" + nudge(s) + "$s: sweep 2 of 3" + capture + "$s: analyzing sweep 2" + nudge(s) +
-        "$s: sweep 3 of 3" + capture + "$s: analyzing sweep 3" + "$s: analyzing spot\u2026" + "$s: analyzing sweep 1 failed (IllegalStateException: no usable impulse response)" + nudge(s) +
+        "$s: sweep 3 of 3" + capture + "$s: analyzing sweep 3" + "$s: analyzing spot\u2026" + "$s: analyzing sweep 1 failed (IllegalStateException: no usable impulse response)" + waiting(s) + tapped(s) +
         "$s: redo sweep 1 of 3" + "$s: sweep 1 of 3" + capture + "$s: analyzing sweep 1 (redo)"
 
     private inner class Run(val a: SessionActivity, plan: StepPlan) {
@@ -110,6 +115,7 @@ class SpotPopupTest {
         val root = content(a)
         for (t in listOf("spot-card-instruction", "spot-card-detail", "spot-card-meter", "stop")) {
             val v = ShotKit.tagged(c.root, t); val y = top(v, root)
+            if (t == "spot-card-meter" && v.visibility == View.GONE) continue   // while a repeat waits for Ready the mic is closed
             assertTrue("$what: $t is on the screen ($y + ${v.height} of ${root.height})", v.height > 0 && y >= 0 && y + v.height <= root.height)
         }
         assertTrue("$what: the instruction is above the list", top(ShotKit.tagged(c.root, "spot-card-instruction"), root) < top(c.root.scroll, root))
@@ -250,10 +256,59 @@ class SpotPopupTest {
         r.ev(msgs) { layout(a); fixedPartsShow(a, r.card, r.card.detailText); assertFalse(r.card.detailText, scrolls(r.card)); large += r.card.instructionText }
         val checking = msgs.indexOf("Spot 3: analyzing spot\u2026"); val redo = msgs.indexOf("Spot 3: redo sweep 1 of 3")
         assertEquals("Done, you can move the mic", large[checking])
-        assertEquals("the failure, then the pause", listOf("Move the mic back", "Move the mic back"), large.subList(checking + 1, redo))
+        assertEquals("the failure, the wait, then the tap", listOf("Move the mic back", "Move the mic back", "Hold the mic still"), large.subList(checking + 1, redo))
         assertEquals("from the redo on", setOf("Hold the mic still"), large.drop(redo).toSet())
         assertEquals(listOf("Hold the mic still. Sweep 1 of 3", "Move the mic a few inches. Sweep 2 of 3", "Hold the mic still. Sweep 2 of 3", "Move the mic a few inches. Sweep 3 of 3", "Hold the mic still. Sweep 3 of 3",
-            "Done, you can move the mic. Check the result", "Move the mic back. Sweep 1 again", "Hold the mic still. Sweep 1 again"), said)
+            "Done, you can move the mic. Check the result", "Move the mic back. Sweep 1 again. Tap Ready when the mic is back", "Hold the mic still. Sweep 1 again"), said)
+    }
+
+    private fun ready(card: SpotCard) = ShotKit.find(card.root) { it.tag == "spot-card-ready" && it.isShown }
+
+    @Test fun `Ready is there only while the repeat waits, and one wait takes one tap`() {
+        val a = live(); val r = Run(a, plan("Spot 3")); layout(a)
+        val msgs = repeatedAtTheEnd("Spot 3"); val at = msgs.indexOf(waiting("Spot 3"))
+        r.ev(msgs.take(at)) { assertNull(r.card.detailText, ready(r.card)) }
+        r.ev(listOf(msgs[at])); layout(a)
+        val button = ready(r.card)!!
+        assertEquals("Move the mic back", r.card.instructionText); assertEquals("Tap Ready when the mic is back", r.card.detailText)
+        assertEquals("Ready", (button as TextView).text.toString()); assertTrue(button.isClickable)
+        fixedPartsShow(a, r.card, "waiting"); runningRowShows(r.card, "waiting"); inView(a, r.card, "waiting")
+        assertTrue(r.card.shownSteps.any { it.toString().contains("The recording could not be used.") })
+        // time passing changes nothing, Back asks, a tap beside the card does nothing
+        r.card.update(r.m, r.instr, r.now + 3_600_000); assertEquals("Tap Ready when the mic is back", r.card.detailText)
+        ShotKit.tagged(content(a), "popup-overlay").performClick(); settle(); assertTrue(r.card.root.isShowing); assertEquals(0, a.readyTapped)
+        back(a); val ask = ShadowDialog.getLatestDialog() as AlertDialog; assertTrue(ask.isShowing); ask.getButton(AlertDialog.BUTTON_NEGATIVE).performClick(); settle()
+        assertEquals(0, a.readyTapped)
+        button.performClick(); button.performClick(); settle()
+        assertEquals("a double tap is one tap", 1, a.readyTapped); assertNull(ready(r.card))
+        r.ev(msgs.drop(at + 1)) { assertNull(r.card.detailText, ready(r.card)) }
+    }
+
+    /** Stop and Ready are whole and inside the card. */
+    private fun inView(a: SessionActivity, card: SpotCard, what: String) {
+        for (tag in listOf("stop", "spot-card-ready")) {
+            val v = ShotKit.find(card.root) { it.tag == tag && it.isShown }!!
+            val shown = Rect(); assertTrue("$what: $tag", v.getGlobalVisibleRect(shown))
+            assertEquals("$what: $tag cut in width", v.width, shown.width()); assertEquals("$what: $tag cut in height", v.height, shown.height())
+            assertTrue("$what: $tag is a full touch target", v.height >= a.dp(40))
+        }
+    }
+
+    @Test fun `on the first spot with its seven steps Ready and Stop are in view without scrolling`() {
+        val a = live(0); val r = Run(a, plan(main, first = true))
+        r.ev(firstSpot + "$main: analyzing sweep 1 failed (IllegalStateException: no usable impulse response)" + waiting(main)); layout(a)
+        assertEquals(8, r.card.shownSteps.size)
+        fixedPartsShow(a, r.card, "first spot, waiting"); inView(a, r.card, "first spot, waiting"); runningRowShows(r.card, "first spot, waiting")
+    }
+
+    @Test @Config(qualifiers = SMALL, fontScale = 1.5f) fun `with large text the three buttons still fit, Ready on a line of its own if it must`() {
+        val a = live(); val r = Run(a, plan("Spot 3")); r.ev(repeatedAtTheEnd("Spot 3").takeWhile { !it.contains("Ready tapped") }); layout(a)
+        inView(a, r.card, "large text")
+        for (tag in listOf("stop", "spot-card-ready")) {
+            val v = ShotKit.find(r.card.root) { it.tag == tag && it.isShown } as TextView
+            assertEquals("$tag on one line", 1, v.lineCount)
+        }
+        ShotKit.screen(a, a.shellView, "small-15-waiting-large-text", "popup-light"); a.previewSpotEnds(); settle()
     }
 
     @Test fun `the left side of a pair does not free the mic, the right side does`() {
@@ -288,7 +343,10 @@ class SpotPopupTest {
         Run(b, plan("Spot 3 $dot Left")).ev(later("Spot 3 $dot Left")); shot(b, "09-pair-left")
         Run(b, plan("Spot 2", kind = MeasureKind.REFINE)).ev(later("Spot 2")); shot(b, "10-refine")
         Run(b, plan("Spot 3")).ev(later("Spot 3")).card.setDetailsOpen(true); shot(b, "11-details")
-        Run(b, plan("Spot 3")).ev(repeatedAtTheEnd("Spot 3").takeWhile { !it.contains("redo sweep") }); shot(b, "13-repeat-at-the-end")
+        Run(b, plan("Spot 3")).ev(repeatedAtTheEnd("Spot 3").takeWhile { !it.contains("Ready tapped") }); shot(b, "13-repeat-waits-for-ready")
+        Run(b, plan("Spot 3")).ev(repeatedAtTheEnd("Spot 3").takeWhile { !it.contains("redo sweep") }); shot(b, "14-ready-tapped")
+        val c = live(0)
+        Run(c, plan(main, first = true)).ev(firstSpot + "$main: analyzing sweep 1 failed (IllegalStateException: no usable impulse response)" + waiting(main)); shot(c, "16-first-spot-waits-for-ready")
         Run(b, plan("Spot 3", n = 8)).ev((1..5).flatMap { listOf("Spot 3: sweep $it of 8") + capture } + "Spot 3: sweep 6 of 8" + listen); shot(b, "12-eight-sweeps")
     }
 

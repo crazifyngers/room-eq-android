@@ -2,8 +2,10 @@ package app.roomeq.android.capture
 
 import android.content.Context
 import android.media.AudioDeviceInfo
+import android.media.AudioManager
 import app.roomeq.android.engine.AudioInput
 import app.roomeq.android.engine.InputDeviceId
+import app.roomeq.android.engine.MicReopenException
 
 /**
  * Keeps one AudioRecord open for the whole session (fixed source, rate and gain between positions, as averaging needs),
@@ -13,9 +15,43 @@ class SessionAudioInput(ctx: Context) : AudioInput {
     @Volatile private var sink: ((FloatArray, Int) -> Unit)? = null
     private val capture = MicCapture(ctx) { b, n -> sink?.invoke(b, n) }
 
+    /** What was open before [release]: [reopen] wants the same again. */
+    private class Held(val device: AudioDeviceInfo?, val rate: Int, val source: String, val encoding: String, val routed: InputDeviceId?)
+    private var held: Held? = null
+    private val am = ctx.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+
     /** Opens the device; false with [error] set when no configuration worked. */
-    fun open(device: AudioDeviceInfo?): Boolean = capture.start(device)
-    fun close() { sink = null; capture.stop() }
+    @Synchronized fun open(device: AudioDeviceInfo?): Boolean { held = null; return capture.start(device) }
+    /** Closes for good: a [reopen] that comes after this (the screen was left during a wait) opens nothing. */
+    @Synchronized fun close() { held = null; sink = null; capture.stop() }
+
+    @Synchronized override fun release() {
+        val i = capture.info ?: return
+        if (!capture.isRunning) return
+        held = Held(capture.requestedDevice, i.deliveredRate, i.requestedSource, i.encoding, device)
+        sink = null; capture.stop()
+    }
+
+    @Synchronized override fun reopen() {
+        val was = held ?: return
+        held = null
+        val gone = "The microphone is not there any more after the wait. Plug it in, run the mic check and measure the spot again."
+        // unplugged and plugged in again gives the same mic a new id
+        val dev = was.device?.let { want ->
+            val now = AudioInputs.list(am)
+            now.firstOrNull { it.id == want.id && AudioInputs.key(it) == AudioInputs.key(want) }
+                ?: now.firstOrNull { AudioInputs.key(it) == AudioInputs.key(want) }
+                ?: throw MicReopenException(gone)
+        }
+        if (!capture.start(dev)) throw MicReopenException("The microphone could not be opened again after the wait. Check that it is plugged in and that no other app is using it, then measure the spot again.")
+        val i = capture.info
+        val routed = device
+        val other = was.routed != null && routed != null && (was.routed.name != routed.name || was.routed.type != routed.type)
+        if (i == null || i.deliveredRate != was.rate || i.requestedSource != was.source || i.encoding != was.encoding || other) {
+            capture.stop()
+            throw MicReopenException("The microphone came back differently after the wait (another input or recording format), so the repeat would not match the other sweeps. Run the mic check and measure the spot again.")
+        }
+    }
     val info: CaptureInfo? get() = capture.info
     val error: String? get() = capture.error
     val isOpen: Boolean get() = capture.isRunning
