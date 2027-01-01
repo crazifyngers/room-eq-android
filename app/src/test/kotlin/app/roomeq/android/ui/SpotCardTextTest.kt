@@ -167,8 +167,8 @@ class SpotCardTextTest {
 
     @Test fun `a later spot and a moving-mic capture say each thing once`() {
         val s = "Spot 2"
-        val later = listOf("$s: sweep 1 of 3") + capture() + listOf("$s: analyzing sweep 1", "$s: nudge the mic a few inches now (next sweep in 4${NB}s)", "$s: sweep 2 of 3") + capture() + listOf("$s: analyzing spot\u2026")
-        replay(StepPlan(s, MeasureMode.SWEEP_SPOTS, MeasureKind.RAW, 3, title = s), later) { it.finish(emptyList(), 1000) }
+        val later = listOf("$s: sweep 1 of 2") + capture() + listOf("$s: analyzing sweep 1", "$s: nudge the mic a few inches now (next sweep in 4${NB}s)", "$s: sweep 2 of 2") + capture() + listOf("$s: analyzing spot\u2026")
+        replay(StepPlan(s, MeasureMode.SWEEP_SPOTS, MeasureKind.RAW, 2, title = s), later) { it.finish(emptyList(), 1000) }
         assertEquals("sweep spot: the analysis small line", "Checking the result", smallLines.single { it.first == "$s: analyzing spot\u2026" }.second)
         val mv = "Moving mic 1"
         val moving = prepare + listOf("Mic started (48${NB}kHz); recording 3${NB}s of room noise before the sound", "Starting the test sound: https://ha.example.invalid/local/room-eq/pink.flac",
