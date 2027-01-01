@@ -15,6 +15,7 @@ import app.roomeq.android.engine.MeasureMode
 import app.roomeq.android.engine.PlainState
 import app.roomeq.android.engine.StepChecklist
 import app.roomeq.android.engine.StepPlan
+import app.roomeq.android.ui.kit.KitButton
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -272,6 +273,8 @@ class SpotPopupTest {
         val button = ready(r.card)!!
         assertEquals("Move the mic back", r.card.instructionText); assertEquals("Tap Ready when the mic is back", r.card.detailText)
         assertEquals("Ready", (button as TextView).text.toString()); assertTrue(button.isClickable)
+        assertEquals("the expected action is filled", KitButton.Kind.FILLED, (button as KitButton).kind)
+        assertEquals(KitButton.Kind.DESTRUCTIVE, (ShotKit.tagged(r.card.root, "stop") as KitButton).kind)
         fixedPartsShow(a, r.card, "waiting"); runningRowShows(r.card, "waiting"); inView(a, r.card, "waiting")
         assertTrue(r.card.shownSteps.any { it.toString().contains("The recording could not be used.") })
         // time passing changes nothing, Back asks, a tap beside the card does nothing

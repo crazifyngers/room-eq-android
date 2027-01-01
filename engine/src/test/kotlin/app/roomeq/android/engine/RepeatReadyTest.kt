@@ -163,6 +163,37 @@ class RepeatReadyTest {
         assertEquals(3, room.plays)
     }
 
+    @Test fun `each side of a Left and Right pair waits on its own`() {
+        fake.playerConfigs[pid] = FakeMaServer.playerConfig(pid, sampleRates = listOf("48000||16"))
+        val url = "https://192.168.1.20:8443/s/"
+        val source = object : UrlSource {
+            override fun urls(rate: Int, layout: StimulusLayout) = StimulusUrls(
+                "${url}roomeq-sweep-48k-5s-ref-v2${layout.suffix}.wav", "${url}roomeq-sweep-48k-5s-ref-m6db-v2${layout.suffix}.wav",
+                "${url}roomeq-pink-48k-p65536-70s-v1${layout.suffix}.wav",
+            )
+        }
+        val sided = StimulusSet(48_000, { StimulusSpec.pinkPeriod(it) }, source)
+        val pairRoom = FakeRoom(fake, pid, sided, seed = 5)
+        val editor = DspEditor(InMemoryFingerprintStore())
+        val pair = MeasurementEngine(conn, DspService(conn, editor, InMemorySnapshotStore()), editor, pairRoom, sided, pairRoom,
+            { RoomPlayer(MaStimulusPlayer(conn, it), pairRoom) }, { events += it })
+        pair.readPlaybackRate(pid)
+        val layouts = InMemorySpeakerLayoutStore().also { it.put(pid, SpeakerLayout.TWO_SIDES) }
+        pair.channelPlan(pid, layouts, ChannelMode.INDIVIDUAL)
+        pair.prepare(pid, MeasureKind.RAW, 0, otherEq = OtherEqMode.KEEP)
+        pair.beforeAnalysis = { label -> if (label == "2") throw IllegalStateException("no usable impulse response") }
+        val sidesWaited = mutableListOf<String>()
+        pair.onWaitingForReady = {
+            sidesWaited += events.toList().last { "waiting for Ready" in it }.substringBefore(':')
+            assertTrue(pair.ready())
+        }
+        val both = pair.measureSpotSides(pid, "Spot 2", false, 3, null, 100)
+        assertEquals(listOf("Spot 2 \u00B7 Left", "Spot 2 \u00B7 Right"), sidesWaited)
+        assertEquals(8, pairRoom.plays, "three sweeps and one repeat on each side")
+        for (p in listOf(both.left, both.right)) assertEquals(1, p.timing.count { it.readyTapAfterMs != null })
+        assertEquals(listOf("L", "L", "L", "L", "R", "R", "R", "R"), pairRoom.urls.map { pairRoom.sideOf(it) })
+    }
+
     @Test fun `a repeat in the middle of a spot does not wait`() {
         room.faults += FakeRoom.Fault(onPlay = 1, atSec = 4.0, dropSamples = 8192)
         engine.onWaitingForReady = { throw AssertionError("a capture that was cut is repeated at once") }

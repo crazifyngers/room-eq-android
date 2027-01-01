@@ -110,6 +110,23 @@ class PhoneServedTest {
         assertTrue(host!!.isServing)
     }
 
+    @Test fun `the server is down through a long wait for Ready and up again for the repeat`() {
+        up()
+        var failed = false
+        engine.beforeAnalysis = { label -> if (label == "2" && !failed) { failed = true; throw IllegalStateException("no usable impulse response") } }
+        var servingInWait: Boolean? = null
+        engine.onWaitingForReady = { servingInWait = host!!.isServing; later += 3_600_000; engine.ready() }
+        assertNotNull(engine.measureSpot(pid, "Spot 1", false, 3, null, 0L))
+        assertEquals(false, servingInWait, "closed at once, not 30 s later")
+        assertEquals(4, sent().size)
+        assertEquals(played, sent())
+        assertTrue(fetched.all { it > 400_000 }, "the repeat was served too: $fetched")
+        assertNotEquals(sent()[2], sent()[3], "a new server for the repeat")
+        assertTrue(host!!.isServing)
+        assertEquals(2, log.lines.count { it.contains("server opened for a test sound") }, log.lines.toString())
+        assertTrue(log.lines.any { it.contains("closing the server (waiting for Ready)") }, log.lines.toString())
+    }
+
     @Test fun `a stopped measurement closes the server at once`() {
         up()
         onPlay = { engine.cancel() }
