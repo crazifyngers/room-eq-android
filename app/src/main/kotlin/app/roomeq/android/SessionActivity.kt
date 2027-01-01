@@ -1174,7 +1174,12 @@ class SessionActivity : Activity() {
         if (replaced != null) keptQuiet.remove(replaced)
         SpotLevels.quiet(positions).firstOrNull { it.name !in keptQuiet }?.let { q ->
             log.add("Level check: ${quietText(q)}")
-            val curves = if (session?.fits.isNullOrEmpty()) "" else " Your curves and the speaker's EQ stay as they are until you fit and apply again."
+            // an applied fit is switched off to record the spot raw; leaving the session then offers to turn it back on
+            val curves = when {
+                session?.fits.isNullOrEmpty() -> ""
+                applied -> " Your curves stay as they are until you fit and apply again. The speaker's EQ is switched off while it is measured; you are asked to turn it back on when you leave."
+                else -> " Your curves and the speaker's EQ stay as they are until you fit and apply again."
+            }
             askQuiet(q, "To measure it again, put the mic back where it was for this spot.$curves", keep = { keptQuiet += q.name; spotKept(null) },
                 again = { measure(replace = q.name) })
         }
