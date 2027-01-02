@@ -24,6 +24,7 @@ import app.roomeq.android.engine.MeterCalCancelled
 import app.roomeq.android.engine.MusicNotPlayingException
 import app.roomeq.android.engine.NoMusicException
 import app.roomeq.android.engine.serve.NoPrivateAddressException
+import app.roomeq.android.engine.MicLostException
 import app.roomeq.android.engine.MicReopenException
 import app.roomeq.android.engine.NoSignalException
 import app.roomeq.android.engine.SessionDspChangedException
@@ -103,6 +104,7 @@ object PlainError {
             is VolumeNotAppliedException -> volumeNotApplied(e)
             is PreflightBlockedException -> authored(msg, "The speaker cannot play a test sound right now. Check that it is on, not muted and not at volume 0 in Music Assistant, then check again.")
             is SessionDspChangedException -> authored(msg, "The speaker's EQ or DSP settings changed while the app waited for Ready. Put them back and measure the spot again.")
+            is MicLostException -> authored(msg, "The phone is no longer recording from the chosen microphone. Plug it back in, then try again.")
             is MicReopenException -> authored(msg, "The microphone could not be opened again after the wait. Check that it is plugged in, then measure the spot again.")
             is SessionVolumeChangedException -> authored(msg, "The speaker's volume or mute is not what you confirmed for this session. Set it back, or start a new session.")
             is VolumeNotLowerException -> authored(msg, "The speaker could not be turned down 6 dB from where it is now. Nothing was changed and nothing was played. Set the volume in Before you measure, Volume (the Measure tab), and measure again.")

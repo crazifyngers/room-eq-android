@@ -36,6 +36,24 @@ interface AudioInput {
      * The level match refuses to run unless this is the session's USB measurement microphone.
      */
     val device: InputDeviceId? get() = null
+
+    /** The input that was asked for when the recording was opened, or null when none was (the phone picks): then nothing is compared. */
+    val chosen: InputDeviceId? get() = null
+
+    /** [chosen] is still listed under the id it was asked for with. */
+    val chosenConnected: Boolean get() = true
+
+    /**
+     * The phone's own answer to what it records from, or null when it gives none. Unlike [device] it never stands in the requested input,
+     * so a measurement can tell when the phone stops naming the chosen microphone.
+     */
+    val routed: InputDeviceId? get() = device
+
+    /**
+     * Opens the chosen microphone anew, in the same format, when the phone lists it (also under a new id). False when it is not
+     * there or does not open the same way; the recording is then not one a measurement may use.
+     */
+    fun recover(): Boolean = true
 }
 
 /** One audio input as the phone names it: [id] is the Android device id, [type] its type name ("USB_DEVICE", "BUILTIN_MIC", ...). */
