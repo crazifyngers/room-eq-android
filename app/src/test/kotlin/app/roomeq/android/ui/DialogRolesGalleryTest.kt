@@ -8,6 +8,7 @@ import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Rect
 import android.graphics.drawable.GradientDrawable
 import android.os.Looper
 import android.view.View
@@ -289,6 +290,8 @@ class DialogRolesGalleryTest {
         val problems = ArrayList<String>()
         private val index = StringBuilder()
         private val notes = StringBuilder()
+        /** One more look at a laid-out dialog (its step name, its decor view, its buttons); what it adds to [problems] counts for that dialog. */
+        var alsoCheck: ((String, View, List<Seen>) -> Unit)? = null
         var n = 0; var ok = 0
 
         private fun why(e: Throwable) = "${e.javaClass.simpleName}: ${(e.message ?: "(no message)").lineSequence().first()}" +
@@ -314,8 +317,10 @@ class DialogRolesGalleryTest {
                 settle()   // the show listener (button tags and looks, the dialog surface) runs on the looper
                 val dv = layoutDialog(a, ad)
                 val seen = seenButtons(ad, dv)
-                val found = verify(base, a, dv, seen, expect)
-                problems += found
+                val before = problems.size
+                alsoCheck?.invoke(base, dv, seen)
+                problems += verify(base, a, dv, seen, expect)
+                val found = problems.subList(before, problems.size).toList()
                 if (found.isEmpty()) ok++
                 index.append("$base ${if (found.isEmpty()) "OK" else "RULES BROKEN"} [$how] ${describe(seen)}\n")
                 drawDialog(a, dv, File(out, "$base.png"))
@@ -455,6 +460,60 @@ class DialogRolesGalleryTest {
         f.outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
         bmp.recycle()   // native memory: free it now
         assertTrue("${f.name} is empty", f.length() > 1000)
+    }
+
+    // ------------------------------------------------------------------ leaving a session (three ways, one question of three buttons)
+
+    /** The speaker had this app's fit on, and a write since then switched it off: leaving asks. */
+    private fun needsRestore(a: Activity) {
+        val pid = "up_living"
+        val on = Fake.dsp()
+        val fit = (on["filters"] as JsonArray)[0] as JsonObject
+        val was = DspSnapshot(pid, "before this session", 1L, on, OurFingerprint(pid, 0, DspEditor.hashOf(fit)), ownershipKnown = true)
+        while (AppState.snapshots.pop(pid) != null) { }
+        AppState.snapshots.push(DspSnapshot(pid, "disable ours", 2L, on, written = JsonObject(on + ("enabled" to JsonPrimitive(false)))))
+        setField(a, "setupBefore", DspSetup(was, null))
+    }
+
+    private fun leaveSteps(g: Gallery) {
+        g.step("leave-the-session", Expect("Leave the session?", positive = "Put them back and leave" to EXPECTED, negative = "Leave as it is" to ALTERNATIVE, neutral = "Cancel" to CANCEL), make = ::session, via = "app: SessionActivity.onBackPressed") { a ->
+            needsRestore(a)
+            opened { a.onBackPressed() }
+        }
+        g.step("leave-the-session-header", Expect("Leave the session?", positive = "Put them back and leave" to EXPECTED, negative = "Leave as it is" to ALTERNATIVE, neutral = "Cancel" to CANCEL), make = ::session, via = "app: SessionActivity.leaveSession") { a ->
+            needsRestore(a); opened { call(a, "leaveSession") }
+        }
+        g.step("leave-this-session-new-conditions", Expect("Leave this session?", positive = "Put them back and leave" to EXPECTED, negative = "Leave as it is" to ALTERNATIVE, neutral = "Cancel" to CANCEL), make = ::session, via = "app: SessionActivity.newSessionWithOtherConditions") { a ->
+            needsRestore(a); opened { call(a, "newSessionWithOtherConditions") }
+        }
+    }
+
+    @Test @Config(qualifiers = "w360dp-h640dp-notnight-xhdpi") fun leaveOnASmallScreen() = leaveFits("leave-small")
+    @Test @Config(qualifiers = "w360dp-h640dp-notnight-xhdpi", fontScale = 2f) fun leaveWithVeryLargeText() = leaveFits("leave-very-large")
+    @Test @Config(qualifiers = "w360dp-h640dp-night-xhdpi", fontScale = 2f) fun leaveWithVeryLargeTextDark() = leaveFits("leave-very-large-dark")
+
+    /** The three leave questions at 360 dp: the roles as in the gallery, and every button whole, unclipped and clear of the others. */
+    private fun leaveFits(tag: String) {
+        val g = Gallery(tag)
+        g.alsoCheck = { base, dv, seen ->
+            fun within(v: View): Rect { val (x, y) = origin(v, dv); return Rect(x, y, x + v.width, y + v.height) }
+            for ((i, s) in seen.withIndex()) {
+                val b = s.button; val mine = within(b)
+                var up = b.parent as? View
+                while (up != null) {   // the button bar sits in a ScrollView: a button out of its sight counts as clipped
+                    if (!within(up).contains(mine)) g.problems += "$base: '${s.label}' $mine is cut off by ${up.javaClass.simpleName} ${within(up)}"
+                    if (up === dv) break
+                    up = up.parent as? View
+                }
+                val words = b.layout
+                if (words.height > b.height - b.compoundPaddingTop - b.compoundPaddingBottom) g.problems += "$base: the words of '${s.label}' are cut in height"
+                if ((0 until words.lineCount).any { words.getLineWidth(it) > b.width - b.compoundPaddingLeft - b.compoundPaddingRight + 1 || words.getEllipsisCount(it) > 0 })
+                    g.problems += "$base: the words of '${s.label}' are cut in width"
+                for (o in seen.drop(i + 1)) if (Rect.intersects(mine, within(o.button))) g.problems += "$base: '${s.label}' lies over '${o.label}'"
+            }
+        }
+        try { leaveSteps(g) } finally { g.finish() }
+        assertTrue("${g.problems.size} problem(s) in the $tag leave dialogs; see ${g.out.path}/_failures.txt:\n" + g.problems.joinToString("\n"), g.problems.isEmpty())
     }
 
     // ------------------------------------------------------------------ the dialogs
@@ -597,23 +656,7 @@ class DialogRolesGalleryTest {
             setField(a, "refineCurve", "curve-1")
             opened { call(a, "restoreCondition", "VOLUME") }
         }
-        // the speaker had this app's fit on, and a write since then switched it off
-        fun needsRestore(a: Activity) {
-            val pid = "up_living"
-            val on = Fake.dsp()
-            val fit = (on["filters"] as JsonArray)[0] as JsonObject
-            val was = DspSnapshot(pid, "before this session", 1L, on, OurFingerprint(pid, 0, DspEditor.hashOf(fit)), ownershipKnown = true)
-            while (AppState.snapshots.pop(pid) != null) { }
-            AppState.snapshots.push(DspSnapshot(pid, "disable ours", 2L, on, written = JsonObject(on + ("enabled" to JsonPrimitive(false)))))
-            setField(a, "setupBefore", DspSetup(was, null))
-        }
-        g.step("leave-the-session", Expect("Leave the session?", positive = "Put them back and leave" to EXPECTED, negative = "Cancel" to CANCEL), make = ::session, via = "app: SessionActivity.onBackPressed") { a ->
-            needsRestore(a)
-            opened { a.onBackPressed() }
-        }
-        g.step("leave-this-session-new-conditions", Expect("Leave this session?", positive = "Put them back and leave" to EXPECTED, negative = "Cancel" to CANCEL), make = ::session, via = "app: SessionActivity.newSessionWithOtherConditions") { a ->
-            needsRestore(a); opened { call(a, "newSessionWithOtherConditions") }
-        }
+        leaveSteps(g)
         val bigJump = VolumeRules.question(speaker, 32.0, 80, null)!!
         g.step("change-volume-big-jump", Expect(bigJump.first, positive = "Set ${DisplayFmt.volume("80")}" to EXPECTED, negative = "Cancel" to CANCEL), replica = { a ->
             opened { (a as SessionActivity).uiView.confirm(bigJump.first, bigJump.second, "Set ${DisplayFmt.volume("80")}") {} }
