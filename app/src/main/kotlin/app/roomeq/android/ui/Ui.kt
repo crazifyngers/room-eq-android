@@ -233,10 +233,7 @@ class Ui(private val a: Activity, private val log: EventLog = EventLog()) {
         val buttons = ArrayList<DialogButton>()
         buttons += DialogButton("Close", DialogRole.EXPECTED)
         if (retry != null) buttons += DialogButton("Retry", DialogRole.ALTERNATIVE) { retry() }
-        val words = textBlock(msg, pal.text).apply { setTextIsSelectable(true) }
-        // with very large text the words and the stacked buttons are taller than a small screen, so they scroll ([details] already does)
-        val body = if (details == null) ScrollView(a).apply { addView(words) } else words
-        roleDialog(title, listOf(body), buttons, details = details)?.setCanceledOnTouchOutside(true)
+        roleDialog(title, listOf(textBlock(msg, pal.text).apply { setTextIsSelectable(true) }), buttons, details = details)?.setCanceledOnTouchOutside(true)
     }
 
     /** Ask before doing [ok]: the action is the expected (filled) button, Cancel is quiet. */
@@ -249,7 +246,7 @@ class Ui(private val a: Activity, private val log: EventLog = EventLog()) {
      * (a replacement is never the default). Returns the dialog (screenshots and tests).
      */
     fun confirmOverwrite(title: String, msg: String, ok: String = "Overwrite", cancel: String = "Cancel", onOk: () -> Unit): AlertDialog? =
-        roleDialog(title, listOf(ScrollView(a).apply { addView(textBlock(msg, pal.text)) }), listOf(DialogButton(ok, DialogRole.ALTERNATIVE) { onOk() }, DialogButton(cancel, DialogRole.EXPECTED)))
+        roleDialog(title, listOf(textBlock(msg, pal.text)), listOf(DialogButton(ok, DialogRole.ALTERNATIVE) { onOk() }, DialogButton(cancel, DialogRole.EXPECTED)))
 
     /**
      * Confirm a destructive action (delete a saved session, stop and throw the sweeps away): the button is red and not filled,
@@ -345,10 +342,25 @@ class Ui(private val a: Activity, private val log: EventLog = EventLog()) {
         val ordered = buttons.sortedBy { it.role.order }   // stable: equal roles keep the caller's order
         val body = LinearLayout(a).apply { orientation = LinearLayout.VERTICAL; parts.forEach { addView(it) } }
         if (details != null) body.addView(detailsExpander(details), LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = a.dp(12) })
-        val v = LinearLayout(a).apply {
+        var made: AlertDialog? = null
+        val v = object : LinearLayout(a) {
+            // The platform holds room for the first button only and gives the words all the rest, so with very large text on a small
+            // screen the other stacked buttons are out of sight. Room for the whole bar is held back here, and the words scroll.
+            override fun onMeasure(widthSpec: Int, heightSpec: Int) {
+                val bar = made?.getButton(AlertDialog.BUTTON_POSITIVE)?.parent as? View
+                val panel = bar?.parent as? View   // the platform measures it before these words
+                var height = heightSpec
+                if (bar != null && panel != null && View.MeasureSpec.getMode(heightSpec) == View.MeasureSpec.AT_MOST) {
+                    val held = panel.minimumHeight.takeIf { it > 0 } ?: bar.minimumHeight
+                    val more = (panel.measuredHeight - held).coerceAtLeast(0)
+                    height = View.MeasureSpec.makeMeasureSpec((View.MeasureSpec.getSize(heightSpec) - more).coerceAtLeast(0), View.MeasureSpec.AT_MOST)
+                }
+                super.onMeasure(widthSpec, height)
+            }
+        }.apply {
             orientation = LinearLayout.VERTICAL; setPadding(a.dp(24), a.dp(22), a.dp(24), a.dp(4))
             addView(TextView(a).apply { text = title; textSize = Tokens.Type.TITLE; typeface = Tokens.Type.medium; setTextColor(pal.text); setPadding(0, 0, 0, a.dp(10)) })
-            if (details != null) addView(ScrollView(a).apply { addView(body) }) else addView(body)
+            addView(ScrollView(a).apply { addView(body) })
         }
         val b = AlertDialog.Builder(a).setView(v)
         // slots, right to left: positive, negative, neutral
@@ -357,6 +369,7 @@ class Ui(private val a: Activity, private val log: EventLog = EventLog()) {
         slots.getOrNull(1)?.let { x -> b.setNegativeButton(x.label) { _, _ -> x.onClick() } }
         slots.getOrNull(2)?.let { x -> b.setNeutralButton(x.label) { _, _ -> x.onClick() } }
         val d = b.create()
+        made = d
         d.setCancelable(cancelable)
         // the redesign's dialog (Tokens): 26 dp corners on the card surface; EXPECTED a filled teal pill, DESTRUCTIVE a red outline pill, the quiet roles teal text
         val surface = { rounded(pal.card, a.dpF(Tokens.Radius.SHEET), pal.stroke, a.dp(1)) }

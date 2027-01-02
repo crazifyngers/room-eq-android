@@ -13,7 +13,6 @@ import android.os.Bundle
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
-import android.widget.ScrollView
 import android.widget.CheckBox
 import android.widget.LinearLayout
 import android.widget.TextView
@@ -1718,8 +1717,7 @@ class SessionActivity : Activity() {
 
     /** The one question of the three ways out of a session that left the speaker changed ([needsRestore]). [then] stands in for closing the screen. */
     private fun askLeave(title: String, then: (() -> Unit)? = null) {
-        // scrolls: with very large text the words and three stacked buttons are taller than a small screen
-        ui.roleDialog(title, listOf(ScrollView(this).apply { addView(ui.dialogText(restoreText())) }), listOf(
+        ui.roleDialog(title, listOf(ui.dialogText(restoreText())), listOf(
             DialogButton("Cancel", DialogRole.CANCEL),
             DialogButton("Leave as it is", DialogRole.ALTERNATIVE) { log.add("left the speaker's sound settings as they are"); endSession(putBack = false, then = then) },
             DialogButton("Put them back and leave", DialogRole.EXPECTED) { endSession(then = then) },

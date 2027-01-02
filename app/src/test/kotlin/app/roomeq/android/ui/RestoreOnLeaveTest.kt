@@ -424,7 +424,8 @@ class RestoreOnLeaveTest {
         r.fake.onReceive = { command, _ -> if (command == "player_queues/play_media") { seen.add(command); r.engine.cancel() } }
         a.measure(); settle()
         until("the new session did not reach its first sound: ${r.said.takeLast(5)}") {
-            (button("Play test sounds") ?: button("Switch off and measure"))?.let { it.performClick(); settle() }
+            // the gain changed by hand is reported in the chain question, whose button is then plain "Measure"
+            (button("Play test sounds") ?: button("Switch off and measure") ?: button("Measure"))?.let { it.performClick(); settle() }
             seen.isNotEmpty() && !a.uiView.busy
         }
         r.fake.onReceive = null
