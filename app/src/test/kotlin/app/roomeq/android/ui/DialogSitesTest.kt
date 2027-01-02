@@ -28,6 +28,7 @@ class DialogSitesTest {
     private val NON_LITERAL = mapOf(
         "UndoFlow.kt: CHANGED_TITLE" to "undo-live-changed",
         "SessionActivity.kt: q.first" to "change-volume-big-jump",
+        "SessionActivity.kt: title" to "leave-the-session",
         "SessionActivity.kt: if (ok) Ui.Outcome.PASSED else Ui.Outcome.PROBLEMS" to "mic-check-passed",
         "SessionActivity.kt: PlayConfirm.title(speaker)" to "play-test-sounds",
         "SessionActivity.kt: t.chainTitle(plan, speaker)" to "chain-other-eq-switch-off",

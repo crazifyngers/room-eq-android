@@ -5,18 +5,21 @@ import android.content.Intent
 import android.os.Looper
 import android.view.View
 import android.widget.Button
+import android.widget.TextView
 import app.roomeq.android.AppState
 import app.roomeq.android.HomeActivity
 import app.roomeq.android.SessionActivity
 import app.roomeq.android.core.fit.Band
 import app.roomeq.android.core.fit.BandType
 import app.roomeq.android.engine.eqOf
+import app.roomeq.android.engine.MeasureMode
 import app.roomeq.android.engine.toOurEq
 import app.roomeq.android.ma.FakeMaServer
 import app.roomeq.android.ma.HighPass
 import app.roomeq.android.ma.OurEq
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.After
@@ -283,5 +286,147 @@ class RestoreOnLeaveTest {
 
         leaveAndPutBack(r)
         assertEquals(chain(before), chain(r.fake.dsp[r.pid]!!))
+    }
+
+    // ------------------------------------------------------------------ the three ways out, and "Leave as it is"
+
+    private enum class Way(val title: String) { BACK("Leave the session?"), HEADER("Leave the session?"), NEW_CONDITIONS("Leave this session?") }
+
+    private fun ask(r: RoomRig, way: Way) {
+        fun go() {
+            when (way) {
+                Way.BACK -> r.a.onBackPressed()
+                Way.HEADER -> ShotKit.tagged(r.a.shellView.root, "header-back").performClick()
+                Way.NEW_CONDITIONS -> r.a.startNewSession()
+            }
+            settle()
+        }
+        go()
+        if (way != Way.NEW_CONDITIONS && button("Leave as it is") == null) go()   // the first only closed a pushed curve
+        assertNotNull("$way asks", button("Leave as it is"))
+        val texts = ShotKit.findAll(latest()!!.window!!.decorView, { v: View -> v is TextView }).map { (it as TextView).text.toString() }
+        assertTrue("$way: $texts", way.title in texts)
+        assertTrue("$way says what leaving it means: $texts", texts.any { "the speaker stays as it is now" in it })
+    }
+
+    /** The speaker's undo entries, newest first (popped and pushed back). */
+    private fun undoEntries(r: RoomRig): List<String> {
+        val all = generateSequence { AppState.snapshots.pop(r.pid) }.toList()
+        all.asReversed().forEach { AppState.snapshots.push(it) }
+        return all.map { "${it.label} @${it.takenAtMillis}" }
+    }
+
+    /** A measured spot, then a change by hand in Music Assistant. Returns the rig and the speaker as the hand left it. */
+    private fun measuredThenChangedByHand(): Pair<RoomRig, JsonObject> {
+        val (r, before) = speakerWithFitA()
+        stopAtFirstSound(r) { r.a.measure() }
+        val hand = JsonObject(r.fake.dsp[r.pid]!! + ("output_gain" to JsonPrimitive(-3.0)))
+        r.fake.dsp[r.pid] = hand
+        assertNotEquals("precondition: not as before the session", chain(before), chain(hand))
+        return r to hand
+    }
+
+    private fun leavesAsItIs(way: Way) {
+        val (r, hand) = measuredThenChangedByHand()
+        val undo = undoEntries(r)
+        assertTrue("precondition: the session has an undo entry over the one before it: $undo", undo.size > 1)
+        ask(r, way)
+        val writes = CopyOnWriteArrayList<String>()
+        r.fake.onReceive = { command, _ -> if (listOf("save", "apply_preset", "players/cmd", "play_media", "player_queues/clear").any { it in command }) writes.add(command) }
+
+        click("Leave as it is")
+        until("the session did not close") { r.a.isFinishing }
+        Thread.sleep(300); settle()   // a late write would show up here
+        r.fake.onReceive = null
+
+        assertEquals("nothing is written to the speaker", emptyList<String>(), writes.toList())
+        assertEquals("the speaker, with the change by hand", hand, r.fake.dsp[r.pid])
+        assertEquals("Undo still works later", undo, undoEntries(r))
+        assertTrue(r.a.log.lines.any { "left the speaker's sound settings as they are" in it })
+        val next = shadowOf(r.a).nextStartedActivity
+        if (way == Way.NEW_CONDITIONS) {
+            assertEquals(SessionActivity::class.java.name, next?.component?.className)
+            assertEquals(r.pid, next?.getStringExtra("player_id"))
+        } else assertNull("no other screen", next)
+    }
+
+    @Test fun `Back and Leave as it is writes nothing and keeps the undo entries`() = leavesAsItIs(Way.BACK)
+
+    @Test fun `the header's back and Leave as it is writes nothing and keeps the undo entries`() = leavesAsItIs(Way.HEADER)
+
+    @Test fun `a new session with Leave as it is writes nothing and keeps the undo entries`() = leavesAsItIs(Way.NEW_CONDITIONS)
+
+    private fun cancelStays(way: Way) {
+        val (r, hand) = measuredThenChangedByHand()
+        val undo = undoEntries(r)
+        ask(r, way)
+        click("Cancel")
+        assertTrue("the session stays open", !r.a.isFinishing)
+        assertNull("no other screen", shadowOf(r.a).nextStartedActivity)
+        assertEquals(hand, r.fake.dsp[r.pid])
+        assertEquals(undo, undoEntries(r))
+        ask(r, way)   // and it asks again
+    }
+
+    @Test fun `Cancel on Back stays`() = cancelStays(Way.BACK)
+
+    @Test fun `Cancel on the header's back stays`() = cancelStays(Way.HEADER)
+
+    @Test fun `Cancel on a new session stays`() = cancelStays(Way.NEW_CONDITIONS)
+
+    private fun putsBack(way: Way) {
+        val (r, before) = speakerWithFitA()
+        stopAtFirstSound(r) { r.a.measure() }
+        ask(r, way)
+        click("Put them back and leave")
+        until("the session did not close") { r.a.isFinishing }
+        assertEquals(chain(before), chain(r.fake.dsp[r.pid]!!))
+        assertEquals("apply fit A", AppState.snapshots.last(r.pid)?.label)
+        assertEquals(way == Way.NEW_CONDITIONS, shadowOf(r.a).nextStartedActivity != null)
+    }
+
+    @Test fun `the header's back can put them back`() = putsBack(Way.HEADER)
+
+    @Test fun `a new session can put them back first`() = putsBack(Way.NEW_CONDITIONS)
+
+    /** The next session takes the speaker as it finds it as its "before", not what the left session remembered. */
+    @Test fun `after Leave as it is the new session remembers the speaker as it was left`() {
+        val (r, hand) = measuredThenChangedByHand()
+        val undo = undoEntries(r)
+        ask(r, Way.NEW_CONDITIONS)
+        click("Leave as it is")
+        until("the session did not close") { r.a.isFinishing }
+
+        val (saved, outcomes) = Fake.savedSession()
+        val intent = shadowOf(r.a).nextStartedActivity!!.putExtra(HomeActivity.EXTRA_PREVIEW, true)
+        val c = Robolectric.buildActivity(SessionActivity::class.java, intent); controllers += c
+        val a = c.setup().get(); settle()
+        a.previewMic(true, Fake.cal, "calibration.txt", Fake.level); a.previewVolume(40.0); settle()
+        a.previewSession(saved, outcomes)
+        a.modeMoving = saved.settings.mode == MeasureMode.MOVING_MIC
+        a.sweeps = saved.settings.sweepsPerSpot
+        a.mmSeconds = saved.settings.movingMicSeconds
+        // a high-pass no session here had, so that this set-up is sure to write
+        a.highPassView.set(HighPass(24, 45.0)); a.otherEqView.set(saved.settings.otherEq)
+        a.engine = r.engine
+
+        val seen = CopyOnWriteArrayList<String>()
+        r.fake.onReceive = { command, _ -> if (command == "player_queues/play_media") { seen.add(command); r.engine.cancel() } }
+        a.measure(); settle()
+        until("the new session did not reach its first sound: ${r.said.takeLast(5)}") {
+            (button("Play test sounds") ?: button("Switch off and measure"))?.let { it.performClick(); settle() }
+            seen.isNotEmpty() && !a.uiView.busy
+        }
+        r.fake.onReceive = null
+        assertNotEquals("precondition: the new session set the speaker up", hand["filters"], r.fake.dsp[r.pid]!!["filters"])
+
+        a.onBackPressed(); settle()
+        if (button("Put them back and leave") == null) { a.onBackPressed(); settle() }
+        click("Put them back and leave")
+        until("the new session did not close") { a.isFinishing }
+        assertEquals("as the first session left it, not as before it", chain(hand), chain(r.fake.dsp[r.pid]!!))
+        assertEquals(hand["filters"], r.fake.dsp[r.pid]!!["filters"])
+        assertEquals(hand["output_gain"], r.fake.dsp[r.pid]!!["output_gain"])
+        assertEquals("the first session's undo entries are still there", undo, undoEntries(r))
     }
 }

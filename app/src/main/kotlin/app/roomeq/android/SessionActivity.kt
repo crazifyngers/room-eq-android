@@ -13,6 +13,7 @@ import android.os.Bundle
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
+import android.widget.ScrollView
 import android.widget.CheckBox
 import android.widget.LinearLayout
 import android.widget.TextView
@@ -487,7 +488,7 @@ class SessionActivity : Activity() {
     private fun newSessionWithOtherConditions() {
         if (ui.busy) { ui.toast("Wait for the measurement to end."); return }
         val go = { startActivity(Intent(this, SessionActivity::class.java).putExtra("player_id", playerId).putExtra("name", speaker)); finish() }
-        if (needsRestore()) ui.confirm("Leave this session?", restoreText(), "Put them back and leave") { endSession(then = go) } else go()
+        if (needsRestore()) askLeave("Leave this session?", then = go) else go()
     }
 
     /** The setting views' locks (a spot is running); only the high-pass hint is shown now, once a spot exists. */
@@ -721,7 +722,7 @@ class SessionActivity : Activity() {
         spotCard?.takeIf { it.root.isShowing }?.let { it.back(); return }
         // Back goes one level up: a curve to the EQ tab, a tab to the speaker's page (never past it)
         if (openCurveNode() != null) { curves.showTree(); return }
-        if (needsRestore()) ui.confirm("Leave the session?", restoreText(), "Put them back and leave") { endSession() }
+        if (needsRestore()) askLeave("Leave the session?")
         else { input.close(); @Suppress("DEPRECATION") super.onBackPressed() }
     }
 
@@ -1711,15 +1712,27 @@ class SessionActivity : Activity() {
 
     private fun needsRestore() = setupBefore?.let { AppState.dspService().changedSince(it) } == true
     private fun restoreText() = "This session changed $speaker's sound settings for a measurement and nothing new was applied. " +
-        "Put them back as they were before this session measured? Changes made since are overwritten."
+        "Put them back as they were before this session measured? Changes made since are overwritten.\n\n" +
+        "\"Leave as it is\" changes nothing: the speaker stays as it is now, so the EQ from before this session may stay off."
 
-    private fun endSession(then: (() -> Unit)? = null) {
+    /** The one question of the three ways out of a session that left the speaker changed ([needsRestore]). [then] stands in for closing the screen. */
+    private fun askLeave(title: String, then: (() -> Unit)? = null) {
+        // scrolls: with very large text the words and three stacked buttons are taller than a small screen
+        ui.roleDialog(title, listOf(ScrollView(this).apply { addView(ui.dialogText(restoreText())) }), listOf(
+            DialogButton("Cancel", DialogRole.CANCEL),
+            DialogButton("Leave as it is", DialogRole.ALTERNATIVE) { log.add("left the speaker's sound settings as they are"); endSession(putBack = false, then = then) },
+            DialogButton("Put them back and leave", DialogRole.EXPECTED) { endSession(then = then) },
+        ))
+    }
+
+    /** Closes the session. Without [putBack] nothing is written to the speaker, and the undo entries stay. */
+    private fun endSession(putBack: Boolean = true, then: (() -> Unit)? = null) {
         engine?.cancel()
         val leave = { recorder?.end(log.lines); input.close(); if (then != null) then() else finish() }
         val before = setupBefore
-        if (before != null && needsRestore()) {
+        if (putBack && before != null && needsRestore()) {
             rawReady = false
-            ui.run("Putting $speaker's sound settings back", { AppState.dspService().restoreSetup(before) }, retry = { endSession(then) }) {
+            ui.run("Putting $speaker's sound settings back", { AppState.dspService().restoreSetup(before) }, retry = { endSession(then = then) }) {
                 setupBefore = null
                 leave()
             }
@@ -2056,7 +2069,7 @@ class SessionActivity : Activity() {
 
     /** The header's ‹ on a tab: back to the speaker's page (asks first when a measurement changed the speaker's sound settings and nothing was applied). */
     private fun leaveSession() {
-        if (needsRestore()) ui.confirm("Leave the session?", restoreText(), "Put them back and leave") { endSession() }
+        if (needsRestore()) askLeave("Leave the session?")
         else { input.close(); finish() }
     }
 
