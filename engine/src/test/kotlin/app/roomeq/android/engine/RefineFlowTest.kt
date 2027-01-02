@@ -362,6 +362,9 @@ class RefineFlowTest {
         fake.dsp[pid] = JsonObject(live.toMutableMap().apply { put("enabled", kotlinx.serialization.json.JsonPrimitive(false)) })
     }
     private fun dspIsOn() = fake.dsp.getValue(pid)["enabled"]!!.jsonPrimitive.booleanOrNull == true
+    private fun dspOffHolding(vararg held: String) {
+        fake.dsp[pid] = FakeMaServer.obj("""{"enabled":false,"filters":[${held.joinToString(",")}],"input_gain":0.0,"output_gain":0.0,"preset_id":null}""")
+    }
 
     @Test fun `putting a curve on a speaker whose DSP is off asks first, names what else would start, and writes nothing until confirmed`(@TempDir dir: File) {
         val session = savedSession(FileSessionStore(dir), settings(OtherEqMode.KEEP))
@@ -378,6 +381,33 @@ class RefineFlowTest {
         // confirmed: it is written and the DSP is on
         val put = flow.putCurveOnSpeaker(session, c2.id, chainConfirmed = true)
         assertTrue(put.written); assertTrue(dspIsOn()); assertEquals(savesBefore + 1, saves())
+    }
+
+    @Test fun `a refine pass on a speaker whose DSP is off and holds nothing else asks nothing and writes`(@TempDir dir: File) {
+        val session = savedSession(FileSessionStore(dir), settings(OtherEqMode.KEEP))
+        val c2 = session.curves[1]
+        dspOffHolding()
+        val savesBefore = saves()
+        assertTrue(flow.putCurveOnSpeaker(session, c2.id).written)   // not confirmed: there is nothing to ask
+        assertTrue(dspIsOn()); assertEquals(savesBefore + 1, saves()); assertEquals(1, filters().size)
+        // over another fit of this app on the speaker: the curve's values are not in the stored record when the question is decided
+        ApplyFlow.apply(conn, dsp, editor, pid, "Living Room", listOf(Band(app.roomeq.android.core.fit.BandType.PEAK, 63.0, -4.0, 4.0)), "apply", 48_000.0)
+        dspOff()
+        assertTrue(flow.putCurveOnSpeaker(session, c2.id).written)
+        assertTrue(dspIsOn()); assertEquals(1, filters().size)
+    }
+
+    @Test fun `a refine pass on a speaker whose DSP is off with one other filter lists that one only`(@TempDir dir: File) {
+        val session = savedSession(FileSessionStore(dir), settings(OtherEqMode.KEEP))
+        val c2 = session.curves[1]
+        dspOffHolding("""{"enabled":true,"type":"safety_limiter","ceiling":-1.0}""")
+        val savesBefore = saves()
+        val e = assertThrows(HighPassChainNeedsConfirmException::class.java) { flow.putCurveOnSpeaker(session, c2.id) }
+        assertEquals(listOf("safety limiter"), e.plan.others)
+        assertEquals(2, e.plan.chain.size, e.plan.chain.toString())
+        assertTrue(e.plan.chain[0].endsWith("(this app)"), e.plan.chain.toString())
+        assertEquals("safety limiter", e.plan.chain[1])
+        assertEquals(savesBefore, saves()); assertFalse(dspIsOn())
     }
 
     @Test fun `a refine measurement that finds the DSP off asks before this app's fit switches the other filters on`(@TempDir dir: File) {
