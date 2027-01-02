@@ -233,7 +233,10 @@ class Ui(private val a: Activity, private val log: EventLog = EventLog()) {
         val buttons = ArrayList<DialogButton>()
         buttons += DialogButton("Close", DialogRole.EXPECTED)
         if (retry != null) buttons += DialogButton("Retry", DialogRole.ALTERNATIVE) { retry() }
-        roleDialog(title, listOf(textBlock(msg, pal.text).apply { setTextIsSelectable(true) }), buttons, details = details)?.setCanceledOnTouchOutside(true)
+        val words = textBlock(msg, pal.text).apply { setTextIsSelectable(true) }
+        // with very large text the words and the stacked buttons are taller than a small screen, so they scroll ([details] already does)
+        val body = if (details == null) ScrollView(a).apply { addView(words) } else words
+        roleDialog(title, listOf(body), buttons, details = details)?.setCanceledOnTouchOutside(true)
     }
 
     /** Ask before doing [ok]: the action is the expected (filled) button, Cancel is quiet. */
@@ -246,7 +249,7 @@ class Ui(private val a: Activity, private val log: EventLog = EventLog()) {
      * (a replacement is never the default). Returns the dialog (screenshots and tests).
      */
     fun confirmOverwrite(title: String, msg: String, ok: String = "Overwrite", cancel: String = "Cancel", onOk: () -> Unit): AlertDialog? =
-        roleDialog(title, listOf(textBlock(msg, pal.text)), listOf(DialogButton(ok, DialogRole.ALTERNATIVE) { onOk() }, DialogButton(cancel, DialogRole.EXPECTED)))
+        roleDialog(title, listOf(ScrollView(a).apply { addView(textBlock(msg, pal.text)) }), listOf(DialogButton(ok, DialogRole.ALTERNATIVE) { onOk() }, DialogButton(cancel, DialogRole.EXPECTED)))
 
     /**
      * Confirm a destructive action (delete a saved session, stop and throw the sweeps away): the button is red and not filled,

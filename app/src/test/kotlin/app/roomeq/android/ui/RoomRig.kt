@@ -2,6 +2,7 @@ package app.roomeq.android.ui
 
 import app.roomeq.android.AppState
 import app.roomeq.android.SessionActivity
+import app.roomeq.android.engine.AudioInput
 import app.roomeq.android.engine.FakeRoom
 import app.roomeq.android.engine.FitOutcome
 import app.roomeq.android.engine.MaStimulusPlayer
@@ -27,7 +28,11 @@ import java.util.concurrent.CopyOnWriteArrayList
  * The session screen [a] on [session], measuring for real: its engine talks to a fake Music Assistant and hears a simulated room
  * ([FakeRoom]). The app's own writes (Apply, refine) go to the same fake server, with the app's own record of which filters are its.
  */
-internal class RoomRig(val a: SessionActivity, session: SavedSession, outcomes: Map<String, FitOutcome> = emptyMap()) {
+internal class RoomRig(
+    val a: SessionActivity, session: SavedSession, outcomes: Map<String, FitOutcome> = emptyMap(),
+    /** The microphone the engine records from: the room's, or a test's stand-in around it. */
+    input: (FakeRoom) -> AudioInput = { it },
+) {
     val pid = session.playerId
     val fake = FakeMaServer()
     private val conn: MaConnection
@@ -61,7 +66,7 @@ internal class RoomRig(val a: SessionActivity, session: SavedSession, outcomes: 
         a.mmSeconds = session.settings.movingMicSeconds
         a.highPassView.set(session.settings.highPass)
         a.otherEqView.set(session.settings.otherEq)
-        engine = MeasurementEngine(conn, DspService(conn, AppState.editor, AppState.snapshots), AppState.editor, room, stimuli, room,
+        engine = MeasurementEngine(conn, DspService(conn, AppState.editor, AppState.snapshots), AppState.editor, input(room), stimuli, room,
             { RoomPlayer(MaStimulusPlayer(conn, it), room) }, { m -> said += m; a.uiView.post { a.progress(m) } })
         a.engine = engine
     }

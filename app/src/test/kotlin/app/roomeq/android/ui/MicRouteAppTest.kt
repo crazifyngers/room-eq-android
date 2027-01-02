@@ -77,7 +77,7 @@ class MicRouteAppTest {
     private val usb = InputDeviceId(5, "Meter mic", "USB_DEVICE", true)
     private val other = InputDeviceId(1, "Phone", "BUILTIN_MIC", false)
 
-    private class Mic(room: AudioInput, @Volatile var want: InputDeviceId) : AudioInput by room {
+    internal class Mic(room: AudioInput, @Volatile var want: InputDeviceId) : AudioInput by room {
         @Volatile var from: InputDeviceId = want
         var back: InputDeviceId? = null
         @Volatile var onLook: () -> Unit = {}

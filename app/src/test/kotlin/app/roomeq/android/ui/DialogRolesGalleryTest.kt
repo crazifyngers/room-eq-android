@@ -12,6 +12,7 @@ import android.graphics.Rect
 import android.graphics.drawable.GradientDrawable
 import android.os.Looper
 import android.view.View
+import android.widget.ScrollView
 import android.view.View.MeasureSpec
 import android.view.ViewGroup
 import android.widget.Button
@@ -324,6 +325,9 @@ class DialogRolesGalleryTest {
                 if (found.isEmpty()) ok++
                 index.append("$base ${if (found.isEmpty()) "OK" else "RULES BROKEN"} [$how] ${describe(seen)}\n")
                 drawDialog(a, dv, File(out, "$base.png"))
+                // CI keeps build/screenshots-*: the leave and DSP questions are looked at there
+                if (name.startsWith("leave-") || name == "chain-dsp-off" || name == "turn-on-dsp")
+                    File(out, "$base.png").copyTo(File("build/screenshots-0.5.2/$tag/$base.png"), overwrite = true)
             } catch (e: Throwable) {
                 problems += "$base: could not be checked: ${why(e)}"; index.append("$base FAILED [$how]\n")
             } finally {
@@ -475,6 +479,21 @@ class DialogRolesGalleryTest {
         setField(a, "setupBefore", DspSetup(was, null))
     }
 
+    private fun chainDspOffStep(g: Gallery) {
+        g.step("chain-dsp-off", Expect(OtherEqText.chainTitle(dspOffPlan(), speaker), positive = OtherEqText.chainButton(dspOffPlan()) to EXPECTED, negative = "Cancel" to CANCEL), make = ::session, via = "app: SessionActivity.askChain") { a ->
+            val s = a as SessionActivity
+            call(s, "askChain", HighPassChainNeedsConfirmException(dspOffPlan(), speaker), noop); settle(); s.chainDialog
+        }
+    }
+
+    private fun turnOnDspStep(g: Gallery) {
+        g.step("turn-on-dsp", Expect("Turn on Music Assistant's DSP?", positive = "Cancel" to EXPECTED, negative = "Apply and turn them on" to ALTERNATIVE), make = ::session, via = "REPLICA: Ui.confirmOverwrite as in writeApply") { a ->
+            opened { (a as SessionActivity).uiView.confirmOverwrite("Turn on Music Assistant's DSP?",
+                "Music Assistant's DSP is off for this speaker. Applying turns it on, which also turns on: parametric EQ with 5 bands; tone control (bass +2 dB, treble 0 dB).",
+                ok = "Apply and turn them on", cancel = "Cancel") {} }
+        }
+    }
+
     private fun leaveSteps(g: Gallery) {
         g.step("leave-the-session", Expect("Leave the session?", positive = "Put them back and leave" to EXPECTED, negative = "Leave as it is" to ALTERNATIVE, neutral = "Cancel" to CANCEL), make = ::session, via = "app: SessionActivity.onBackPressed") { a ->
             needsRestore(a)
@@ -492,8 +511,15 @@ class DialogRolesGalleryTest {
     @Test @Config(qualifiers = "w360dp-h640dp-notnight-xhdpi", fontScale = 2f) fun leaveWithVeryLargeText() = leaveFits("leave-very-large")
     @Test @Config(qualifiers = "w360dp-h640dp-night-xhdpi", fontScale = 2f) fun leaveWithVeryLargeTextDark() = leaveFits("leave-very-large-dark")
 
-    /** The three leave questions at 360 dp: the roles as in the gallery, and every button whole, unclipped and clear of the others. */
-    private fun leaveFits(tag: String) {
+    private fun leaveFits(tag: String) = fits(tag) { leaveSteps(it) }
+
+    @Test @Config(qualifiers = "w360dp-h640dp-notnight-xhdpi", fontScale = 2f) fun dspQuestionsWithVeryLargeText() = dspFits("dsp-very-large")
+    @Test @Config(qualifiers = "w360dp-h640dp-night-xhdpi", fontScale = 2f) fun dspQuestionsWithVeryLargeTextDark() = dspFits("dsp-very-large-dark")
+
+    private fun dspFits(tag: String) = fits(tag) { chainDspOffStep(it); turnOnDspStep(it) }
+
+    /** [steps] at 360 dp: the roles as in the gallery, every button whole, unclipped and clear of the others, and no words cut that cannot be scrolled to. */
+    private fun fits(tag: String, steps: (Gallery) -> Unit) {
         val g = Gallery(tag)
         g.alsoCheck = { base, dv, seen ->
             fun within(v: View): Rect { val (x, y) = origin(v, dv); return Rect(x, y, x + v.width, y + v.height) }
@@ -511,9 +537,24 @@ class DialogRolesGalleryTest {
                     g.problems += "$base: the words of '${s.label}' are cut in width"
                 for (o in seen.drop(i + 1)) if (Rect.intersects(mine, within(o.button))) g.problems += "$base: '${s.label}' lies over '${o.label}'"
             }
+            fun words(v: View) {
+                if (v.visibility != View.VISIBLE || v is ScrollView) return
+                if (v is TextView && v !is Button && v.text.isNotEmpty()) {
+                    val mine = within(v)
+                    if ((v.layout?.height ?: 0) > v.height) g.problems += "$base: words cut in height: '${v.text}'"
+                    var up = v.parent as? View
+                    while (up != null) {
+                        if (!within(up).contains(mine)) { g.problems += "$base: '${v.text}' is cut off by ${up.javaClass.simpleName}"; break }
+                        if (up === dv) break
+                        up = up.parent as? View
+                    }
+                }
+                if (v is ViewGroup) for (c in 0 until v.childCount) words(v.getChildAt(c))
+            }
+            words(dv)
         }
-        try { leaveSteps(g) } finally { g.finish() }
-        assertTrue("${g.problems.size} problem(s) in the $tag leave dialogs; see ${g.out.path}/_failures.txt:\n" + g.problems.joinToString("\n"), g.problems.isEmpty())
+        try { steps(g) } finally { g.finish() }
+        assertTrue("${g.problems.size} problem(s) in the $tag dialogs; see ${g.out.path}/_failures.txt:\n" + g.problems.joinToString("\n"), g.problems.isEmpty())
     }
 
     // ------------------------------------------------------------------ the dialogs
@@ -622,10 +663,7 @@ class DialogRolesGalleryTest {
             val s = a as SessionActivity
             call(s, "askChain", HighPassChainNeedsConfirmException(Fake.otherEqPlan, speaker), noop); settle(); s.chainDialog
         }
-        g.step("chain-dsp-off", Expect(OtherEqText.chainTitle(dspOffPlan(), speaker), positive = OtherEqText.chainButton(dspOffPlan()) to EXPECTED, negative = "Cancel" to CANCEL), make = ::session, via = "app: SessionActivity.askChain") { a ->
-            val s = a as SessionActivity
-            call(s, "askChain", HighPassChainNeedsConfirmException(dspOffPlan(), speaker), noop); settle(); s.chainDialog
-        }
+        chainDspOffStep(g)
         g.step("chain-check", Expect(OtherEqText.chainTitle(checkChainPlan(), speaker), positive = OtherEqText.chainButton(checkChainPlan()) to EXPECTED, negative = "Cancel" to CANCEL), make = ::session, via = "app: SessionActivity.askChain") { a ->
             val s = a as SessionActivity
             call(s, "askChain", HighPassChainNeedsConfirmException(checkChainPlan(), speaker), noop); settle(); s.chainDialog
@@ -633,11 +671,7 @@ class DialogRolesGalleryTest {
         g.step("overwrite-preset", Expect("Overwrite the preset?", positive = "Cancel" to EXPECTED, negative = "Overwrite" to ALTERNATIVE), make = ::session, via = "REPLICA: Ui.confirmOverwrite as in applyNode / savePreset") { a ->
             opened { (a as SessionActivity).uiView.confirmOverwrite("Overwrite the preset?", "A preset named ${DspEditor.presetName(speaker, "Harman")} already exists on this speaker. Overwrite it?") {} }
         }
-        g.step("turn-on-dsp", Expect("Turn on Music Assistant's DSP?", positive = "Cancel" to EXPECTED, negative = "Apply and turn them on" to ALTERNATIVE), make = ::session, via = "REPLICA: Ui.confirmOverwrite as in writeApply") { a ->
-            opened { (a as SessionActivity).uiView.confirmOverwrite("Turn on Music Assistant's DSP?",
-                "Music Assistant's DSP is off for this speaker. Applying turns it on, which also turns on: parametric EQ with 5 bands; tone control (bass +2 dB, treble 0 dB).",
-                ok = "Apply and turn them on", cancel = "Cancel") {} }
-        }
+        turnOnDspStep(g)
         // SessionActivity.undo has no plain 'Undo?' question any more: the Undo button says what it restores, only the changed-speaker question below remains
         g.step("undo-live-changed", Expect("Undo?", positive = "Keep current settings" to EXPECTED, negative = "Undo anyway" to ALTERNATIVE), make = ::session, via = "app: UndoFlow.handle (the one helper of the start screen and the session)") { a ->
             opened { UndoFlow.handle((a as SessionActivity).uiView, UndoResult.LiveChanged("settings changed: input_gain"), undoForced = {}, onNothing = {}, onRestored = {}) }

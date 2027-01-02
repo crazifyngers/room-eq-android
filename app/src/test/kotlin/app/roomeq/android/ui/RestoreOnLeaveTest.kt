@@ -11,6 +11,8 @@ import app.roomeq.android.HomeActivity
 import app.roomeq.android.SessionActivity
 import app.roomeq.android.core.fit.Band
 import app.roomeq.android.core.fit.BandType
+import app.roomeq.android.engine.AudioInput
+import app.roomeq.android.engine.InputDeviceId
 import app.roomeq.android.engine.eqOf
 import app.roomeq.android.engine.MeasureMode
 import app.roomeq.android.engine.toOurEq
@@ -76,6 +78,9 @@ class RestoreOnLeaveTest {
 
     private val toneControl = """{"enabled":true,"type":"tone_control","bass_level":2.0,"mid_level":0.0,"treble_level":-1.0}"""
 
+    /** What the next [speaker] records from. */
+    private var microphone: (AudioInput) -> AudioInput = { it }
+
     /** A session screen on a speaker with [filters] of the user's and nothing of this app's. */
     private fun speaker(filters: String = ""): RoomRig {
         val (s, outcomes) = Fake.savedSession()
@@ -84,7 +89,7 @@ class RestoreOnLeaveTest {
         val c = Robolectric.buildActivity(SessionActivity::class.java, i); controllers += c
         val a = c.setup().get(); settle()
         a.previewMic(true, Fake.cal, "calibration.txt", Fake.level); a.previewVolume(40.0); settle()
-        val r = RoomRig(a, s, outcomes).also { rig = it }
+        val r = RoomRig(a, s, outcomes, microphone).also { rig = it }
         r.fake.dsp[r.pid] = config(filters)
         return r
     }
@@ -328,6 +333,11 @@ class RestoreOnLeaveTest {
 
     private fun leavesAsItIs(way: Way) {
         val (r, hand) = measuredThenChangedByHand()
+        assertLeavesAsItIs(r, way, hand)
+    }
+
+    /** "Leave as it is" on [way]: the session closes, the speaker keeps [hand] and every undo entry. */
+    private fun assertLeavesAsItIs(r: RoomRig, way: Way, hand: JsonObject) {
         val undo = undoEntries(r)
         assertTrue("precondition: the session has an undo entry over the one before it: $undo", undo.size > 1)
         ask(r, way)
@@ -428,5 +438,89 @@ class RestoreOnLeaveTest {
         assertEquals(hand["filters"], r.fake.dsp[r.pid]!!["filters"])
         assertEquals(hand["output_gain"], r.fake.dsp[r.pid]!!["output_gain"])
         assertEquals("the first session's undo entries are still there", undo, undoEntries(r))
+    }
+
+    // ---------------------------------------------------------------- joined with the mic check and the DSP question
+
+    private val meter = InputDeviceId(5, "Meter mic", "USB_DEVICE", true)
+    private val builtIn = InputDeviceId(1, "Phone", "BUILTIN_MIC", false)
+
+    /** [speakerWithFitA] whose engine records from a mic that a test can take away. */
+    private fun speakerWithMic(): Triple<RoomRig, JsonObject, MicRouteAppTest.Mic> {
+        var mic: MicRouteAppTest.Mic? = null
+        microphone = { room -> MicRouteAppTest.Mic(room, meter).also { mic = it } }
+        val (r, before) = speakerWithFitA()
+        return Triple(r, before, mic!!)
+    }
+
+    /** Starts [start]; the phone switches mics during its first test sound. Returns once the app has said so and the popup is closed. */
+    private fun loseMicAtFirstSound(r: RoomRig, mic: MicRouteAppTest.Mic, start: () -> Unit) {
+        val plays = r.room.plays
+        mic.onLook = { if (r.room.plays > plays) mic.from = builtIn }
+        start(); settle()
+        until("the mic was not reported lost: ${r.said.takeLast(5)}") {
+            button("Play test sounds")?.let { it.performClick(); settle() }
+            button("Retry") != null && !r.a.uiView.busy
+        }
+        assertEquals("one test sound, not repeated", plays + 1, r.room.plays)
+        assertTrue(r.said.toString(), r.said.any { "no longer being recorded from" in it })
+        click("Close")
+    }
+
+    /** What the session has recorded: spots, curves, fits and refine passes. */
+    private fun recorded(r: RoomRig) = r.a.sessionRecord!!.let { s -> listOf(s.positions.size, s.curves.size, s.fits.size, s.passes.size) }
+
+    private fun lostAfterTheSetUp(): Pair<RoomRig, JsonObject> {
+        val (r, before, mic) = speakerWithMic()
+        val had = recorded(r)
+        loseMicAtFirstSound(r, mic) { r.a.measure() }
+        assertEquals("nothing of the spot was kept", had, recorded(r))
+        assertNotEquals("precondition: the set-up had written", chain(before), chain(r.fake.dsp[r.pid]!!))
+        return r to before
+    }
+
+    private fun lostInARefinePass(): Pair<RoomRig, JsonObject> {
+        val (r, before, mic) = speakerWithMic()
+        val had = recorded(r)
+        val curve = r.a.sessionRecord!!.curves.first().id
+        loseMicAtFirstSound(r, mic) { r.a.startRefine(curve, RefineChoice(0, false)) }
+        assertEquals("the earlier recording stays, nothing of the pass is added", had, recorded(r))
+        assertNotEquals("precondition: the pass had written", chain(before), chain(r.fake.dsp[r.pid]!!))
+        return r to before
+    }
+
+    private fun putsBackAfterALoss(lost: Pair<RoomRig, JsonObject>) {
+        val (r, before) = lost
+        leaveAndPutBack(r)
+        assertEquals(chain(before), chain(r.fake.dsp[r.pid]!!))
+        assertEquals("apply fit A", AppState.snapshots.last(r.pid)?.label)
+    }
+
+    @Test fun `the mic lost after the set-up write - leaving can put the speaker back`() = putsBackAfterALoss(lostAfterTheSetUp())
+
+    @Test fun `the mic lost after the set-up write - Leave as it is writes nothing`() {
+        val (r, _) = lostAfterTheSetUp()
+        assertLeavesAsItIs(r, Way.BACK, r.fake.dsp[r.pid]!!)
+    }
+
+    @Test fun `the mic lost in a refine pass - leaving can put the speaker back`() = putsBackAfterALoss(lostInARefinePass())
+
+    @Test fun `the mic lost in a refine pass - Leave as it is writes nothing`() {
+        val (r, _) = lostInARefinePass()
+        assertLeavesAsItIs(r, Way.HEADER, r.fake.dsp[r.pid]!!)
+    }
+
+    @Test fun `a refine pass with DSP off and no other filter asks no DSP question and leaving puts DSP off back`() {
+        val r = speaker()
+        r.fake.dsp[r.pid] = FakeMaServer.obj(FakeMaServer.EMPTY_DSP)
+        val before = r.fake.dsp[r.pid]!!
+        assertEquals("precondition: DSP is off", "false", before["enabled"]!!.jsonPrimitive.content)
+        refine(r)
+        assertTrue("no chain question: ${r.a.log.lines.takeLast(8)}", r.a.log.lines.none { "Chain:" in it })
+        assertTrue("precondition: the pass switched DSP on with the curve's EQ", r.fitOn())
+
+        leaveAndPutBack(r)
+        assertEquals("false", r.fake.dsp[r.pid]!!["enabled"]!!.jsonPrimitive.content)
+        assertEquals(before["filters"], r.fake.dsp[r.pid]!!["filters"])
     }
 }
