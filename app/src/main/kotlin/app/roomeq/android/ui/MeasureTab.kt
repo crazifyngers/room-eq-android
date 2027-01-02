@@ -563,7 +563,11 @@ class MeasureTab(private val s: SessionActivity) {
             if (devices.isEmpty()) sh.add(Kit.text(this, "No audio input found. Plug in the USB mic.", Tokens.Type.BODY, k.muted))
             devices.forEachIndexed { i, d ->
                 sh.add(OptionCard(this, AudioInputs.label(d), null, i == deviceIdx) {
-                    if (input.isOpen && positions.isNotEmpty()) ui.toast("The mic stays as it is for the whole session (fixed gain).") else { deviceIdx = i; loadCal(); draw() }
+                    if (input.isOpen && positions.isNotEmpty()) ui.toast("The mic stays as it is for the whole session (fixed gain).") else {
+                        // an open recording is of the mic chosen before: closed, so the mic check opens the one chosen now
+                        if (i != deviceIdx) input.close()
+                        deviceIdx = i; loadCal(); draw()
+                    }
                 }.apply { tag = "mic-$i" }, topDp = if (i == 0) 4 else 8)
             }
             val cs = calStatus()

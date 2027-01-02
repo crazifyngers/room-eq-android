@@ -164,6 +164,20 @@ class MicRouteAppTest {
         assertFalse(a.input.isOpen)
     }
 
+    @Test fun `choosing another mic before the first spot closes the recording of the old one`() {
+        plugged(inputDevice(AudioDeviceInfo.TYPE_BUILTIN_MIC, 1), inputDevice(AudioDeviceInfo.TYPE_USB_DEVICE, 5))
+        val a = screen("player_1", "Speaker A")
+        SessionActivity::class.java.getDeclaredMethod("reloadDevices").apply { isAccessible = true }.invoke(a)
+        assertTrue(a.input.error.orEmpty(), a.input.open(a.device()))
+        val sheet = a.measureTab.micSheet()
+        ShotKit.tagged(sheet, "mic-0").performClick(); settle()
+        assertTrue("the mic already chosen stays open", a.input.isOpen)
+        ShotKit.tagged(sheet, "mic-1").performClick(); settle()
+        assertEquals(1, a.device()!!.id)
+        assertFalse("the old mic no longer records", a.input.isOpen)
+        assertFalse("so the mic is checked again before a spot", a.micReady())
+    }
+
     @Test fun `the popup shows the engine's own sentence`() {
         val said = "The phone is no longer recording from the chosen microphone, Meter mic (USB). Plug it back in, then press Retry. Nothing from this measurement was kept."
         assertEquals(said, PlainError.say(MicLostException(said)).plain)
