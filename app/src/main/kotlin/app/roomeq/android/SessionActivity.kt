@@ -992,6 +992,7 @@ class SessionActivity : Activity() {
         // a failed spot's card stays until the user acts; starting the next spot is that act (else it would sit there with no Stop, and its text could be read for the new run)
         if (spotCard?.failedShown == true) closeSpotCard()
         steps = null
+        if (!ui.busy) engine?.recoverMic()   // Retry after the chosen mic was lost
         if (!micReady()) { ui.toast("Check the mic level first (Before you measure, Mic level)."); showScreen("measure"); return }
         setupBlocker()?.let { ui.toast(it); showScreen("measure"); return }
         val s = readSettings() ?: run { showScreen("measure"); return }
@@ -1739,6 +1740,7 @@ class SessionActivity : Activity() {
         if (s.rootIsLegacyRefine) { ui.toast(app.roomeq.android.engine.SessionTree.LEGACY_REFINE_MESSAGE); return }
         refineCurve = curveId
         refineReplaces = replaces
+        engine?.recoverMic()
         if (!micReady()) {
             ui.toast("Check the mic first: the refine measures with it.")
             pendingAfterMic = { refineCurve(curveId, replaces) }

@@ -141,6 +141,9 @@ class SessionDspChangedException(message: String) : MaException(message)
 /** The microphone could not be opened again the way it was after a wait ([AudioInput.reopen]). */
 class MicReopenException(message: String) : IllegalStateException(message)
 
+/** The phone stopped recording from the chosen microphone: the capture is thrown away and nothing repeats it by itself. */
+class MicLostException(message: String) : IllegalStateException(message)
+
 /**
  * The speaker as it was before a capture, and what changed under it. Fed from reads before, during and after the capture and from
  * player_updated events; [disturbance] holds the first thing that changed, null while nothing did. A volume or mute that the speaker
@@ -402,6 +405,7 @@ class MeasurementEngine(
         val tap = CountDownLatch(1)
         val t0 = System.nanoTime()
         var tapped = false
+        checkMic()   // lost while the sweeps were analyzed: no tap is asked for
         try {
             input.release()
             stimuli.idle("waiting for Ready") {
@@ -415,9 +419,13 @@ class MeasurementEngine(
         } finally {
             readyGate.set(null)
             // stopped: the mic goes back to how it was, for the next spot. Best effort, the stop is what is reported
-            if (!tapped) runCatching { input.reopen() }.onFailure { progress("$name: the microphone was not opened again: ${it.message}") }
+            if (!tapped) runCatching { input.reopen() }.onFailure { micWasLost = true; progress("$name: the microphone was not opened again: ${it.message}") }
         }
-        input.reopen()
+        try { input.reopen() } catch (e: MicReopenException) {
+            micWasLost = true
+            input.chosen?.takeIf { !input.chosenConnected }?.let { micLost(it, "not there after the wait") }
+            throw e
+        }
         return (System.nanoTime() - t0) / 1_000_000
     }
 
@@ -425,6 +433,78 @@ class MeasurementEngine(
     @Volatile private var captureDspKey: String? = null
 
     private fun dspKey(config: JsonObject) = JsonCanon.digest(config, setOf("preset_id"))
+
+    // ---------------------------------------------------------------- the microphone the sweeps are recorded from
+
+    /** True while a capture runs under [micWatched]: its waits then look at the microphone ([lookAtMic]). */
+    private var watchingMic = false
+    private var micLookedAt = 0L
+    /** The chosen mic's key, once the phone has named it as the input it records from. */
+    private var namedMic: String? = null
+    private var unnamedMicLogged = false
+    @Volatile private var micWasLost = false
+
+    /**
+     * Throws [MicLostException] unless the recording still comes from the chosen microphone. A phone that has never named its input
+     * is believed as long as the mic is listed (one log line); one that named it and then names none has lost it.
+     */
+    private fun checkMic() {
+        val want = input.chosen ?: return
+        val from = input.routed
+        if (from != null) {
+            if (from.key != want.key) micLost(want, "the phone records from ${from.text}")
+            if (from.id == want.id && !input.chosenConnected) micLost(want, "it is not listed any more")
+            namedMic = want.key
+            return
+        }
+        if (namedMic == want.key) micLost(want, "the phone no longer says which input it records from")
+        if (!input.chosenConnected) micLost(want, "it is not listed any more")
+        if (!unnamedMicLogged) {
+            unnamedMicLogged = true
+            progress("Capture check: the phone does not say which input it records from; measuring goes on without that check")
+        }
+    }
+
+    private fun micLost(want: InputDeviceId, why: String): Nothing {
+        micWasLost = true
+        progress("Capture check: ${want.text} is no longer being recorded from ($why); nothing from this measurement is kept")
+        val back = if (want.usb || want.type.startsWith("WIRED")) "Plug it back in" else "Disconnect any other microphone"
+        throw MicLostException("The phone is no longer recording from the chosen microphone, ${want.shortName}. $back, then press Retry. Nothing from this measurement was kept.")
+    }
+
+    /**
+     * Runs one capture that records from the chosen mic or is thrown away: checked before it, a few times a second during it and (by
+     * the capture itself) at its end. A capture that fails with the mic gone is reported as that, so no redo rule repeats it.
+     */
+    private fun <T> micWatched(capture: () -> T): T {
+        checkMic()
+        watchingMic = true
+        micLookedAt = clock.nowMs()
+        try {
+            return capture()
+        } catch (e: MeasurementCancelled) {
+            throw e
+        } catch (e: MicLostException) {
+            throw e
+        } catch (e: Exception) {
+            checkMic()
+            throw e
+        } finally {
+            watchingMic = false
+        }
+    }
+
+    /** Called from every wait of a capture; listing the phone's inputs costs more than a sample count, a few times a second is enough. */
+    private fun lookAtMic() {
+        if (!watchingMic) return
+        val t = clock.nowMs()
+        if (t - micLookedAt >= MIC_LOOK_MS) { micLookedAt = t; checkMic() }
+    }
+
+    /** The user starts a measurement again after [MicLostException]: the chosen mic is opened anew when the phone lists it. */
+    fun recoverMic() {
+        if (micWasLost && input.recover()) { micWasLost = false; namedMic = null }
+    }
 
     // ---------------------------------------------------------------- preflight (before the confirmation dialog)
 
@@ -852,7 +932,7 @@ class MeasurementEngine(
     }
 
     private fun captureSweep(playerId: String, side: StimulusLayout, quiet: Boolean): RawCapture =
-        withRedo(playerId, if (quiet) "the quieter sweep" else "the sweep") { captureRaw(playerId, side, quiet) }
+        withRedo(playerId, if (quiet) "the quieter sweep" else "the sweep") { micWatched { captureRaw(playerId, side, quiet) } }
 
     /**
      * The played file has a timing reference before and after the sweep (REW's acoustic timing reference, see
@@ -935,6 +1015,7 @@ class MeasurementEngine(
             input.stop()
             cleanupWarning = stopAndClear(player)
         }
+        checkMic()   // once more before the recording is used
         guard.disturbance?.let { throw CaptureDisturbedException(it) }
         // How the phone delivered this test sound (a warning when it was sent slower than it plays)
         stimuli.servedSince(served0).forEach { st ->
@@ -1371,7 +1452,7 @@ class MeasurementEngine(
         side: Side? = null,
         onProgress: (Double) -> Unit = {},
     ): PositionResult = stimuli.measuring {
-        withRedo(playerId, "the moving-mic capture") { captureMovingMic(playerId, name, isMlp, seconds, cal, onProgress, side) }
+        withRedo(playerId, "the moving-mic capture") { micWatched { captureMovingMic(playerId, name, isMlp, seconds, cal, onProgress, side) } }
     }
 
     private fun captureMovingMic(
@@ -1414,6 +1495,7 @@ class MeasurementEngine(
             while (acc.secondsIntegrated < seconds) {
                 checkCancel()
                 clock.sleep(100)
+                lookAtMic()
                 val end = buf.size
                 val now = clock.nowMs()
                 if (end > fed) { val x = buf.copy(fed, end); acc.feed(stream?.feed(x) ?: x); fed = end; lastNew = now }
@@ -1444,6 +1526,7 @@ class MeasurementEngine(
             input.stop()
             cleanupWarning = stopAndClear(player)
         }
+        checkMic()   // once more before the recording is used
         guard.disturbance?.let { throw CaptureDisturbedException(it) }
         rateLocked = true
         cleanupWarning?.let { warnings += it }
@@ -1603,6 +1686,7 @@ class MeasurementEngine(
             }
             if (clock.nowMs() - t0 >= PLAYING_TIMEOUT_MS) break
             clock.sleep(POLL_MS)
+            lookAtMic()
         }
         val msg = if (player.playbackState != "playing") "Music Assistant did not start playing on $speaker (an announcement, or the file could not be fetched)"
         else if (queue != null && StreamCheck.currentItemId(queue) == null) "Music Assistant reports $speaker playing, but its queue has no current item: the queue did not take the command (an announcement, or another source took over)"
@@ -1638,6 +1722,7 @@ class MeasurementEngine(
             while (patient && !StreamCheck.hasAudioProcessing(queue) && clock.nowMs() < deadline) {
                 clock.sleep(POLL_MS)
                 checkCancel()
+                lookAtMic()
                 queue = conn.queue(playerId)
             }
         } catch (e: MaException) {
@@ -1752,6 +1837,7 @@ class MeasurementEngine(
         while (buf.size < n) {
             checkCancel()
             clock.sleep(20)
+            lookAtMic()
             val now = clock.nowMs()
             if (buf.size != last) { last = buf.size; lastChange = now }
             if (now - lastChange > 3_000) throw NoSignalException("The microphone stopped delivering audio.")
@@ -1784,6 +1870,7 @@ class MeasurementEngine(
                 )
             }
             clock.sleep(20)
+            lookAtMic()
         }
     }
 
@@ -1805,6 +1892,8 @@ class MeasurementEngine(
             return (l.spacing + l.reference.size).toDouble() / l.sampleRate + CAPTURE_TAIL_SEC - REF_WAIT_SEC
         }
         const val REDO_SETTLE_MS = 2_000L
+        /** How often a running capture looks at which input it records from. */
+        const val MIC_LOOK_MS = 250L
         /** How often a capture the speaker cut short is done again before the measurement stops. */
         const val MAX_CUT_SHORT_REPEATS = 2
         /**
