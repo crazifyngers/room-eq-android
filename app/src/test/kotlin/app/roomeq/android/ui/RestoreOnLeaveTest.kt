@@ -10,8 +10,11 @@ import app.roomeq.android.HomeActivity
 import app.roomeq.android.SessionActivity
 import app.roomeq.android.core.fit.Band
 import app.roomeq.android.core.fit.BandType
+import app.roomeq.android.engine.eqOf
 import app.roomeq.android.engine.toOurEq
 import app.roomeq.android.ma.FakeMaServer
+import app.roomeq.android.ma.HighPass
+import app.roomeq.android.ma.OurEq
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonObject
@@ -35,8 +38,8 @@ import org.robolectric.shadows.ShadowDialog
 import java.util.concurrent.CopyOnWriteArrayList
 
 /**
- * Leaving a session offers to turn this app's previous fit back on: the speaker must then hold the fit it had before the session,
- * whatever else the session wrote after switching it off.
+ * Leaving a session that changed the speaker's sound settings offers to put them back: the speaker must then hold the whole chain it had
+ * before the session, whatever the session wrote in between, with or without a fit of this app.
  */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -68,11 +71,10 @@ class RestoreOnLeaveTest {
 
     private fun config(json: String) = FakeMaServer.obj("""{"enabled":true,"filters":[$json],"input_gain":0.0,"output_gain":0.0,"preset_id":null}""")
 
-    /**
-     * A session screen on a speaker that had this app's fit ("fit A") on before the session, and [otherFilters] of the user's.
-     * Returns the rig and the speaker's config as it was before the session.
-     */
-    private fun speakerWithFitA(otherFilters: String = ""): Pair<RoomRig, JsonObject> {
+    private val toneControl = """{"enabled":true,"type":"tone_control","bass_level":2.0,"mid_level":0.0,"treble_level":-1.0}"""
+
+    /** A session screen on a speaker with [filters] of the user's and nothing of this app's. */
+    private fun speaker(filters: String = ""): RoomRig {
         val (s, outcomes) = Fake.savedSession()
         val i = Intent(RuntimeEnvironment.getApplication(), SessionActivity::class.java)
             .putExtra(HomeActivity.EXTRA_PREVIEW, true).putExtra("player_id", s.playerId).putExtra("name", s.speakerName)
@@ -80,12 +82,22 @@ class RestoreOnLeaveTest {
         val a = c.setup().get(); settle()
         a.previewMic(true, Fake.cal, "calibration.txt", Fake.level); a.previewVolume(40.0); settle()
         val r = RoomRig(a, s, outcomes).also { rig = it }
-        r.fake.dsp[r.pid] = config(otherFilters)
-        val fitA = listOf(Band(BandType.PEAK, 63.0, -4.0, 5.0), Band(BandType.PEAK, 1000.0, -2.0, 1.0))
-        AppState.dspService().applyCorrection(r.pid, fitA.toOurEq(), "apply fit A")
+        r.fake.dsp[r.pid] = config(filters)
+        return r
+    }
+
+    /**
+     * [speaker] that had this app's fit ("fit A") on before the session, and [otherFilters] of the user's.
+     * Returns the rig and the speaker's config as it was before the session.
+     */
+    private fun speakerWithFitA(otherFilters: String = "", fitA: (RoomRig) -> OurEq = { defaultFit() }): Pair<RoomRig, JsonObject> {
+        val r = speaker(otherFilters)
+        AppState.dspService().applyCorrection(r.pid, fitA(r), "apply fit A")
         assertTrue("precondition: fit A is on", r.fitOn())
         return r to r.fake.dsp[r.pid]!!
     }
+
+    private fun defaultFit() = listOf(Band(BandType.PEAK, 63.0, -4.0, 5.0), Band(BandType.PEAK, 1000.0, -2.0, 1.0)).toOurEq()
 
     /** Starts [start], answers the questions on the way, stops it at its first test sound and returns the DSP it played through. */
     private fun stopAtFirstSound(r: RoomRig, start: () -> Unit): JsonObject {
@@ -106,12 +118,12 @@ class RestoreOnLeaveTest {
         "${f["type"]!!.jsonPrimitive.content} on=${f["enabled"]!!.jsonPrimitive.content}" + (bands?.let { " [$it]" } ?: "")
     }
 
-    /** Back, "Turn it back on and leave": the screen closing is the app saying it worked. */
-    private fun leaveAndTurnBackOn(r: RoomRig) {
-        fun asked() = button("Turn it back on and leave")
+    /** Back, "Put them back and leave": the screen closing is the app saying it worked. */
+    private fun leaveAndPutBack(r: RoomRig) {
+        fun asked() = button("Put them back and leave")
         r.a.onBackPressed(); settle()
         if (asked() == null) { r.a.onBackPressed(); settle() }   // the first Back only closed a pushed curve
-        click("Turn it back on and leave")
+        click("Put them back and leave")
         until("the session did not close") { r.a.isFinishing }
     }
 
@@ -120,7 +132,7 @@ class RestoreOnLeaveTest {
         stopAtFirstSound(r) { r.a.measure() }
         assertNotEquals("precondition: the set-up switched fit A off", chain(before), chain(r.fake.dsp[r.pid]!!))
 
-        leaveAndTurnBackOn(r)
+        leaveAndPutBack(r)
         assertEquals(chain(before), chain(r.fake.dsp[r.pid]!!))
         assertEquals("the session's undo steps are gone, the one before it stays", "apply fit A", AppState.snapshots.last(r.pid)?.label)
         assertNotNull("the fit is still known as this app's", AppState.editor.locate(r.pid, r.fake.dsp[r.pid]!!, resolve = false))
@@ -133,7 +145,7 @@ class RestoreOnLeaveTest {
         assertTrue("precondition: the pass left the curve's EQ on", r.fitOn())
         assertNotEquals("precondition: not fit A", chain(before), chain(r.fake.dsp[r.pid]!!))
 
-        leaveAndTurnBackOn(r)
+        leaveAndPutBack(r)
         assertEquals(chain(before), chain(r.fake.dsp[r.pid]!!))
         assertEquals("apply fit A", AppState.snapshots.last(r.pid)?.label)
     }
@@ -155,7 +167,7 @@ class RestoreOnLeaveTest {
         val applied = r.fake.dsp[r.pid]!!
         stopAtFirstSound(r) { r.a.measure() }
 
-        leaveAndTurnBackOn(r)
+        leaveAndPutBack(r)
         assertEquals(chain(applied), chain(r.fake.dsp[r.pid]!!))
     }
 
@@ -177,8 +189,51 @@ class RestoreOnLeaveTest {
         r.a.undo(); settle()
         until("the undo did not take the curve's EQ off") { !r.a.uiView.busy && !r.fitOn() }
 
-        leaveAndTurnBackOn(r)
+        leaveAndPutBack(r)
         assertEquals(chain(before), chain(r.fake.dsp[r.pid]!!))
+    }
+
+    private fun refine(r: RoomRig) = stopAtFirstSound(r) { r.a.startRefine(r.a.sessionRecord!!.curves.first().id, RefineChoice(0, false)) }
+
+    /** Leaves without an Apply, taking the offer: the whole chain must be [before] again. */
+    private fun assertPutBack(r: RoomRig, before: JsonObject) {
+        assertNotEquals("precondition: the session left the speaker changed", chain(before), chain(r.fake.dsp[r.pid]!!))
+        leaveAndPutBack(r)
+        assertEquals(chain(before), chain(r.fake.dsp[r.pid]!!))
+        assertEquals(before["filters"], r.fake.dsp[r.pid]!!["filters"])
+    }
+
+    @Test fun `leaving after a measured spot switches the user's own EQ back on when there was no fit`() {
+        val r = speaker(toneControl)
+        val before = r.fake.dsp[r.pid]!!
+        stopAtFirstSound(r) { r.a.measure() }
+        assertPutBack(r, before)
+    }
+
+    @Test fun `leaving after a measured spot takes the session's high-pass off a speaker without a fit`() {
+        val r = speaker()
+        val before = r.fake.dsp[r.pid]!!
+        r.a.highPassView.set(HighPass(24, 30.0))
+        stopAtFirstSound(r) { r.a.measure() }
+        assertTrue("precondition: the set-up added the high-pass", r.highPassOn())
+        assertPutBack(r, before)
+    }
+
+    @Test fun `leaving after a stopped refine pass on a speaker without a fit takes the curve's EQ off`() {
+        val r = speaker()
+        val before = r.fake.dsp[r.pid]!!
+        refine(r)
+        assertTrue("precondition: the pass left the curve's EQ on", r.fitOn())
+        assertPutBack(r, before)
+    }
+
+    @Test fun `leaving after a stopped refine pass of the fit that was on switches the other EQ back on`() {
+        val (r, before) = speakerWithFitA(toneControl) { rig -> rig.a.sessionRecord!!.let { it.eqOf(it.curves.first().id)!!.toOurEq() } }
+        stopAtFirstSound(r) { r.a.measure() }
+        refine(r)
+        assertTrue("precondition: the pass put fit A back on", r.fitOn())
+        assertEquals("precondition: with the other EQ still off", chain(before).replace("tone_control on=true", "tone_control on=false"), chain(r.fake.dsp[r.pid]!!))
+        assertPutBack(r, before)
     }
 
     /** Apply of the session's first fit, through the screen. */
@@ -192,8 +247,8 @@ class RestoreOnLeaveTest {
     /** Back: the session closes without a question about the previous fit. */
     private fun leaveUnasked(r: RoomRig) {
         r.a.onBackPressed(); settle()
-        if (!r.a.isFinishing && button("Turn it back on and leave") == null) { r.a.onBackPressed(); settle() }   // the first Back only closed a pushed curve
-        assertNull("nothing to turn back on", button("Turn it back on and leave"))
+        if (!r.a.isFinishing && button("Put them back and leave") == null) { r.a.onBackPressed(); settle() }   // the first Back only closed a pushed curve
+        assertNull("nothing to turn back on", button("Put them back and leave"))
         assertTrue("the session did not close", r.a.isFinishing)
     }
 
@@ -204,7 +259,7 @@ class RestoreOnLeaveTest {
         stopAtFirstSound(r) { r.a.startRefine(curve, RefineChoice(0, false)) }
         assertTrue("precondition: the pass left the curve's EQ on", r.fitOn())
 
-        leaveAndTurnBackOn(r)
+        leaveAndPutBack(r)
         assertEquals(chain(before), chain(r.fake.dsp[r.pid]!!))
     }
 
@@ -215,18 +270,18 @@ class RestoreOnLeaveTest {
         stopAtFirstSound(r) { r.a.startRefine(curve, RefineChoice(0, false)) }
         stopAtFirstSound(r) { r.a.measure() }
 
-        leaveAndTurnBackOn(r)
+        leaveAndPutBack(r)
         assertEquals(chain(before), chain(r.fake.dsp[r.pid]!!))
     }
 
     @Test fun `leaving after other EQ was switched back on keeps it on and puts the previous fit back`() {
-        val (r, before) = speakerWithFitA("""{"enabled":true,"type":"tone_control","bass_level":2.0,"mid_level":0.0,"treble_level":-1.0}""")
+        val (r, before) = speakerWithFitA(toneControl)
         stopAtFirstSound(r) { r.a.measure() }
         r.a.reenableOtherEq(); settle()
         click("Switch on")
         until("the other EQ did not come back on") { !r.a.uiView.busy && "tone_control on=true" in chain(r.fake.dsp[r.pid]!!) }
 
-        leaveAndTurnBackOn(r)
+        leaveAndPutBack(r)
         assertEquals(chain(before), chain(r.fake.dsp[r.pid]!!))
     }
 }

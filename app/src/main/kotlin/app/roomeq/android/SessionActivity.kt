@@ -258,8 +258,8 @@ class SessionActivity : Activity() {
     private val choiceState by lazy { FitChoiceState(PrefsChoiceStore(AppState.prefs)) }
     /**
      * The speaker's DSP as it was before this session's first write for a measurement ([keepingSetup]); null before that, and again once a
-     * fit the user keeps is on (an Apply, a completed refine pass, an Undo back to the fit). Leaving puts it back as a whole when this app's
-     * fit ran in it and does not any more ([needsRestore]).
+     * setup the user keeps is on (an Apply, a completed refine pass, an Undo back to it). Leaving puts it back as a whole when the speaker
+     * is not as it was ([needsRestore]).
      */
     @Volatile private var setupBefore: DspSetup? = null
     /**
@@ -487,7 +487,7 @@ class SessionActivity : Activity() {
     private fun newSessionWithOtherConditions() {
         if (ui.busy) { ui.toast("Wait for the measurement to end."); return }
         val go = { startActivity(Intent(this, SessionActivity::class.java).putExtra("player_id", playerId).putExtra("name", speaker)); finish() }
-        if (needsRestore()) ui.confirm("Leave this session?", restoreText(), "Turn it back on and leave") { endSession(then = go) } else go()
+        if (needsRestore()) ui.confirm("Leave this session?", restoreText(), "Put them back and leave") { endSession(then = go) } else go()
     }
 
     /** The setting views' locks (a spot is running); only the high-pass hint is shown now, once a spot exists. */
@@ -721,7 +721,7 @@ class SessionActivity : Activity() {
         spotCard?.takeIf { it.root.isShowing }?.let { it.back(); return }
         // Back goes one level up: a curve to the EQ tab, a tab to the speaker's page (never past it)
         if (openCurveNode() != null) { curves.showTree(); return }
-        if (needsRestore()) ui.confirm("Leave the session?", restoreText(), "Turn it back on and leave") { endSession() }
+        if (needsRestore()) ui.confirm("Leave the session?", restoreText(), "Put them back and leave") { endSession() }
         else { input.close(); @Suppress("DEPRECATION") super.onBackPressed() }
     }
 
@@ -1596,7 +1596,7 @@ class SessionActivity : Activity() {
             staleNote?.let { recorder?.event(SavedSession.EVENT_STALE, f.id, it) }
             ApplyFlow.apply(AppState.connection, AppState.dspService(), AppState.editor, playerId, speaker, eq, "apply $curveName (${if (fromSaved) "saved session" else sf.kind.name.lowercase()})", f.params.settings.eqRateHz, conditions,
                 remove = remainingOff(), presetCurve = curveName)
-        }, failed = { e -> if (e !is MeasurementCancelled && e !is app.roomeq.android.engine.ApplyRefused) settleAfterFailedApply(eq)        }) { rb ->
+        }, failed = { e -> if (e !is MeasurementCancelled && e !is app.roomeq.android.engine.ApplyRefused) settleAfterFailedApply(eq) }) { rb ->
             setupBefore = null
             rb.ratesNote?.let { log.add("Apply: $it"); recorder?.event(SavedSession.EVENT_APPLY, f.id, it) }
             val optKey = SessionMath.appliedOption(sf.kind, sf.option)
@@ -1677,7 +1677,7 @@ class SessionActivity : Activity() {
                 ui.status("Restored the setup from before \"${snap.label}\".", Tone.OK)
                 log.add("undo ${snap.label}" + if (force) " (after later changes in Music Assistant, confirmed)" else "")
                 recorder?.event(SavedSession.EVENT_UNDO, null, "undo of \"${snap.label}\"")
-                setupBefore?.let { if (!AppState.dspService().fitReplaced(it)) setupBefore = null }   // the undo brought the fit back
+                setupBefore?.let { if (!AppState.dspService().changedSince(it)) setupBefore = null }   // the undo brought it all back
                 readLiveDsp(force = true)
                 if (snap.label.startsWith("disable ours")) prep = prep?.let { PrepareResult(it.kind, false, it.reenabledOurs, it.dspDuring, it.stoppedPlayback) }
                 render()
@@ -1709,9 +1709,9 @@ class SessionActivity : Activity() {
         reenableDialog(list)
     }
 
-    private fun needsRestore() = setupBefore?.let { AppState.dspService().fitReplaced(it) } == true
-    private fun restoreText() = "This app's previous fit on $speaker was switched off or replaced for a measurement and nothing new was applied. Turn it back on? " +
-        "All of the speaker's sound settings go back to how they were before this session measured, over any changes made since."
+    private fun needsRestore() = setupBefore?.let { AppState.dspService().changedSince(it) } == true
+    private fun restoreText() = "This session changed $speaker's sound settings for a measurement and nothing new was applied. " +
+        "Put them back as they were before this session measured? Changes made since are overwritten."
 
     private fun endSession(then: (() -> Unit)? = null) {
         engine?.cancel()
@@ -1719,7 +1719,7 @@ class SessionActivity : Activity() {
         val before = setupBefore
         if (before != null && needsRestore()) {
             rawReady = false
-            ui.run("Turning this app's previous fit back on", { AppState.dspService().restoreSetup(before) }, retry = { endSession(then) }) {
+            ui.run("Putting $speaker's sound settings back", { AppState.dspService().restoreSetup(before) }, retry = { endSession(then) }) {
                 setupBefore = null
                 leave()
             }
@@ -2054,9 +2054,9 @@ class SessionActivity : Activity() {
         }
     }
 
-    /** The header's ‹ on a tab: back to the speaker's page (asks first when this app's fit was taken off for a measurement and nothing was applied). */
+    /** The header's ‹ on a tab: back to the speaker's page (asks first when a measurement changed the speaker's sound settings and nothing was applied). */
     private fun leaveSession() {
-        if (needsRestore()) ui.confirm("Leave the session?", restoreText(), "Turn it back on and leave") { endSession() }
+        if (needsRestore()) ui.confirm("Leave the session?", restoreText(), "Put them back and leave") { endSession() }
         else { input.close(); finish() }
     }
 

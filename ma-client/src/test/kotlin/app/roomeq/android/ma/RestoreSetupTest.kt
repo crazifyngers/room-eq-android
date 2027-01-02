@@ -36,11 +36,11 @@ class RestoreSetupTest {
         s.applyCorrection(pid, eqA, "apply A")
         val before = live()
         val setup = s.currentSetup(pid)
-        assertFalse(s.writtenSince(setup)); assertFalse(s.fitReplaced(setup))
+        assertFalse(s.writtenSince(setup)); assertFalse(s.changedSince(setup))
         s.disableOurs(pid)
-        assertTrue(s.fitReplaced(setup), "switched off")
+        assertTrue(s.changedSince(setup), "switched off")
         s.applyCorrection(pid, eqB, "apply B")
-        assertTrue(s.fitReplaced(setup), "another EQ of this app in its place")
+        assertTrue(s.changedSince(setup), "another EQ of this app in its place")
         val n = saves()
 
         s.restoreSetup(setup)
@@ -49,7 +49,7 @@ class RestoreSetupTest {
         assertTrue(JsonCanon.equivalent(before, live(), ignoreTopLevelKeys = setOf("preset_id")), live().toString())
         assertEquals("apply A", snapshots.last(pid)?.label)
         assertNotNull(editor.locate(pid, live()))
-        assertFalse(s.writtenSince(setup)); assertFalse(s.fitReplaced(setup))
+        assertFalse(s.writtenSince(setup)); assertFalse(s.changedSince(setup))
     }
 
     @Test fun aSpeakerThatAlreadyHoldsTheSetupIsNotSavedAgain() {
@@ -58,7 +58,7 @@ class RestoreSetupTest {
         val setup = s.currentSetup(pid)
         s.disableOurs(pid)
         s.applyCorrection(pid, eqA, "apply A again")
-        assertFalse(s.fitReplaced(setup), "the same fit runs")
+        assertFalse(s.changedSince(setup), "as it was again")
         val n = saves()
 
         s.restoreSetup(setup)
@@ -67,12 +67,14 @@ class RestoreSetupTest {
         assertEquals("apply A", snapshots.last(pid)?.label)
     }
 
-    @Test fun aFitThatWasOffBeforeIsNeverReportedAsReplaced() {
+    @Test fun aWriteOnASpeakerWhoseFitWasAlreadyOffIsAChangeUntilItIsUndone() {
         val s = svc()
         s.applyCorrection(pid, eqA, "apply A")
         s.disableOurs(pid)
         val setup = s.currentSetup(pid)
         s.applyCorrection(pid, eqB, "apply B")
-        assertFalse(s.fitReplaced(setup))
+        assertTrue(s.changedSince(setup))
+        s.undo(pid)
+        assertFalse(s.changedSince(setup))
     }
 }

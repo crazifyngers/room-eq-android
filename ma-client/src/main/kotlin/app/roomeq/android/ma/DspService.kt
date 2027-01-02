@@ -2,8 +2,6 @@ package app.roomeq.android.ma
 
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.booleanOrNull
 import java.util.concurrent.ConcurrentHashMap
 
 /**
@@ -279,22 +277,9 @@ class DspService(
     /** True when a write of this app since [setup] was read still has its undo entry (or an entry from before it was undone). */
     fun writtenSince(setup: DspSetup): Boolean = !sameEntry(snapshots.last(setup.snapshot.playerId), setup.undoTop)
 
-    /**
-     * True when this app's fit ran in [setup] and, by the record of this app's last write since, no longer does (switched off, or another
-     * EQ of this app is in its place). Reads nothing from the speaker.
-     */
-    fun fitReplaced(setup: DspSetup): Boolean {
-        val fit = setup.snapshot.fingerprint ?: return false
-        if (!runs(setup.snapshot.config, fit.hash) || !writtenSince(setup)) return false
-        val written = snapshots.last(setup.snapshot.playerId)?.written ?: return true
-        return !runs(written, fit.hash)
-    }
-
-    /** DSP on in [config], with a filter of this app with [hash] switched on. */
-    private fun runs(config: JsonObject, hash: String): Boolean =
-        (config["enabled"] as? JsonPrimitive)?.booleanOrNull == true && editor.filters(config).any {
-            it is JsonObject && (it["enabled"] as? JsonPrimitive)?.booleanOrNull != false && DspEditor.matchesAny(it, listOf(hash))
-        }
+    /** By the record of this app's last write, the speaker is not as it was in [setup]. Reads nothing from the speaker. */
+    fun changedSince(setup: DspSetup): Boolean =
+        writtenSince(setup) && snapshots.last(setup.snapshot.playerId)?.written?.let { !same(it, setup.snapshot.config) } != false
 
     private fun sameEntry(a: DspSnapshot?, b: DspSnapshot?): Boolean =
         if (a == null || b == null) a == null && b == null else a.takenAtMillis == b.takenAtMillis && a.label == b.label && same(a.config, b.config)

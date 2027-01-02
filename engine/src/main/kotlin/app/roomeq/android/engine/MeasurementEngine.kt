@@ -170,7 +170,7 @@ private class CaptureGuard(val before: MaPlayer, val dspConfig: JsonObject, val 
 /** What [MeasurementEngine.prepare] did to the speaker, so the session can put it back. */
 class PrepareResult(
     val kind: MeasureKind,
-    /** True when RAW prep switched our existing filter off. */
+    /** True when the RAW set-up write changed anything: this app's filter or other EQ switched off, or a high-pass added. */
     val disabledOurs: Boolean,
     /** True when REFINE prep had to switch our filter back on. */
     val reenabledOurs: Boolean,

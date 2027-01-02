@@ -607,11 +607,11 @@ class DialogRolesGalleryTest {
             AppState.snapshots.push(DspSnapshot(pid, "disable ours", 2L, on, written = JsonObject(on + ("enabled" to JsonPrimitive(false)))))
             setField(a, "setupBefore", DspSetup(was, null))
         }
-        g.step("leave-the-session", Expect("Leave the session?", positive = "Turn it back on and leave" to EXPECTED, negative = "Cancel" to CANCEL), make = ::session, via = "app: SessionActivity.onBackPressed") { a ->
+        g.step("leave-the-session", Expect("Leave the session?", positive = "Put them back and leave" to EXPECTED, negative = "Cancel" to CANCEL), make = ::session, via = "app: SessionActivity.onBackPressed") { a ->
             needsRestore(a)
             opened { a.onBackPressed() }
         }
-        g.step("leave-this-session-new-conditions", Expect("Leave this session?", positive = "Turn it back on and leave" to EXPECTED, negative = "Cancel" to CANCEL), make = ::session, via = "app: SessionActivity.newSessionWithOtherConditions") { a ->
+        g.step("leave-this-session-new-conditions", Expect("Leave this session?", positive = "Put them back and leave" to EXPECTED, negative = "Cancel" to CANCEL), make = ::session, via = "app: SessionActivity.newSessionWithOtherConditions") { a ->
             needsRestore(a); opened { call(a, "newSessionWithOtherConditions") }
         }
         val bigJump = VolumeRules.question(speaker, 32.0, 80, null)!!
