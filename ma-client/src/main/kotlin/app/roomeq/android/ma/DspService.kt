@@ -154,7 +154,8 @@ class DspService(
         val live = conn.getDsp(playerId)
         val (base, _) = editor.withoutFilters(playerId, live, remove)
         val edit = if (conditions == null) editor.withOurs(playerId, base, ours) else editor.withOursAndSetup(playerId, base, ours, conditions.first, conditions.second)
-        return ApplyPlan(edit.dspWasDisabled, editor.othersSwitchedOn(playerId, edit), editor.chainAfter(playerId, edit.updated, edit.hpFingerprint?.filterIndex, markOtherEq = true))
+        return ApplyPlan(edit.dspWasDisabled, editor.othersSwitchedOn(playerId, edit),
+            editor.chainAfter(playerId, edit.updated, edit.hpFingerprint?.filterIndex, markOtherEq = true, eqIndex = edit.filterIndex))
     }
 
     /** What Apply would delete from the speaker now: the filters of [wanted] that are still there and still switched off. Read-only. */
@@ -199,7 +200,8 @@ class DspService(
             (if (otherEq == OtherEqMode.OFF && hp != null) "they are other EQ and are switched off." else if (hp != null) "they are other EQ and stay on." else "they are other EQ.")
         val adoptedText = if (edit.adopted) adoptable?.second?.let { "your high-pass ${it.text().replace('\u00A0', ' ')} (filter ${(edit.hpFingerprint?.filterIndex ?: 0) + 1})" } else null
         return SetupPlan(
-            edit.changed || edit.adopted, edit.dspWasDisabled, editor.chainAfter(playerId, edit.updated, edit.hpFingerprint?.filterIndex, markOtherEq = true), editor.othersSwitchedOn(playerId, edit),
+            edit.changed || edit.adopted, edit.dspWasDisabled, editor.chainAfter(playerId, edit.updated, edit.hpFingerprint?.filterIndex, markOtherEq = true, eqIndex = edit.filterIndex),
+            editor.othersSwitchedOn(playerId, edit),
             switchedOff = edit.switchedOff.map { it.description }, keptOther = edit.keptOther, gainsReported = OtherEq.gainsReported(live),
             adopted = adoptedText, userHighPasses = if (users.size > 1) users.map { it.description } else emptyList(), notes = notes,
             switchedOffFilters = edit.switchedOff,
@@ -535,6 +537,9 @@ class DspService(
             val back = conn.getDsp(playerId)
             verifySame(edit.updated, back, label)
             onEvent("DSP: \"$label\" saved and read back OK")
+            if (edit.dspWasDisabled && editor.othersSwitchedOn(playerId, edit).isEmpty()) {
+                onEvent("DSP: it was off on $playerId and is now on; no other filter started with it")
+            }
             editor.commit(edit)
             return ApplyResult(edit, saved, snap)
         } catch (e: Exception) {

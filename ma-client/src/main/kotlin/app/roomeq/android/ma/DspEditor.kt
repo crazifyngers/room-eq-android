@@ -140,6 +140,8 @@ data class DspEdit(
     val removed: List<SwitchedOffFilter> = emptyList(),
     /** The ownership of the app's level-match gain after this edit (key [DspEditor.gainKey]); null when the edit leaves it alone. */
     val gainFingerprint: OurFingerprint? = null,
+    /** True when [hpFingerprint] is a high-pass that was already there and this edit does not set it ([DspEditor.withOurs]). */
+    val hpLeftAsIs: Boolean = false,
 )
 
 /** What [DspEditor.withOtherEqBackOn] found. */
@@ -293,8 +295,9 @@ class DspEditor(private val store: FingerprintStore = InMemoryFingerprintStore()
             put("filters", JsonArray(fl))
             put("enabled", JsonPrimitive(true))
         })
+        val hpKept = ownedHpIn(playerId, JsonObject(live.toMutableMap().apply { put("filters", JsonArray(fl)) }))
         return DspEdit(updated, live, index, OurFingerprint(playerId, index, hashOf(newFilter)), inserted, !wasEnabled, true,
-            hpFingerprint = ownedHpIn(playerId, JsonObject(live.toMutableMap().apply { put("filters", JsonArray(fl)) })))
+            hpFingerprint = hpKept, hpLeftAsIs = hpKept != null)
     }
 
     /**
@@ -524,16 +527,24 @@ class DspEditor(private val store: FingerprintStore = InMemoryFingerprintStore()
         return fl.indexOfFirst { isParametric(it) && hashMatches(it as JsonObject, fp.hash) }.takeIf { it >= 0 }
     }
 
-    /** The filters of [config] that will run, in order, as lines: "high-pass 12 dB/oct Butterworth at 60 Hz (this app)". Empty when DSP is off. */
-    fun chainAfter(playerId: String, config: JsonObject, hpIndex: Int? = null, markOtherEq: Boolean = false): List<String> {
+    /**
+     * The filters of [config] that will run, in order, as lines: "high-pass 12 dB/oct Butterworth at 60 Hz (this app)". Empty when DSP is off.
+     * For a planned write pass [DspEdit.filterIndex] as [eqIndex]: the filter it writes is not in the stored record yet.
+     */
+    fun chainAfter(playerId: String, config: JsonObject, hpIndex: Int? = null, markOtherEq: Boolean = false, eqIndex: Int? = null): List<String> {
         if ((config["enabled"] as? JsonPrimitive)?.booleanOrNull != true) return emptyList()
         val hpAt = hpIndex ?: locateHp(playerId, config, resolve = false)
-        val eqAt = locate(playerId, config, resolve = false)
+        val eqAt = eqIndex ?: locate(playerId, config, resolve = false)
+        val known = committedHashes(playerId)
         return filters(config).mapIndexedNotNull { i, e ->
             val o = e as? JsonObject ?: return@mapIndexedNotNull null
             if ((o["enabled"] as? JsonPrimitive)?.booleanOrNull == false) return@mapIndexedNotNull null
             val mine = i == hpAt || i == eqAt
-            describeFilter(o, mine = mine) + if (markOtherEq && !mine && OtherEq.isOtherEqType(OtherEq.typeOf(o))) " (other EQ, kept)" else ""
+            when {
+                !mine && matchesAny(o, known) -> describeFilter(o, mine = false) + FROM_EARLIER
+                markOtherEq && !mine && OtherEq.isOtherEqType(OtherEq.typeOf(o)) -> describeFilter(o, mine = false) + " (other EQ, kept)"
+                else -> describeFilter(o, mine = mine)
+            }
         }
     }
 
@@ -549,13 +560,22 @@ class DspEditor(private val store: FingerprintStore = InMemoryFingerprintStore()
         return what + if (mine) " (this app)" else ""
     }
 
-    /** What an edit leaves other than the app's own filters switched ON for the first time: the other enabled filters, when the config's DSP was off. */
+    /**
+     * The enabled filters that start running because [edit] switches a DSP on that was off, other than the ones the edit itself writes.
+     * Which those are is taken from the edit: at plan time they are not in the stored record yet. A filter of this app that the edit only
+     * leaves where it is (the high-pass of an earlier set-up, an earlier fit) starts too, so it is listed, as this app's ([FROM_EARLIER]).
+     */
     fun othersSwitchedOn(playerId: String, edit: DspEdit): List<String> {
         if (!edit.dspWasDisabled) return emptyList()
-        val hpAt = edit.hpFingerprint?.filterIndex ?: locateHpIn(playerId, filters(edit.updated)); val eqAt = locateIn(playerId, filters(edit.updated))
-        return filters(edit.updated).mapIndexedNotNull { i, e ->
+        val fl = filters(edit.updated)
+        val eqAt = edit.filterIndex ?: locateIn(playerId, fl)
+        // an edit that removed the app's high-pass has none: an equal one still in the list is not this app's
+        val hpAt = edit.hpFingerprint?.filterIndex ?: if (edit.hpRemovedKey == null) locateHpIn(playerId, fl) else null
+        val known = committedHashes(playerId)
+        return fl.mapIndexedNotNull { i, e ->
             val o = e as? JsonObject ?: return@mapIndexedNotNull null
-            if (i == hpAt || i == eqAt || (o["enabled"] as? JsonPrimitive)?.booleanOrNull == false) null else describeFilter(o, mine = false)
+            if (i == eqAt || (i == hpAt && !edit.hpLeftAsIs) || (o["enabled"] as? JsonPrimitive)?.booleanOrNull == false) return@mapIndexedNotNull null
+            describeFilter(o, mine = false) + if (i == hpAt || matchesAny(o, known)) FROM_EARLIER else ""
         }
     }
 
@@ -760,6 +780,9 @@ class DspEditor(private val store: FingerprintStore = InMemoryFingerprintStore()
 
         const val HP_SUFFIX = "#highpass"
         const val GAIN_SUFFIX = "#levelgain"
+
+        /** Appended to a filter of this app that a write leaves as it is (not the one it writes). */
+        const val FROM_EARLIER = " (this app, from earlier)"
 
         /**
          * SHA-256 over the VALUE of a level-match gain (type + canonical gain; `enabled` is not part of it). The identity of the filter is this
